@@ -1,6 +1,6 @@
 # Shipbox
 
-> **English** | [简体中文](README.zh-CN.md)
+> **English** | [简体中文](README.zh-CN.md) · **Website**: [m0m.app/shipbox](https://m0m.app/shipbox/?lang=en)
 
 **AI-native feedback inbox, local MCP server, and isolated git-worktree coding-agent daemon for web products.**
 

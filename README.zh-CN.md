@@ -1,6 +1,6 @@
 # Shipbox
 
-> [English](README.md) | **简体中文**
+> [English](README.md) | **简体中文** · **项目官网**：[m0m.app/shipbox](https://m0m.app/shipbox/)
 
 **面向 Web 产品的 AI 原生反馈收件箱、本地 MCP 服务与隔离 `git worktree` 编码 Agent 守护进程。**
 

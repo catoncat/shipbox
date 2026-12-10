@@ -172,6 +172,18 @@ export async function stopLaunchAgent(opts: LaunchdManagerOptions = {}): Promise
 
 export async function getLaunchAgentStatus(opts: LaunchdManagerOptions = {}): Promise<LaunchAgentStatus> {
   const paths = resolveLaunchAgentPaths(opts.homeDir);
+  if (process.platform !== 'darwin' && !opts.execCmd) {
+    return {
+      label: LAUNCH_AGENT_LABEL,
+      plistPath: paths.plistPath,
+      plistExists: existsSync(paths.plistPath),
+      loaded: false,
+      running: false,
+      pid: null,
+      stdoutLogPath: paths.stdoutLogPath,
+      stderrLogPath: paths.stderrLogPath,
+    };
+  }
   const res = await (opts.execCmd ?? defaultExecCmd)('launchctl', ['print', `gui/${resolveUid(opts.uid)}/${LAUNCH_AGENT_LABEL}`]);
   const loaded = res.exitCode === 0;
   const pidMatch = loaded ? /\bpid\s*=\s*(\d+)/.exec(res.stdout) : null;

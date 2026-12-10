@@ -364,7 +364,12 @@ describe('shipboxd M3 local daemon, 4-hook plugin bus, SQLite store, Rex orchest
 
       const dryInstall = await runBin(SHIPBOX_BIN, ['daemon', 'install', '--dry-run', '--json'], { homeDir });
       expect(dryInstall.exitCode).toBe(0);
-      expect(JSON.parse(dryInstall.stdout).plistXml).toContain(`<string>${SHIPBOX_BIN}</string>`);
+      const dryPayload = JSON.parse(dryInstall.stdout) as { plistXml?: string; unit?: string };
+      if (process.platform === 'darwin') {
+        expect(dryPayload.plistXml).toContain(`<string>${SHIPBOX_BIN}</string>`);
+      } else {
+        expect(dryPayload.unit).toContain(SHIPBOX_BIN);
+      }
 
       // LaunchAgent install rejects shell-only inbox env vars when config.json lacks inbox
       const emptyHome = harness.makeTempDir('cli-no-inbox-home');

@@ -1,0 +1,380 @@
+import { isPlaceholderFeedbackText } from '../../core/src/placeholder.ts';
+import type { ReporterThreadDetail, ReporterThreadSummary } from '../../core/src/types.ts';
+import { formatApiError, type WidgetApiClient } from './api-client.ts';
+import type { DraftStore } from './draft-store.ts';
+import { DEFAULT_WIDGET_I18N, type WidgetI18n } from './i18n.ts';
+import type { FeedbackSheetController } from './sheet.ts';
+import { type SubmissionGuard, uploadCartItemsToEvidences } from './submit-flow.ts';
+import {
+  getThreadGroup,
+  type HistoryFilter,
+  type HistoryKindFilter,
+  type HistoryScope,
+  type HistoryState,
+} from './types-local.ts';
+
+export interface HistoryControllerDeps {
+  readonly api: WidgetApiClient;
+  readonly drafts: DraftStore;
+  readonly submitGuard: SubmissionGuard;
+  readonly getSheet: () => FeedbackSheetController;
+  readonly getEpoch: () => number;
+  readonly isDestroyed: () => boolean;
+  readonly syncUi: () => void;
+  readonly showToast: (msg: string) => void;
+  readonly onItemsSynced?: (items: readonly ReporterThreadSummary[]) => void;
+  readonly onThreadOpened?: (thread: Pick<ReporterThreadSummary, 'id' | 'status' | 'updatedAt' | 'messageCount'>) => void;
+  readonly pollIntervalMs?: number;
+  readonly i18n?: WidgetI18n;
+}
+
+export class HistoryController {
+  private readonly i18n: WidgetI18n;
+  readonly state: HistoryState = {
+    loading: false,
+    error: null,
+    items: [],
+    unreadCount: 0,
+    viewScope: 'self',
+    scope: 'self',
+    teamLoading: false,
+    teamError: null,
+    teamItems: [],
+    shopFilter: 'all',
+    activeThread: null,
+    detailLoading: false,
+    filter: 'all',
+    kindFilter: 'all',
+    sort: 'updated',
+  };
+
+  private lastSyncMs = 0;
+  private lastTeamSyncMs = 0;
+  private historyReqSeq = 0;
+  private teamReqSeq = 0;
+  private initialInFlight = false;
+  private pollTimer: number | null = null;
+  private visibilityListener: (() => void) | null = null;
+
+  constructor(private readonly deps: HistoryControllerDeps) {
+    this.i18n = deps.i18n ?? DEFAULT_WIDGET_I18N;
+  }
+
+  getUnreadCount(): number { return this.state.unreadCount; }
+  getThreadCount(): number { return this.state.items.length; }
+  isInitialLoadInFlight(): boolean { return this.initialInFlight; }
+
+  setActiveThread(thread: ReporterThreadDetail | null): void {
+    this.state.activeThread = thread;
+  }
+
+  setFilter(next: HistoryFilter): void {
+    if (next === this.state.filter) return;
+    this.state.filter = next;
+    this.deps.getSheet().renderHistory();
+  }
+
+  setKindFilter(next: HistoryKindFilter): void {
+    if (next === this.state.kindFilter) return;
+    this.state.kindFilter = next;
+    this.deps.getSheet().renderHistory();
+  }
+
+  resetFilters(): void {
+    if (this.state.filter === 'all' && this.state.kindFilter === 'all') return;
+    this.state.filter = 'all';
+    this.state.kindFilter = 'all';
+    this.deps.getSheet().renderHistory();
+  }
+
+  toggleSort(): void {
+    this.state.sort = this.state.sort === 'updated' ? 'created' : 'updated';
+    this.deps.getSheet().renderHistory();
+  }
+
+  setScope(next: HistoryScope): void {
+    const effective: HistoryScope = next === 'team' && this.state.viewScope !== 'self' ? 'team' : 'self';
+    if (effective === this.state.scope) return;
+    this.state.scope = effective;
+    this.state.filter = 'all';
+    if (effective === 'self') this.state.shopFilter = 'all';
+    this.deps.getSheet().renderHistory();
+    if (effective === 'team') void this.refreshTeam(this.state.teamItems.length === 0);
+  }
+
+  setShopFilter(shop: string): void {
+    const next = shop.trim() || 'all';
+    if (next === this.state.shopFilter) return;
+    this.state.shopFilter = next;
+    this.deps.getSheet().renderHistory();
+  }
+
+  getActiveListItems(): readonly ReporterThreadSummary[] {
+    if (this.state.scope !== 'team') return this.state.items;
+    if (this.state.shopFilter === 'all') return this.state.teamItems;
+    return this.state.teamItems.filter(it => getThreadGroup(it) === this.state.shopFilter);
+  }
+
+  getTeamShops(): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const it of this.state.teamItems) {
+      const g = getThreadGroup(it);
+      if (g && !seen.has(g)) {
+        seen.add(g);
+        out.push(g);
+      }
+    }
+    return out.sort((a, b) => a.localeCompare(b, this.i18n.locale === 'zh' ? 'zh-CN' : 'en'));
+  }
+
+  startInitialLoad(): void {
+    this.initialInFlight = true;
+    void this.refresh(true).finally(() => {
+      this.initialInFlight = false;
+    });
+    this.startPolling();
+  }
+
+  private hasActiveThreads(): boolean {
+    return this.state.items.some(
+      t => t.status === 'open' || t.status === 'in_progress' || t.status === 'needs_info',
+    );
+  }
+
+  startPolling(): void {
+    this.stopPolling();
+    const intervalMs = this.deps.pollIntervalMs ?? 60_000;
+    if (typeof window === 'undefined' || !Number.isFinite(intervalMs) || intervalMs <= 0) return;
+    const clampedMs = Math.max(15_000, Math.floor(intervalMs));
+    const idleIntervalMs = Math.max(clampedMs * 3, 180_000);
+    if (typeof window.setInterval === 'function') {
+      const handle = window.setInterval(() => {
+        if (this.deps.isDestroyed()) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        const elapsed = Date.now() - this.lastSyncMs;
+        if (this.hasActiveThreads() || elapsed >= idleIntervalMs) {
+          void this.refresh(false);
+        }
+      }, clampedMs);
+      (handle as unknown as { unref?: () => void })?.unref?.();
+      this.pollTimer = handle;
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      this.visibilityListener = () => {
+        if (!this.deps.isDestroyed() && document.visibilityState !== 'hidden') {
+          void this.refresh(false);
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
+  }
+
+  stopPolling(): void {
+    if (this.pollTimer !== null) {
+      window.clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.visibilityListener && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+      this.visibilityListener = null;
+    }
+  }
+
+  async refresh(force = false): Promise<void> {
+    const now = Date.now();
+    if (!force && now - this.lastSyncMs < 45_000) return;
+    this.lastSyncMs = now;
+    const reqEpoch = this.deps.getEpoch();
+    const reqSeq = ++this.historyReqSeq;
+    const sheet = this.deps.getSheet();
+    this.state.loading = true;
+    this.state.error = null;
+    if (sheet.isOpen() && sheet.getActivePane() === 'history') sheet.renderHistory();
+    else if (sheet.isOpen() && sheet.getActivePane() === 'req') sheet.renderRequirements();
+    try {
+      const { items, unreadCount, viewScope } = await this.deps.api.listMyThreads('self');
+      if (this.deps.isDestroyed() || reqEpoch !== this.deps.getEpoch() || reqSeq !== this.historyReqSeq) return;
+      this.state.items = items;
+      this.state.unreadCount = unreadCount;
+      this.state.viewScope = viewScope;
+      if (viewScope === 'self' && this.state.scope === 'team') {
+        this.state.scope = 'self';
+        this.state.teamItems = [];
+        this.state.shopFilter = 'all';
+      }
+      this.deps.onItemsSynced?.(items);
+      const pane = sheet.isOpen() ? sheet.getActivePane() : null;
+      if (this.state.scope === 'team' && pane === 'history') {
+        void this.refreshTeam(force);
+      } else if (viewScope !== 'self' && pane === 'req') {
+        void this.refreshTeam(this.state.teamItems.length === 0 || force);
+      }
+    } catch (err) {
+      if (this.deps.isDestroyed() || reqEpoch !== this.deps.getEpoch() || reqSeq !== this.historyReqSeq) return;
+      this.state.error = formatApiError(err, this.i18n);
+    } finally {
+      if (!this.deps.isDestroyed() && reqEpoch === this.deps.getEpoch() && reqSeq === this.historyReqSeq) {
+        this.state.loading = false;
+        this.deps.syncUi();
+        if (sheet.isOpen() && sheet.getActivePane() === 'history') sheet.renderHistory();
+        else if (sheet.isOpen() && sheet.getActivePane() === 'req') sheet.renderRequirements();
+      }
+    }
+  }
+
+  async refreshTeam(force = false): Promise<void> {
+    if (this.state.viewScope === 'self') return;
+    const now = Date.now();
+    if (!force && now - this.lastTeamSyncMs < 45_000) return;
+    this.lastTeamSyncMs = now;
+    const reqEpoch = this.deps.getEpoch();
+    const reqSeq = ++this.teamReqSeq;
+    const sheet = this.deps.getSheet();
+    this.state.teamLoading = true;
+    this.state.teamError = null;
+    if (sheet.isOpen() && sheet.getActivePane() === 'history' && this.state.scope === 'team') sheet.renderHistory();
+    try {
+      const { items, unreadCount, viewScope } = await this.deps.api.listMyThreads('team');
+      if (this.deps.isDestroyed() || reqEpoch !== this.deps.getEpoch() || reqSeq !== this.teamReqSeq) return;
+      this.state.teamItems = items;
+      this.state.unreadCount = unreadCount;
+      this.state.viewScope = viewScope;
+      if (this.state.shopFilter !== 'all' && !items.some(i => getThreadGroup(i) === this.state.shopFilter)) {
+        this.state.shopFilter = 'all';
+      }
+    } catch (err) {
+      if (this.deps.isDestroyed() || reqEpoch !== this.deps.getEpoch() || reqSeq !== this.teamReqSeq) return;
+      this.state.teamError = formatApiError(err, this.i18n);
+    } finally {
+      if (!this.deps.isDestroyed() && reqEpoch === this.deps.getEpoch() && reqSeq === this.teamReqSeq) {
+        this.state.teamLoading = false;
+        this.deps.syncUi();
+        if (sheet.isOpen() && sheet.getActivePane() === 'history' && this.state.scope === 'team') sheet.renderHistory();
+        else if (sheet.isOpen() && sheet.getActivePane() === 'req') sheet.renderRequirements();
+      }
+    }
+  }
+
+  async openThreadDetail(threadId: string): Promise<void> {
+    const sheet = this.deps.getSheet();
+    if (this.deps.drafts.getFollowupOwnerThreadId() !== threadId) {
+      this.deps.drafts.clearFollowupDraft(threadId);
+      sheet.clearFollowupInput();
+      sheet.renderFollowupStaged();
+    }
+    const reqEpoch = this.deps.getEpoch();
+    this.state.detailLoading = true;
+    this.state.activeThread = null;
+    sheet.open('detail');
+    this.deps.syncUi();
+    try {
+      const thread = await this.deps.api.getMyThread(threadId);
+      if (
+        this.deps.isDestroyed()
+        || reqEpoch !== this.deps.getEpoch()
+        || this.deps.drafts.getFollowupOwnerThreadId() !== threadId
+      ) {
+        return;
+      }
+      this.state.activeThread = thread;
+      if (thread.isMine !== false) {
+        const summary = this.state.items.find(x => x.id === threadId);
+        if (summary && summary.unread) {
+          (summary as { unread: boolean }).unread = false;
+          this.state.unreadCount = Math.max(0, this.state.unreadCount - 1);
+        }
+        const teamSummary = this.state.teamItems.find(x => x.id === threadId);
+        if (teamSummary && teamSummary.unread) {
+          (teamSummary as { unread: boolean }).unread = false;
+        }
+        this.deps.onThreadOpened?.({
+          id: thread.id,
+          status: thread.status,
+          updatedAt: thread.updatedAt,
+          messageCount: thread.messages.length,
+        });
+      }
+    } catch (err) {
+      if (!this.deps.isDestroyed() && reqEpoch === this.deps.getEpoch()) {
+        this.deps.showToast(formatApiError(err, this.i18n));
+        sheet.showPane('history');
+      }
+    } finally {
+      if (
+        !this.deps.isDestroyed()
+        && reqEpoch === this.deps.getEpoch()
+        && this.deps.drafts.getFollowupOwnerThreadId() === threadId
+      ) {
+        this.state.detailLoading = false;
+        this.deps.syncUi();
+        if (sheet.isOpen() && sheet.getActivePane() === 'detail') sheet.renderDetail();
+      }
+    }
+  }
+
+  async sendFollowupReply(text: string): Promise<void> {
+    const active = this.state.activeThread;
+    const staged = this.deps.drafts.getFollowupStaged();
+    const trimmedText = text.trim();
+    if (!active || (!trimmedText && staged.length === 0)) return;
+    if (staged.length === 0 && isPlaceholderFeedbackText(trimmedText)) {
+      this.deps.showToast(this.i18n.strings.validationFollowupEmpty);
+      return;
+    }
+    const token = this.deps.submitGuard.begin();
+    if (!token) return;
+    const targetId = active.id;
+    const sheet = this.deps.getSheet();
+    this.deps.syncUi();
+    const snapshotStaged = [...staged];
+    const clientMessageId = this.deps.drafts.getOrCreateFollowupClientMsgId();
+    try {
+      const evidences = await uploadCartItemsToEvidences(this.deps.api, snapshotStaged, token.isStale);
+      if (!evidences || token.isStale()) return;
+      const updated = await this.deps.api.replyMyThread(targetId, {
+        body: text,
+        items: evidences,
+        clientMessageId,
+      });
+      if (!token.isCurrentEpoch()) return;
+      const sentIds = new Set(snapshotStaged.map(i => i.id));
+      if (this.deps.drafts.commitSentFollowupItems(targetId, sentIds)) {
+        sheet.clearFollowupInput();
+        this.state.activeThread = updated;
+        if (sheet.isOpen() && sheet.getActivePane() === 'detail') sheet.renderDetail();
+      }
+      void this.refresh(true);
+      if (this.state.scope === 'team' || this.state.teamItems.length > 0) void this.refreshTeam(true);
+      this.deps.showToast(this.i18n.strings.toastFollowupSent);
+    } catch (err) {
+      if (token.isCurrentEpoch()) this.deps.showToast(formatApiError(err, this.i18n));
+    } finally {
+      token.release();
+      if (!this.deps.isDestroyed()) this.deps.syncUi();
+    }
+  }
+
+  resetForIdentitySwitch(): void {
+    this.historyReqSeq += 1;
+    this.teamReqSeq += 1;
+    this.initialInFlight = false;
+    this.lastSyncMs = 0;
+    this.lastTeamSyncMs = 0;
+    this.state.loading = false;
+    this.state.items = [];
+    this.state.unreadCount = 0;
+    this.state.viewScope = 'self';
+    this.state.scope = 'self';
+    this.state.teamLoading = false;
+    this.state.teamError = null;
+    this.state.teamItems = [];
+    this.state.shopFilter = 'all';
+    this.state.activeThread = null;
+    this.state.error = null;
+    this.state.detailLoading = false;
+    this.state.filter = 'all';
+    this.state.kindFilter = 'all';
+    this.state.sort = 'updated';
+  }
+}

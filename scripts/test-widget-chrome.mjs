@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// Standalone real-Chrome check for the widget's viewport capture (NOT part of `bun test` or deploy).
+// Loads the REAL built packages/widget/dist/widget.iife.js (real modern-screenshot, no mocks) against a
+// production-like page: 160 rows, 320 loading="lazy" SVG images, 350 closed [popover] nodes, inside a flex
+// scroll wrapper. Run `bun run build:widget` first. Usage: node scripts/test-widget-chrome.mjs [--allow-missing-chrome]
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const WIDGET = join(ROOT, 'packages/widget/dist/widget.iife.js');
+const LATENCY_BUDGET_MS = 2000;
+const SCROLL_TOPS = [0, 3500];
+const ROWS = 160;
+const POPOVERS = 350;
+const allowMissing = process.argv.includes('--allow-missing-chrome');
+
+function findChrome() {
+  const candidates = [
+    process.env.CHROME_BIN,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    ...['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].flatMap((n) =>
+      (process.env.PATH ?? '').split(':').map((d) => join(d, n))),
+  ];
+  return candidates.find((p) => p && existsSync(p)) ?? null;
+}
+
+function pageHtml(port) {
+  const rows = Array.from({ length: ROWS }, (_, i) => {
+    const pop = Array.from({ length: Math.ceil(POPOVERS / ROWS) }, (_, k) => i * 3 + k < POPOVERS
+      ? `<div popover id="p${i}-${k}">menu ${i}-${k}</div>` : '').join('');
+    return `<div class="row"><span class="sw" style="background:rgb(${(i * 37) % 256},${(i * 91) % 256},${200 - (i % 100)})"></span>`
+      + `<b>Row ${i}</b><img loading="lazy" src="/img/${i * 2}.svg"><img loading="lazy" src="/img/${i * 2 + 1}.svg">${pop}</div>`;
+  }).join('');
+  return `<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;height:100%}body{display:flex;flex-direction:column;font:14px sans-serif;background:#fff}
+.wrap{display:flex;flex:1;min-height:0}.side{width:180px;background:#f6f5f6}.panes{flex:1;display:flex;flex-direction:column;min-height:0}
+#scroller{flex:1;min-height:0;overflow:auto}.row{display:flex;align-items:center;gap:12px;height:44px;padding:0 16px;border-bottom:1px solid #ececec}
+.sw{width:24px;height:24px;border-radius:6px}.row img{width:32px;height:32px}
+</style><div class="wrap"><div class="side">nav</div><div class="panes"><header style="padding:12px">Orders</header>
+<div id="scroller">${rows}</div></div></div>
+<script src="/widget.iife.js" data-app="chrome-test" data-key="k" data-endpoint="http://127.0.0.1:${port}" data-error-reporting="false"></script>`;
+}
+
+function startServer() {
+  const state = { imgReqs: 0, inflight: 0 };
+  const server = createServer((req, res) => {
+    const url = req.url ?? '/';
+    if (url === '/__reqs') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(state));
+    } else if (url.startsWith('/img/')) {
+      state.imgReqs += 1;
+      state.inflight += 1;
+      res.on('close', () => { state.inflight -= 1; });
+      const n = Number.parseInt(url.slice(5), 10) || 0;
+      setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'image/svg+xml' });
+        res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="hsl(${(n * 29) % 360},70%,50%)"/></svg>`);
+      }, 150);
+    } else if (url === '/widget.iife.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      res.end(readFileSync(WIDGET));
+    } else if (url.startsWith('/v1/')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"items":[],"threads":[]}');
+    } else if (url === '/') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(pageHtml(server.address().port));
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, state })));
+}
+
+async function launchChrome(bin, userDir) {
+  const proc = spawn(bin, [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${userDir}`, '--no-first-run',
+    '--no-default-browser-check', '--window-size=1440,900', '--hide-scrollbars', 'about:blank',
+  ], { stdio: 'ignore' });
+  const portFile = join(userDir, 'DevToolsActivePort');
+  for (let i = 0; i < 100 && !existsSync(portFile); i += 1) await new Promise((r) => setTimeout(r, 100));
+  if (!existsSync(portFile)) throw new Error('Chrome did not expose DevToolsActivePort');
+  const port = readFileSync(portFile, 'utf8').split('\n')[0];
+  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    const cb = pending.get(msg.id);
+    if (!cb) return;
+    pending.delete(msg.id);
+    if (msg.error) cb.reject(new Error(msg.error.message));
+    else cb.resolve(msg.result);
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    id += 1;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  };
+  return { proc, send, evaluate, close: () => new Promise((resolve) => {
+    proc.once('exit', resolve);
+    ws.close();
+    proc.kill('SIGKILL');
+  }) };
+}
+
+// Runs inside the page: opens mark mode (freezes viewport) and measures latency + frozen canvas.
+const PAGE_MEASURE = (scrollTop) => `(async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  while (!document.querySelector('[data-shipbox-root]') || !window.ShipboxFeedback) await sleep(20);
+  const sc = document.getElementById('scroller');
+  sc.scrollTop = ${scrollTop};
+  // Settle: native lazy images near the viewport finish loading and the network is quiet for 600ms.
+  let quietSince = performance.now(), lastReqs = -1;
+  while (performance.now() - quietSince < 600) {
+    const s = await fetch('/__reqs').then((r) => r.json());
+    if (s.imgReqs !== lastReqs || s.inflight > 0) { lastReqs = s.imgReqs; quietSince = performance.now(); }
+    await sleep(50);
+  }
+  const stage = document.querySelector('[data-shipbox-root]').shadowRoot.querySelector('.sb-stage');
+  const t0 = performance.now();
+  const reqs0 = await fetch('/__reqs').then((r) => r.json());
+  const openP = window.ShipboxFeedback.open('mark');
+  while (!stage.classList.contains('show') && performance.now() - t0 < 6000) await sleep(5);
+  const latencyMs = performance.now() - t0;
+  const reqs1 = await fetch('/__reqs').then((r) => r.json());
+  await openP;
+  const bg = stage.querySelector('canvas.sb-frozen-bg');
+  const bgW = bg ? bg.width : 0, bgH = bg ? bg.height : 0;
+  const colors = new Set();
+  if (bgW > 0 && bgH > 0) {
+    const d = bg.getContext('2d').getImageData(0, 0, bgW, bgH).data;
+    for (let i = 0; i < d.length; i += 4 * 97) colors.add((d[i] >> 4) + ',' + (d[i + 1] >> 4) + ',' + (d[i + 2] >> 4) + ',' + d[i + 3]);
+  }
+  return { latencyMs, stageShow: stage.classList.contains('show'), bgW, bgH, distinctColors: colors.size,
+    scrolled: sc.scrollTop, nodes: document.getElementsByTagName('*').length,
+    popovers: document.querySelectorAll('[popover]').length, imgs: document.images.length,
+    reqsDuring: reqs1.imgReqs - reqs0.imgReqs };
+})()`;
+
+async function main() {
+  if (!existsSync(WIDGET)) {
+    console.error(`Missing ${WIDGET}; run \`bun run build:widget\` first.`);
+    process.exit(1);
+  }
+  const chromeBin = findChrome();
+  if (!chromeBin) {
+    const msg = 'Chrome/Chromium binary not found (set CHROME_BIN).';
+    if (allowMissing) { console.log(`[widget-chrome] SKIP: ${msg}`); return; }
+    console.error(`[widget-chrome] FAIL: ${msg} Use --allow-missing-chrome to skip.`);
+    process.exit(1);
+  }
+  const { server } = await startServer();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const userDir = mkdtempSync(join(tmpdir(), 'shipbox-chrome-'));
+  const chrome = await launchChrome(chromeBin, userDir);
+  const failures = [];
+  try {
+    await chrome.send('Page.enable');
+    for (const scrollTop of SCROLL_TOPS) {
+      await chrome.send('Page.navigate', { url: base });
+      await chrome.evaluate(`new Promise((r) => document.readyState === 'complete' ? r() : addEventListener('load', r))`);
+      const r = await chrome.evaluate(PAGE_MEASURE(scrollTop));
+      console.log(`[widget-chrome] scrollTop=${scrollTop} ${JSON.stringify({ ...r, latencyMs: Math.round(r.latencyMs) })}`);
+      const check = (ok, what) => { if (!ok) failures.push(`scrollTop=${scrollTop}: ${what}`); };
+      check(r.imgs === ROWS * 2 && r.popovers === POPOVERS, `page fixture mismatch imgs=${r.imgs} popovers=${r.popovers}`);
+      check(scrollTop === 0 || r.scrolled > 3000, `scroller did not scroll (${r.scrolled})`);
+      check(r.reqsDuring === 0, `reqsDuring=${r.reqsDuring}, expected 0`);
+      check(r.stageShow === true, 'stage did not show');
+      check(r.bgW > 0 && r.bgH > 0, `frozen canvas empty ${r.bgW}x${r.bgH}`);
+      check(r.distinctColors >= 4, `frozen canvas looks blank (${r.distinctColors} distinct colors)`);
+      check(r.latencyMs < LATENCY_BUDGET_MS, `latency ${Math.round(r.latencyMs)}ms >= ${LATENCY_BUDGET_MS}ms`);
+    }
+  } finally {
+    await chrome.close();
+    server.close();
+    rmSync(userDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+  if (failures.length > 0) {
+    console.error(`[widget-chrome] FAIL\n - ${failures.join('\n - ')}`);
+    process.exit(1);
+  }
+  console.log('[widget-chrome] PASS');
+}
+
+main().then(() => process.exit(process.exitCode ?? 0), (err) => {
+  console.error(`[widget-chrome] ERROR: ${err?.stack ?? err}`);
+  process.exit(1);
+});

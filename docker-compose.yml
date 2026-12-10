@@ -1,0 +1,23 @@
+services:
+  shipbox-inbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${SHIPBOX_PORT:-4190}:4190"
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "4190"
+      SHIPBOX_DATA_DIR: /data
+      # Generate with: openssl rand -hex 24
+      SHIPBOX_ADMIN_TOKEN: "${SHIPBOX_ADMIN_TOKEN:?Set SHIPBOX_ADMIN_TOKEN in .env or shell}"
+      # Optional: bootstrap one or more apps on first boot (JSON array)
+      # SHIPBOX_BOOTSTRAP_APPS_JSON: '[{"appId":"my-app","name":"My App","allowedOrigins":["https://app.example.com"]}]'
+      SHIPBOX_BOOTSTRAP_APPS_JSON: "${SHIPBOX_BOOTSTRAP_APPS_JSON:-}"
+    volumes:
+      - shipbox-data:/data
+
+volumes:
+  shipbox-data:

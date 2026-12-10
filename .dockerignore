@@ -1,0 +1,15 @@
+.git
+.github
+.audit
+node_modules
+data
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+dashboards/*.bar
+docs
+skills
+packages/*/test
+scripts

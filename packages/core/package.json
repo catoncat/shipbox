@@ -1,0 +1,24 @@
+{
+  "name": "@shipbox/core",
+  "version": "0.5.0",
+  "license": "MIT",
+  "description": "Shared types, validation, reporter HMAC auth, cost ledger, and release-note utilities for Shipbox.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/catoncat/shipbox.git",
+    "directory": "packages/core"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts",
+    "./validation": "./src/validation.ts",
+    "./cost": "./src/cost/index.ts",
+    "./release": "./src/release/index.ts",
+    "./config": "./src/config.ts"
+  },
+  "files": [
+    "src",
+    "LICENSE"
+  ]
+}

@@ -1,0 +1,594 @@
+import path from 'node:path';
+import {
+  aggregateCosts,
+  ERROR_GROUP_STATUSES,
+  ERROR_SOURCES,
+  FEEDBACK_KINDS,
+  FEEDBACK_STATUSES,
+  type FeedbackKind,
+  type RequirementPriority,
+  parseAppId,
+  parseErrorGroupStatus,
+  parseErrorSource,
+  parseFeedbackKind,
+  parseFeedbackStatus,
+  parseRelatedIds,
+  parseRequirementPriority,
+} from '@shipbox/core';
+import { buildRequirementsDigestView } from './cmd-requirements';
+import { computeProjectCostReport } from './cost-report';
+import {
+  createInboxClient,
+  DEFAULT_MAX_ASSET_DOWNLOADS,
+  downloadFeedbackMedia,
+  MAX_ASSET_DOWNLOADS_LIMIT,
+} from './inbox-client';
+import { type FramingMode, runJsonRpcStdioLoop, writeJsonRpcFrame } from './mcp-stdio';
+import { CLI_VERSION, loadCliGlobalConfig, resolveInboxConnection } from './shared';
+
+type JsonRpcId = string | number | null;
+
+interface JsonRpcRequest {
+  readonly jsonrpc?: string;
+  readonly id?: JsonRpcId;
+  readonly method?: string;
+  readonly params?: unknown;
+}
+
+const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
+const MAX_QUICK_REPLIES = 4;
+const STATUS_ENUM = [...FEEDBACK_STATUSES];
+const KIND_ENUM = [...FEEDBACK_KINDS];
+const KIND_FILTER_ENUM = [...FEEDBACK_KINDS, 'all'];
+const ERROR_STATUS_ENUM = [...ERROR_GROUP_STATUSES];
+const ERROR_SOURCE_ENUM = [...ERROR_SOURCES];
+
+const TOOL_DEFINITIONS = [
+  {
+    name: 'feedback_list',
+    description:
+      'List compact user feedback or requirement summaries for the current or specified app (including curation metadata and contributors; never returns screenshots or DOM blobs).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Repository directory used to auto-resolve appId from .shipbox.json.' },
+        appId: { type: 'string', description: 'Optional appId override.' },
+        status: { type: 'string', enum: STATUS_ENUM, description: 'Optional v0.3 thread status filter.' },
+        kind: { type: 'string', enum: KIND_FILTER_ENUM, description: "Optional thread kind filter ('feedback', 'requirement', or 'all')." },
+        q: { type: 'string', maxLength: 120, description: 'Optional keyword search across title, message, topic, route, and summaries.' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum items to return (1-200, server default 50).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'feedback_get',
+    description:
+      'Fetch full feedback/requirement thread detail (kind, topic, priority, aiSummary, relatedIds, digestUpdatedAt, contributors, progressNote, messages, evidences, resolutionNote, resolvedCommit, releaseNoteId) by id, optionally download screenshots and evidence assets to local cache with graceful degradation on missing files, and return local paths plus any download warnings.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      properties: {
+        id: { type: 'string', description: 'Feedback thread ID.' },
+        cwd: { type: 'string', description: 'Optional repository directory used to resolve inboxUrl.' },
+        includeScreenshot: {
+          type: 'boolean',
+          description: 'Download legacy/primary screenshot to local cache (default: true).',
+        },
+        includeEvidences: {
+          type: 'boolean',
+          description: 'Download evidence assets referenced by thread messages to local cache (default: true).',
+        },
+        maxAssets: {
+          type: 'integer',
+          minimum: 0,
+          maximum: MAX_ASSET_DOWNLOADS_LIMIT,
+          description: `Maximum number of evidence assets to download (0-${MAX_ASSET_DOWNLOADS_LIMIT}, default: ${DEFAULT_MAX_ASSET_DOWNLOADS}).`,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'feedback_update',
+    description:
+      'Update a feedback/requirement thread status, kind, requirement curation fields (topic, priority, aiSummary, relatedIds, digestUpdatedAt), progressNote, resolutionNote, resolvedCommit, or releaseNoteId. At least one patch field is required.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      properties: {
+        id: { type: 'string', description: 'Feedback thread ID.' },
+        status: { type: 'string', enum: STATUS_ENUM, description: 'Optional status transition.' },
+        progressNote: { type: ['string', 'null'], maxLength: 300, description: 'Short progress note shown to reporter (null to clear).' },
+        resolutionNote: { type: ['string', 'null'], maxLength: 2000, description: 'Resolution note (null to clear).' },
+        resolvedCommit: { type: ['string', 'null'], maxLength: 80, description: 'Git commit SHA (null to clear).' },
+        releaseNoteId: { type: ['string', 'null'], maxLength: 120, description: 'Release note ID (null to clear).' },
+        kind: { type: 'string', enum: KIND_ENUM, description: "Optional thread kind ('feedback' or 'requirement')." },
+        topic: { type: ['string', 'null'], maxLength: 80, description: 'Requirement topic label (null to clear).' },
+        priority: { type: ['string', 'null'], description: "Requirement priority ('high', 'medium', 'low', or null to clear)." },
+        aiSummary: { type: ['string', 'null'], maxLength: 2000, description: 'Curated AI summary of the requirement (null to clear).' },
+        relatedIds: {
+          type: ['array', 'null'],
+          maxItems: 20,
+          items: { type: 'string' },
+          description: 'Related feedback/requirement thread IDs (max 20, null to clear).',
+        },
+        digestUpdatedAt: { type: ['string', 'null'], description: 'ISO timestamp of the latest requirement curation update (null to clear).' },
+        cwd: { type: 'string', description: 'Optional repository directory used to resolve inboxUrl.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'feedback_reply',
+    description:
+      'Send a two-way agent or system reply to a user feedback thread (visible in the user widget "My Feedback" tab), optionally transitioning status (e.g. needs_info for XY clarification) and attaching up to 4 1-tap quickReplies.',
+    inputSchema: {
+      type: 'object',
+      required: ['id', 'body'],
+      properties: {
+        id: { type: 'string', description: 'Feedback thread ID.' },
+        body: { type: 'string', maxLength: 4000, description: 'User-facing reply message text.' },
+        role: { type: 'string', enum: ['agent', 'system'], description: 'Defaults to agent.' },
+        author: { type: 'string', maxLength: 80, description: 'Optional display author name (defaults to 研发助手).' },
+        status: { type: 'string', enum: STATUS_ENUM },
+        progressNote: { type: ['string', 'null'], maxLength: 300, description: 'Short one-line progress note shown in user thread list.' },
+        quickReplies: {
+          type: 'array',
+          maxItems: MAX_QUICK_REPLIES,
+          items: { type: 'string', maxLength: 120 },
+          description: `Optional 1-tap quick-reply choices (max ${MAX_QUICK_REPLIES}) for XY clarification questions.`,
+        },
+        resolvedCommit: { type: ['string', 'null'], maxLength: 80 },
+        releaseNoteId: { type: ['string', 'null'], maxLength: 120 },
+        cwd: { type: 'string', description: 'Optional repository directory used to resolve inboxUrl.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'requirements_digest',
+    description:
+      'Fetch all active requirements (with contributors, append/evidence counts, curation summary, and needsDigest staleness flag), all in-flight feedback threads, and recent resolved/wontfix history in one call so agents can detect overlap, check history, and choose the next topic.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Repository directory used to auto-resolve appId from .shipbox.json.' },
+        appId: { type: 'string', description: 'Optional appId override.' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum active requirements and in-flight threads (1-200, default 100).' },
+        historyLimit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum recent resolved/wontfix history items (1-100, default 30).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'errors_list',
+    description:
+      'List compact fingerprinted error groups for the current or specified app (~50 tokens/item, no raw stack dumps). Supports status, source, since, and limit filters.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Repository directory used to auto-resolve appId from .shipbox.json.' },
+        appId: { type: 'string', description: 'Optional appId override.' },
+        status: { type: 'string', enum: ERROR_STATUS_ENUM, description: 'Optional error group status filter.' },
+        source: { type: 'string', enum: ERROR_SOURCE_ENUM, description: 'Optional error source filter.' },
+        since: { type: 'string', description: 'Optional relative duration (e.g. 15m, 24h, 7d) or ISO timestamp.' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum items to return (1-200, server default 50).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'error_get',
+    description:
+      'Fetch full error group detail (redacted samples, trimmed stack, release SHA, linked feedback thread IDs) by fingerprint or X-Request-Id.',
+    inputSchema: {
+      type: 'object',
+      required: ['key'],
+      properties: {
+        key: { type: 'string', description: 'Error group fingerprint or X-Request-Id.' },
+        appId: { type: 'string', description: 'Optional app ID to disambiguate X-Request-Id lookups across multiple apps.' },
+        cwd: { type: 'string', description: 'Optional repository directory used to resolve inboxUrl and default appId.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dev_cost_summary',
+    description:
+      'Compute multi-agent (AGY, Claude Code, Codex) official-API CNY development cost summary and releaseNoteCost.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Repository directory used to resolve project and release notes.' },
+        project: { type: 'string', description: 'Optional project preset name or workspace keyword.' },
+        sinceLast: { type: 'boolean', description: 'Slice costs after the latest release note watermark.' },
+        sinceDay: { type: 'string', description: 'Start date YYYY-MM-DD (Asia/Shanghai).' },
+        untilDay: { type: 'string', description: 'End date YYYY-MM-DD (Asia/Shanghai).' },
+        convIds: { type: 'array', items: { type: 'string' }, description: 'Specific session IDs to aggregate.' },
+      },
+      additionalProperties: false,
+    },
+  },
+] as const;
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function readOptionalString(v: unknown, field: string): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string') throw new Error(`${field} must be a string`);
+  const trimmed = v.trim();
+  return trimmed || undefined;
+}
+
+function readOptionalNullableString(v: unknown, field: string, maxLen: number): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v !== 'string') throw new Error(`${field} must be a string or null`);
+  return v.trim().slice(0, maxLen);
+}
+
+function readOptionalBoolean(v: unknown, field: string, defaultValue: boolean): boolean {
+  if (v === undefined) return defaultValue;
+  if (typeof v !== 'boolean') throw new Error(`${field} must be a boolean`);
+  return v;
+}
+
+function readOptionalIntInRange(v: unknown, field: string, min: number, max: number): number | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) {
+    throw new Error(`${field} must be an integer between ${min} and ${max}`);
+  }
+  return v;
+}
+
+function readOptionalQuickReplies(v: unknown): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) throw new Error('quickReplies must be an array of strings');
+  const cleaned: string[] = [];
+  for (const item of v) {
+    if (typeof item !== 'string') throw new Error('quickReplies must contain only strings');
+    const trimmed = item.trim().slice(0, 120);
+    if (trimmed) cleaned.push(trimmed);
+  }
+  if (cleaned.length > MAX_QUICK_REPLIES) {
+    throw new Error(`quickReplies supports at most ${MAX_QUICK_REPLIES} items`);
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function resolveToolInbox(cwdInput?: string) {
+  const cwd = path.resolve(cwdInput || process.cwd());
+  const globalCfg = loadCliGlobalConfig(false);
+  const conn = resolveInboxConnection(cwd, globalCfg, false);
+  if (!conn) {
+    throw new Error('Shipbox inbox is not configured in ~/.config/shipbox/config.json.');
+  }
+  return {
+    client: createInboxClient({ baseUrl: conn.baseUrl, adminToken: conn.adminToken }),
+    binding: conn.binding,
+  };
+}
+
+async function callTool(name: string, rawArgs: unknown): Promise<unknown> {
+  const args = isRecord(rawArgs) ? rawArgs : {};
+
+  if (name === 'feedback_list') {
+    const { client, binding } = resolveToolInbox(readOptionalString(args.cwd, 'cwd'));
+    const appId = args.appId !== undefined ? parseAppId(args.appId) : binding?.appId;
+    const status = args.status !== undefined ? parseFeedbackStatus(args.status) : undefined;
+    let kind: FeedbackKind | 'all' | undefined;
+    if (args.kind !== undefined) {
+      kind = args.kind === 'all' ? 'all' : parseFeedbackKind(args.kind);
+    }
+    const q = readOptionalString(args.q, 'q')?.slice(0, 120);
+    const limit = readOptionalIntInRange(args.limit, 'limit', 1, 200);
+    const items = await client.listFeedback({ appId, status, kind, q, limit });
+    return { appId: appId ?? null, count: items.length, items };
+  }
+
+  if (name === 'feedback_get') {
+    const id = readOptionalString(args.id, 'id');
+    if (!id) throw new Error('id is required');
+    const includeScreenshot = readOptionalBoolean(args.includeScreenshot, 'includeScreenshot', true);
+    const includeEvidences = readOptionalBoolean(args.includeEvidences, 'includeEvidences', true);
+    const maxAssets = readOptionalIntInRange(args.maxAssets, 'maxAssets', 0, MAX_ASSET_DOWNLOADS_LIMIT);
+    const { client } = resolveToolInbox(readOptionalString(args.cwd, 'cwd'));
+    const feedback = await client.getFeedback(id);
+    const media = await downloadFeedbackMedia(client, feedback, {
+      includeScreenshot,
+      includeEvidences,
+      maxAssetDownloads: maxAssets,
+    });
+    return {
+      ...feedback,
+      screenshotLocalPath: media.screenshotLocalPath,
+      assetLocalPaths: media.assetLocalPaths,
+      ...(media.screenshotWarning ? { screenshotWarning: media.screenshotWarning } : {}),
+      ...(media.downloadErrors.length > 0 ? { downloadErrors: media.downloadErrors } : {}),
+      ...(media.skippedAssetIds.length > 0 ? { skippedAssetIds: media.skippedAssetIds } : {}),
+    };
+  }
+
+  if (name === 'feedback_update') {
+    const id = readOptionalString(args.id, 'id');
+    if (!id) throw new Error('id is required');
+    const status = args.status !== undefined ? parseFeedbackStatus(args.status) : undefined;
+    const progressNote = readOptionalNullableString(args.progressNote, 'progressNote', 300);
+    const resolutionNote = readOptionalNullableString(args.resolutionNote, 'resolutionNote', 2000);
+    const resolvedCommit = readOptionalNullableString(args.resolvedCommit, 'resolvedCommit', 80);
+    const releaseNoteId = readOptionalNullableString(args.releaseNoteId, 'releaseNoteId', 120);
+    const kind = args.kind !== undefined ? parseFeedbackKind(args.kind) : undefined;
+    const topic = readOptionalNullableString(args.topic, 'topic', 80);
+    const priority: RequirementPriority | null | undefined =
+      args.priority === undefined || args.priority === null
+        ? args.priority
+        : parseRequirementPriority(args.priority);
+    const aiSummary = readOptionalNullableString(args.aiSummary, 'aiSummary', 2000);
+    const relatedIds = args.relatedIds === undefined || args.relatedIds === null
+      ? args.relatedIds
+      : parseRelatedIds(args.relatedIds);
+    let digestUpdatedAt: string | null | undefined;
+    if (args.digestUpdatedAt === null) {
+      digestUpdatedAt = null;
+    } else if (args.digestUpdatedAt !== undefined) {
+      if (typeof args.digestUpdatedAt !== 'string') {
+        throw new Error('digestUpdatedAt must be an ISO timestamp string or null');
+      }
+      const trimmed = args.digestUpdatedAt.trim();
+      const ms = Date.parse(trimmed);
+      if (!trimmed || !Number.isFinite(ms)) {
+        throw new Error('digestUpdatedAt must be a valid ISO timestamp or null');
+      }
+      digestUpdatedAt = new Date(ms).toISOString();
+    }
+    const patch = {
+      ...(status !== undefined ? { status } : {}),
+      ...(progressNote !== undefined ? { progressNote } : {}),
+      ...(resolutionNote !== undefined ? { resolutionNote } : {}),
+      ...(resolvedCommit !== undefined ? { resolvedCommit } : {}),
+      ...(releaseNoteId !== undefined ? { releaseNoteId } : {}),
+      ...(kind !== undefined ? { kind } : {}),
+      ...(topic !== undefined ? { topic } : {}),
+      ...(priority !== undefined ? { priority } : {}),
+      ...(aiSummary !== undefined ? { aiSummary } : {}),
+      ...(relatedIds !== undefined ? { relatedIds } : {}),
+      ...(digestUpdatedAt !== undefined ? { digestUpdatedAt } : {}),
+    };
+    if (Object.keys(patch).length === 0) {
+      throw new Error(
+        'At least one of status, progressNote, resolutionNote, resolvedCommit, releaseNoteId, kind, topic, priority, aiSummary, relatedIds, or digestUpdatedAt is required',
+      );
+    }
+    const { client } = resolveToolInbox(readOptionalString(args.cwd, 'cwd'));
+    const feedback = await client.updateFeedback(id, patch);
+    return { feedback };
+  }
+
+  if (name === 'feedback_reply') {
+    const id = readOptionalString(args.id, 'id');
+    const body = readOptionalString(args.body, 'body');
+    if (!id) throw new Error('id is required');
+    if (!body) throw new Error('body is required');
+    let role: 'agent' | 'system' = 'agent';
+    if (args.role !== undefined) {
+      if (args.role !== 'agent' && args.role !== 'system') {
+        throw new Error("role must be 'agent' or 'system'");
+      }
+      role = args.role;
+    }
+    const author = readOptionalString(args.author, 'author')?.slice(0, 80);
+    const status = args.status !== undefined ? parseFeedbackStatus(args.status) : undefined;
+    const progressNote = readOptionalNullableString(args.progressNote, 'progressNote', 300);
+    const resolvedCommit = readOptionalNullableString(args.resolvedCommit, 'resolvedCommit', 80);
+    const releaseNoteId = readOptionalNullableString(args.releaseNoteId, 'releaseNoteId', 120);
+    const quickReplies = readOptionalQuickReplies(args.quickReplies);
+    const { client } = resolveToolInbox(readOptionalString(args.cwd, 'cwd'));
+    const feedback = await client.replyFeedback(id, {
+      body: body.slice(0, 4000),
+      role,
+      ...(author ? { author } : {}),
+      ...(status !== undefined ? { status } : {}),
+      ...(progressNote !== undefined ? { progressNote } : {}),
+      ...(quickReplies ? { quickReplies } : {}),
+      ...(resolvedCommit !== undefined ? { resolvedCommit } : {}),
+      ...(releaseNoteId !== undefined ? { releaseNoteId } : {}),
+    });
+    return { feedback };
+  }
+
+  if (name === 'requirements_digest') {
+    const { client, binding } = resolveToolInbox(readOptionalString(args.cwd, 'cwd'));
+    const appId = args.appId !== undefined ? parseAppId(args.appId) : binding?.appId;
+    const limit = readOptionalIntInRange(args.limit, 'limit', 1, 200) ?? 100;
+    const historyLimit = readOptionalIntInRange(args.historyLimit, 'historyLimit', 1, 100) ?? 30;
+    const digest = await client.getRequirementsDigest({ appId, limit, historyLimit });
+    return buildRequirementsDigestView(digest);
+  }
+
+  if (name === 'errors_list') {
+    const { client, binding } = resolveToolInbox(readOptionalString(args.cwd, 'cwd'));
+    const appId = args.appId !== undefined ? parseAppId(args.appId) : binding?.appId;
+    const status = args.status !== undefined ? parseErrorGroupStatus(args.status) : undefined;
+    const source = args.source !== undefined ? parseErrorSource(args.source) : undefined;
+    const since = readOptionalString(args.since, 'since');
+    const limit = readOptionalIntInRange(args.limit, 'limit', 1, 200);
+    const items = await client.listErrors({ appId, status, source, since, limit });
+    return { appId: appId ?? null, count: items.length, items };
+  }
+
+  if (name === 'error_get') {
+    const key = readOptionalString(args.key, 'key');
+    if (!key) throw new Error('key is required');
+    const { client, binding } = resolveToolInbox(readOptionalString(args.cwd, 'cwd'));
+    const appId = args.appId !== undefined ? parseAppId(args.appId) : binding?.appId;
+    const group = await client.getError(key, appId);
+    return { group };
+  }
+
+  if (name === 'dev_cost_summary') {
+    const cwd = path.resolve(readOptionalString(args.cwd, 'cwd') || process.cwd());
+    const globalCfg = loadCliGlobalConfig(false);
+    const sinceDay = readOptionalString(args.sinceDay, 'sinceDay');
+    const untilDay = readOptionalString(args.untilDay, 'untilDay');
+    const convIds = Array.isArray(args.convIds)
+      ? args.convIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map(x => x.trim())
+      : [];
+
+    if (convIds.length > 0) {
+      const report = await aggregateCosts({
+        config: globalCfg,
+        sessionIds: convIds,
+        includeChildren: true,
+        sinceDay,
+        untilDay,
+      });
+      return {
+        mode: 'conversation',
+        convIds,
+        currency: report.currency,
+        usdToCny: report.usdToCny,
+        total: report.total,
+        byAgent: report.byAgent,
+        byModel: report.byModel,
+        sessionsCount: report.sessions.length,
+        releaseNoteCost: report.releaseNoteCost,
+        release_note_cost: report.releaseNoteCost,
+        warnings: report.warnings,
+      };
+    }
+
+    const computed = await computeProjectCostReport({
+      cwd,
+      project: readOptionalString(args.project, 'project'),
+      sinceLast: args.sinceLast === true,
+      sinceDay,
+      untilDay,
+      globalCfg,
+    });
+    return {
+      mode: 'project',
+      project: computed.project,
+      matchWorkspaces: computed.matchWorkspaces,
+      watermark: computed.watermark,
+      sinceIso: computed.sinceIso ?? null,
+      currency: computed.report.currency,
+      usdToCny: computed.report.usdToCny,
+      total: computed.report.total,
+      historicalBaselineCny: computed.report.historicalBaselineCny,
+      grandTotalCny: computed.report.grandTotalCny,
+      byAgent: computed.report.byAgent,
+      byModel: computed.report.byModel,
+      sessionsCount: computed.report.sessions.length,
+      releaseNoteCost: computed.report.releaseNoteCost,
+      release_note_cost: computed.report.releaseNoteCost,
+      warnings: computed.report.warnings,
+    };
+  }
+
+  throw Object.assign(new Error(`Unknown tool: ${name}`), { rpcCode: -32602 });
+}
+
+function writeResult(id: JsonRpcId, result: unknown, framing: FramingMode): void {
+  writeJsonRpcFrame({ jsonrpc: '2.0', id, result }, framing);
+}
+
+function writeError(id: JsonRpcId, code: number, message: string, framing: FramingMode): void {
+  writeJsonRpcFrame({ jsonrpc: '2.0', id, error: { code, message } }, framing);
+}
+
+async function handleMessage(raw: string, framing: FramingMode): Promise<void> {
+  let msg: JsonRpcRequest;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isRecord(parsed)) {
+      writeError(null, -32600, 'Invalid Request', framing);
+      return;
+    }
+    msg = parsed as JsonRpcRequest;
+  } catch {
+    writeError(null, -32700, 'Parse error', framing);
+    return;
+  }
+
+  const method = typeof msg.method === 'string' ? msg.method : '';
+  const hasId = Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== undefined;
+  const id: JsonRpcId = hasId ? (msg.id ?? null) : null;
+
+  if (!method) {
+    if (hasId) writeError(id, -32600, 'Invalid Request: missing method', framing);
+    return;
+  }
+
+  if (!hasId || method.startsWith('notifications/')) {
+    return;
+  }
+
+  if (method === 'initialize') {
+    const clientVersion = isRecord(msg.params) && typeof msg.params.protocolVersion === 'string'
+      ? msg.params.protocolVersion
+      : DEFAULT_PROTOCOL_VERSION;
+    writeResult(
+      id,
+      {
+        protocolVersion: clientVersion,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'shipbox', version: CLI_VERSION },
+      },
+      framing,
+    );
+    return;
+  }
+
+  if (method === 'ping') {
+    writeResult(id, {}, framing);
+    return;
+  }
+
+  if (method === 'tools/list') {
+    writeResult(id, { tools: TOOL_DEFINITIONS }, framing);
+    return;
+  }
+
+  if (method === 'tools/call') {
+    if (!isRecord(msg.params) || typeof msg.params.name !== 'string') {
+      writeError(id, -32602, 'Invalid params: tool name is required', framing);
+      return;
+    }
+    try {
+      const result = await callTool(msg.params.name, msg.params.arguments);
+      writeResult(
+        id,
+        {
+          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          isError: false,
+        },
+        framing,
+      );
+    } catch (err) {
+      const rpcCode = (err as { rpcCode?: number }).rpcCode;
+      const message = err instanceof Error ? err.message : String(err);
+      if (typeof rpcCode === 'number') {
+        writeError(id, rpcCode, message, framing);
+        return;
+      }
+      writeResult(
+        id,
+        {
+          content: [{ type: 'text', text: message }],
+          isError: true,
+        },
+        framing,
+      );
+    }
+    return;
+  }
+
+  writeError(id, -32601, `Method not found: ${method}`, framing);
+}
+
+export function runMcpServer(): Promise<number> {
+  return runJsonRpcStdioLoop(handleMessage);
+}

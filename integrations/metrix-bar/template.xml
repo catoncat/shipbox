@@ -1,0 +1,41 @@
+<bar protocol-version="0" id="shipbox-inbox" title="Shipbox Inbox" version="1.4.1" category="developer"
+     description="AI-triaged feedback inbox, headless ACP worker monitor, and Rex handoff cockpit for local shipboxd."
+     license="MIT" refresh="15s" open-mode="window" window-style="standard" material="solid" widget="true" notch="true"
+     icon="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%2222%2012%2016%2012%2014%2015%2010%2015%208%2012%202%2012%22%2F%3E%3Cpath%20d%3D%22M5.45%205.11%202%2012v6a2%202%200%200%200%202%202h16a2%202%200%200%200%202-2v-6l-3.45-6.89A2%202%200%200%200%2016.76%204H7.24a2%202%200%200%200-1.79%201.11z%22%2F%3E%3C%2Fsvg%3E">
+  <locale lang="zh-Hans" title="Shipbox 反馈收件箱"
+          description="本地 shipboxd 的全自主分诊收件箱、无头 ACP 修复验收台与 Rex 一键分析驾驶舱。" />
+
+  <permissions>
+    <network origin="{{ inputs.daemonUrl }}" from-url="true" />
+  </permissions>
+
+  <inputs>
+    <input name="daemonUrl" type="string" label="Daemon URL" default="http://127.0.0.1:4195" required="true"
+           help="Loopback HTTP address of local shipboxd (default http://127.0.0.1:4195).">
+      <locale lang="zh-Hans" label="本地守护进程地址" help="本地 shipboxd 的 loopback HTTP 地址（默认 http://127.0.0.1:4195）。" />
+    </input>
+    <input name="notify" type="bool" label="Notify on items needing decision" default="true"
+           help="Send a macOS notification when a new item enters needs_human or ready_review.">
+      <locale lang="zh-Hans" label="待处理或待验收时发系统通知" help="有新反馈需人工处理或后台 ACP 修复完成待验收时发送系统通知。" />
+    </input>
+    <input name="trayMode" type="select" label="Menu Bar Display" default="count"
+           help="Choose how Shipbox Inbox appears in the menu bar.">
+      <locale lang="zh-Hans" label="菜单栏显示模式" help="选择 Shipbox 反馈收件箱在菜单栏中的展示方式。" />
+      <option value="count" label="Actionable count"><locale lang="zh-Hans" label="待处理计数" /></option>
+      <option value="icon" label="Icon only"><locale lang="zh-Hans" label="仅显示图标" /></option>
+      <option value="summary" label="Actionable &amp; active summary"><locale lang="zh-Hans" label="待处理与执行摘要" /></option>
+    </input>
+  </inputs>
+
+  <docs><![CDATA[Connects to the local shipboxd daemon (http://127.0.0.1:4195) for autonomous feedback triage, live Rex conversation reuse, headless ACP worktree fixes, and one-click AGY backlog clustering.
+1. Run `shipbox daemon start` in your terminal.
+2. Opens as a native dual-pane macOS window (>=700 DIP) or compact single-column flyout.]]>
+    <locale lang="zh-Hans"><![CDATA[连接本地 shipboxd 守护进程（http://127.0.0.1:4195），提供全自主分诊、Rex 活对话复用、无头 ACP 修复验收与一键 AGY 堆积分析。
+1. 在终端运行 `shipbox daemon start` 启动本地守护进程。
+2. 独立窗口（>=700 DIP）自动启用左右双栏工作台；窄浮层自动切换单栏模式。]]></locale>
+  </docs>
+
+  <script apis="notification localStorage clipboard"><![CDATA[
+<!--__BAR_SCRIPT__-->
+]]></script>
+</bar>

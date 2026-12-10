@@ -1,0 +1,282 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { createDefaultGlobalConfig } from '@shipbox/core';
+import { runCliAgentPrompt, type CliRunnerSpawnFn } from '../src/agent-runner';
+import { defaultExecCmd } from '../src/exec';
+import { resolveExecution } from '../src/execution';
+import { createDaemonHooksPlugin, loadDaemonHooks } from '../src/hooks';
+import { buildSystemdUserUnit, LAUNCH_AGENT_LABEL } from '../src/launchd';
+import { runSingleFeedbackTriage } from '../src/plugin-acp-triage';
+import { AcpWorkerManager } from '../src/plugin-acp-worker';
+import { PluginBus } from '../src/plugin-bus';
+import { resolvePolicyForApp, saveDaemonLocalConfig } from '../src/policy';
+import { attachWorkOrderRex } from '../src/runner';
+import { DaemonStore } from '../src/store';
+import type { DaemonEvent, DaemonLogger } from '../src/types';
+import { createTestHarness } from './helpers';
+
+const harness = createTestHarness();
+afterEach(() => harness.cleanupAll());
+
+const silentLogger: DaemonLogger = { info() {}, warn() {}, error() {} };
+
+function makeStream(text: string): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      if (text) controller.enqueue(new TextEncoder().encode(text));
+      controller.close();
+    },
+  });
+}
+
+function makeMockCliSpawn(
+  handler: (cmd: readonly string[], cwd: string | undefined, env: Readonly<Record<string, string | undefined>> | undefined, stdinText: string) => {
+    readonly stdout?: string;
+    readonly stderr?: string;
+    readonly exitCode?: number;
+  },
+): CliRunnerSpawnFn {
+  return (cmd, opts) => {
+    let stdinAcc = '';
+    let resolveExit!: (code: number) => void;
+    const exited = new Promise<number>(r => { resolveExit = r; });
+    let stdoutCtrl!: ReadableStreamDefaultController<Uint8Array>;
+    let stderrCtrl!: ReadableStreamDefaultController<Uint8Array>;
+    const stdout = new ReadableStream<Uint8Array>({ start(c) { stdoutCtrl = c; } });
+    const stderr = new ReadableStream<Uint8Array>({ start(c) { stderrCtrl = c; } });
+    const enc = new TextEncoder();
+    const finish = () => {
+      const res = handler(cmd, opts.cwd, opts.env, stdinAcc);
+      if (res.stdout) stdoutCtrl.enqueue(enc.encode(res.stdout));
+      if (res.stderr) stderrCtrl.enqueue(enc.encode(res.stderr));
+      stdoutCtrl.close();
+      stderrCtrl.close();
+      resolveExit(res.exitCode ?? 0);
+    };
+    return {
+      stdin: {
+        write(chunk: string | Uint8Array) {
+          stdinAcc += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
+        },
+        end() { finish(); },
+      },
+      stdout,
+      stderr,
+      exited,
+      kill() {
+        try { stdoutCtrl.close(); } catch {}
+        try { stderrCtrl.close(); } catch {}
+        resolveExit(143);
+      },
+    };
+  };
+}
+
+describe('Shipbox open-source daemon: Safe by Default, AgentRunner, and Hooks', () => {
+  test('empty daemon config resolves strictly Safe by Default and neutral service label', () => {
+    const policy = resolvePolicyForApp({});
+    expect(LAUNCH_AGENT_LABEL).toBe('dev.shipbox.daemon');
+    expect(policy.mode).toBe('notify');
+    expect(policy.autoWakeRex).toBe(false);
+    expect(policy.hooksModule).toBeNull();
+    expect(policy.triage).toMatchObject({
+      engine: 'heuristic',
+      model: '',
+      autoCloseNoise: false,
+      autoReplyNeedsInfo: false,
+      autoRunBugfix: false,
+      autonomousDefault: false,
+    });
+    expect(policy.dispatch).toMatchObject({
+      runner: 'claude',
+      runnerCommand: null,
+      allowAutoShip: false,
+      maxConcurrentWorkers: 3,
+    });
+    for (const skills of Object.values(policy.dispatch.injectSkillsByRoute)) {
+      expect(skills).toEqual([]);
+    }
+    const unit = buildSystemdUserUnit({ homeDir: '/home/dev', bunPath: '/usr/local/bin/bun', cliMainPath: '/opt/shipbox/cli.ts' });
+    expect(unit).toContain('ExecStart=/usr/local/bin/bun /opt/shipbox/cli.ts daemon run');
+    expect(unit).toContain('WorkingDirectory=/home/dev');
+  });
+
+  test('runCliAgentPrompt supports claude, codex, and custom command presets', async () => {
+    const seen: Array<{ cmd: readonly string[]; promptFile?: string }> = [];
+    const spawn = makeMockCliSpawn((cmd, _cwd, env, stdinText) => {
+      seen.push({ cmd, promptFile: env?.SHIPBOX_PROMPT_FILE });
+      if (cmd[0] === 'claude') {
+        expect(stdinText).toContain('Fix header alignment');
+        return { stdout: JSON.stringify({ result: 'Patched CSS grid.', session_id: 'claude-sid-1', total_cost_usd: 0.042 }) };
+      }
+      if (cmd[0] === 'codex') {
+        return { stdout: 'Applied patch in codex.' };
+      }
+      const promptFromFile = env?.SHIPBOX_PROMPT_FILE ? readFileSync(env.SHIPBOX_PROMPT_FILE, 'utf8') : '';
+      expect(promptFromFile).toContain('Custom prompt body');
+      return { stdout: JSON.stringify({ text: 'Custom runner ok', sessionId: 'custom-sid-7', costUsd: 0.01 }) };
+    });
+
+    const claudeRes = await runCliAgentPrompt({
+      runner: 'claude', cwd: '/tmp', prompt: 'Fix header alignment', model: 'claude-sonnet-4-6',
+      resumeSessionId: 'prev-1', allowWrite: true, timeoutMs: 5000, spawnImpl: spawn,
+    });
+    expect(claudeRes).toMatchObject({ text: 'Patched CSS grid.', sessionId: 'claude-sid-1', costUsd: 0.042, exitCode: 0 });
+    expect(seen[0]!.cmd).toEqual(['claude', '-p', '--output-format', 'json', '--model', 'claude-sonnet-4-6', '--resume', 'prev-1', '--dangerously-skip-permissions']);
+
+    const codexRes = await runCliAgentPrompt({
+      runner: 'codex', cwd: '/tmp', prompt: 'Fix login', model: 'gpt-5', allowWrite: true, timeoutMs: 5000, spawnImpl: spawn,
+    });
+    expect(codexRes).toMatchObject({ text: 'Applied patch in codex.', sessionId: null, exitCode: 0 });
+    expect(seen[1]!.cmd).toEqual(['codex', 'exec', '-C', '/tmp', '-m', 'gpt-5', '--full-auto', '-']);
+
+    const cmdRes = await runCliAgentPrompt({
+      runner: 'command', runnerCommand: 'my-agent --batch', cwd: '/tmp', prompt: 'Custom prompt body',
+      timeoutMs: 5000, spawnImpl: spawn,
+    });
+    expect(cmdRes).toMatchObject({ text: 'Custom runner ok', sessionId: 'custom-sid-7', costUsd: 0.01, exitCode: 0 });
+    expect(seen[2]!.cmd).toEqual(['sh', '-lc', 'my-agent --batch']);
+  });
+
+  test('triage and worktree worker run end-to-end with non-AGY CLI runner and stay in ready_review by default', async () => {
+    const homeDir = harness.makeTempDir('cli-runner-e2e');
+    const repoRoot = path.join(homeDir, 'demo-repo');
+    mkdirSync(repoRoot, { recursive: true });
+    writeFileSync(path.join(repoRoot, 'app.ts'), 'export const ok = false;\n', 'utf8');
+    await defaultExecCmd('git', ['init', '-b', 'main'], { cwd: repoRoot });
+    await defaultExecCmd('git', ['config', 'user.email', 'dev@example.com'], { cwd: repoRoot });
+    await defaultExecCmd('git', ['config', 'user.name', 'Dev'], { cwd: repoRoot });
+    await defaultExecCmd('git', ['add', '.'], { cwd: repoRoot });
+    await defaultExecCmd('git', ['commit', '-m', 'init'], { cwd: repoRoot });
+
+    const store = new DaemonStore(':memory:');
+    try {
+      const triageSpawn = makeMockCliSpawn(() => ({
+        stdout: JSON.stringify({
+          result: JSON.stringify({ route: 'auto_acp', track: 'A', title: 'Fix ok flag', reason: 'Clear boolean inversion' }),
+          session_id: 'claude-triage-1',
+          total_cost_usd: 0.005,
+        }),
+      }));
+      const ev: DaemonEvent = {
+        id: 1, eventType: 'feedback.created', appId: 'demo-app', threadId: 'fb_runner_1',
+        payload: { title: 'ok flag inverted' }, createdAt: '2026-12-10T00:00:00Z',
+      };
+      const triaged = await runSingleFeedbackTriage({
+        event: ev, store, logger: silentLogger, homeDir, triagePool: null, cliSpawnImpl: triageSpawn,
+        loadGlobalConfig: createDefaultGlobalConfig,
+        loadDaemonConfig: () => ({
+          mode: 'acp-triage',
+          repoPaths: { 'demo-app': repoRoot },
+          triage: { engine: 'runner', autoRunBugfix: true },
+          dispatch: { runner: 'claude' },
+        }),
+      });
+      expect(triaged.decision.route).toBe('auto_acp');
+      expect(triaged.workOrder.status).toBe('queued');
+
+      const workerSpawn: CliRunnerSpawnFn = (_cmd, opts) => {
+        const cwd = opts.cwd!;
+        const exited = (async () => {
+          writeFileSync(path.join(cwd, 'app.ts'), 'export const ok = true;\n', 'utf8');
+          await defaultExecCmd('git', ['add', 'app.ts'], { cwd });
+          await defaultExecCmd('git', ['commit', '-m', 'fix: set ok = true'], { cwd });
+          return 0;
+        })();
+        return {
+          stdin: { write() {}, end() {} },
+          stdout: makeStream(JSON.stringify({ result: 'USER_SUMMARY: Fixed ok flag.', session_id: 'claude-wo-1', total_cost_usd: 0.02 })),
+          stderr: makeStream(''),
+          exited,
+          kill() {},
+        };
+      };
+
+      const mgr = new AcpWorkerManager({
+        homeDir, logger: silentLogger, runner: 'claude', cliSpawnImpl: workerSpawn, highRiskReview: false,
+      });
+      const res = await mgr.runWorkOrder(triaged.workOrder, {
+        repoRoot, store, logger: silentLogger, homeDir, runner: 'claude', cliSpawnImpl: workerSpawn,
+      });
+      expect(res.outcome).toBe('completed');
+      expect(res.workOrder.status).toBe('ready_review'); // Safe by Default: no auto-ship
+      expect(res.acpSessionId).toBe('claude-wo-1');
+    } finally {
+      store.close();
+    }
+  });
+
+  test('single-file hooks.ts handles resolveExecution, onFeedbackReceived, onHandoff, and onShipped without Rex', async () => {
+    const homeDir = harness.makeTempDir('hooks-e2e');
+    const repoRoot = path.join(homeDir, 'repo');
+    mkdirSync(repoRoot, { recursive: true });
+    const logPath = path.join(homeDir, 'hook-calls.json');
+    const hooksPath = path.join(homeDir, 'hooks.ts');
+    writeFileSync(hooksPath, `
+      import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+      const logPath = ${JSON.stringify(logPath)};
+      const record = (entry) => {
+        const cur = existsSync(logPath) ? JSON.parse(readFileSync(logPath, 'utf8')) : [];
+        cur.push(entry);
+        writeFileSync(logPath, JSON.stringify(cur), 'utf8');
+      };
+      export default {
+        onFeedbackReceived(ctx) { record({ hook: 'onFeedbackReceived', threadId: ctx.event.threadId }); },
+        resolveExecution(ctx) {
+          record({ hook: 'resolveExecution', purpose: ctx.purpose, model: ctx.model });
+          return { model: 'custom-model-1', bin: '/custom/bin/agent', env: { CUSTOM_SLOT: '3' }, slot: 3 };
+        },
+        onHandoff(ctx) {
+          record({ hook: 'onHandoff', workOrderId: ctx.workOrder.id });
+          return { handled: true, targetRef: 'tmux:shipbox:1', message: 'Opened in tmux' };
+        },
+        onShipped(ctx) { record({ hook: 'onShipped', workOrderId: ctx.workOrder.id }); },
+      };
+    `, 'utf8');
+
+    const hooks = await loadDaemonHooks(hooksPath);
+    expect(hooks?.resolveExecution).toBeFunction();
+
+    const execRes = await resolveExecution({
+      purpose: 'worker', model: 'default', homeDir,
+    }, hooks?.resolveExecution);
+    expect(execRes).toMatchObject({ model: 'custom-model-1', bin: '/custom/bin/agent', env: { CUSTOM_SLOT: '3' }, slot: 3, source: 'hook' });
+
+    const cfgPath = path.join(homeDir, '.config', 'shipbox', 'daemon.json');
+    saveDaemonLocalConfig({ mode: 'notify', hooksModule: hooksPath, repoPaths: { 'demo-app': repoRoot } }, cfgPath);
+
+    const store = new DaemonStore(':memory:');
+    try {
+      const bus = new PluginBus({
+        store, logger: silentLogger,
+        plugins: [
+          createDaemonHooksPlugin({
+            resolvePolicy: appId => resolvePolicyForApp({ mode: 'notify', hooksModule: hooksPath }, appId),
+            resolveRepoRoot: () => repoRoot,
+            logger: silentLogger,
+          }),
+        ],
+      });
+      await bus.enqueue({
+        id: 1, eventType: 'feedback.created', appId: 'demo-app', threadId: 'fb_h1',
+        payload: { title: 'Need help' }, createdAt: '2026-12-10T00:00:00Z',
+      });
+      await bus.drain();
+
+      const wo = store.upsertWorkOrder({
+        id: 'wo_handoff_hook', appId: 'demo-app', title: 'Custom handoff', status: 'needs_human', track: 'B',
+        primaryThreadId: 'fb_h1', threadIds: ['fb_h1'],
+      });
+      const handoff = await attachWorkOrderRex({ workOrderId: wo.id, store, homeDir, logger: silentLogger });
+      expect(handoff.rexBlockId).toBe('tmux:shipbox:1');
+      expect(store.getWorkOrder(wo.id)?.sessionRef).toBe('tmux:shipbox:1');
+
+      await bus.notifyShipped({ ...wo, status: 'shipped' });
+      const calls = JSON.parse(readFileSync(logPath, 'utf8')) as Array<{ hook: string }>;
+      expect(calls.map(c => c.hook)).toEqual(['resolveExecution', 'onFeedbackReceived', 'onHandoff', 'onShipped']);
+    } finally {
+      store.close();
+    }
+  });
+});

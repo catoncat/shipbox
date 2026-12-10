@@ -1,0 +1,41 @@
+{
+  "name": "shipbox",
+  "private": true,
+  "version": "0.5.0",
+  "license": "AGPL-3.0-only",
+  "description": "AI-native feedback inbox, MCP server, and local coding-agent worktree daemon for web products.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/catoncat/shipbox.git"
+  },
+  "homepage": "https://github.com/catoncat/shipbox#readme",
+  "bugs": {
+    "url": "https://github.com/catoncat/shipbox/issues"
+  },
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "integrations/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "demo": "bun run scripts/demo.ts",
+    "build:widget": "bun run packages/widget/build.ts",
+    "build:bar": "bun run integrations/metrix-bar/build.ts",
+    "build": "bun run build:widget && bun run build:bar && bun run typecheck",
+    "dev:server": "bun --watch packages/server/src/main.ts",
+    "install:local": "bun run scripts/install-local.ts",
+    "lint": "oxlint -c .oxlintrc.json packages integrations scripts",
+    "test:widget:chrome": "node scripts/test-widget-chrome.mjs"
+  },
+  "dependencies": {
+    "hono": "^4.7.10",
+    "modern-screenshot": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.15",
+    "oxlint": "1.89.0",
+    "typescript": "^5.8.3"
+  }
+}

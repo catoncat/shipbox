@@ -1,0 +1,33 @@
+# Option A: Dedicated domain
+feedback.example.com {
+    encode zstd gzip
+
+    request_body {
+        max_size 6MB
+    }
+
+    reverse_proxy 127.0.0.1:4190 {
+        header_up X-Real-IP {remote_host}
+    }
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}
+
+# Option B: Subpath on an existing HTTPS host (no extra domain needed)
+# Place inside your existing https://<host-or-ip> site block before the catch-all handle:
+#
+# handle_path /shipbox/* {
+#     request_body {
+#         max_size 6MB
+#     }
+#     reverse_proxy 127.0.0.1:4190 {
+#         header_up X-Real-IP {remote_host}
+#     }
+#     header {
+#         X-Content-Type-Options "nosniff"
+#         Referrer-Policy "strict-origin-when-cross-origin"
+#     }
+# }

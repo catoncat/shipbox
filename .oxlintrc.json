@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "oxc"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "oxc/no-accumulating-spread": "error",
+    "no-unused-vars": "error",
+    // Intentional: PII/log sanitizers strip C0 control chars via regex.
+    "no-control-regex": "off",
+    // Intentional: the DOM test shim aliases `this` for fake element closures.
+    "typescript/no-this-alias": "off"
+  },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/node_modules/**",
+    "dashboards/**"
+  ]
+}

@@ -22,7 +22,7 @@ import type {
   AgentRunnerKind, DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin, DaemonPluginContext,
   DaemonStoreApi, DispatchResult, SelfHealIncidentHandler, TriageDecision, WorkerLivePhase, WorkerLiveProgress, WorkOrderRecord,
 } from './types';
-import { probeAgySessionActivity } from './worker-activity';
+import { probeAgySessionActivity, probeCliRunnerActivity } from './worker-activity';
 import {
   CANCELLED_ERROR_TEXT, cleanupWorkOrderWorktreeIfSafe, finalizeWorkerRun, persistWorkerFailure,
   prepareWorkerPromptContext, WorkOrderCancelledError, WorkOrderHandedOffError, WorkerProgressTracker,
@@ -421,6 +421,7 @@ export class AcpWorkerManager {
           .filter((b): b is { readonly type: 'image'; readonly mimeType: string; readonly data: string } => b.type === 'image')
           .map(b => ({ mimeType: b.mimeType, data: b.data }));
         try {
+          const cliSlotHome = resolved.env?.HOME ?? homeDir;
           const cliRes = await runCliAgentPrompt({
             runner: runnerKind,
             runnerCommand,
@@ -434,11 +435,22 @@ export class AcpWorkerManager {
             idleTimeoutMs,
             allowWrite: true,
             signal: abortCtrl.signal,
+            onSessionId: sid => {
+              if (!sid || sid === acpSessionId) return;
+              acpSessionId = sid;
+              runOpts.store.upsertWorkOrder({
+                id: wo.id, appId: wo.appId, title: wo.title, status: 'in_progress', track: wo.track,
+                worktreePath, acpSessionId, sessionRef: acpSessionId, accountSlot: activeAccountSlot, workerModel: activeModel, workerError: null,
+              });
+            },
+            probeActivity: () => probeCliRunnerActivity({
+              runner: runnerKind, cwd: worktreePath!, homeDir: cliSlotHome, sessionId: acpSessionId, execCmd,
+            }),
             onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
             logger,
             spawnImpl: cliSpawnImpl,
           });
-          acpSessionId = cliRes.sessionId;
+          acpSessionId = cliRes.sessionId ?? acpSessionId;
           runOpts.store.upsertWorkOrder({
             id: wo.id, appId: wo.appId, title: wo.title, status: 'in_progress', track: wo.track,
             worktreePath, acpSessionId, sessionRef: acpSessionId, accountSlot: activeAccountSlot, workerModel: activeModel, workerError: null,
@@ -552,6 +564,7 @@ export class AcpWorkerManager {
             const abortCtrl = new AbortController();
             this.activeAbortsByWo.set(wo.id, abortCtrl);
             try {
+              const cliTurnHome = resolved.env?.HOME ?? homeDir;
               const cliRes = await runCliAgentPrompt({
                 runner: runnerKind,
                 runnerCommand,
@@ -565,6 +578,13 @@ export class AcpWorkerManager {
                 idleTimeoutMs: input.idleTimeoutMs,
                 allowWrite: true,
                 signal: abortCtrl.signal,
+                onSessionId: sid => {
+                  if (!sid || sid === acpSessionId) return;
+                  acpSessionId = sid;
+                },
+                probeActivity: () => probeCliRunnerActivity({
+                  runner: runnerKind, cwd: worktreePath!, homeDir: cliTurnHome, sessionId: acpSessionId, execCmd,
+                }),
                 onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
                 logger,
                 spawnImpl: cliSpawnImpl,
@@ -634,11 +654,18 @@ export class AcpWorkerManager {
               phase: 'running', accountSlot: reviewSlot, model: reviewModel || runnerKind,
               lastActivity: `High-risk diff semantic review (${reviewModel || runnerKind})`,
             });
+            const reviewSlotHome = reviewResolved.env?.HOME ?? homeDir;
+            let reviewCliSid: string | null = null;
             const cliRes = await runCliAgentPrompt({
               runner: runnerKind, runnerCommand, cwd: input.worktreePath, prompt: input.promptText,
               model: reviewModel || null, bin: reviewResolved.bin, env: reviewResolved.env,
               timeoutMs: input.timeoutMs, idleTimeoutMs: input.idleTimeoutMs, allowWrite: false,
-              signal: abortCtrl.signal, onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
+              signal: abortCtrl.signal,
+              onSessionId: sid => { reviewCliSid = sid; },
+              probeActivity: () => probeCliRunnerActivity({
+                runner: runnerKind, cwd: input.worktreePath, homeDir: reviewSlotHome, sessionId: reviewCliSid, execCmd,
+              }),
+              onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
               logger, spawnImpl: cliSpawnImpl,
             });
             const softFail = detectAcpSoftFailure(cliRes.text);

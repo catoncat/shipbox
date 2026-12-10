@@ -92,6 +92,22 @@ describe('multi-project daemon generalization', () => {
     expect(existsSync(path.join(wt, '.demo-portal', 'demo-portal.sqlite'))).toBe(false);
   });
 
+  test('bootstrapWorktreeDependencies falls back to login shell when pnpm is missing from bare PATH', async () => {
+    const repo = makeTmp('shipbox-wt-pnpm-repo-');
+    const wt = makeTmp('shipbox-wt-pnpm-branch-');
+    writeFileSync(path.join(wt, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+    const calls: Array<{ cmd: string; args: readonly string[] }> = [];
+    await bootstrapWorktreeDependencies(repo, wt, async (cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === 'pnpm') {
+        return { exitCode: 1, stdout: '', stderr: 'Executable not found in $PATH: "pnpm"' };
+      }
+      return { exitCode: 0, stdout: 'installed', stderr: '' };
+    });
+    expect(calls[0]).toEqual({ cmd: 'pnpm', args: ['install', '--frozen-lockfile', '--prefer-offline'] });
+    expect(calls[1]).toEqual({ cmd: 'sh', args: ['-lc', 'pnpm install --frozen-lockfile --prefer-offline'] });
+  });
+
   test('/api/health and /api/inbox expose bound repoPaths apps even with zero work orders', async () => {
     const stateDir = makeTmp('shipbox-http-apps-');
     const store = new DaemonStore(path.join(stateDir, 'daemon.db'));

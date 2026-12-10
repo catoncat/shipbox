@@ -101,6 +101,78 @@ function parsePorcelainPath(line: string): string | null {
   return rel;
 }
 
+async function probeWorktreeActivityInternal(
+  worktreePath: string | null | undefined,
+  execCmd: ExecCmdFn | undefined,
+  record: (ms: number | null, label: string) => void,
+): Promise<void> {
+  const wt = worktreePath?.trim();
+  if (!wt || !existsSync(wt)) return;
+  const gitDir = resolveWorktreeGitDir(wt);
+  if (!gitDir) return;
+  record(safeMtimeMs(path.join(gitDir, 'index')), 'worktree Git 索引更新');
+  record(safeMtimeMs(path.join(gitDir, 'logs', 'HEAD')), 'worktree 提交更新');
+  if (!execCmd) return;
+  try {
+    const st = await execCmd('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd: wt });
+    if (st.exitCode === 0 && st.stdout.trim()) {
+      const lines = st.stdout.split(/\r?\n/).filter(Boolean).slice(0, MAX_DIRTY_FILES_CHECKED);
+      for (const line of lines) {
+        const rel = parsePorcelainPath(line);
+        if (!rel) continue;
+        const abs = path.resolve(wt, rel);
+        if (!abs.startsWith(`${path.resolve(wt)}${path.sep}`)) continue;
+        record(safeMtimeMs(abs), `worktree 文件更新 (${path.basename(rel)})`);
+      }
+    }
+  } catch {}
+}
+
+export async function probeWorktreeActivity(
+  worktreePath: string | null | undefined,
+  execCmd?: ExecCmdFn,
+): Promise<AcpExternalActivityProbeResult | null> {
+  let newestMs = -1;
+  let newestActivity: string | undefined;
+  await probeWorktreeActivityInternal(worktreePath, execCmd, (ms, label) => {
+    if (ms !== null && ms > newestMs) {
+      newestMs = ms;
+      newestActivity = label;
+    }
+  });
+  return newestMs > 0 ? { lastActivityMs: newestMs, activity: newestActivity } : null;
+}
+
+export function resolveClaudeTranscriptPath(homeDir: string, cwd: string, sessionId: string): string | null {
+  const clean = sessionId.trim();
+  if (!SAFE_SESSION_ID_RE.test(clean)) return null;
+  const encodedCwd = path.resolve(cwd).replace(/[^a-zA-Z0-9-]/g, '-');
+  return path.join(path.resolve(homeDir), '.claude', 'projects', encodedCwd, `${clean}.jsonl`);
+}
+
+export async function probeCliRunnerActivity(opts: {
+  readonly runner: string;
+  readonly cwd: string;
+  readonly homeDir?: string;
+  readonly sessionId?: string | null;
+  readonly execCmd?: ExecCmdFn;
+}): Promise<AcpExternalActivityProbeResult | null> {
+  let newestMs = -1;
+  let newestActivity: string | undefined;
+  const record = (ms: number | null, label: string) => {
+    if (ms !== null && ms > newestMs) {
+      newestMs = ms;
+      newestActivity = label;
+    }
+  };
+  if (opts.runner === 'claude' && opts.homeDir && opts.sessionId) {
+    const transcriptPath = resolveClaudeTranscriptPath(opts.homeDir, opts.cwd, opts.sessionId);
+    if (transcriptPath) record(safeMtimeMs(transcriptPath), 'Claude 会话日志活跃');
+  }
+  await probeWorktreeActivityInternal(opts.cwd, opts.execCmd, record);
+  return newestMs > 0 ? { lastActivityMs: newestMs, activity: newestActivity } : null;
+}
+
 export async function probeAgySessionActivity(opts: ProbeAgySessionActivityOptions): Promise<AcpExternalActivityProbeResult | null> {
   const rootSessionId = opts.sessionId.trim();
   const maxDepth = Math.max(0, Math.min(5, Math.trunc(opts.maxDepth ?? 3)));
@@ -148,29 +220,7 @@ export async function probeAgySessionActivity(opts: ProbeAgySessionActivityOptio
     }
   }
 
-  const wt = opts.worktreePath?.trim();
-  if (wt && existsSync(wt)) {
-    const gitDir = resolveWorktreeGitDir(wt);
-    if (gitDir) {
-      record(safeMtimeMs(path.join(gitDir, 'index')), 'worktree Git 索引更新');
-      record(safeMtimeMs(path.join(gitDir, 'logs', 'HEAD')), 'worktree 提交更新');
-      if (opts.execCmd) {
-        try {
-          const st = await opts.execCmd('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd: wt });
-          if (st.exitCode === 0 && st.stdout.trim()) {
-            const lines = st.stdout.split(/\r?\n/).filter(Boolean).slice(0, MAX_DIRTY_FILES_CHECKED);
-            for (const line of lines) {
-              const rel = parsePorcelainPath(line);
-              if (!rel) continue;
-              const abs = path.resolve(wt, rel);
-              if (!abs.startsWith(`${path.resolve(wt)}${path.sep}`)) continue;
-              record(safeMtimeMs(abs), `worktree 文件更新 (${path.basename(rel)})`);
-            }
-          }
-        } catch {}
-      }
-    }
-  }
+  await probeWorktreeActivityInternal(opts.worktreePath, opts.execCmd, record);
 
   return newestMs > 0 ? { lastActivityMs: newestMs, activity: newestActivity } : null;
 }
@@ -186,6 +236,8 @@ export function createPromptIdleWatchdog(opts: {
   readonly idleMs: number;
   readonly startedAtMs: number;
   readonly isClosed: () => boolean;
+  readonly stalledMessage?: string;
+  readonly unrefTimer?: boolean;
   readonly probeActivity?: () => Promise<AcpExternalActivityProbeResult | null> | AcpExternalActivityProbeResult | null;
   readonly onExtended?: (activity: string | undefined, remainingMs: number) => void;
   readonly onStalled: (err: Error) => void;
@@ -202,6 +254,7 @@ export function createPromptIdleWatchdog(opts: {
     if (stopped || isClosed()) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { void check(); }, Math.max(1, delayMs));
+    if (opts.unrefTimer) timer.unref?.();
   };
 
   const check = async () => {
@@ -234,7 +287,7 @@ export function createPromptIdleWatchdog(opts: {
       const afterElapsed = Date.now() - lastActivityMs;
       if (afterElapsed < idleMs) { schedule(Math.max(minRecheckMs, idleMs - afterElapsed)); return; }
     }
-    stalledErr = new Error(`ACP prompt stalled (no activity for ${idleMs}ms)`);
+    stalledErr = new Error(opts.stalledMessage || `ACP prompt stalled (no activity for ${idleMs}ms)`);
     onStalled(stalledErr);
   };
 

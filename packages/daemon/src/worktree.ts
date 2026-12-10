@@ -297,8 +297,12 @@ export async function bootstrapWorktreeDependencies(
   } else if (existsSync(path.join(worktreePath, 'pnpm-lock.yaml'))) {
     // Never symlink pnpm node_modules across out-of-repo worktrees (breaks Next.js Turbopack and risks mutating repoRoot).
     if (!existsSync(path.join(worktreePath, 'node_modules'))) {
-      const res = await execCmd('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd: worktreePath })
+      let res = await execCmd('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd: worktreePath })
         .catch(err => ({ exitCode: 1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }));
+      if (res.exitCode !== 0 && /not found|enoent/i.test(`${res.stderr}\n${res.stdout}`)) {
+        res = await execCmd('sh', ['-lc', 'pnpm install --frozen-lockfile --prefer-offline'], { cwd: worktreePath })
+          .catch(err => ({ exitCode: 1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }));
+      }
       if (res.exitCode !== 0) {
         logger?.warn('pnpm worktree install failed', {
           worktreePath,

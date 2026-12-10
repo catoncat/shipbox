@@ -123,7 +123,7 @@ describe('Shipbox open-source daemon: Safe by Default, AgentRunner, and Hooks', 
       resumeSessionId: 'prev-1', allowWrite: true, timeoutMs: 5000, spawnImpl: spawn,
     });
     expect(claudeRes).toMatchObject({ text: 'Patched CSS grid.', sessionId: 'claude-sid-1', costUsd: 0.042, exitCode: 0 });
-    expect(seen[0]!.cmd).toEqual(['claude', '-p', '--output-format', 'json', '--model', 'claude-sonnet-4-6', '--resume', 'prev-1', '--dangerously-skip-permissions']);
+    expect(seen[0]!.cmd).toEqual(['claude', '-p', '--output-format', 'stream-json', '--verbose', '--model', 'claude-sonnet-4-6', '--resume', 'prev-1', '--dangerously-skip-permissions']);
 
     const codexRes = await runCliAgentPrompt({
       runner: 'codex', cwd: '/tmp', prompt: 'Fix login', model: 'gpt-5', allowWrite: true, timeoutMs: 5000, spawnImpl: spawn,
@@ -137,6 +137,161 @@ describe('Shipbox open-source daemon: Safe by Default, AgentRunner, and Hooks', 
     });
     expect(cmdRes).toMatchObject({ text: 'Custom runner ok', sessionId: 'custom-sid-7', costUsd: 0.01, exitCode: 0 });
     expect(seen[2]!.cmd).toEqual(['sh', '-lc', 'my-agent --batch']);
+  });
+
+  test('claude stream-json resets idle watchdog, emits early sessionId and readable activity, and honors probeActivity', async () => {
+    const activities: string[] = [];
+    const seenSessionIds: string[] = [];
+    const enc = new TextEncoder();
+
+    const streamingSpawn: CliRunnerSpawnFn = () => {
+      let resolveExit!: (code: number) => void;
+      const exited = new Promise<number>(r => { resolveExit = r; });
+      let stdoutCtrl!: ReadableStreamDefaultController<Uint8Array>;
+      const stdout = new ReadableStream<Uint8Array>({ start(c) { stdoutCtrl = c; } });
+      const stderr = makeStream('');
+      const push = (obj: unknown) => stdoutCtrl.enqueue(enc.encode(`${JSON.stringify(obj)}\n`));
+      const run = async () => {
+        push({ type: 'system', subtype: 'init', session_id: 'claude-stream-42' });
+        await Bun.sleep(45);
+        push({
+          type: 'assistant',
+          session_id: 'claude-stream-42',
+          message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: '/tmp/wt/src/compare-align.ts' } }] },
+        });
+        await Bun.sleep(45);
+        push({
+          type: 'assistant',
+          session_id: 'claude-stream-42',
+          message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'pnpm build' } }] },
+        });
+        await Bun.sleep(45);
+        push({
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          result: 'Alignment fixed.',
+          session_id: 'claude-stream-42',
+          total_cost_usd: 0.123,
+        });
+        stdoutCtrl.close();
+        resolveExit(0);
+      };
+      return {
+        stdin: { write() {}, end() { void run(); } },
+        stdout,
+        stderr,
+        exited,
+        kill() {
+          try { stdoutCtrl.close(); } catch {}
+          resolveExit(143);
+        },
+      };
+    };
+
+    // Total runtime ~135ms exceeds idleTimeoutMs (80ms), but streaming NDJSON keeps resetting idle watchdog.
+    const streamRes = await runCliAgentPrompt({
+      runner: 'claude',
+      cwd: '/tmp',
+      prompt: 'Fix alignment',
+      timeoutMs: 5000,
+      idleTimeoutMs: 80,
+      onSessionId: sid => seenSessionIds.push(sid),
+      onActivity: snippet => activities.push(snippet),
+      spawnImpl: streamingSpawn,
+    });
+    expect(streamRes).toMatchObject({ text: 'Alignment fixed.', sessionId: 'claude-stream-42', costUsd: 0.123, exitCode: 0 });
+    expect(seenSessionIds).toEqual(['claude-stream-42']);
+    expect(activities).toContain('Write compare-align.ts');
+    expect(activities).toContain('Bash: pnpm build');
+
+    // Silent buffered runner survives past idleTimeoutMs when external probeActivity reports fresh worktree edits.
+    let probeCalls = 0;
+    const silentActiveSpawn: CliRunnerSpawnFn = () => {
+      let resolveExit!: (code: number) => void;
+      const exited = new Promise<number>(r => { resolveExit = r; });
+      let stdoutCtrl!: ReadableStreamDefaultController<Uint8Array>;
+      const stdout = new ReadableStream<Uint8Array>({ start(c) { stdoutCtrl = c; } });
+      return {
+        stdin: {
+          write() {},
+          end() {
+            setTimeout(() => {
+              stdoutCtrl.enqueue(enc.encode(JSON.stringify({ text: 'Done silently' })));
+              stdoutCtrl.close();
+              resolveExit(0);
+            }, 130);
+          },
+        },
+        stdout,
+        stderr: makeStream(''),
+        exited,
+        kill() {
+          try { stdoutCtrl.close(); } catch {}
+          resolveExit(143);
+        },
+      };
+    };
+    const probedRes = await runCliAgentPrompt({
+      runner: 'command',
+      runnerCommand: 'silent-agent',
+      cwd: '/tmp',
+      prompt: 'Work silently',
+      timeoutMs: 5000,
+      idleTimeoutMs: 60,
+      probeActivity: () => {
+        probeCalls += 1;
+        return { lastActivityMs: Date.now(), activity: 'worktree 文件更新 (compare-align.ts)' };
+      },
+      spawnImpl: silentActiveSpawn,
+    });
+    expect(probedRes.text).toBe('Done silently');
+    expect(probeCalls).toBeGreaterThanOrEqual(1);
+
+    // Truly stalled runner with no stdout and no external activity still fails with idle timeout.
+    const stalledSpawn: CliRunnerSpawnFn = () => {
+      let resolveExit!: (code: number) => void;
+      const exited = new Promise<number>(r => { resolveExit = r; });
+      let stdoutCtrl!: ReadableStreamDefaultController<Uint8Array>;
+      const stdout = new ReadableStream<Uint8Array>({ start(c) { stdoutCtrl = c; } });
+      return {
+        stdin: { write() {}, end() {} },
+        stdout,
+        stderr: makeStream(''),
+        exited,
+        kill() {
+          try { stdoutCtrl.close(); } catch {}
+          resolveExit(143);
+        },
+      };
+    };
+    await expect(
+      runCliAgentPrompt({
+        runner: 'command',
+        runnerCommand: 'hang-agent',
+        cwd: '/tmp',
+        prompt: 'Hang',
+        timeoutMs: 5000,
+        idleTimeoutMs: 50,
+        probeActivity: () => null,
+        spawnImpl: stalledSpawn,
+      }),
+    ).rejects.toThrow('Runner idle timed out after 50ms');
+
+    // Claude stream-json error result surfaces as failure even with exit code 0.
+    const errResultSpawn = makeMockCliSpawn(() => ({
+      stdout: `${JSON.stringify({ type: 'result', is_error: true, result: 'API overloaded', session_id: 'claude-err-1' })}\n`,
+      exitCode: 0,
+    }));
+    await expect(
+      runCliAgentPrompt({
+        runner: 'claude',
+        cwd: '/tmp',
+        prompt: 'Fail',
+        timeoutMs: 5000,
+        spawnImpl: errResultSpawn,
+      }),
+    ).rejects.toThrow("Runner 'claude' failed: API overloaded");
   });
 
   test('triage and worktree worker run end-to-end with non-AGY CLI runner and stay in ready_review by default', async () => {

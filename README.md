@@ -1,8 +1,12 @@
 # Shipbox
 
+> **English** | [简体中文](README.zh-CN.md)
+
 **AI-native feedback inbox, local MCP server, and isolated git-worktree coding-agent daemon for web products.**
 
 Shipbox closes the loop between a user clicking a broken button in production and your coding agent (Claude Code, Codex, Antigravity, Cursor, or any CLI) investigating, fixing, verifying, and replying — powered by **Bun + SQLite + local disk**, with zero external SaaS or database dependencies.
+
+> **New to Shipbox?** Read [**From Zero to Autonomous Feedback-to-Ship: A Real-World Guide**](docs/getting-started.md) ([中文实战指南](docs/getting-started.zh-CN.md)) — a concrete, 3-level walkthrough based on two real production web apps.
 
 ## Try It in 30 Seconds
 
@@ -37,7 +41,7 @@ Layer 2: CLI & MCP (@shipbox/cli)             Layer 3: Daemon (@shipbox/daemon, 
                                                  • Optional macOS menu bar UI (`integrations/metrix-bar`)
 ```
 
-See [`docs/architecture.md`](docs/architecture.md) and [`docs/api-reference.md`](docs/api-reference.md) for full specs.
+See [`docs/getting-started.md`](docs/getting-started.md) ([中文](docs/getting-started.zh-CN.md)), [`docs/architecture.md`](docs/architecture.md), and [`docs/api-reference.md`](docs/api-reference.md) for full walkthroughs and specs.
 
 ---
 

@@ -110,7 +110,7 @@ export default hooks;
 Bind each repository and optionally configure its verification/deploy commands in `~/.config/shipbox/daemon.json`:
 
 ```bash
-shipbox daemon bind my-app /path/to/my-app
+shipbox daemon bind-repo my-app /path/to/my-app
 ```
 
 In `~/.config/shipbox/daemon.json`:
@@ -135,14 +135,14 @@ In `~/.config/shipbox/daemon.json`:
 - **macOS (`launchd`)**:
 
 ```bash
-shipbox daemon install-launchd
+shipbox daemon install
 shipbox daemon status
 ```
 
 - **Linux (`systemd --user`)**:
 
 ```bash
-shipbox daemon install-launchd   # prints ready-to-save ~/.config/systemd/user/shipboxd.service unit
+shipbox daemon install   # prints ready-to-save ~/.config/systemd/user/shipboxd.service unit
 systemctl --user daemon-reload
 systemctl --user enable --now shipboxd.service
 ```

@@ -110,8 +110,8 @@ Available project-scoped MCP tools (8):
 `shipboxd` ships **Safe by Default** (`mode: "notify"`, `triage.engine: "heuristic"`, `allowAutoShip: false`):
 
 ```bash
-shipbox daemon bind my-app /path/to/my-app
-shipbox daemon start
+shipbox daemon bind-repo my-app /path/to/my-app
+shipbox daemon run
 ```
 
 When you are ready for automated triage and isolated worktree bugfixes:
@@ -128,8 +128,8 @@ shipbox daemon policy \
 ```
 
 Install as a background service:
-- **macOS (`launchd`)**: `shipbox daemon install-launchd` (installs `dev.shipbox.daemon`)
-- **Linux (`systemd --user`)**: `shipbox daemon install-launchd` prints a ready-to-save `~/.config/systemd/user/shipboxd.service` unit
+- **macOS (`launchd`)**: `shipbox daemon install` (installs `dev.shipbox.daemon`)
+- **Linux (`systemd --user`)**: `shipbox daemon install` prints a ready-to-save `~/.config/systemd/user/shipboxd.service` unit
 
 See [`docs/hooks-and-runners.md`](docs/hooks-and-runners.md) for custom CLI runners and all 7 `hooks.ts` lifecycle hooks.
 

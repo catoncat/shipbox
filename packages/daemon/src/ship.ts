@@ -327,15 +327,17 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       return fail('nothing_to_ship', `分支 ${branchName} 没有领先 ${mainBranch} 的待合入提交，且未检测到可用部署脚本。`, { mainBranch });
     }
 
-    const effectiveDeployCmd = useIsolatedWorktree
+    let usedIsolatedWorktree = useIsolatedWorktree;
+    let effectiveBaseRef = baseCompareRef;
+    let effectiveDeployCmd = useIsolatedWorktree
       ? resolveIsolatedDeployCommand(repoRoot, shipCmd.cmd, shipCmd.source, mainBranch)
       : shipCmd.cmd;
 
     if (opts.dryRun) {
-      const modeHint = useIsolatedWorktree ? '（隔离 worktree，主目录未动）' : '';
+      const modeHint = usedIsolatedWorktree ? '（隔离 worktree，主目录未动）' : '';
       const mergeLabel = aheadCount > 0
-        ? `将合入 ${branchName} (${aheadCount} 提交) 到 ${baseCompareRef}${modeHint}`
-        : (pendingDryRunDirtyCommit ? `将提交并合入 ${branchName} 到 ${baseCompareRef}${modeHint}` : `${baseCompareRef} 无需合并${modeHint}`);
+        ? `将合入 ${branchName} (${aheadCount} 提交) 到 ${effectiveBaseRef}${modeHint}`
+        : (pendingDryRunDirtyCommit ? `将提交并合入 ${branchName} 到 ${effectiveBaseRef}${modeHint}` : `${effectiveBaseRef} 无需合并${modeHint}`);
       return {
         ok: true, code: 'dry_run',
         message: `预检通过：${mergeLabel}${effectiveDeployCmd ? `，并执行 \`${effectiveDeployCmd}\`` : ''}`,
@@ -347,7 +349,10 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     let merged = false;
     let deployed = false;
     let outputTail: string | null = null;
-    if (useIsolatedWorktree) {
+    const executeIsolatedShip = async (): Promise<ShipWorkOrderResult | null> => {
+      usedIsolatedWorktree = true;
+      effectiveBaseRef = `origin/${mainBranch}`;
+      effectiveDeployCmd = resolveIsolatedDeployCommand(repoRoot, shipCmd.cmd, shipCmd.source, mainBranch);
       const iso = await runIsolatedWorktreeShip({
         homeDir, repoRoot, workOrderId: wo.id, title: latestWo.title,
         branchName, branchSha, mainBranch, deployCmd: effectiveDeployCmd,
@@ -367,6 +372,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
           return fail('deploy_failed', iso.message, {
             workOrder: failedWo, merged: iso.merged, rolledBack: false,
             deployCommand: iso.deployCommand, mainBranch, outputTail: iso.outputTail,
+            ...(iso.conflictTargetRef ? { conflictTargetRef: iso.conflictTargetRef } : {}),
           });
         }
         return fail(iso.code, iso.message, {
@@ -379,6 +385,12 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       merged = iso.merged;
       deployed = iso.deployed;
       outputTail = iso.outputTail;
+      return null;
+    };
+
+    if (usedIsolatedWorktree) {
+      const isoFailure = await executeIsolatedShip();
+      if (isoFailure) return isoFailure;
     } else {
     let pendingSync: OriginSyncResult | null = hasOrigin
       ? await syncMainWithOrigin(repoRoot, mainBranch, execCmd, logger)
@@ -387,6 +399,14 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       const syncRes: OriginSyncResult = pendingSync ?? await syncMainWithOrigin(repoRoot, mainBranch, execCmd, logger);
       pendingSync = null;
       if (!syncRes.ok) {
+        if (hasOrigin && Boolean(shipCmd.cmd)) {
+          logger?.info('Local main conflicts with origin; falling back to isolated worktree ship (main tree untouched)', {
+            workOrderId: wo.id, mainBranch,
+          });
+          const isoFailure = await executeIsolatedShip();
+          if (isoFailure) return isoFailure;
+          break;
+        }
         return fail('merge_conflict', `拉取合并 origin/${mainBranch} 存在冲突或失败，已自动中止合并，请点「在 Rex 接管」处理。`, {
           mainBranch, outputTail: syncRes.detail.slice(0, 600) || null, conflictSource: 'origin_sync',
         });
@@ -456,6 +476,14 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       if (attempt === 0 && hasOrigin && isNonFastForwardOutput(outputTail) && (rolledBack || !shouldRollback)) {
         const resync = await syncMainWithOrigin(repoRoot, mainBranch, execCmd, logger, syncRes.remoteSha);
         if (!resync.ok) {
+          if (shipCmd.cmd) {
+            logger?.info('Post-rejection origin sync conflicted with local main; falling back to isolated worktree ship', {
+              workOrderId: wo.id, mainBranch,
+            });
+            const isoFailure = await executeIsolatedShip();
+            if (isoFailure) return isoFailure;
+            break;
+          }
           return fail('merge_conflict', `推送冲突后拉取合并 origin/${mainBranch} 存在冲突，已自动中止合并，请点「在 Rex 接管」处理。`, {
             mainBranch, outputTail: resync.detail.slice(0, 600) || null, conflictSource: 'origin_sync',
           });
@@ -486,6 +514,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
         });
       return fail('deploy_failed', errMessage, {
         workOrder: failedWo, merged, rolledBack, deployCommand: shipCmd.cmd, mainBranch, outputTail,
+        conflictTargetRef: alreadyPushed && hasOrigin ? `origin/${mainBranch}` : mainBranch,
       });
     }
     }
@@ -498,13 +527,13 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       });
       worktreeCleaned = cleanRes.cleaned;
     } else if (merged) {
-      await execCmd('git', ['branch', useIsolatedWorktree ? '-D' : '-d', branchName], { cwd: repoRoot })
+      await execCmd('git', ['branch', usedIsolatedWorktree ? '-D' : '-d', branchName], { cwd: repoRoot })
         .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));
     }
 
     const note = opts.resolutionNote?.trim()
       || extractUserFacingResolutionNote(freshWo.workerSummary, freshWo.title, deployed);
-    const modeNote = useIsolatedWorktree ? '（隔离 worktree，主目录未动）' : '';
+    const modeNote = usedIsolatedWorktree ? '（隔离 worktree，主目录未动）' : '';
     const badge = worktreeCleaned
       ? `[已合入主分支并部署上线${modeNote} · worktree 已清理]`
       : `[已合入主分支并部署上线${modeNote}]`;
@@ -529,8 +558,8 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
         appId: updated.appId,
         repoRoot,
         homeDir,
-        deployedRef: baseCompareRef,
-        useIsolatedWorktree,
+        deployedRef: effectiveBaseRef,
+        useIsolatedWorktree: usedIsolatedWorktree,
         store,
         inbox: opts.inbox ?? null,
         execCmd,
@@ -540,7 +569,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       : [];
     return {
       ok: true, code: 'shipped',
-      message: `${merged ? `已合入 ${baseCompareRef}` : baseCompareRef}${modeNote}${deployed ? ` 并执行 \`${effectiveDeployCmd}\` 上线` : ''}${worktreeCleaned ? '，已自动清理 worktree' : ''}`,
+      message: `${merged ? `已合入 ${effectiveBaseRef}` : effectiveBaseRef}${modeNote}${deployed ? ` 并执行 \`${effectiveDeployCmd}\` 上线` : ''}${worktreeCleaned ? '，已自动清理 worktree' : ''}`,
       workOrder: updated, merged, deployed,
       deployCommand: effectiveDeployCmd || null, worktreeCleaned, mainBranch, outputTail,
       ...(convergedWorkOrderIds.length > 0 ? { convergedWorkOrderIds } : {}),

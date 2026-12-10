@@ -2,7 +2,7 @@ import type { ExecCmdFn } from './exec';
 import type { ShipWorkOrderResult } from './ship';
 import { detectDeployLockContention } from './ship-recovery';
 import type { DaemonLogger } from './types';
-import { readGitHead, resolveLatestMainTarget } from './worktree';
+import { readGitHead, readGitRev, resolveLatestMainTarget } from './worktree';
 
 export const DEPLOY_REPAIR_TIMEOUT_MS = 300_000;
 export const DEPLOY_REPAIR_IDLE_TIMEOUT_MS = 180_000;
@@ -69,7 +69,21 @@ async function syncWorktreeWithMainForRepair(opts: {
   if (!mainBranch) {
     return { ok: true, synced: false, syncRef: null, syncSha: null, preSyncHead: null, conflictFiles: [] };
   }
-  const target = await resolveLatestMainTarget({ cwd: worktreePath, mainBranch, preferredRef, execCmd });
+  const originRef = `origin/${mainBranch}`;
+  let target = null;
+  if (preferredRef === originRef) {
+    const remoteRes = await execCmd('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath })
+      .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));
+    if (remoteRes.exitCode === 0 && remoteRes.stdout.trim()) {
+      await execCmd('git', ['fetch', '--no-tags', 'origin', mainBranch], { cwd: worktreePath })
+        .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));
+    }
+    const originSha = await readGitRev(worktreePath, `refs/remotes/${originRef}`, execCmd);
+    if (originSha) target = { ref: originRef, sha: originSha };
+  }
+  if (!target) {
+    target = await resolveLatestMainTarget({ cwd: worktreePath, mainBranch, preferredRef, execCmd });
+  }
   if (!target) {
     return { ok: true, synced: false, syncRef: null, syncSha: null, preSyncHead: null, conflictFiles: [] };
   }

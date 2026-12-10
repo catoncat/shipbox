@@ -758,12 +758,12 @@ export async function finalizeWorkerRun(opts: {
       workerSummary: `${shipSummary}\n\n${shipNote}`,
       workerError: persistedWorkerError.slice(0, 1000),
     });
-    if (shipRes.code === 'deploy_failed') {
+    if (shipRes.code === 'deploy_failed' || shipRes.code === 'merge_conflict') {
       emitSelfHealIncident(onIncident, {
         kind: 'auto_ship_failed', appId: curAfterFail.appId, workOrderId: wo.id, threadId: resolvePrimaryThreadId(curAfterFail) ?? primaryThreadId,
         title: curAfterFail.title, targetRepoRoot: repoRoot, worktreePath: reviewWo.worktreePath,
         acpSessionId, accountSlot: activeAccountSlot, workerModel: activeModel,
-        shipCode: shipRes.code, error: shipRes.message, detail: shipRes.outputTail,
+        shipCode: shipRes.code, error: shipErrorSummary, detail: shipRes.outputTail,
       }, logger);
     }
     return { outcome: 'completed', workOrderId: wo.id, workOrder: reviewWo, worktreePath: reviewWo.worktreePath, acpSessionId, costCny: runTotalCostCny };

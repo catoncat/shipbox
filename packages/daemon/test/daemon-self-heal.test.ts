@@ -443,6 +443,7 @@ describe('ShipboxSelfHealer & daemon incident wiring', () => {
     expect(shouldSkipSelfHealIncident({ kind: 'worker_failed', appId: 'a', error: 'Third-party quota reached. Please switch to Gemini models.' })).toBeTruthy();
     expect(shouldSkipSelfHealIncident({ kind: 'auto_ship_failed', appId: 'a', shipCode: 'repo_dirty', error: 'dirty' })).toBeTruthy();
     expect(shouldSkipSelfHealIncident({ kind: 'auto_ship_failed', appId: 'a', shipCode: 'deploy_failed', error: 'exit 1' })).toBeNull();
+    expect(shouldSkipSelfHealIncident({ kind: 'auto_ship_failed', appId: 'a', shipCode: 'merge_conflict', error: 'conflict' })).toBeNull();
     expect(buildIncidentFingerprint({ kind: 'worker_failed', appId: 'a', workOrderId: 'wo_x', error: 'commit deadbeef failed 42' }))
       .toBe(buildIncidentFingerprint({ kind: 'worker_failed', appId: 'a', workOrderId: 'wo_x', error: 'commit 1234567 failed 99' }));
 

@@ -203,12 +203,14 @@ describe('Token-optimal auto merge-conflict resolution and ship retry', () => {
       await defaultExecCmd('git', ['commit', '-m', 'main edit'], { cwd: repoRoot });
 
       let attempts = 0;
+      const incidents: Array<{ readonly kind: string; readonly shipCode?: string | null; readonly error: string }> = [];
       const res = await finalizeWorkerRun({
         wo, repoRoot, homeDir, worktreePath: wt, branchName: branch, baseMainHead,
         acpSessionId: 'acp_2', activeAccountSlot: 1, activeModel: 'gemini-3.1-pro',
         modelText: 'Done.\nUSER_SUMMARY: 调整逻辑。',
         costCny: 1.0, allowAutoShip: true, shipCommand: 'echo ok', canAutoShipNow: true,
         primaryThreadId: 'fb_mc_fail', store, inbox: null, execCmd: defaultExecCmd, logger: silentLogger,
+        onIncident: inc => { incidents.push({ kind: inc.kind, shipCode: inc.shipCode, error: inc.error }); },
         resolveConflict: async () => {
           attempts += 1;
           return { text: 'CONFLICT_UNRESOLVED: 需要人工确认业务口径', costCny: 0.2 };
@@ -221,6 +223,9 @@ describe('Token-optimal auto merge-conflict resolution and ship retry', () => {
       expect(res.workOrder.workerError).toContain('shared.ts');
       expect(res.workOrder.workerError).toContain('需要人工确认业务口径');
       expect(res.workOrder.workerCostCny).toBe(1.2);
+      expect(incidents).toHaveLength(1);
+      expect(incidents[0]).toMatchObject({ kind: 'auto_ship_failed', shipCode: 'merge_conflict' });
+      expect(incidents[0]?.error).toContain('需要人工确认业务口径');
       // MERGE_HEAD must be cleanly aborted
       const mh = await defaultExecCmd('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: wt });
       expect(mh.exitCode).not.toBe(0);

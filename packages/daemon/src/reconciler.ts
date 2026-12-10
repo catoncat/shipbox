@@ -18,6 +18,7 @@ import {
   type EnqueueCloudSyncOptions,
 } from './work-order-state';
 import { reconcileWorkOrderTranscriptCosts, type AggregateCostsFn } from './worker-cost';
+import { getLiveSidecarWorker } from './worker-sidecar';
 import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, isWorkOrderMergedIntoMain,
   resolveWorktreePath, sanitizeWorktreeBranch,
@@ -155,6 +156,7 @@ export interface FlushOutboxResult {
 }
 export interface ReconcileCycleResult {
   readonly outbox: FlushOutboxResult; readonly cloudConverged: number; readonly rexConverged: number; readonly worktreesCleaned: number;
+  readonly orphanedWorkersDemoted?: number;
   readonly costsSynced?: number;
 }
 
@@ -414,6 +416,63 @@ export class DaemonReconciler {
     return converged;
   }
 
+  async reconcileOrphanedWorkers(): Promise<number> {
+    const { store, appId, homeDir, resolveRepoRoot, isWorkerActive, logger } = this.opts;
+    if (!isWorkerActive) return 0;
+    const execCmd = this.opts.execCmd ?? defaultExecCmd;
+    const filterBase = appId ? { appId } : {};
+    const candidates = [
+      ...store.listWorkOrders({ ...filterBase, status: 'in_progress' }),
+      ...store.listWorkOrders({ ...filterBase, status: 'verifying' }),
+    ].filter(wo => !wo.sessionRef?.startsWith('block:'));
+    if (candidates.length === 0) return 0;
+
+    const nowMs = (this.opts.nowFn ?? Date.now)();
+    const graceMs = Math.max(0, this.opts.rexGraceMs ?? DEFAULT_REX_DEAD_GRACE_MS);
+    let demoted = 0;
+
+    for (const wo of candidates) {
+      if (isWorkerActive(wo.id) || getLiveSidecarWorker(homeDir, wo.id) !== null) continue;
+      const updatedMs = Date.parse(wo.updatedAt);
+      if (Number.isFinite(updatedMs) && nowMs - updatedMs < graceMs) continue;
+
+      const latest = store.getWorkOrder(wo.id);
+      if (!latest || (latest.status !== 'in_progress' && latest.status !== 'verifying')) continue;
+      if (latest.sessionRef?.startsWith('block:') || isWorkerActive(latest.id) || getLiveSidecarWorker(homeDir, latest.id) !== null) continue;
+
+      const managedWt = resolveWorktreePath(homeDir, latest.appId, latest.id);
+      const effectiveWt = latest.worktreePath && existsSync(latest.worktreePath)
+        ? latest.worktreePath
+        : (existsSync(managedWt) ? managedWt : null);
+      const partial = effectiveWt ? await capturePartialWorktreeSummary(effectiveWt, execCmd) : null;
+      const err = '独立 Worker 进程意外退出（未写入终态），已自动转交人工或自愈处理';
+      store.upsertWorkOrder({
+        id: latest.id, appId: latest.appId, title: latest.title, status: 'needs_human', track: latest.track,
+        worktreePath: effectiveWt,
+        workerError: err,
+        ...(partial ? { workerSummary: appendNoteOnce(latest.workerSummary, partial) } : {}),
+      });
+      demoted += 1;
+      logger?.warn('Demoted orphaned inactive ACP WorkOrder to needs_human', {
+        workOrderId: latest.id, previousStatus: latest.status, worktreePath: effectiveWt,
+      });
+      emitSelfHealIncident(this.opts.onIncident, {
+        kind: 'worker_failed',
+        appId: latest.appId,
+        workOrderId: latest.id,
+        threadId: resolvePrimaryThreadId(latest),
+        title: latest.title,
+        targetRepoRoot: resolveRepoRoot?.(latest.appId) ?? null,
+        worktreePath: effectiveWt,
+        acpSessionId: latest.acpSessionId,
+        accountSlot: latest.accountSlot,
+        workerModel: latest.workerModel,
+        error: err,
+      }, logger);
+    }
+    return demoted;
+  }
+
   async reconcileWorkerCosts(force = false): Promise<number> {
     if (this.opts.enableCostSync === false) return 0;
     const nowMs = (this.opts.nowFn ?? Date.now)();
@@ -436,9 +495,10 @@ export class DaemonReconciler {
       const outbox = await this.flushOutboxOnce();
       const cloudConverged = await this.reconcileCloudClosedStatus();
       const rexConverged = await this.reconcileRexWorkOrders();
+      const orphanedWorkersDemoted = await this.reconcileOrphanedWorkers();
       const worktreesCleaned = await this.reconcileClosedWorktrees();
       const costsSynced = await this.reconcileWorkerCosts();
-      return { outbox, cloudConverged, rexConverged, worktreesCleaned, costsSynced };
+      return { outbox, cloudConverged, rexConverged, orphanedWorkersDemoted, worktreesCleaned, costsSynced };
     } finally {
       this.running = false;
     }

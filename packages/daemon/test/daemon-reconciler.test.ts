@@ -385,4 +385,46 @@ describe('Wave 1 cloud_outbox, DaemonReconciler, worker progressNote sync, wontf
       store.close();
     }
   });
+
+  test('reconcileOrphanedWorkers demotes dead inactive ACP workers and emits self-heal incident while preserving active ones', async () => {
+    const homeDir = mkTmpDir('reconciler-orphan-');
+    const store = new DaemonStore(':memory:');
+    const incidents: Array<{ readonly kind: string; readonly workOrderId?: string | null; readonly error: string }> = [];
+    try {
+      store.upsertWorkOrder({
+        id: 'wo_orphan_dead', appId: 'demo-hub', title: 'Dead sidecar', status: 'in_progress', track: 'B',
+        primaryThreadId: 'fb_orphan_dead', threadIds: ['fb_orphan_dead'], acpSessionId: 'acp-dead-1', sessionRef: 'acp-dead-1',
+      });
+      store.upsertWorkOrder({
+        id: 'wo_orphan_live', appId: 'demo-hub', title: 'Live sidecar', status: 'verifying', track: 'A',
+        primaryThreadId: 'fb_orphan_live', threadIds: ['fb_orphan_live'], acpSessionId: 'acp-live-1', sessionRef: 'acp-live-1',
+      });
+
+      const activeIds = new Set(['wo_orphan_live']);
+      let nowMs = Date.now() + 5_000;
+      const reconciler = new DaemonReconciler({
+        store, inbox: null, homeDir, rexGraceMs: 30_000, nowFn: () => nowMs, enableCostSync: false,
+        isWorkerActive: id => activeIds.has(id),
+        onIncident: inc => { incidents.push({ kind: inc.kind, workOrderId: inc.workOrderId, error: inc.error }); },
+      });
+
+      // Within grace period -> must NOT demote
+      const early = await reconciler.reconcileOnce();
+      expect(early.orphanedWorkersDemoted).toBe(0);
+      expect(store.getWorkOrder('wo_orphan_dead')?.status).toBe('in_progress');
+
+      // Past grace period -> dead worker demoted to needs_human + self-heal incident emitted; active worker untouched
+      nowMs += 40_000;
+      const late = await reconciler.reconcileOnce();
+      expect(late.orphanedWorkersDemoted).toBe(1);
+      const deadWo = store.getWorkOrder('wo_orphan_dead')!;
+      expect(deadWo.status).toBe('needs_human');
+      expect(deadWo.workerError).toContain('意外退出');
+      expect(store.getWorkOrder('wo_orphan_live')?.status).toBe('verifying');
+      expect(incidents).toHaveLength(1);
+      expect(incidents[0]).toMatchObject({ kind: 'worker_failed', workOrderId: 'wo_orphan_dead' });
+    } finally {
+      store.close();
+    }
+  });
 });

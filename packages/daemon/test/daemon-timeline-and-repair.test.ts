@@ -250,4 +250,70 @@ describe('read-only activity timeline & same-worker deploy-gate self-repair', ()
     expect(Bun.file(path.join(repoRoot, 'fix-marker.txt')).size).toBeGreaterThan(0);
     store.close();
   });
+
+  test('isolated deploy repair syncs origin/main instead of diverged local main and finishes shipping cleanly', async () => {
+    const homeDir = harness.makeTempDir('repair-iso-diverged-home');
+    const originDir = path.join(homeDir, 'origin.git');
+    const repoRoot = path.join(homeDir, 'repo');
+    const checkDir = path.join(homeDir, 'check');
+    mkdirSync(originDir, { recursive: true });
+    mkdirSync(repoRoot, { recursive: true });
+    git(originDir, 'init', '--bare', '-b', 'main');
+    git(repoRoot, 'init', '-b', 'main');
+    git(repoRoot, 'config', 'user.email', 't@example.com');
+    git(repoRoot, 'config', 'user.name', 'T');
+    writeFileSync(path.join(repoRoot, 'shared.ts'), 'export const v = 0;\n', 'utf8');
+    git(repoRoot, 'add', '.');
+    git(repoRoot, 'commit', '-m', 'init');
+    git(repoRoot, 'remote', 'add', 'origin', originDir);
+    git(repoRoot, 'push', '-u', 'origin', 'main');
+    const baseMainHead = git(repoRoot, 'rev-parse', 'HEAD');
+
+    const woId = 'wo_iso_diverged';
+    const branchName = sanitizeWorktreeBranch(woId);
+    const wtPath = resolveWorktreePath(homeDir, 'app', woId);
+    mkdirSync(path.dirname(wtPath), { recursive: true });
+    git(repoRoot, 'worktree', 'add', '-b', branchName, wtPath, 'main');
+    writeFileSync(path.join(wtPath, 'shared.ts'), 'export const v = 1;\n', 'utf8');
+    git(wtPath, 'add', 'shared.ts');
+    git(wtPath, 'commit', '-m', 'feat: worker edit');
+
+    // Main tree is dirty at first ship attempt -> forces isolated worktree push to origin/main
+    writeFileSync(path.join(repoRoot, 'shared.ts'), 'export const v = 999;\n', 'utf8');
+    writeFileSync(path.join(repoRoot, 'local-unpushed.ts'), 'export const localOnly = true;\n', 'utf8');
+
+    const store = new DaemonStore(':memory:');
+    const wo = store.upsertWorkOrder({ id: woId, appId: 'app', title: 'Isolated diverged repair', status: 'in_progress', track: 'A', worktreePath: wtPath });
+    let repairCalls = 0;
+    let localHeadBeforeRetry = '';
+    const res = await finalizeWorkerRun({
+      wo, repoRoot, homeDir, worktreePath: wtPath, branchName, baseMainHead,
+      acpSessionId: 'sess-iso-1', activeAccountSlot: 1, activeModel: 'gemini-4-neon-medium',
+      modelText: 'USER_SUMMARY: Fixed shared logic.', costCny: 1.5,
+      allowAutoShip: true, canAutoShipNow: true,
+      shipCommand: 'git push origin main && (test -f repair-ok.txt || { echo "FAIL: missing release note"; exit 1; })',
+      primaryThreadId: 'fb_iso_div', store, inbox: null, execCmd: defaultExecCmd,
+      repairDeployGate: async input => {
+        repairCalls += 1;
+        // Another session commits its diverged edits onto local main before retry, making repoRoot clean & conflicted with origin/main
+        git(repoRoot, 'add', '.');
+        git(repoRoot, 'commit', '-m', 'chore: sibling unpushed local commit');
+        localHeadBeforeRetry = git(repoRoot, 'rev-parse', 'HEAD');
+        expect(input.promptText).toContain('origin/main');
+        // Must NOT have pulled unpushed local-only commit into worktree
+        expect(Bun.file(path.join(wtPath, 'local-unpushed.ts')).size).toBe(0);
+        writeFileSync(path.join(wtPath, 'repair-ok.txt'), 'ok\n', 'utf8');
+        git(wtPath, 'add', 'repair-ok.txt');
+        git(wtPath, 'commit', '-m', 'chore: add repair marker');
+        return { text: 'Added repair marker.', costCny: 0.4 };
+      },
+    });
+    expect(repairCalls).toBe(1);
+    expect(res.workOrder.status).toBe('shipped');
+    expect(git(repoRoot, 'rev-parse', 'HEAD')).toBe(localHeadBeforeRetry);
+    git(homeDir, 'clone', originDir, checkDir);
+    expect(Bun.file(path.join(checkDir, 'repair-ok.txt')).size).toBeGreaterThan(0);
+    expect(Bun.file(path.join(checkDir, 'local-unpushed.ts')).size).toBe(0);
+    store.close();
+  });
 });

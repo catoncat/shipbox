@@ -296,12 +296,14 @@ export async function runIsolatedWorktreeShip(opts: {
       return {
         ok: false, code: 'deploy_failed', merged: alreadyPushed, deployed: false, deployCommand: deployCmd,
         outputTail, message: `${baseErr}${suffix}`,
+        conflictTargetRef: originRef,
       };
     }
 
     return {
       ok: false, code: 'deploy_failed', merged: false, deployed: false, deployCommand: deployCmd,
       outputTail: null, message: '隔离 worktree 发布重试次数耗尽（主目录未受影响）',
+      conflictTargetRef: originRef,
     };
   } finally {
     await execCmd('git', ['worktree', 'remove', '--force', tmpDir], { cwd: repoRoot }).catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));

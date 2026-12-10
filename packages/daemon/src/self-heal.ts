@@ -125,7 +125,12 @@ export function shouldSkipSelfHealIncident(incident: SelfHealIncident): string |
   const err = incident.error.trim();
   if (NON_INCIDENT_ERR_RE.test(err)) return 'expected cancellation or daemon shutdown';
   if (isQuotaOrRateLimitError(err)) return 'quota or rate limit exhausted';
-  if (incident.kind === 'auto_ship_failed' && incident.shipCode && incident.shipCode !== 'deploy_failed') {
+  if (
+    incident.kind === 'auto_ship_failed'
+    && incident.shipCode
+    && incident.shipCode !== 'deploy_failed'
+    && incident.shipCode !== 'merge_conflict'
+  ) {
     return `non-unexpected ship guard code: ${incident.shipCode}`;
   }
   return null;

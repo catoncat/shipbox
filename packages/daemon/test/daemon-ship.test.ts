@@ -397,7 +397,7 @@ describe('shipWorkOrder origin/main sync & concurrent push recovery', () => {
       expect(existsSync(path.join(repoRoot, 'remote.ts'))).toBe(true);
       expect(existsSync(path.join(repoRoot, 'feature.ts'))).toBe(true);
 
-      // Conflicting origin/main aborts cleanly with merge_conflict
+      // Conflicting local main vs origin/main: falls back to isolated worktree when push/deploy is configured (local main untouched)
       await defaultExecCmd('git', ['pull', '--ff-only', 'origin', 'main'], { cwd: peerDir });
       const wo2 = store.upsertWorkOrder({
         id: 'wo_div_conflict', appId: 'demo-hub', title: 'Conflict ship', status: 'ready_review', track: 'B',
@@ -412,16 +412,38 @@ describe('shipWorkOrder origin/main sync & concurrent push recovery', () => {
       await commitFile(peerDir, 'README.md', '# remote line\n', 'remote readme edit');
       await defaultExecCmd('git', ['push', 'origin', 'main'], { cwd: peerDir });
 
-      const conflictRes = await shipWorkOrder({
+      const fallbackRes = await shipWorkOrder({
         workOrder: saved2, repoRoot, store, homeDir, shipCommand: 'git push origin main', logger: silentLogger,
+      });
+      expect(fallbackRes.ok).toBe(true);
+      expect(fallbackRes.code).toBe('shipped');
+      expect(await readGitHead(repoRoot, defaultExecCmd)).toBe(localConflictHead);
+      const stAfterFallback = await defaultExecCmd('git', ['status', '--porcelain'], { cwd: repoRoot });
+      expect(stAfterFallback.stdout.trim()).toBe('');
+      expect(existsSync(wt2)).toBe(false);
+      await defaultExecCmd('git', ['pull', '--ff-only', 'origin', 'main'], { cwd: peerDir });
+      expect(existsSync(path.join(peerDir, 'other.ts'))).toBe(true);
+
+      // When the worktree branch itself also conflicts with origin/main, isolated fallback aborts cleanly with merge_conflict
+      const wo3 = store.upsertWorkOrder({
+        id: 'wo_div_real_conflict', appId: 'demo-hub', title: 'Branch conflict ship', status: 'ready_review', track: 'B',
+      });
+      const wt3 = resolveWorktreePath(homeDir, wo3.appId, wo3.id);
+      await ensureWorktree(repoRoot, wt3, sanitizeWorktreeBranch(wo3.id), defaultExecCmd);
+      await commitFile(wt3, 'README.md', '# branch line\n', 'branch readme edit');
+      const saved3 = store.upsertWorkOrder({ ...wo3, worktreePath: wt3 });
+
+      const conflictRes = await shipWorkOrder({
+        workOrder: saved3, repoRoot, store, homeDir, shipCommand: 'git push origin main', logger: silentLogger,
       });
       expect(conflictRes.ok).toBe(false);
       expect(conflictRes.code).toBe('merge_conflict');
+      expect(conflictRes.conflictTargetRef).toBe('origin/main');
       expect(conflictRes.outputTail).toContain('README.md');
       expect(await readGitHead(repoRoot, defaultExecCmd)).toBe(localConflictHead);
       const st = await defaultExecCmd('git', ['status', '--porcelain'], { cwd: repoRoot });
       expect(st.stdout.trim()).toBe('');
-      expect(existsSync(wt2)).toBe(true);
+      expect(existsSync(wt3)).toBe(true);
     } finally {
       store.close();
     }

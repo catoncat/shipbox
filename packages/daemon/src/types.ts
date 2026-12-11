@@ -26,6 +26,7 @@ export const WORK_ORDER_STATUSES: readonly WorkOrderStatus[] = [
 ] as const;
 
 export type WorkOrderTrack = 'A' | 'B' | 'C';
+export type WorkerTier = 'economy' | 'standard';
 export const WORK_ORDER_TRACKS: readonly WorkOrderTrack[] = ['A', 'B', 'C'] as const;
 
 export type WorkerLivePhase = 'queued' | 'worktree' | 'resolving_account' | 'starting_acp' | 'running' | 'resolving_conflict' | 'shipping';
@@ -86,6 +87,7 @@ interface WorkOrderOptionalFields {
   readonly triageModel: string | null;
   readonly triageCostCny: number | null;
   readonly triageSummary: string | null;
+  readonly workerTier?: WorkerTier | null;
   readonly acpSessionId: string | null;
   readonly accountSlot: number | null;
   readonly workerModel: string | null;
@@ -292,6 +294,7 @@ export interface AcpTriageVerdict {
   readonly title: string;
   readonly reason: string;
   readonly acceptance?: string;
+  readonly workerTier?: WorkerTier;
   readonly mergeIntoWorkOrderId?: string | null;
   readonly targetRexBlockId?: string | null;
   readonly targetRexSessionId?: string | null;
@@ -361,6 +364,7 @@ export interface DispatchPolicyConfig {
   readonly defaultTarget: DispatchTarget;
   readonly runner: AgentRunnerKind;
   readonly runnerCommand: string | null;
+  readonly economyWorkerModel: string | null;
   readonly workerModelByTrack: Readonly<Record<WorkOrderTrack, string>>;
   readonly injectSkillsByRoute: Readonly<Record<TriageRoute, readonly string[]>>;
   readonly maxConcurrentWorkers: number;
@@ -378,6 +382,7 @@ export interface DispatchPolicyPatch {
   readonly defaultTarget?: DispatchTarget;
   readonly runner?: AgentRunnerKind;
   readonly runnerCommand?: string | null;
+  readonly economyWorkerModel?: string | null;
   readonly workerModelByTrack?: Readonly<Partial<Record<WorkOrderTrack, string>>>;
   readonly injectSkillsByRoute?: Readonly<Partial<Record<TriageRoute, readonly string[]>>>;
   readonly maxConcurrentWorkers?: number;

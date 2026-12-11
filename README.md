@@ -131,6 +131,14 @@ shipbox daemon policy \
   --hooks-module ~/.config/shipbox/hooks.ts
 ```
 
+For cost-aware dispatch, set an intake model and an economy worker model supported by your runner:
+
+```bash
+shipbox daemon policy --triage-model gemini-4-hydrogen-low --economy-worker-model gemini-4-hydrogen-medium
+```
+
+With model-based triage enabled, Shipbox assigns clearly scoped fixes to the economy model and uses `dispatch.workerModelByTrack` for complex or unclassified work. The recommendation is stored on the work order and reused by `run-acp`. An explicit `run-acp --model <id>` takes precedence. Use `--app <id>` to configure a single app, or `--no-economy-worker-model` to disable economy routing in that scope.
+
 Install as a background service:
 - **macOS (`launchd`)**: `shipbox daemon install` (installs `dev.shipbox.daemon`)
 - **Linux (`systemd --user`)**: `shipbox daemon install` prints a ready-to-save `~/.config/systemd/user/shipboxd.service` unit

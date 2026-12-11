@@ -9,7 +9,7 @@ import { detectAcpSoftFailure, resolveExecution } from './execution';
 import { fetchThreadImageBlocks } from './feedback-media';
 import { loadDaemonHooks, type ShipboxDaemonHooks } from './hooks';
 import { discoverLiveRexTargets, type LiveRexTarget } from './plugin-rex';
-import { resolveConfiguredRouteSkills, resolvePolicyForApp } from './policy';
+import { resolveConfiguredRouteSkills, resolvePolicyForApp, selectWorkerModel } from './policy';
 import { resolveRepoRootForApp } from './repo';
 import { enqueueCloudSync, isMergeableWorkOrder } from './work-order-state';
 import { runRequirementDigest } from './requirement-digest';
@@ -270,7 +270,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
     const triageSkills = policy.triage.injectSkills.length > 0
       ? buildSkillInjectionPrompt(resolveSkillsForRoute({ route: 'needs_human', policySkills: policy.triage.injectSkills, catalog })) : '';
     const promptAppend = [policy.triage.promptAppend, beforeRes?.promptAppend, triageSkills].filter(s => s && s.trim()).join('\n\n');
-    const systemPrompt = buildTriageSystemPrompt(promptAppend, policy.triage.autonomousDefault);
+    const systemPrompt = buildTriageSystemPrompt(promptAppend, policy.triage.autonomousDefault, Boolean(policy.dispatch.economyWorkerModel));
     try {
       let responseText: string;
       let responseCostCny: number | null = null;
@@ -504,6 +504,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
     primaryThreadId: existing?.primaryThreadId ?? opts.event.threadId,
     triageRoute: effectiveRoute, triageReason: verdict.reason, triageModel: triageModel ?? existing?.triageModel ?? null,
     triageCostCny: accumulatedCostCny, triageSummary: nextSummary, injectedSkills, workerError: null,
+    workerTier: effectiveRoute === 'auto_acp' ? (verdict.workerTier ?? null) : null,
   };
   let workOrder: WorkOrderRecord;
   if (!dryRun) {
@@ -543,7 +544,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
       workOrderId: workOrder.id, title: workOrder.title, track: workOrder.track, status: workOrder.status,
       repoRoot, reason: verdict.reason, route: effectiveRoute, verdict, injectedSkills,
       ...(matchedRexTarget ? { targetRexBlockId: matchedRexTarget.blockId, targetRexSessionId: matchedRexTarget.sessionId } : {}),
-      workerModel: policy.dispatch.workerModelByTrack[effectiveTrack],
+      workerModel: selectWorkerModel(policy.dispatch, workOrder),
     },
     workOrder, verdict, costCny,
   };

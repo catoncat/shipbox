@@ -16,7 +16,7 @@ import {
 } from './plugin-rex';
 import {
   loadDaemonLocalConfig, resolveConfiguredRouteSkills, resolveDaemonConfigPath, resolveDaemonHttpPort,
-  resolvePolicyForApp, saveDaemonLocalConfig,
+  resolvePolicyForApp, saveDaemonLocalConfig, selectWorkerModel,
 } from './policy';
 import { plistHasAbandonProcessGroup } from './launchd';
 import { DaemonReconciler, listCloudFeedbackSummaries, toCloudFeedbackDetailLite } from './reconciler';
@@ -248,7 +248,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
     repoRoot, store: opts.store, logger: opts.logger, homeDir, inbox: opts.inbox ?? null, skillsCatalog: catalog,
     runner: policy.dispatch.runner,
     runnerCommand: policy.dispatch.runnerCommand,
-    workerModel: opts.model?.trim() || policy.dispatch.workerModelByTrack[targetWo.track],
+    workerModel: opts.model?.trim() || selectWorkerModel(policy.dispatch, targetWo),
     ...(opts.prompt?.trim() ? { operatorPrompt: opts.prompt.trim() } : {}),
     ...(opts.replyOnShip ? { replyOnShip: true } : {}),
     promptTimeoutMs: policy.dispatch.workerTimeoutMs, allowAutoShip: policy.dispatch.allowAutoShip,

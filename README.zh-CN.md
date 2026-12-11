@@ -130,6 +130,14 @@ shipbox daemon policy \
   --hooks-module ~/.config/shipbox/hooks.ts
 ```
 
+可以给分诊和简单工单分别配置执行器支持的低成本模型：
+
+```bash
+shipbox daemon policy --triage-model gemini-4-hydrogen-low --economy-worker-model gemini-4-hydrogen-medium
+```
+
+启用模型分诊后，范围明确的小改动走低成本模型，复杂或尚未分类的工单沿用 `dispatch.workerModelByTrack`。分诊建议会保存在工单上，之后手动执行也会沿用；明确指定 `run-acp --model <id>` 时以手动选择为准。可以用 `--app <id>` 单独配置应用，或用 `--no-economy-worker-model` 在当前配置范围关闭低成本派单。
+
 配置为系统后台服务：
 - **macOS（`launchd`）**：`shipbox daemon install`（安装 `dev.shipbox.daemon`）
 - **Linux（`systemd --user`）**：`shipbox daemon install` 会输出可直接保存的 `~/.config/systemd/user/shipboxd.service`

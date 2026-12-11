@@ -94,7 +94,7 @@ export function printDaemonHelp(): void {
       '  attach <workOrderId>      Resume ACP session or open fresh Rex takeover tab (--new, --json)',
       '  ship <workOrderId>        Merge worktree branch into main and deploy via shipboxd lock (--commit-dirty, --dry-run, --resolution-note, --no-wait, --json)',
       '  analyze                   Open focused AGY Rex session to cluster & plan open backlog (--app, --json)',
-      '  policy                    Inspect or update daemon triage/dispatch policy (--app, --mode, --autonomous, --json)',
+      '  policy                    Inspect or update daemon triage/dispatch policy (--app, --triage-model, --economy-worker-model, --json)',
       `  install                   Install background service (macOS ${LAUNCH_AGENT_LABEL} LaunchAgent, or print Linux systemd unit) (--dry-run, --no-rex)`,
       '  uninstall                 Bootout and remove the LaunchAgent plist',
       '  start | stop | status     Manage LaunchAgent service state and probe local HTTP health',
@@ -337,6 +337,7 @@ function runDaemonPolicySubcommand(argv: readonly string[]): number {
       app: { type: 'string' }, mode: { type: 'string' }, engine: { type: 'string' }, runner: { type: 'string' },
       'runner-command': { type: 'string' }, 'hooks-module': { type: 'string' },
       'triage-model': { type: 'string' }, 'worker-model': { type: 'string' },
+      'economy-worker-model': { type: 'string' }, 'no-economy-worker-model': { type: 'boolean' },
       'auto-bugfix': { type: 'string' }, 'auto-reply': { type: 'string' },
       'auto-close-noise': { type: 'string' }, 'include-screenshot': { type: 'string' },
       autonomous: { type: 'string' }, 'auto-append-rex': { type: 'string' }, 'auto-ship': { type: 'string' }, json: { type: 'boolean', default: false },
@@ -359,6 +360,11 @@ function runDaemonPolicySubcommand(argv: readonly string[]): number {
   const hooksModule = parseNonEmptyFlag(parsed.values['hooks-module'], '--hooks-module');
   const triageModel = parseNonEmptyFlag(parsed.values['triage-model'], '--triage-model');
   const workerModel = parseNonEmptyFlag(parsed.values['worker-model'], '--worker-model');
+  const economyWorkerModel = parseNonEmptyFlag(parsed.values['economy-worker-model'], '--economy-worker-model');
+  const disableEconomyWorker = parsed.values['no-economy-worker-model'];
+  if (disableEconomyWorker && economyWorkerModel) {
+    throw new CliUsageError('Use either --economy-worker-model or --no-economy-worker-model');
+  }
   const allowAutoShip = parseBoolFlag(parsed.values['auto-ship'], '--auto-ship');
   const triagePatch: { -readonly [K in keyof TriagePolicyConfig]?: TriagePolicyConfig[K] } = {
     ...(rawEngine ? { engine: rawEngine as TriageEngine } : {}),
@@ -372,6 +378,7 @@ function runDaemonPolicySubcommand(argv: readonly string[]): number {
     ...(rawRunner ? { runner: rawRunner as AgentRunnerKind } : {}),
     ...(runnerCommand ? { runnerCommand } : {}),
     ...(workerModel ? { workerModelByTrack: { A: workerModel } } : {}),
+    ...(disableEconomyWorker || economyWorkerModel ? { economyWorkerModel: disableEconomyWorker ? null : economyWorkerModel } : {}),
     ...(allowAutoShip !== undefined ? { allowAutoShip } : {}),
   };
   const overridePatch: AppPolicyOverride = {
@@ -394,6 +401,7 @@ function runDaemonPolicySubcommand(argv: readonly string[]): number {
     process.stdout.write([
       `Policy (${scope}) mode=${resolved.mode} httpPort=${resolved.httpPort} engine=${resolved.triage.engine} runner=${resolved.dispatch.runner}`,
       `  triageModel=${resolved.triage.model || '(default)'} workerModel.A=${resolved.dispatch.workerModelByTrack.A || '(default)'}${resolved.hooksModule ? ` hooks=${resolved.hooksModule}` : ''}`,
+      `  economyWorkerModel=${resolved.dispatch.economyWorkerModel ?? '(disabled)'}`,
       `  autonomous=${resolved.triage.autonomousDefault} autoAppendRex=${resolved.triage.autoAppendRex} autoShip=${resolved.dispatch.allowAutoShip} autoBugfix=${resolved.triage.autoRunBugfix} autoReply=${resolved.triage.autoReplyNeedsInfo} autoCloseNoise=${resolved.triage.autoCloseNoise} includeScreenshot=${resolved.triage.includeScreenshot}`,
       '',
     ].join('\n'));

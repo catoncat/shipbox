@@ -191,7 +191,7 @@ describe('shipboxd v0.4 end-to-end streaming daemon, HTTP control API, and CLI s
 
     const polUpdate = await runBin(SHIPBOX_BIN, [
       'daemon', 'policy', '--app', 'shop-web', '--mode', 'notify', '--triage-model', 'gemini-2.5-flash',
-      '--worker-model', 'claude-opus-4-6', '--auto-bugfix', 'false', '--auto-reply', 'false',
+      '--worker-model', 'claude-opus-4-6', '--economy-worker-model', 'economy-model', '--auto-bugfix', 'false', '--auto-reply', 'false',
       '--auto-close-noise', 'true', '--include-screenshot', 'false', '--autonomous', 'false', '--auto-append-rex', 'false', '--json',
     ], { homeDir });
     expect(polUpdate.exitCode).toBe(0);
@@ -203,7 +203,7 @@ describe('shipboxd v0.4 end-to-end streaming daemon, HTTP control API, and CLI s
           model: 'gemini-2.5-flash', autoRunBugfix: false, autoReplyNeedsInfo: false,
           autoCloseNoise: true, includeScreenshot: false, autonomousDefault: false, autoAppendRex: false,
         },
-        dispatch: { workerModelByTrack: { A: 'claude-opus-4-6' } },
+        dispatch: { economyWorkerModel: 'economy-model', workerModelByTrack: { A: 'claude-opus-4-6' } },
       },
     });
     expect(existsSync(resolveDaemonConfigPath(homeDir))).toBe(true);

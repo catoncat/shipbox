@@ -15,6 +15,7 @@ import { resolveRepoRootForApp } from './repo';
 import {
   DEFAULT_MAX_CONCURRENT_WORKERS, DEFAULT_WORKER_IDLE_TIMEOUT_MS, DEFAULT_WORKER_MODELS,
   DEFAULT_WORKER_TIMEOUT_MS, MAX_CONCURRENT_WORKERS_LIMIT, resolvePolicyForApp,
+  selectWorkerModel,
 } from './policy';
 import { discoverInstalledSkills, type InstalledSkill } from './skills';
 import { emitSelfHealIncident } from './self-heal';
@@ -820,7 +821,7 @@ export function createAcpWorkerPlugin(options: AcpWorkerPluginOptions): DaemonPl
         repoRoot, store: ctx.store, logger: ctx.logger, homeDir, workerManager: manager,
         runner: options.runner ?? (options.spawnImpl ? 'agy-acp' : policy.dispatch.runner),
         runnerCommand: options.runnerCommand !== undefined ? options.runnerCommand : policy.dispatch.runnerCommand,
-        workerModel: decision.workerModel ?? policy.dispatch.workerModelByTrack[wo.track],
+        workerModel: decision.workerModel ?? selectWorkerModel(policy.dispatch, wo),
         agyBin: options.agyBin, execCmd: options.execCmd, spawnImpl: options.spawnImpl, cliSpawnImpl: options.cliSpawnImpl, inbox: options.inbox,
         promptTimeoutMs: options.promptTimeoutMs ?? policy.dispatch.workerTimeoutMs,
         idleTimeoutMs: options.idleTimeoutMs, killGraceMs: options.killGraceMs,

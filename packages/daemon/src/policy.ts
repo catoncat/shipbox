@@ -11,7 +11,7 @@ import {
   type DispatchPolicyConfig, type DispatchPolicyPatch, type DispatchTarget,
   type ResolvedDaemonPolicy, type SelfHealPolicyConfig, type SelfHealPolicyPatch,
   type TriageEngine, type TriagePolicyConfig,
-  type TriageRoute, type WorkOrderTrack,
+  type TriageRoute, type WorkOrderTrack, type WorkOrderRecord,
 } from './types';
 
 export const DEFAULT_DAEMON_HTTP_PORT = 4195;
@@ -52,6 +52,7 @@ export const DEFAULT_DISPATCH_POLICY: DispatchPolicyConfig = {
   defaultTarget: 'acp-worker',
   runner: DEFAULT_AGENT_RUNNER,
   runnerCommand: null,
+  economyWorkerModel: null,
   workerModelByTrack: DEFAULT_WORKER_MODELS,
   injectSkillsByRoute: DEFAULT_SKILLS_BY_ROUTE,
   maxConcurrentWorkers: DEFAULT_MAX_CONCURRENT_WORKERS,
@@ -131,6 +132,8 @@ function sanitizeDispatchPatch(raw: unknown): DispatchPolicyPatch | undefined {
     const runnerCmd = nonEmptyString(raw.runnerCommand);
     if (runnerCmd) out.runnerCommand = runnerCmd;
   }
+  const economyModel = nonEmptyString(raw.economyWorkerModel);
+  if (raw.economyWorkerModel === null || economyModel) out.economyWorkerModel = economyModel ?? null;
   if (isPlainObject(raw.workerModelByTrack)) {
     const models: Partial<Record<WorkOrderTrack, string>> = {};
     for (const [k, v] of Object.entries(raw.workerModelByTrack)) {
@@ -310,6 +313,9 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
       runnerCommand: aD?.runnerCommand !== undefined
         ? (nonEmptyString(aD.runnerCommand) ?? null)
         : (gD?.runnerCommand !== undefined ? (nonEmptyString(gD.runnerCommand) ?? null) : DEFAULT_DISPATCH_POLICY.runnerCommand),
+      economyWorkerModel: aD?.economyWorkerModel === null
+        ? null
+        : (nonEmptyString(aD?.economyWorkerModel) ?? nonEmptyString(gD?.economyWorkerModel) ?? null),
       workerModelByTrack,
       injectSkillsByRoute,
       maxConcurrentWorkers: clampInt(finiteNum(aD?.maxConcurrentWorkers) ?? finiteNum(gD?.maxConcurrentWorkers), 1, MAX_CONCURRENT_WORKERS_LIMIT, DEFAULT_DISPATCH_POLICY.maxConcurrentWorkers),
@@ -342,6 +348,14 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
 
 export async function loadPolicyModule(modulePath: string | undefined, baseDir?: string): Promise<ShipboxDaemonHooks | null> {
   return loadDaemonHooks(modulePath, baseDir);
+}
+
+export function selectWorkerModel(
+  dispatch: DispatchPolicyConfig,
+  order: Pick<WorkOrderRecord, 'track' | 'workerTier'>,
+): string {
+  if (order.workerTier === 'economy' && dispatch.economyWorkerModel) return dispatch.economyWorkerModel;
+  return dispatch.workerModelByTrack[order.track];
 }
 
 export type { DaemonPolicyHooks };

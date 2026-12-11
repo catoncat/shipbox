@@ -423,7 +423,9 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
       fb_cross: { route: 'merge', track: 'C', title: 'Cross dup', reason: 'Dup cross', mergeIntoWorkOrderId: 'wo_other_app' },
       fb_closed_ship: { route: 'merge', track: 'C', title: 'Shipped dup', reason: 'Dup shipped', mergeIntoWorkOrderId: 'wo_shipped' },
       fb_closed_drop: { route: 'merge', track: 'C', title: 'Dropped dup', reason: 'Dup dropped', mergeIntoWorkOrderId: 'wo_dropped' },
-      fb_manual_acp: { route: 'auto_acp', track: 'A', title: 'Manual bug', reason: 'Reproducible bug' },
+      fb_manual_acp: { route: 'auto_acp', track: 'A', title: 'Manual bug', reason: 'Reproducible bug', workerTier: 'economy' },
+      fb_complex_acp: { route: 'auto_acp', track: 'A', title: 'Complex bug', reason: 'Uncertain source', workerTier: 'standard' },
+      fb_invalid_tier: { route: 'auto_acp', track: 'A', title: 'Unclassified bug', reason: 'Needs investigation', workerTier: 'custom-model' },
       fb_manual_rex: { route: 'escalate_rex', track: 'B', title: 'Manual escalation', reason: 'Urgent' },
     };
     const mockAcp = createMockAcpHarness(async ({ prompt, sendUpdate }) => {
@@ -437,7 +439,10 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
     const baseOpts = {
       store, logger: silentLogger, homeDir, triagePool: pool,
       loadGlobalConfig: createDefaultGlobalConfig,
-      loadDaemonConfig: () => ({ mode: 'acp-triage' as const, repoPaths: { 'shop-web': repoDir }, triage: { engine: 'agy-acp' as const, autoRunBugfix: true } }),
+      loadDaemonConfig: (): DaemonLocalConfig => ({
+        mode: 'acp-triage', repoPaths: { 'shop-web': repoDir }, triage: { engine: 'agy-acp', autoRunBugfix: true },
+        dispatch: { economyWorkerModel: 'economy-model', workerModelByTrack: { A: 'standard-model' } },
+      }),
     };
     const rSelf = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(1, { threadId: 'fb_self' }), forceWorkOrderId: 'wo_self' });
     expect(promptsSeen.fb_self).not.toContain('- wo_self |');
@@ -452,7 +457,13 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
     const rAcp = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(5, { threadId: 'fb_manual_acp' }), allowAutoDispatch: false });
     const rRex = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(6, { threadId: 'fb_manual_rex' }), allowAutoDispatch: false });
     expect(rAcp.workOrder).toMatchObject({ status: 'needs_human', triageRoute: 'auto_acp' });
-    expect(rAcp.decision.action).toBe('ignore');
+    expect(rAcp.decision).toMatchObject({ action: 'ignore', workerModel: 'economy-model' });
+    expect(store.getWorkOrder(rAcp.workOrder.id)).toMatchObject({ workerTier: 'economy', workerModel: null });
+    const complex = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(7, { threadId: 'fb_complex_acp' }) });
+    expect(complex.decision).toMatchObject({ action: 'dispatch', workerModel: 'standard-model' });
+    const invalid = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(8, { threadId: 'fb_invalid_tier' }) });
+    expect(invalid.decision).toMatchObject({ action: 'dispatch', workerModel: 'standard-model' });
+    expect(store.getWorkOrder(invalid.workOrder.id)?.workerTier).toBeNull();
     expect(rRex.workOrder).toMatchObject({ status: 'needs_human', triageRoute: 'escalate_rex' });
     expect(rRex.decision.action).toBe('ignore');
     await pool.close();

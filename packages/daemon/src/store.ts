@@ -18,7 +18,7 @@ interface WorkOrderRow {
   worktree_path: string | null; session_ref: string | null; primary_thread_id: string | null;
   triage_route: string | null; triage_reason: string | null; triage_model: string | null;
   triage_cost_cny: number | null; triage_summary: string | null; acp_session_id: string | null;
-  account_slot: number | null; worker_model: string | null; worker_cost_cny: number | null;
+  account_slot: number | null; worker_model: string | null; worker_cost_cny: number | null; worker_tier: string | null;
   injected_skills_json: string | null; worker_summary: string | null; worker_error: string | null; created_at: string; updated_at: string;
 }
 
@@ -53,7 +53,7 @@ const WORK_ORDER_MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ['primary_thread_id', 'TEXT'], ['triage_route', 'TEXT'], ['triage_reason', 'TEXT'],
   ['triage_model', 'TEXT'], ['triage_cost_cny', 'REAL'], ['triage_summary', 'TEXT'],
   ['acp_session_id', 'TEXT'], ['account_slot', 'INTEGER'], ['worker_model', 'TEXT'],
-  ['worker_cost_cny', 'REAL'], ['injected_skills_json', 'TEXT'], ['worker_summary', 'TEXT'], ['worker_error', 'TEXT'],
+  ['worker_cost_cny', 'REAL'], ['worker_tier', 'TEXT'], ['injected_skills_json', 'TEXT'], ['worker_summary', 'TEXT'], ['worker_error', 'TEXT'],
 ];
 
 const pickField = <T>(incoming: T | undefined, existing: T | null | undefined): T | null =>
@@ -116,7 +116,7 @@ export class DaemonStore implements DaemonStoreApi {
         track TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'feedback', worktree_path TEXT, session_ref TEXT,
         primary_thread_id TEXT, triage_route TEXT, triage_reason TEXT, triage_model TEXT,
         triage_cost_cny REAL, triage_summary TEXT, acp_session_id TEXT,
-        account_slot INTEGER, worker_model TEXT, worker_cost_cny REAL,
+        account_slot INTEGER, worker_model TEXT, worker_cost_cny REAL, worker_tier TEXT,
         injected_skills_json TEXT, worker_summary TEXT, worker_error TEXT,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL
       );
@@ -260,6 +260,7 @@ export class DaemonStore implements DaemonStoreApi {
       acpSessionId: row.acp_session_id ?? null,
       accountSlot: typeof row.account_slot === 'number' && Number.isInteger(row.account_slot) && row.account_slot >= 1 ? row.account_slot : null,
       workerModel: row.worker_model ?? null,
+      workerTier: row.worker_tier === 'economy' || row.worker_tier === 'standard' ? row.worker_tier : null,
       workerCostCny: typeof row.worker_cost_cny === 'number' && Number.isFinite(row.worker_cost_cny) ? row.worker_cost_cny : null,
       injectedSkills: parseSkillsJson(row.injected_skills_json),
       workerSummary: row.worker_summary ?? null,
@@ -302,8 +303,8 @@ export class DaemonStore implements DaemonStoreApi {
            id, app_id, title, status, track, kind, worktree_path, session_ref,
            primary_thread_id, triage_route, triage_reason, triage_model,
            triage_cost_cny, triage_summary, acp_session_id, account_slot, worker_model, worker_cost_cny,
-           injected_skills_json, worker_summary, worker_error, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           worker_tier, injected_skills_json, worker_summary, worker_error, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            app_id = excluded.app_id, title = excluded.title, status = excluded.status,
            track = excluded.track, kind = excluded.kind, worktree_path = excluded.worktree_path,
@@ -312,7 +313,7 @@ export class DaemonStore implements DaemonStoreApi {
            triage_model = excluded.triage_model, triage_cost_cny = excluded.triage_cost_cny,
            triage_summary = excluded.triage_summary, acp_session_id = excluded.acp_session_id,
            account_slot = excluded.account_slot, worker_model = excluded.worker_model,
-           worker_cost_cny = excluded.worker_cost_cny,
+           worker_cost_cny = excluded.worker_cost_cny, worker_tier = excluded.worker_tier,
            injected_skills_json = excluded.injected_skills_json, worker_summary = excluded.worker_summary,
            worker_error = excluded.worker_error, updated_at = excluded.updated_at`,
         [
@@ -329,6 +330,7 @@ export class DaemonStore implements DaemonStoreApi {
           accountSlot,
           pickField(input.workerModel, existing?.worker_model),
           workerCostCny,
+          pickField(input.workerTier, existing?.worker_tier),
           injectedSkillsJson,
           pickField(input.workerSummary, existing?.worker_summary),
           pickField(input.workerError, existing?.worker_error),

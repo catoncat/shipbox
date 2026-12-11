@@ -270,6 +270,7 @@ export function normalizeVerdictObj(obj: Record<string, unknown>, fallbackTitle:
   const confidence = typeof obj.confidence === 'number' && Number.isFinite(obj.confidence) ? Math.min(1, Math.max(0, obj.confidence)) : undefined;
   return {
     route, track, title, reason,
+    ...(route === 'auto_acp' && (obj.workerTier === 'economy' || obj.workerTier === 'standard') ? { workerTier: obj.workerTier } : {}),
     ...(acceptance ? { acceptance } : {}),
     ...(mergeId ? { mergeIntoWorkOrderId: mergeId } : {}),
     ...(targetRexBlockId ? { targetRexBlockId } : {}),
@@ -286,8 +287,9 @@ export function parseAcpTriageVerdict(rawText: string, fallbackTitle: string): A
     : { route: 'needs_human', track: 'B', title: cleanOneLine(fallbackTitle, 140) || 'Untitled feedback', reason: 'Malformed ACP triage JSON; routed to human review' };
 }
 
-export function buildTriageSystemPrompt(policyAppend?: string, autonomousDefault = true): string {
-  const schema = '{"route":"ignore|reply_user|append_rex|merge|auto_acp|escalate_rex|needs_human","track":"A|B|C","title":"<=80字业务标题","reason":"<=160字判断依据(区分原话/线索/推论)","acceptance":"<=240字可观察验收条件(派开发时必填)|null","mergeIntoWorkOrderId":"<id>|null","targetRexBlockId":"<blockId>|null","targetRexSessionId":"<sessionId>|null","replyDraft":{"body":"...","status":"needs_info|resolved","quickReplies":["选项1","选项2"]}|null,"recommendedSkills":["skill-id"],"confidence":0.0}';
+export function buildTriageSystemPrompt(policyAppend?: string, autonomousDefault = true, economyWorkerEnabled = false): string {
+  const workerTierField = economyWorkerEnabled ? '"workerTier":"economy|standard|null",' : '';
+  const schema = `{${workerTierField}"route":"ignore|reply_user|append_rex|merge|auto_acp|escalate_rex|needs_human","track":"A|B|C","title":"<=80字业务标题","reason":"<=160字判断依据(区分原话/线索/推论)","acceptance":"<=240字可观察验收条件(派开发时必填)|null","mergeIntoWorkOrderId":"<id>|null","targetRexBlockId":"<blockId>|null","targetRexSessionId":"<sessionId>|null","replyDraft":{"body":"...","status":"needs_info|resolved","quickReplies":["选项1","选项2"]}|null,"recommendedSkills":["skill-id"],"confidence":0.0}`;
   const prdDiscipline = [
     'DEMAND-MANAGER MINDSET (you manage product intake, NOT blind code execution):',
     '- Resolve with a proportionate response: answer directly if no code change is needed; ask before coding when key user intent is missing; dispatch engineering ONLY when the goal, target object/page, and observable acceptance criteria are clear.',
@@ -321,6 +323,10 @@ export function buildTriageSystemPrompt(policyAppend?: string, autonomousDefault
     `Output ONLY one JSON object: ${schema}`,
     prdDiscipline,
     routingGuide,
+    ...(economyWorkerEnabled ? [
+      'For auto_acp, choose workerTier by execution complexity. Choose economy for bounded, reproducible changes with clear acceptance, such as copy edits, localized UI fixes, and small bug fixes.',
+      'Choose standard for uncertain root causes, changes spanning multiple systems, or work involving permissions, data integrity, migrations, or production incidents. Use standard when unsure. For other routes use null.',
+    ] : []),
   ].join('\n');
   const extra = policyAppend?.trim();
   return extra ? `${base}\n\nAdditional policy instructions:\n${extra}` : base;

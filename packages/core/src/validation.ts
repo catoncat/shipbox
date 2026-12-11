@@ -267,7 +267,12 @@ function parseDiagnostics(raw: unknown): FeedbackDiagnostics {
       });
     }
   }
-  return { consoleErrors, failedRequests };
+  const captureWarning = clampString(raw.captureWarning, 240) || undefined;
+  return {
+    consoleErrors,
+    failedRequests,
+    ...(captureWarning ? { captureWarning } : {}),
+  };
 }
 
 export interface DecodedScreenshot {

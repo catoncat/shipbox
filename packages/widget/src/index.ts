@@ -31,10 +31,14 @@ export {
   type ErrorBeaconOptions,
 } from './error-beacon.ts';
 export {
+  CAPTURE_OVERALL_TIMEOUT_MS,
   captureViewportCanvas,
+  captureViewportWithMeta,
   extractAnchorsForAnnotation,
   renderAnnotatedDataUrl,
   renderThumbDataUrl,
+  type CaptureFailureReason,
+  type ViewportCaptureOutcome,
 } from './capture.ts';
 export type {
   AssetSummary,

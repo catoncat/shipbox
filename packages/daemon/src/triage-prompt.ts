@@ -85,8 +85,12 @@ export function formatFeedbackDiagnosticsLines(feedback: FeedbackDetail | null |
   const consoleMap = new Map<string, string>();
   const reqMap = new Map<string, string>();
   const corrMap = new Map<string, CorrelatedErrorSummary>();
+  let captureWarning = '';
 
   for (const src of sources) {
+    if (!captureWarning && src.captureWarning) {
+      captureWarning = cleanOneLine(src.captureWarning, 200);
+    }
     for (const e of src.consoleErrors ?? []) {
       const msg = cleanOneLine(e.message, 160);
       if (!msg) continue;
@@ -125,6 +129,9 @@ export function formatFeedbackDiagnosticsLines(feedback: FeedbackDetail | null |
   }
 
   const lines: string[] = [];
+  if (captureWarning) {
+    lines.push(`captureWarning: ${captureWarning}`);
+  }
   const consoleEntries = [...consoleMap.values()].slice(-5);
   if (consoleEntries.length > 0) {
     lines.push(`consoleErrors: ${consoleEntries.join(' | ')}`);

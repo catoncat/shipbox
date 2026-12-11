@@ -78,6 +78,7 @@ export interface FeedbackDiagnostics {
   readonly consoleErrors: readonly ConsoleErrorEntry[];
   readonly failedRequests: readonly FailedRequestEntry[];
   readonly correlatedErrors?: readonly CorrelatedErrorSummary[];
+  readonly captureWarning?: string;
 }
 
 export type AssetKind = 'screenshot' | 'attachment';

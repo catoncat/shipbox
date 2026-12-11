@@ -175,6 +175,7 @@ export interface WidgetStrings {
 
   // Toasts & validation
   readonly toastCapturing: string;
+  readonly toastCaptureFallback: string;
   readonly toastFrozenHotkey: string;
   readonly toastFrozenDelay: string;
   readonly toastRemovedUndoable: string;
@@ -374,6 +375,7 @@ export const EN_STRINGS: Readonly<WidgetStrings> = {
   notifExtraUpdates: '+{count} more',
 
   toastCapturing: 'Freezing screen…',
+  toastCaptureFallback: "Couldn't freeze screenshot; you can still annotate or click Annotate to retry",
   toastFrozenHotkey: 'Screen frozen',
   toastFrozenDelay: 'Screen frozen. Drag to highlight.',
   toastRemovedUndoable: 'Removed (⌘Z to undo)',
@@ -571,6 +573,7 @@ export const ZH_STRINGS: Readonly<WidgetStrings> = {
   notifExtraUpdates: '另有 {count} 条更新',
 
   toastCapturing: '正在定格画面…',
+  toastCaptureFallback: '当前页面截屏未能定格；可继续框选说明，或点「标注」重试',
   toastFrozenHotkey: '已原位定格画面',
   toastFrozenDelay: '已定格当前画面，直接拖拽框选',
   toastRemovedUndoable: '已移除（⌘Z 可撤销）',

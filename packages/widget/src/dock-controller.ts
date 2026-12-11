@@ -1,5 +1,5 @@
 import type { FeedbackViewport } from '../../core/src/types.ts';
-import { captureViewportCanvas } from './capture.ts';
+import { captureViewportWithMeta, type ViewportCaptureOutcome } from './capture.ts';
 import { createDockDom, type DockDomRefs } from './dock-dom.ts';
 import { DEFAULT_WIDGET_I18N, type WidgetI18n } from './i18n.ts';
 import { SLOW_CAPTURE_MIN_MS } from './perf-observer.ts';
@@ -23,6 +23,17 @@ export interface DockControllerCallbacks {
   readonly onRedo: () => void;
   readonly onFinishTarget: (target: DockTarget) => void;
   readonly onSlowCapture?: (durationMs: number, timedOut: boolean) => void;
+  readonly onCaptureFailed?: (outcome: ViewportCaptureOutcome) => void;
+}
+
+function formatCaptureWarning(outcome: ViewportCaptureOutcome): string {
+  const ms = Math.round(outcome.elapsedMs);
+  if (outcome.failureReason === 'timeout') return `screenshot_capture_timeout (${ms}ms)`;
+  if (outcome.failureReason === 'error') {
+    const detail = outcome.errorDetail?.trim();
+    return detail ? `screenshot_capture_error (${ms}ms): ${detail}`.slice(0, 200) : `screenshot_capture_error (${ms}ms)`;
+  }
+  return `screenshot_capture_empty (${ms}ms)`;
 }
 
 export class DockController {
@@ -56,14 +67,14 @@ export class DockController {
   hasTarget(): boolean { return Boolean(this.target); }
   getTarget(): DockTarget | null { return this.target; }
 
-  showToast(msg: string): void {
+  showToast(msg: string, durationMs = 2000): void {
     this.dom.toastEl.textContent = msg;
     this.dom.toastEl.classList.add('show');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
       this.toastTimer = null;
       this.dom.toastEl.classList.remove('show');
-    }, 2000);
+    }, durationMs);
   }
 
   clearCountdown(): void {
@@ -81,16 +92,16 @@ export class DockController {
     }
   }
 
-  async setMode(nextMode: 'browse' | 'mark'): Promise<void> {
-    if (this.cb.isDestroyed()) return;
+  async setMode(nextMode: 'browse' | 'mark'): Promise<boolean> {
+    if (this.cb.isDestroyed()) return false;
     if (nextMode === 'browse') {
       this.cancelInFlightCapture();
       this.dockMode = 'browse';
       this.cb.stage.hide(true);
       this.cb.syncUi();
-      return;
+      return false;
     }
-    if (this.activeCaptureSeq !== 0 && this.dockMode === 'mark' && !this.cb.sheet.isOpen()) return;
+    if (this.activeCaptureSeq !== 0 && this.dockMode === 'mark' && !this.cb.sheet.isOpen()) return false;
     this.clearCountdown();
     if (this.cb.sheet.isOpen()) this.cb.sheet.close();
     const mySeq = ++this.captureSeq;
@@ -103,7 +114,12 @@ export class DockController {
       height: Math.max(1, Math.round(window.innerHeight)),
       dpr: Math.round((window.devicePixelRatio || 1) * 100) / 100,
     };
-    let canvas: HTMLCanvasElement | null = null;
+    let outcome: ViewportCaptureOutcome = {
+      canvas: null,
+      elapsedMs: 0,
+      timedOut: false,
+      failureReason: 'empty',
+    };
     const slowHintTimer = window.setTimeout(() => {
       if (!this.cb.isDestroyed() && this.activeCaptureSeq === mySeq) {
         this.showToast(this.i18n.strings.toastCapturing);
@@ -111,22 +127,33 @@ export class DockController {
     }, 260);
     const captureStartedAt = performance.now();
     try {
-      canvas = await captureViewportCanvas();
+      outcome = await captureViewportWithMeta();
     } finally {
-      const elapsedMs = performance.now() - captureStartedAt;
-      if (elapsedMs >= SLOW_CAPTURE_MIN_MS) this.cb.onSlowCapture?.(elapsedMs, canvas === null);
+      const elapsedMs = outcome.elapsedMs > 0 ? outcome.elapsedMs : performance.now() - captureStartedAt;
+      if (outcome.timedOut || elapsedMs >= SLOW_CAPTURE_MIN_MS) {
+        this.cb.onSlowCapture?.(elapsedMs, outcome.timedOut);
+      }
+      if (!outcome.canvas) {
+        this.cb.onCaptureFailed?.({ ...outcome, elapsedMs });
+      }
       window.clearTimeout(slowHintTimer);
       if (this.activeCaptureSeq === mySeq) {
         this.activeCaptureSeq = 0;
       }
     }
-    if (this.cb.isDestroyed()) return;
+    if (this.cb.isDestroyed()) return false;
     if (mySeq !== this.captureSeq || !this.dockOpen || this.dockMode !== 'mark') {
       this.cb.syncUi();
-      return;
+      return false;
     }
-    this.cb.stage.show(canvas, viewport);
+    const captureWarning = outcome.canvas ? null : formatCaptureWarning(outcome);
+    this.cb.stage.show(outcome.canvas, viewport, captureWarning);
     this.cb.syncUi();
+    if (!outcome.canvas) {
+      this.showToast(this.i18n.strings.toastCaptureFallback, 4500);
+      return false;
+    }
+    return true;
   }
 
   async open(initialMode: 'browse' | 'mark', target: DockTarget | null): Promise<void> {
@@ -174,8 +201,8 @@ export class DockController {
 
   freezeFromHotkey(): void {
     this.dockOpen = true;
-    void this.setMode('mark').then(() => {
-      if (!this.cb.isDestroyed()) this.showToast(this.i18n.strings.toastFrozenHotkey);
+    void this.setMode('mark').then((captured) => {
+      if (captured && !this.cb.isDestroyed()) this.showToast(this.i18n.strings.toastFrozenHotkey);
     });
   }
 
@@ -191,8 +218,8 @@ export class DockController {
       sec -= 1;
       if (sec <= 0) {
         this.clearCountdown();
-        void this.setMode('mark').then(() => {
-          if (!this.cb.isDestroyed() && this.dockOpen && this.dockMode === 'mark') {
+        void this.setMode('mark').then((captured) => {
+          if (captured && !this.cb.isDestroyed() && this.dockOpen && this.dockMode === 'mark') {
             this.showToast(this.i18n.strings.toastFrozenDelay);
           }
         });

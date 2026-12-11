@@ -8,7 +8,7 @@ const WEBP_QUALITY = 0.72;
 const JPEG_FALLBACK_QUALITY = 0.75;
 const MAX_PNG_DATA_URL_LEN = 2_000_000;
 const CAPTURE_FETCH_TIMEOUT_MS = 1200;
-const CAPTURE_OVERALL_TIMEOUT_MS = 2500;
+export const CAPTURE_OVERALL_TIMEOUT_MS = 8000;
 const OFFSCREEN_MARGIN_PX = 48;
 const MAX_PREENCODED_IMAGE_CHARS = 4_000_000;
 const ACCENT_RED = '#e5484d';
@@ -191,11 +191,41 @@ export function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Prom
   });
 }
 
-export async function captureViewportCanvas(options?: {
+export type CaptureFailureReason = 'timeout' | 'error' | 'empty';
+
+export interface ViewportCaptureOutcome {
+  readonly canvas: HTMLCanvasElement | null;
+  readonly elapsedMs: number;
+  readonly timedOut: boolean;
+  readonly failureReason: CaptureFailureReason | null;
+  readonly errorDetail?: string;
+}
+
+const TIMEOUT_SENTINEL = Symbol('capture-timeout');
+
+function formatCaptureError(err: unknown): string {
+  if (err instanceof Error) {
+    const head = `${err.name || 'Error'}: ${err.message || ''}`.trim();
+    return head.slice(0, 140);
+  }
+  return String(err ?? 'unknown').trim().slice(0, 140) || 'unknown';
+}
+
+export async function captureViewportWithMeta(options?: {
   readonly timeoutMs?: number;
-}): Promise<HTMLCanvasElement | null> {
+}): Promise<ViewportCaptureOutcome> {
+  const startedAt = typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+  const elapsed = (): number =>
+    Math.max(
+      0,
+      (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
+        - startedAt,
+    );
+
   if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return null;
+    return { canvas: null, elapsedMs: elapsed(), timedOut: false, failureReason: 'empty' };
   }
   const vw = Math.max(1, Math.round(window.innerWidth));
   const vh = Math.max(1, Math.round(window.innerHeight));
@@ -205,6 +235,8 @@ export async function captureViewportCanvas(options?: {
   const filter = createViewportNodeFilter(vw, vh);
   const overallTimeoutMs = options?.timeoutMs ?? CAPTURE_OVERALL_TIMEOUT_MS;
 
+  let capturedError: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const captureOpts = {
       width: vw,
@@ -212,7 +244,7 @@ export async function captureViewportCanvas(options?: {
       scale,
       backgroundColor: resolvePageBackground(),
       timeout: CAPTURE_FETCH_TIMEOUT_MS,
-      font: hasLoadedCustomFonts() ? ({} as const) : (false as const),
+      font: hasLoadedCustomFonts() ? ({ preferredFormat: 'woff2' } as const) : (false as const),
       fetchFn: async (rawUrl: string) =>
         preencoded.get(rawUrl) ?? preencoded.get(toAbsoluteUrl(rawUrl)) ?? TRANSPARENT_PIXEL_DATA_URL,
       fetch: {
@@ -224,31 +256,83 @@ export async function captureViewportCanvas(options?: {
       },
       filter,
     };
-    const capturePromise = (async (): Promise<HTMLCanvasElement | null> => {
-      if (typeof modernScreenshot.createContext === 'function') {
-        // Bypass waitUntilLoad blocking the full timeout on below-the-fold loading="lazy" images;
-        // visible decoded images are already pre-encoded above.
-        const ctx = await modernScreenshot.createContext(document.documentElement, {
-          ...captureOpts,
-          timeout: 1,
-        });
-        try {
-          ctx.timeout = overallTimeoutMs;
-          return await modernScreenshot.domToCanvas(ctx);
-        } finally {
-          modernScreenshot.destroyContext?.(ctx);
+    const capturePromise: Promise<HTMLCanvasElement | null> = (async (): Promise<HTMLCanvasElement | null> => {
+      try {
+        if (typeof modernScreenshot.createContext === 'function') {
+          // Bypass waitUntilLoad blocking the full timeout on below-the-fold loading="lazy" images;
+          // visible decoded images are already pre-encoded above.
+          const ctx = await modernScreenshot.createContext(document.documentElement, {
+            ...captureOpts,
+            timeout: 1,
+          });
+          try {
+            // Bound sub-resource/font fetches tightly while allowing slower CPUs to finish rendering.
+            ctx.timeout = Math.min(CAPTURE_FETCH_TIMEOUT_MS, overallTimeoutMs);
+            return await modernScreenshot.domToCanvas(ctx);
+          } finally {
+            modernScreenshot.destroyContext?.(ctx);
+          }
         }
+        return await modernScreenshot.domToCanvas(document.documentElement, captureOpts);
+      } catch (err) {
+        capturedError = formatCaptureError(err);
+        return null;
       }
-      return await modernScreenshot.domToCanvas(document.documentElement, captureOpts);
     })();
-    const canvas = await raceWithTimeout(capturePromise, overallTimeoutMs);
-    if (!canvas || canvas.width < 1 || canvas.height < 1) {
-      return null;
+
+    const timeoutPromise = new Promise<typeof TIMEOUT_SENTINEL>((resolve) => {
+      timer = setTimeout(() => {
+        timer = null;
+        resolve(TIMEOUT_SENTINEL);
+      }, overallTimeoutMs);
+      (timer as unknown as { unref?: () => void })?.unref?.();
+    });
+
+    const settled = await Promise.race([capturePromise, timeoutPromise]);
+    if (settled === TIMEOUT_SENTINEL) {
+      return {
+        canvas: null,
+        elapsedMs: elapsed(),
+        timedOut: true,
+        failureReason: 'timeout',
+      };
     }
-    return canvas;
-  } catch {
-    return null;
+    if (!settled || settled.width < 1 || settled.height < 1) {
+      return {
+        canvas: null,
+        elapsedMs: elapsed(),
+        timedOut: false,
+        failureReason: capturedError ? 'error' : 'empty',
+        ...(capturedError ? { errorDetail: capturedError } : {}),
+      };
+    }
+    return {
+      canvas: settled,
+      elapsedMs: elapsed(),
+      timedOut: false,
+      failureReason: null,
+    };
+  } catch (err) {
+    return {
+      canvas: null,
+      elapsedMs: elapsed(),
+      timedOut: false,
+      failureReason: 'error',
+      errorDetail: formatCaptureError(err),
+    };
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
   }
+}
+
+export async function captureViewportCanvas(options?: {
+  readonly timeoutMs?: number;
+}): Promise<HTMLCanvasElement | null> {
+  const outcome = await captureViewportWithMeta(options);
+  return outcome.canvas;
 }
 
 function traceRoundedRect(

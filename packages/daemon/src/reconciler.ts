@@ -5,6 +5,7 @@ import type { FeedbackDetail, InboxAdminClient } from './plugin-acp-triage';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { listAllLiveRexBlockIds, resolveRexBinary } from './rex-live';
 import { emitSelfHealIncident } from './self-heal';
+import { isRepoShipLockHeld } from './ship-isolated';
 import type {
   DaemonLogger, DaemonStoreApi, SelfHealIncidentHandler, WorkOrderStatus,
 } from './types';
@@ -294,7 +295,7 @@ export class DaemonReconciler {
     let cleaned = 0;
     for (const wo of closedWithWt) {
       const repoRoot = resolveRepoRoot(wo.appId);
-      if (!repoRoot) continue;
+      if (!repoRoot || isRepoShipLockHeld(repoRoot, homeDir)) continue;
       const res = await cleanupWorktreeIfSafe({
         homeDir, repoRoot, worktreePath: wo.worktreePath!, branchName: sanitizeWorktreeBranch(wo.id), execCmd, logger,
       });
@@ -347,7 +348,14 @@ export class DaemonReconciler {
         branchSha = br.exitCode === 0 ? (br.stdout.trim() || null) : null;
       }
 
-      if (repoRoot && existsSync(repoRoot) && !wtDirty && await isWorkOrderMergedIntoMain(repoRoot, wo.id, branchSha, execCmd)) {
+      if (
+        repoRoot
+        && existsSync(repoRoot)
+        && !isRepoShipLockHeld(repoRoot, homeDir)
+        && !wtDirty
+        && await isWorkOrderMergedIntoMain(repoRoot, wo.id, branchSha, execCmd)
+      ) {
+        if (isRepoShipLockHeld(repoRoot, homeDir)) continue;
         const latestBeforeClose = store.getWorkOrder(wo.id);
         if (!latestBeforeClose || latestBeforeClose.status !== 'in_progress') continue;
         let cleaned = false;

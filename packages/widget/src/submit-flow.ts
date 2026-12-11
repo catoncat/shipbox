@@ -328,6 +328,15 @@ export function deriveThreadTitleAndMessage(
   return { title, message, viewport };
 }
 
+function mergeSubmissionDiagnostics(
+  base: FeedbackDiagnostics,
+  items: readonly CartItem[],
+): FeedbackDiagnostics {
+  if (base.captureWarning) return base;
+  const warning = items.find(it => Boolean(it.diagnostics?.captureWarning))?.diagnostics?.captureWarning;
+  return warning ? { ...base, captureWarning: warning } : base;
+}
+
 export async function submitCartItems(
   deps: {
     readonly api: WidgetApiClient;
@@ -380,7 +389,7 @@ export async function submitCartItems(
       viewport,
       items: evidences,
       context: submitContext,
-      diagnostics: deps.getDiagnostics(),
+      diagnostics: mergeSubmissionDiagnostics(deps.getDiagnostics(), effectiveItems),
       clientMessageId,
     });
 
@@ -457,7 +466,7 @@ export async function submitRequirementEntry(
       viewport,
       items: evidences,
       context: submitContext,
-      diagnostics: deps.getDiagnostics(),
+      diagnostics: mergeSubmissionDiagnostics(deps.getDiagnostics(), snapshotStaged),
       clientMessageId,
     });
     if (!token.isCurrentEpoch()) return;

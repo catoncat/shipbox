@@ -399,6 +399,11 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
       onSlowCapture: (ms, timedOut) => {
         if (!destroyed) perf.reportSlowCapture(ms, timedOut);
       },
+      onCaptureFailed: (outcome) => {
+        if (!destroyed && outcome.failureReason) {
+          errorBeacon.reportCaptureFailure(outcome.failureReason, outcome.elapsedMs, outcome.errorDetail);
+        }
+      },
     },
   );
 

@@ -46,6 +46,7 @@ export class AnnotationStageController {
   private readonly popSaveBtn: HTMLButtonElement;
 
   private frozenCanvas: HTMLCanvasElement | null = null;
+  private captureWarning: string | null = null;
   private frozenViewport: FeedbackViewport = { width: 1, height: 1, dpr: 1 };
   private selectedId: string | null = null;
   private currentPopRect: BoxRect | null = null;
@@ -88,9 +89,11 @@ export class AnnotationStageController {
   getSelectedId(): string | null { return this.selectedId; }
   isPopoverOpen(): boolean { return this.popOpen; }
   isVisible(): boolean { return this.visible; }
+  hasFrozenCanvas(): boolean { return this.frozenCanvas !== null; }
 
-  show(frozenCanvas: HTMLCanvasElement | null, viewport: FeedbackViewport): void {
+  show(frozenCanvas: HTMLCanvasElement | null, viewport: FeedbackViewport, captureWarning?: string | null): void {
     this.frozenCanvas = frozenCanvas;
+    this.captureWarning = frozenCanvas ? null : (captureWarning?.trim() || null);
     this.frozenViewport = viewport;
     if (frozenCanvas) {
       this.frozenBgCanvas.width = frozenCanvas.width;
@@ -128,6 +131,7 @@ export class AnnotationStageController {
     this.selectedId = null;
     this.visible = false;
     this.frozenCanvas = null;
+    this.captureWarning = null;
     this.stageEl.classList.remove('show', 'pop-open');
     this.boxesLayer.innerHTML = '';
   }
@@ -366,6 +370,10 @@ export class AnnotationStageController {
           }
           const rect = computeMarqueeRect(sx, sy, ev.clientX, ev.clientY, Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), true);
           const meta = this.captureBoxMetadata(rect);
+          const diagSnap = this.cb.getDiagnosticsSnapshot();
+          const itemDiagnostics = this.captureWarning
+            ? { ...diagSnap, captureWarning: this.captureWarning }
+            : diagSnap;
           const item: CartItem = {
             id: makeClientId('it'),
             kind: 'frame',
@@ -377,7 +385,7 @@ export class AnnotationStageController {
             rect,
             viewport: this.frozenViewport,
             anchors: meta.anchors,
-            diagnostics: this.cb.getDiagnosticsSnapshot(),
+            diagnostics: itemDiagnostics,
             shotDataUrl: meta.shotDataUrl,
             thumbDataUrl: meta.thumbDataUrl,
           };

@@ -70,6 +70,7 @@ export interface CloudFeedbackDetailLite extends CloudFeedbackSummaryLite {
       readonly requestId?: string;
     }[];
     readonly correlatedErrors?: readonly CorrelatedErrorSummary[];
+    readonly captureWarning?: string;
   } | null;
   readonly messages?: readonly {
     readonly id: string; readonly role: string; readonly author: string | null; readonly body: string;

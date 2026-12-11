@@ -544,4 +544,31 @@ describe('Shipbox Error Inbox HTTP endpoints & SQLite storage', () => {
     expect(list.items.map((g) => g.kind).sort()).toEqual(['http_5xx', 'slow_interaction', 'slow_interaction']);
     expect((await post(reopened, { ...base, kind: 'bogus', errorName: 'x', message: 'm' })).status).toBe(400);
   });
+
+  test('feedback submission preserves diagnostics.captureWarning end-to-end when screenshot capture degrades', async () => {
+    const { instance } = createTestEnv();
+    const app = await registerApp(instance, {
+      appId: 'erp-app',
+      name: 'ERP',
+      allowedOrigins: ['https://erp.example.com'],
+    });
+    const submitRes = await postPublic(instance, '/v1/feedback', {
+      appId: 'erp-app',
+      message: '排档页希望加预案标记',
+      route: '/schedule',
+      viewport: { width: 1920, height: 992, dpr: 1 },
+      diagnostics: {
+        consoleErrors: [],
+        failedRequests: [],
+        captureWarning: 'screenshot_capture_timeout (8012ms)',
+      },
+    }, { Origin: 'https://erp.example.com', 'X-Shipbox-Key': app.ingestKey });
+    expect(submitRes.status).toBe(201);
+    const { id } = (await submitRes.json()) as { id: string };
+    const detail = (await (await instance.app.request(`/v1/admin/feedback/${id}`, { headers: adminHeaders() })).json()) as {
+      feedback: FeedbackDetailRecord;
+    };
+    expect(detail.feedback.hasScreenshot).toBe(false);
+    expect(detail.feedback.diagnostics.captureWarning).toBe('screenshot_capture_timeout (8012ms)');
+  });
 });

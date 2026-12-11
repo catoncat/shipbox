@@ -20,6 +20,26 @@ function resolveShipLockPath(homeDir: string, repoKey: string): string {
   return path.join(path.resolve(homeDir), '.local', 'state', 'shipbox', 'locks', `ship-${hash}.lock`);
 }
 
+function isLockFileHeld(lockPath: string): boolean {
+  if (!existsSync(lockPath)) return false;
+  try {
+    const raw = readFileSync(lockPath, 'utf8');
+    const holderPid = Number.parseInt(raw.split(/\r?\n/)[0]?.trim() ?? '', 10);
+    const st = statSync(lockPath);
+    const isStale = (Number.isInteger(holderPid) && holderPid > 0 && !isPidAlive(holderPid))
+      || (Date.now() - st.mtimeMs > LOCK_STALE_MS);
+    return !isStale;
+  } catch {
+    return false;
+  }
+}
+
+export function isRepoShipLockHeld(repoKey: string, homeDir: string): boolean {
+  const resolvedKey = path.resolve(repoKey);
+  if (activeRepos.has(resolvedKey) || activeRepos.has(repoKey)) return true;
+  return isLockFileHeld(resolveShipLockPath(homeDir, resolvedKey));
+}
+
 function tryAcquireFileLock(lockPath: string): boolean {
   mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
   const payload = `${process.pid}\n${Date.now()}\n`;

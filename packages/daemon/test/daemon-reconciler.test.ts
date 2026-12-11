@@ -9,6 +9,7 @@ import type { InboxAdminClient } from '../src/plugin-acp-triage';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { attachWorkOrderInRex, buildRexResumePrompt, defaultExecCmd, type ExecCmdFn } from '../src/plugin-rex';
 import { computeOutboxBackoffMs, DaemonReconciler, enqueueCloudSync } from '../src/reconciler';
+import { acquireCrossProcessRepoShipLock } from '../src/ship-isolated';
 import { DaemonStore } from '../src/store';
 import type { DaemonLogger } from '../src/types';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
@@ -468,6 +469,69 @@ describe('Wave 1 cloud_outbox, DaemonReconciler, worker progressNote sync, wontf
         workerError: null,
       });
     } finally {
+      store.close();
+    }
+  });
+
+  test('reconcileRexWorkOrders and reconcileClosedWorktrees skip convergence & worktree removal while repo ship lock is held', async () => {
+    const root = mkTmpDir('reconciler-ship-lock-');
+    const homeDir = path.join(root, 'home');
+    const repoRoot = path.join(root, 'repo');
+    await initGitRepo(repoRoot);
+    const store = new DaemonStore(':memory:');
+    let releaseShipLock: (() => void) | null = null;
+    try {
+      const branch = sanitizeWorktreeBranch('wo_shipping_now');
+      const wtPath = resolveWorktreePath(homeDir, 'shop-web', 'wo_shipping_now');
+      await ensureWorktree(repoRoot, wtPath, branch, defaultExecCmd);
+      writeFileSync(path.join(wtPath, 'feature.ts'), 'export const shipped = true;\n', 'utf8');
+      await defaultExecCmd('git', ['add', '.'], { cwd: wtPath });
+      await defaultExecCmd('git', ['commit', '-m', 'feat: shipping change'], { cwd: wtPath });
+      // Simulate shipWorkOrder having merged the branch into main while deploy command is still in flight
+      await defaultExecCmd('git', ['merge', '--no-ff', branch, '-m', 'merge(shipbox): shipping (wo_shipping_now)'], { cwd: repoRoot });
+
+      const closedWt = resolveWorktreePath(homeDir, 'shop-web', 'wo_closed_waiting');
+      await ensureWorktree(repoRoot, closedWt, sanitizeWorktreeBranch('wo_closed_waiting'), defaultExecCmd);
+
+      store.upsertWorkOrder({
+        id: 'wo_shipping_now', appId: 'shop-web', title: 'Shipping in flight', status: 'in_progress', track: 'B',
+        sessionRef: 'block:rex-live-ship', worktreePath: wtPath, primaryThreadId: 'fb_ship_1', threadIds: ['fb_ship_1'],
+      });
+      store.upsertWorkOrder({
+        id: 'wo_closed_waiting', appId: 'shop-web', title: 'Closed wt', status: 'shipped', track: 'A',
+        worktreePath: closedWt, primaryThreadId: 'fb_closed_1', threadIds: ['fb_closed_1'],
+      });
+
+      releaseShipLock = await acquireCrossProcessRepoShipLock(repoRoot, homeDir, false);
+      expect(releaseShipLock).not.toBeNull();
+
+      const reconciler = new DaemonReconciler({
+        store, inbox: null, homeDir, logger: silentLogger,
+        resolveRepoRoot: () => repoRoot,
+        rexBin: null,
+        rexGraceMs: 60_000,
+        enableCostSync: false,
+      });
+
+      // While ship lock is held: MUST NOT close work order or delete either worktree
+      const duringShip = await reconciler.reconcileOnce();
+      expect(duringShip.rexConverged).toBe(0);
+      expect(duringShip.worktreesCleaned).toBe(0);
+      expect(store.getWorkOrder('wo_shipping_now')?.status).toBe('in_progress');
+      expect(existsSync(wtPath)).toBe(true);
+      expect(existsSync(closedWt)).toBe(true);
+
+      // Once ship lock releases (e.g. deploy rolled back or finished): reconciler resumes normally
+      releaseShipLock!();
+      releaseShipLock = null;
+      const afterShip = await reconciler.reconcileOnce();
+      expect(afterShip.rexConverged).toBe(1);
+      expect(afterShip.worktreesCleaned).toBe(1);
+      expect(store.getWorkOrder('wo_shipping_now')?.status).toBe('shipped');
+      expect(existsSync(wtPath)).toBe(false);
+      expect(existsSync(closedWt)).toBe(false);
+    } finally {
+      releaseShipLock?.();
       store.close();
     }
   });

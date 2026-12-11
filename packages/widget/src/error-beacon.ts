@@ -6,6 +6,7 @@ export interface FrontendErrorMeta {
 }
 
 export type SlowMetric = 'longtask' | 'slow_capture';
+export type CaptureFailureMetricReason = 'timeout' | 'error' | 'empty';
 
 export interface ErrorBeaconOptions {
   readonly endpoint: string;
@@ -23,6 +24,8 @@ export interface ErrorBeacon {
   reportManualError(err: unknown, meta?: FrontendErrorMeta): boolean;
   /** RUM: errorName = metric ('longtask' | 'slow_capture'); throttled per route + metric + bucket. */
   reportSlowInteraction(metric: SlowMetric, message: string, bucket: string): boolean;
+  /** High-signal error emitted whenever viewport screenshot capture falls back to null. */
+  reportCaptureFailure(reason: CaptureFailureMetricReason, durationMs: number, detail?: string): boolean;
 }
 
 interface BeaconInput {
@@ -319,6 +322,26 @@ export function createErrorBeacon(opts: ErrorBeaconOptions): ErrorBeacon {
         message,
         route: currentPathname(),
         dedupeKey: bucket,
+      });
+    },
+    reportCaptureFailure(reason: CaptureFailureMetricReason, durationMs: number, detail?: string): boolean {
+      let nodes = 0;
+      let viewport = '';
+      try {
+        if (typeof document !== 'undefined' && typeof document.getElementsByTagName === 'function') {
+          nodes = document.getElementsByTagName('*').length;
+        }
+        if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+          viewport = `, viewport=${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`;
+        }
+      } catch {}
+      const suffix = detail?.trim() ? `, detail=${detail.trim().slice(0, 140)}` : '';
+      return dispatch({
+        kind: 'unhandled_error',
+        errorName: reason === 'timeout' ? 'CaptureTimeoutError' : 'CaptureFailedError',
+        message: `screenshot capture ${reason}: ${Math.round(durationMs)}ms, nodes=${nodes}${viewport}${suffix}`,
+        route: currentPathname(),
+        dedupeKey: `capture_${reason}`,
       });
     },
     reportManualError(err: unknown, meta?: FrontendErrorMeta): boolean {

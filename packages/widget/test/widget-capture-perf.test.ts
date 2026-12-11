@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { createViewportNodeFilter, raceWithTimeout } from '../src/capture.ts';
+import {
+  CAPTURE_OVERALL_TIMEOUT_MS,
+  captureViewportWithMeta,
+  createViewportNodeFilter,
+  raceWithTimeout,
+} from '../src/capture.ts';
 import { FakeElement, installDomEnv, type InstalledDomEnv } from './dom-shim.ts';
 
 function withRect(el: FakeElement, rect: { top: number; bottom: number; left?: number; right?: number; width: number; height: number }): FakeElement {
@@ -74,5 +79,14 @@ describe('widget capture viewport pruning and timeout guard', () => {
 
     const belowRow = withRect(env.document.createElement('div'), { top: 1000, bottom: 1120, width: 800, height: 120 });
     expect(filter(belowRow as unknown as Node)).toBe(false);
+  });
+
+  test('CAPTURE_OVERALL_TIMEOUT_MS gives slower desktop CPUs headroom and captureViewportWithMeta classifies failure reason', async () => {
+    expect(CAPTURE_OVERALL_TIMEOUT_MS).toBeGreaterThanOrEqual(6000);
+    const outcome = await captureViewportWithMeta({ timeoutMs: 50 });
+    expect(outcome.canvas).toBeNull();
+    expect(outcome.elapsedMs).toBeGreaterThanOrEqual(0);
+    expect(outcome.failureReason).not.toBeNull();
+    expect(['timeout', 'error', 'empty']).toContain(outcome.failureReason!);
   });
 });

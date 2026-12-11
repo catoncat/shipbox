@@ -108,4 +108,25 @@ describe('widget RUM slow_interaction beacon', () => {
     expect(perf.reportSlowCapture(3000, true)).toBe(false);
     expect(sent).toHaveLength(0);
   });
+
+  test('reportCaptureFailure emits high-signal unhandled_error separate from slow_interaction', () => {
+    const beacon = makeBeacon();
+    expect(beacon.reportCaptureFailure('timeout', 8012)).toBe(true);
+    expect(beacon.reportCaptureFailure('error', 142, 'SecurityError: tainted')).toBe(true);
+    // Repeated same reason within throttle window is deduplicated
+    expect(beacon.reportCaptureFailure('timeout', 8200)).toBe(false);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatchObject({
+      kind: 'unhandled_error',
+      source: 'frontend',
+      errorName: 'CaptureTimeoutError',
+    });
+    expect(String(sent[0]!.message)).toContain('screenshot capture timeout: 8012ms, nodes=1234');
+    expect(sent[1]).toMatchObject({
+      kind: 'unhandled_error',
+      source: 'frontend',
+      errorName: 'CaptureFailedError',
+    });
+    expect(String(sent[1]!.message)).toContain('SecurityError: tainted');
+  });
 });

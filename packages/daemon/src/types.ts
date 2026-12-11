@@ -133,6 +133,8 @@ export interface ProcessedEventRecord extends Omit<ProcessedEventInput, 'process
 
 export type WorkOrderEventKind =
   | 'created'
+  | 'triage_completed'
+  | 'triage_failed'
   | 'run_started'
   | 'followup_started'
   | 'reopened'
@@ -159,6 +161,10 @@ export interface WorkOrderEventRecord {
   readonly error: string | null;
   readonly createdAt: string;
 }
+
+export type InsertWorkOrderEventInput = Omit<WorkOrderEventRecord, 'id' | 'createdAt'> & {
+  readonly createdAt?: string;
+};
 
 export type WorkOrderRoundTrigger = 'initial' | 'rework' | 'followup' | 'retry' | 'rex' | 'manual';
 export type WorkOrderRoundOutcome =
@@ -277,6 +283,7 @@ export interface DaemonStoreApi {
   listOutbox?(filter?: { readonly status?: CloudOutboxStatus; readonly workOrderId?: string }): CloudOutboxRecord[];
   markOutboxDone?(id: number): void;
   markOutboxRetry?(id: number, nextAttemptAt: string, lastError: string): CloudOutboxRecord | null;
+  recordWorkOrderEvent?(input: InsertWorkOrderEventInput): void;
   listWorkOrderEvents?(workOrderId?: string): WorkOrderEventRecord[];
   listProcessedEventsForThreads?(threadIds?: readonly string[]): ProcessedEventRecord[];
   close(): void;
@@ -350,6 +357,7 @@ export interface TriagePolicyConfig {
   readonly engine: TriageEngine;
   readonly model: string;
   readonly maxSessionTurns: number;
+  readonly maxAttempts: number;
   readonly includeScreenshot: boolean;
   readonly autoCloseNoise: boolean;
   readonly autoReplyNeedsInfo: boolean;

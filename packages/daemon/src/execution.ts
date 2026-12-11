@@ -52,6 +52,48 @@ export class QuotaExhaustedError extends Error {
   }
 }
 
+export type AgentResponseFailureKind = 'soft_failure' | 'malformed_response';
+
+const responsePreview = (text: string, maxLen = 480): string =>
+  text.replace(/\s+/g, ' ').trim().slice(0, maxLen);
+
+export class AgentResponseFailureError extends Error {
+  readonly kind: AgentResponseFailureKind;
+  readonly reason: string;
+  readonly responsePreview: string;
+  readonly model: string | null;
+  readonly accountSlot: number | null;
+  readonly sessionId: string | null;
+  readonly stopReason: string | null;
+  readonly costCny: number | null;
+
+  constructor(
+    kind: AgentResponseFailureKind,
+    reason: string,
+    details: {
+      readonly responseText?: string;
+      readonly model?: string | null;
+      readonly accountSlot?: number | null;
+      readonly sessionId?: string | null;
+      readonly stopReason?: string | null;
+      readonly costCny?: number | null;
+    } = {},
+  ) {
+    const label = kind === 'malformed_response' ? 'Malformed agent response' : 'Agent provider error';
+    const model = details.model?.trim() || null;
+    super(`${label}${model ? ` (${model})` : ''}: ${reason}`);
+    this.name = 'AgentResponseFailureError';
+    this.kind = kind;
+    this.reason = reason;
+    this.responsePreview = responsePreview(details.responseText ?? '');
+    this.model = model;
+    this.accountSlot = typeof details.accountSlot === 'number' && Number.isInteger(details.accountSlot) && details.accountSlot >= 1 ? details.accountSlot : null;
+    this.sessionId = details.sessionId?.trim() || null;
+    this.stopReason = details.stopReason?.trim() || null;
+    this.costCny = typeof details.costCny === 'number' && Number.isFinite(details.costCny) ? details.costCny : null;
+  }
+}
+
 /** @deprecated Use QuotaExhaustedError. */
 export { QuotaExhaustedError as AgyQuotaExhaustedError };
 

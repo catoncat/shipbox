@@ -5,8 +5,8 @@ import { resolveHomeDir } from './env';
 import {
   TRIAGE_ROUTES,
   type CloudOutboxAction, type CloudOutboxRecord, type CloudOutboxStatus,
-  type DaemonEventType, type DaemonStoreApi, type EnqueueCloudOutboxInput, type OrchestratorRecord,
-  type ProcessedEventInput, type ProcessedEventRecord, type TriageRoute,
+  type DaemonEventType, type DaemonStoreApi, type EnqueueCloudOutboxInput, type InsertWorkOrderEventInput,
+  type OrchestratorRecord, type ProcessedEventInput, type ProcessedEventRecord, type TriageRoute,
   type UpsertWorkOrderInput, type WorkOrderEventKind, type WorkOrderEventRecord,
   type WorkOrderRecord, type WorkOrderStatus, type WorkOrderTrack,
 } from './types';
@@ -584,6 +584,21 @@ export class DaemonStore implements DaemonStoreApi {
       );
       return this.rowToOutbox(this.db.query<CloudOutboxRow, [number]>('SELECT * FROM cloud_outbox WHERE id = ?').get(id)!);
     }).immediate();
+  }
+
+  recordWorkOrderEvent(input: InsertWorkOrderEventInput): void {
+    const accountSlot = typeof input.accountSlot === 'number' && Number.isInteger(input.accountSlot) && input.accountSlot >= 1 ? input.accountSlot : null;
+    const costCny = typeof input.costCny === 'number' && Number.isFinite(input.costCny) ? input.costCny : null;
+    this.db.run(
+      `INSERT INTO work_order_events (
+         work_order_id, kind, from_status, to_status, model, account_slot, cost_cny, acp_session_id, summary, error, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.workOrderId, input.kind, input.fromStatus, input.toStatus, input.model,
+        accountSlot, costCny, input.acpSessionId, input.summary, input.error,
+        input.createdAt ?? new Date().toISOString(),
+      ],
+    );
   }
 
   listWorkOrderEvents(workOrderId?: string): WorkOrderEventRecord[] {

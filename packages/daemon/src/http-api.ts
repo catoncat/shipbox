@@ -20,7 +20,7 @@ import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
   WORK_ORDER_STATUSES,
   type AcpTriageVerdict, type DaemonLocalConfig, type DaemonLogger,
-  type DaemonStoreApi, type WorkerLiveProgress, type WorkOrderRecord, type WorkOrderStatus,
+  type DaemonStoreApi, type TriageDecision, type WorkerLiveProgress, type WorkOrderRecord, type WorkOrderStatus,
 } from './types';
 
 export type { WorkerLiveProgress } from './types';
@@ -115,7 +115,7 @@ export interface DaemonHttpServerDeps {
     readonly kind?: FeedbackKind; readonly topic?: string | null; readonly priority?: RequirementPriority | null;
     readonly aiSummary?: string | null; readonly relatedIds?: readonly string[] | null; readonly digestUpdatedAt?: string | null;
   }) => Promise<boolean>;
-  readonly onTriageWorkOrder: (workOrderId: string, opts?: { readonly model?: string; readonly force?: boolean }) => Promise<{ readonly workOrder: WorkOrderRecord; readonly verdict: AcpTriageVerdict; readonly costCny: number | null }>;
+  readonly onTriageWorkOrder: (workOrderId: string, opts?: { readonly model?: string; readonly force?: boolean; readonly dispatch?: boolean }) => Promise<{ readonly workOrder: WorkOrderRecord; readonly verdict: AcpTriageVerdict; readonly costCny: number | null; readonly decision?: TriageDecision }>;
   readonly onRunAcpWorker: (workOrderId: string, opts?: { readonly model?: string; readonly skills?: readonly string[]; readonly prompt?: string; readonly replyOnShip?: boolean }) => Promise<{ readonly started: boolean; readonly workOrder: WorkOrderRecord }>;
   readonly onCancelAcpWorker?: (workOrderId: string) => Promise<{ readonly cancelled: boolean; readonly workOrder: WorkOrderRecord; readonly message?: string }>;
   readonly onAttachRex: (workOrderId: string, opts?: { readonly forceNew?: boolean; readonly prompt?: string; readonly autoContinue?: boolean }) => Promise<{ readonly outcome: 'resumed_acp' | 'woke_existing' | 'spawned_new'; readonly rexBlockId: string | null; readonly rexWindowId: string | null; readonly acpSessionId: string | null }>;
@@ -394,8 +394,13 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   app.post('/api/work-orders/:id/triage', async c => {
     const wo = requireWorkOrder(c.req.param('id')), body = await readJsonObject(c, true);
     const model = optString(body.model, 'model'), force = optBool(body.force, 'force');
-    const res = await deps.onTriageWorkOrder(wo.id, { ...(model ? { model } : {}), ...(force !== undefined ? { force } : {}) });
-    return c.json({ ok: true, workOrder: res.workOrder, verdict: res.verdict, costCny: res.costCny });
+    const dispatch = optBool(body.dispatch, 'dispatch') ?? false;
+    const res = await deps.onTriageWorkOrder(wo.id, { ...(model ? { model } : {}), ...(force !== undefined ? { force } : {}), ...(dispatch ? { dispatch } : {}) });
+    let dispatched = false;
+    if (dispatch && res.verdict.route === 'auto_acp' && res.workOrder.status === 'queued') {
+      dispatched = (await deps.onRunAcpWorker(wo.id)).started;
+    }
+    return c.json({ ok: true, workOrder: deps.store.getWorkOrder(wo.id) ?? res.workOrder, verdict: res.verdict, costCny: res.costCny, decision: res.decision ?? null, dispatched });
   });
 
   app.post('/api/work-orders/:id/run-acp', async c => {

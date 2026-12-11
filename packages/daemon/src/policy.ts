@@ -29,7 +29,7 @@ export const DEFAULT_WORKER_MODELS: Readonly<Record<WorkOrderTrack, string>> = {
 };
 
 export const DEFAULT_TRIAGE_POLICY: TriagePolicyConfig = {
-  enabled: true, engine: 'heuristic', model: DEFAULT_TRIAGE_MODEL, maxSessionTurns: 25,
+  enabled: true, engine: 'heuristic', model: DEFAULT_TRIAGE_MODEL, maxSessionTurns: 25, maxAttempts: 3,
   includeScreenshot: true, autoCloseNoise: false, autoReplyNeedsInfo: false,
   autoRunBugfix: false, autoAppendRex: false, autonomousDefault: false, promptAppend: '', injectSkills: [],
 };
@@ -111,6 +111,9 @@ function sanitizeTriagePatch(raw: unknown): Partial<TriagePolicyConfig> | undefi
   if (model) out.model = model;
   if (finiteNum(raw.maxSessionTurns) !== undefined) {
     out.maxSessionTurns = clampInt(raw.maxSessionTurns, 1, 200, DEFAULT_TRIAGE_POLICY.maxSessionTurns);
+  }
+  if (finiteNum(raw.maxAttempts) !== undefined) {
+    out.maxAttempts = clampInt(raw.maxAttempts, 1, 5, DEFAULT_TRIAGE_POLICY.maxAttempts);
   }
   if (typeof raw.promptAppend === 'string') out.promptAppend = raw.promptAppend;
   const skills = cleanStringList(raw.injectSkills);
@@ -296,6 +299,7 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
       engine,
       model: nonEmptyString(aT?.model) ?? nonEmptyString(gT?.model) ?? DEFAULT_TRIAGE_POLICY.model,
       maxSessionTurns: clampInt(finiteNum(aT?.maxSessionTurns) ?? finiteNum(gT?.maxSessionTurns), 1, 200, DEFAULT_TRIAGE_POLICY.maxSessionTurns),
+      maxAttempts: clampInt(finiteNum(aT?.maxAttempts) ?? finiteNum(gT?.maxAttempts), 1, 5, DEFAULT_TRIAGE_POLICY.maxAttempts),
       includeScreenshot: aT?.includeScreenshot ?? gT?.includeScreenshot ?? DEFAULT_TRIAGE_POLICY.includeScreenshot,
       autoCloseNoise: aT?.autoCloseNoise ?? gT?.autoCloseNoise ?? DEFAULT_TRIAGE_POLICY.autoCloseNoise,
       autoReplyNeedsInfo: aT?.autoReplyNeedsInfo ?? gT?.autoReplyNeedsInfo ?? DEFAULT_TRIAGE_POLICY.autoReplyNeedsInfo,

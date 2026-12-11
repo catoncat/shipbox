@@ -3,7 +3,7 @@ import path from 'node:path';
 import { computeTurnUsd, DEFAULT_FALLBACK_MODEL, DEFAULT_MODEL_RULES, DEFAULT_USD_TO_CNY, resolvePrice, type PricingContext } from '@shipbox/core';
 import { resolveHomeDir } from './env';
 import {
-  classifyModelFamily, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution,
+  AgentResponseFailureError, classifyModelFamily, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution,
   type ExecutionResolverFn, type ResolvedExecution,
 } from './execution';
 import { DEFAULT_TRIAGE_MODEL } from './policy';
@@ -21,6 +21,12 @@ export interface AcpPromptResult {
   readonly sessionId: string; readonly stopReason: string; readonly text: string;
   readonly usage: AcpUsage; readonly costCny: number | null; readonly durationMs: number;
 }
+export interface AcpTriagePromptResult extends AcpPromptResult {
+  readonly effectiveModel: string;
+  readonly accountSlot: number | null;
+  readonly executionSource: ResolvedExecution['source'] | null;
+}
+export type AcpResponseValidator = (res: AcpPromptResult) => string | null;
 export interface AcpNewSessionResult {
   readonly sessionId: string; readonly currentModelId: string | null; readonly availableModels: readonly unknown[];
 }
@@ -47,16 +53,25 @@ export interface AcpTriagePoolOptions {
   readonly agyBin?: string; readonly homeDir?: string; readonly requestTimeoutMs?: number;
   readonly logger?: DaemonLogger; readonly spawnImpl?: AcpSpawnFn;
   readonly executionResolver?: ExecutionResolverFn | null;
-  readonly accountResolver?: (modelId: string, opts?: { readonly bypassCache?: boolean }) => Promise<ResolvedExecution>;
+  readonly accountResolver?: (
+    modelId: string,
+    opts?: { readonly bypassCache?: boolean; readonly excludeSlots?: ReadonlySet<number> },
+  ) => Promise<ResolvedExecution>;
 }
 export interface AcpTriagePoolPromptInput {
   readonly appId: string; readonly cwd: string; readonly model: string;
   readonly systemPromptAppend?: string; readonly maxSessionTurns?: number;
   readonly blocks: readonly AcpContentBlock[]; readonly timeoutMs?: number;
+  readonly validateResponse?: AcpResponseValidator;
+  readonly excludeSlots?: ReadonlySet<number>;
 }
 
 interface PendingRpc { resolve: (value: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout>; }
-interface PoolSlot { client: AcpRpcClient; sessionId: string; model: string; effectiveModel: string; systemPromptAppend: string; cwd: string; turnCount: number; }
+interface PoolSlot {
+  client: AcpRpcClient; sessionId: string; model: string; effectiveModel: string;
+  systemPromptAppend: string; cwd: string; turnCount: number;
+  accountSlot: number | null; executionSource: ResolvedExecution['source'] | null; resolvedAtMs: number;
+}
 
 const ZERO_USAGE: AcpUsage = { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0 };
 const isExec = (p: string): boolean => { try { accessSync(p, constants.X_OK); return statSync(p).isFile(); } catch { return false; } };
@@ -339,7 +354,7 @@ export class AcpTriageSessionPool {
   private readonly bypassNextCache = new Set<string>();
   private closed = false;
   constructor(options: AcpTriagePoolOptions = {}) { this.opts = options; }
-  prompt(input: AcpTriagePoolPromptInput): Promise<AcpPromptResult> {
+  prompt(input: AcpTriagePoolPromptInput): Promise<AcpTriagePromptResult> {
     if (this.closed) return Promise.reject(new Error('AcpTriageSessionPool closed'));
     const prev = this.queues.get(input.appId) ?? Promise.resolve();
     const run = prev.catch(() => {}).then(() => this.runSerializedPrompt(input));
@@ -352,14 +367,21 @@ export class AcpTriageSessionPool {
     let agyBin = this.opts.agyBin;
     let env: Readonly<Record<string, string | undefined>> | undefined;
     let effectiveModel = input.model;
+    let accountSlot: number | null = null;
+    let executionSource: ResolvedExecution['source'] | null = null;
     if (this.opts.accountResolver) {
-      const resolved = await this.opts.accountResolver(input.model, { bypassCache });
+      const resolved = await this.opts.accountResolver(input.model, {
+        bypassCache,
+        ...(input.excludeSlots?.size ? { excludeSlots: input.excludeSlots } : {}),
+      });
       if (resolved.exhausted || resolved.source === 'exhausted') {
         throw new QuotaExhaustedError(input.model, null, resolved.exhaustedReason);
       }
       if (!agyBin && resolved.bin) agyBin = resolved.bin;
       env = resolved.env;
       effectiveModel = resolved.model;
+      accountSlot = resolved.slot;
+      executionSource = resolved.source;
     } else if (!this.opts.agyBin && !this.opts.spawnImpl && this.opts.executionResolver) {
       const resolved = await resolveExecution({
         purpose: 'triage',
@@ -368,6 +390,7 @@ export class AcpTriageSessionPool {
         homeDir: this.opts.homeDir ?? resolveHomeDir(),
         fallbackModel: DEFAULT_TRIAGE_MODEL || null,
         bypassCache,
+        ...(input.excludeSlots?.size ? { excludeSlots: input.excludeSlots } : {}),
       }, this.opts.executionResolver);
       if (resolved.exhausted || resolved.source === 'exhausted') {
         throw new QuotaExhaustedError(input.model, DEFAULT_TRIAGE_MODEL || null, resolved.exhaustedReason);
@@ -375,6 +398,8 @@ export class AcpTriageSessionPool {
       if (resolved.bin) agyBin = resolved.bin;
       env = resolved.env;
       effectiveModel = resolved.model;
+      accountSlot = resolved.slot;
+      executionSource = resolved.source;
     }
     if (this.closed) throw new Error('AcpTriageSessionPool closed');
     const client = new AcpRpcClient({
@@ -391,6 +416,7 @@ export class AcpTriageSessionPool {
       return {
         client, sessionId: session.sessionId, model: input.model, effectiveModel,
         systemPromptAppend: input.systemPromptAppend ?? '', cwd: input.cwd, turnCount: 0,
+        accountSlot, executionSource, resolvedAtMs: Date.now(),
       };
     } catch (err) {
       await client.dispose();
@@ -412,9 +438,10 @@ export class AcpTriageSessionPool {
     const existing = this.slots.get(input.appId);
     if (existing && existing.client.isAlive()) {
       const familyChanged = classifyModelFamily(existing.effectiveModel) !== classifyModelFamily(input.model);
-      const rotate = existing.turnCount >= maxTurns || existing.model !== input.model || existing.systemPromptAppend !== sysAppend || existing.cwd !== input.cwd;
+      const slotExcluded = existing.accountSlot !== null && Boolean(input.excludeSlots?.has(existing.accountSlot));
+      const rotate = slotExcluded || existing.turnCount >= maxTurns || existing.model !== input.model || existing.systemPromptAppend !== sysAppend || existing.cwd !== input.cwd;
       if (!rotate) return existing;
-      if (familyChanged) {
+      if (familyChanged || slotExcluded) {
         await this.evictSlot(input.appId, existing);
       } else {
         await existing.client.closeSession(existing.sessionId);
@@ -433,17 +460,31 @@ export class AcpTriageSessionPool {
     this.slots.set(input.appId, fresh);
     return fresh;
   }
-  private async runSerializedPrompt(input: AcpTriagePoolPromptInput): Promise<AcpPromptResult> {
+  private async runSerializedPrompt(input: AcpTriagePoolPromptInput): Promise<AcpTriagePromptResult> {
     const slot = await this.ensureSlot(input);
     try {
       const res = await slot.client.prompt(slot.sessionId, input.blocks, { model: slot.effectiveModel, timeoutMs: input.timeoutMs });
       const softFailure = detectAcpSoftFailure(res.text);
-      if (softFailure) {
+      const validationFailure = softFailure ? null : (input.validateResponse?.(res) ?? null);
+      const failure = softFailure ?? validationFailure;
+      if (failure) {
         this.bypassNextCache.add(input.appId);
-        throw new Error(`ACP provider error (${slot.effectiveModel}): ${softFailure}`);
+        throw new AgentResponseFailureError(softFailure ? 'soft_failure' : 'malformed_response', failure, {
+          responseText: res.text,
+          model: slot.effectiveModel,
+          accountSlot: slot.accountSlot,
+          sessionId: slot.sessionId,
+          stopReason: res.stopReason,
+          costCny: res.costCny,
+        });
       }
       slot.turnCount += 1;
-      return res;
+      return {
+        ...res,
+        effectiveModel: slot.effectiveModel,
+        accountSlot: slot.accountSlot,
+        executionSource: slot.executionSource,
+      };
     } catch (err) {
       await this.evictSlot(input.appId, slot);
       throw err;

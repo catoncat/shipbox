@@ -288,6 +288,30 @@ export function normalizeVerdictObj(obj: Record<string, unknown>, fallbackTitle:
   };
 }
 
+export class MalformedAcpTriageVerdictError extends Error {
+  readonly responsePreview: string;
+  constructor(reason: string, rawText: string) {
+    super(reason);
+    this.name = 'MalformedAcpTriageVerdictError';
+    this.responsePreview = rawText.replace(/\s+/g, ' ').trim().slice(0, 480);
+  }
+}
+
+export function validateAcpTriageVerdictResponse(rawText: string): string | null {
+  const obj = extractJsonObject(rawText);
+  if (!obj) return 'Malformed ACP triage JSON: no JSON object found';
+  if (typeof obj.route !== 'string' || !VALID_ROUTES.has(obj.route)) {
+    return `Malformed ACP triage JSON: invalid route ${typeof obj.route === 'string' ? obj.route.slice(0, 60) : '(missing)'}`;
+  }
+  return null;
+}
+
+export function parseAcpTriageVerdictStrict(rawText: string, fallbackTitle: string): AcpTriageVerdict {
+  const invalid = validateAcpTriageVerdictResponse(rawText);
+  if (invalid) throw new MalformedAcpTriageVerdictError(invalid, rawText);
+  return normalizeVerdictObj(extractJsonObject(rawText)!, fallbackTitle);
+}
+
 export function parseAcpTriageVerdict(rawText: string, fallbackTitle: string): AcpTriageVerdict {
   const obj = extractJsonObject(rawText);
   return obj ? normalizeVerdictObj(obj, fallbackTitle)

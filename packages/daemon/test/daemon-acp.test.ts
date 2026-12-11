@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createDefaultGlobalConfig, type FeedbackDetailRecord } from '@shipbox/core';
 import { AcpRpcClient, AcpTriageSessionPool, computeAcpUsageCostCny, resolveAgyBinary, type AcpProcessLike, type AcpSpawnFn } from '../src/acp-client';
 import { createAcpTriagePlugin, createInboxAdminClient, parseAcpTriageVerdict, runSingleFeedbackTriage, type InboxAdminClient } from '../src/plugin-acp-triage';
+import { parseAcpTriageVerdictStrict, validateAcpTriageVerdictResponse } from '../src/triage-prompt';
 import { AcpWorkerManager, createAcpWorkerPlugin, startWorkOrderAcpWorker } from '../src/plugin-acp-worker';
 import { createDaemonLogger, PluginBus } from '../src/index';
 import {
@@ -152,6 +153,66 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
     expect(parseAcpTriageVerdict('Verdict:\n```json\n{"route":"auto_acp","track":"A","title":"Fix NPE","reason":"Stacktrace"}\n```', 'Fallback')).toMatchObject({ route: 'auto_acp', track: 'A', title: 'Fix NPE' });
     expect(parseAcpTriageVerdict('not json', 'Original Title')).toMatchObject({ route: 'needs_human', track: 'B', title: 'Original Title' });
     expect(parseAcpTriageVerdict('{"route":"invented","title":"X","reason":"Y"}', 'Fallback').route).toBe('needs_human');
+    expect(validateAcpTriageVerdictResponse('not json')).toMatch(/no JSON object/i);
+    expect(validateAcpTriageVerdictResponse('{"route":"invented","title":"X","reason":"Y"}')).toMatch(/invalid route/i);
+    expect(() => parseAcpTriageVerdictStrict('not json', 'Fallback')).toThrow(/no JSON object/i);
+    expect(parseAcpTriageVerdictStrict('{"route":"auto_acp","track":"A","title":"Fix","reason":"Clear"}', 'Fallback')).toMatchObject({ route: 'auto_acp', track: 'A' });
+  });
+
+  test('runSingleFeedbackTriage retries malformed ACP output on a fresh session and excludes a repeatedly bad slot', async () => {
+    const homeDir = harness.makeTempDir('triage-malformed-retry');
+    const shopRepo = path.join(homeDir, 'src', 'shop-web');
+    mkdirSync(shopRepo, { recursive: true });
+    const store = new DaemonStore(':memory:');
+    let promptCount = 0;
+    const mockAcp = createMockAcpHarness(async ({ sendUpdate }) => {
+      promptCount += 1;
+      if (promptCount <= 2) {
+        sendUpdate('subscription expired; no structured verdict');
+        return { usage: { inputTokens: 100, cachedReadTokens: 0, outputTokens: 10, thoughtTokens: 0 } };
+      }
+      sendUpdate(JSON.stringify({ route: 'auto_acp', track: 'A', title: 'Fix checkout crash', reason: 'Clear reproducible bug' }));
+      return { usage: { inputTokens: 500, cachedReadTokens: 1000, outputTokens: 80, thoughtTokens: 0 } };
+    });
+    const resolverCalls: Array<{ bypassCache: boolean; excluded: number[] }> = [];
+    const pool = new AcpTriageSessionPool({
+      agyBin: '/mock/agy', spawnImpl: mockAcp.spawnImpl, logger: silentLogger,
+      accountResolver: async (modelId, opts) => {
+        const excluded = [...(opts?.excludeSlots ?? [])];
+        resolverCalls.push({ bypassCache: Boolean(opts?.bypassCache), excluded });
+        const slot = excluded.includes(1) ? 11 : 1;
+        return {
+          model: modelId, fallbackFromModel: null, bin: '/mock/agy', launcherPath: `/bin/agyx${slot}`,
+          env: { AGY_ACCOUNT_SLOT: String(slot) }, slot, source: 'hook',
+        };
+      },
+    });
+    const daemonCfg: DaemonLocalConfig = {
+      mode: 'acp-triage', repoPaths: { 'shop-web': shopRepo },
+      triage: { engine: 'agy-acp', autoRunBugfix: true },
+    };
+    try {
+      const res = await runSingleFeedbackTriage({
+        event: makeEvent(77), store, logger: silentLogger, homeDir,
+        loadGlobalConfig: createDefaultGlobalConfig,
+        loadDaemonConfig: () => daemonCfg,
+        triagePool: pool,
+      });
+      expect(res.verdict).toMatchObject({ route: 'auto_acp', track: 'A', title: 'Fix checkout crash' });
+      expect(res.workOrder).toMatchObject({ status: 'queued', triageRoute: 'auto_acp' });
+      expect(promptCount).toBe(3);
+      expect(mockAcp.spawnedCmds).toHaveLength(3);
+      expect(resolverCalls).toEqual([
+        { bypassCache: false, excluded: [] },
+        { bypassCache: true, excluded: [] },
+        { bypassCache: true, excluded: [1] },
+      ]);
+      const events = store.listWorkOrderEvents(res.workOrder.id);
+      expect(events.some(ev => ev.kind === 'triage_completed' && ev.accountSlot === 11 && ev.acpSessionId === 'acp_sess_3')).toBe(true);
+    } finally {
+      await pool.close();
+      store.close();
+    }
   });
 
   test('runSingleFeedbackTriage & createAcpTriagePlugin handle all 6 routes, screenshots, policyModule hooks, direct-rex fallback, and zero Rex spam', async () => {

@@ -5,7 +5,7 @@ import type {
 import { resolveHomeDir } from './env';
 import type { AcpContentBlock, AcpTriageSessionPool } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
-import { detectAcpSoftFailure, resolveExecution } from './execution';
+import { AgentResponseFailureError, detectAcpSoftFailure, resolveExecution } from './execution';
 import { fetchThreadImageBlocks } from './feedback-media';
 import { loadDaemonHooks, type ShipboxDaemonHooks } from './hooks';
 import { discoverLiveRexTargets, type LiveRexTarget } from './plugin-rex';
@@ -18,7 +18,8 @@ import { emitSelfHealIncident } from './self-heal';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute, type InstalledSkill } from './skills';
 import {
   buildTriageSystemPrompt, buildTriageUserPrompt, cleanOneLine, formatFeedbackDiagnosticsLines, looksLikeVisibilityOrScopeBug,
-  normalizeVerdictObj, parseAcpTriageVerdict,
+  MalformedAcpTriageVerdictError, normalizeVerdictObj, parseAcpTriageVerdictStrict,
+  validateAcpTriageVerdictResponse,
   type FeedbackDetail,
 } from './triage-prompt';
 import type {
@@ -231,7 +232,12 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   let verdict: AcpTriageVerdict;
   let costCny: number | null = null;
   let triageModel: string | null = null;
+  let triageAcpSessionId: string | null = null;
+  let triageAccountSlot: number | null = null;
   let triageFailureError: string | null = null;
+  let triageFailureDiagnostic: string | null = null;
+  let triageEngineAttempted = false;
+  let failedTriageCostCny: number | null = null;
   let liveRexTargets: readonly LiveRexTarget[] | null = null;
   const loadLiveTargets = async (): Promise<readonly LiveRexTarget[]> => {
     if (liveRexTargets !== null) return liveRexTargets;
@@ -279,49 +285,109 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
       ? buildSkillInjectionPrompt(resolveSkillsForRoute({ route: 'needs_human', policySkills: policy.triage.injectSkills, catalog })) : '';
     const promptAppend = [policy.triage.promptAppend, beforeRes?.promptAppend, triageSkills].filter(s => s && s.trim()).join('\n\n');
     const systemPrompt = buildTriageSystemPrompt(promptAppend, policy.triage.autonomousDefault, Boolean(policy.dispatch.economyWorkerModel));
+    triageEngineAttempted = true;
     try {
-      let responseText: string;
+      let responseText = '';
       let responseCostCny: number | null = null;
       let usedModel = model;
-      if (useCliRunner) {
-        const resolved = await resolveExecution({
-          purpose: 'triage',
-          model,
-          appId: opts.event.appId,
-          homeDir,
-        }, hooks?.resolveExecution);
-        if (resolved.exhausted || resolved.source === 'exhausted') {
-          throw new Error(resolved.exhaustedReason || `Quota exhausted for model ${model || '(default)'}`);
+      let parsedVerdict: AcpTriageVerdict | null = null;
+      let lastFailure: unknown = null;
+      const maxAttempts = Math.max(1, policy.triage.maxAttempts);
+      const slotFailureCounts = new Map<number, number>();
+      const excludedSlots = new Set<number>();
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          if (useCliRunner) {
+            const resolved = await resolveExecution({
+              purpose: 'triage',
+              model,
+              appId: opts.event.appId,
+              homeDir,
+              ...(excludedSlots.size > 0 ? { excludeSlots: excludedSlots } : {}),
+            }, hooks?.resolveExecution);
+            if (resolved.exhausted || resolved.source === 'exhausted') {
+              throw new Error(resolved.exhaustedReason || `Quota exhausted for model ${model || '(default)'}`);
+            }
+            usedModel = resolved.model;
+            const cliRes = await runCliAgentPrompt({
+              runner: policy.dispatch.runner,
+              runnerCommand: policy.dispatch.runnerCommand,
+              cwd: repoRoot ?? homeDir,
+              prompt: userPromptText,
+              systemPrompt,
+              images: media?.imageBlocks.map(b => ({ mimeType: b.mimeType, data: b.data })),
+              model: usedModel || null,
+              bin: resolved.bin,
+              env: resolved.env,
+              timeoutMs: 120_000,
+              allowWrite: false,
+              logger: opts.logger,
+              spawnImpl: opts.cliSpawnImpl,
+            });
+            responseText = cliRes.text;
+            responseCostCny = cliRes.costUsd !== null ? Math.round(cliRes.costUsd * DEFAULT_USD_TO_CNY * 10000) / 10000 : null;
+            triageAcpSessionId = cliRes.sessionId;
+            triageAccountSlot = resolved.slot;
+            const softFailure = detectAcpSoftFailure(responseText);
+            if (softFailure) {
+              throw new AgentResponseFailureError('soft_failure', softFailure, {
+                responseText, model: usedModel, accountSlot: resolved.slot, sessionId: cliRes.sessionId, costCny: responseCostCny,
+              });
+            }
+            const malformed = validateAcpTriageVerdictResponse(responseText);
+            if (malformed) {
+              throw new AgentResponseFailureError('malformed_response', malformed, {
+                responseText, model: usedModel, accountSlot: resolved.slot, sessionId: cliRes.sessionId, costCny: responseCostCny,
+              });
+            }
+          } else {
+            const res = await opts.triagePool!.prompt({
+              appId: opts.event.appId, cwd: repoRoot ?? homeDir, model,
+              systemPromptAppend: systemPrompt, maxSessionTurns: policy.triage.maxSessionTurns, blocks,
+              validateResponse: acpRes => validateAcpTriageVerdictResponse(acpRes.text),
+              excludeSlots: excludedSlots,
+            });
+            responseText = res.text;
+            responseCostCny = res.costCny;
+            usedModel = res.effectiveModel || usedModel;
+            triageAcpSessionId = res.sessionId;
+            triageAccountSlot = res.accountSlot;
+          }
+          parsedVerdict = parseAcpTriageVerdictStrict(responseText, fallbackTitle);
+          break;
+        } catch (err) {
+          lastFailure = err;
+          const retriable = err instanceof AgentResponseFailureError || err instanceof MalformedAcpTriageVerdictError;
+          if (!retriable || attempt >= maxAttempts) throw err;
+          if (err instanceof AgentResponseFailureError) {
+            if (err.costCny !== null) failedTriageCostCny = (failedTriageCostCny ?? 0) + err.costCny;
+          }
+          if (err instanceof AgentResponseFailureError && err.accountSlot !== null) {
+            triageAccountSlot ??= err.accountSlot;
+            triageAcpSessionId ??= err.sessionId;
+            const count = (slotFailureCounts.get(err.accountSlot) ?? 0) + 1;
+            slotFailureCounts.set(err.accountSlot, count);
+            if (err.kind === 'soft_failure' || count >= 2) excludedSlots.add(err.accountSlot);
+          }
+          opts.logger.warn('ACP triage response unusable; retrying with a fresh execution session', {
+            appId: opts.event.appId,
+            threadId: opts.event.threadId,
+            attempt,
+            maxAttempts,
+            error: err instanceof Error ? err.message : String(err),
+            ...(err instanceof AgentResponseFailureError ? {
+              kind: err.kind,
+              model: err.model,
+              accountSlot: err.accountSlot,
+              acpSessionId: err.sessionId,
+              stopReason: err.stopReason,
+              responsePreview: err.responsePreview,
+            } : {}),
+          });
         }
-        usedModel = resolved.model;
-        const cliRes = await runCliAgentPrompt({
-          runner: policy.dispatch.runner,
-          runnerCommand: policy.dispatch.runnerCommand,
-          cwd: repoRoot ?? homeDir,
-          prompt: userPromptText,
-          systemPrompt,
-          images: media?.imageBlocks.map(b => ({ mimeType: b.mimeType, data: b.data })),
-          model: usedModel || null,
-          bin: resolved.bin,
-          env: resolved.env,
-          timeoutMs: 120_000,
-          allowWrite: false,
-          logger: opts.logger,
-          spawnImpl: opts.cliSpawnImpl,
-        });
-        responseText = cliRes.text;
-        responseCostCny = cliRes.costUsd !== null ? Math.round(cliRes.costUsd * DEFAULT_USD_TO_CNY * 10000) / 10000 : null;
-      } else {
-        const res = await opts.triagePool!.prompt({
-          appId: opts.event.appId, cwd: repoRoot ?? homeDir, model,
-          systemPromptAppend: systemPrompt, maxSessionTurns: policy.triage.maxSessionTurns, blocks,
-        });
-        responseText = res.text;
-        responseCostCny = res.costCny;
       }
-      const softFailure = detectAcpSoftFailure(responseText);
-      if (softFailure) throw new Error(softFailure);
-      verdict = parseAcpTriageVerdict(responseText, fallbackTitle);
+      if (!parsedVerdict) throw lastFailure instanceof Error ? lastFailure : new Error('ACP triage failed before producing a response');
+      verdict = parsedVerdict;
       costCny = responseCostCny;
       triageModel = usedModel || policy.dispatch.runner;
       if (
@@ -347,7 +413,30 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       triageFailureError = msg;
-      opts.logger.error('ACP triage failed; falling back to needs_human', { appId: opts.event.appId, threadId: opts.event.threadId, error: msg });
+      triageFailureDiagnostic = err instanceof AgentResponseFailureError
+        ? [
+          msg,
+          `kind=${err.kind}`,
+          ...(err.model ? [`model=${err.model}`] : []),
+          ...(err.accountSlot !== null ? [`accountSlot=${err.accountSlot}`] : []),
+          ...(err.sessionId ? [`session=${err.sessionId}`] : []),
+          ...(err.stopReason ? [`stopReason=${err.stopReason}`] : []),
+          ...(err.responsePreview ? [`responsePreview=${err.responsePreview}`] : []),
+        ].join('; ')
+        : msg;
+      opts.logger.error('ACP triage failed; falling back to needs_human', {
+        appId: opts.event.appId,
+        threadId: opts.event.threadId,
+        error: msg,
+        ...(err instanceof AgentResponseFailureError ? {
+          kind: err.kind,
+          model: err.model,
+          accountSlot: err.accountSlot,
+          acpSessionId: err.sessionId,
+          stopReason: err.stopReason,
+          responsePreview: err.responsePreview,
+        } : {}),
+      });
       verdict = { route: 'needs_human', track: 'B', title: fallbackTitle, reason: `ACP triage unavailable: ${msg.slice(0, 220)}` };
     }
   }
@@ -441,7 +530,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   }
 
   const isReplyEvent = opts.event.eventType === 'feedback.replied';
-  const accumulatedCostCny = sumCostCny(existing?.triageCostCny, costCny);
+  const accumulatedCostCny = sumCostCny(sumCostCny(existing?.triageCostCny, failedTriageCostCny), costCny);
 
   // Hard invariant: courtesy/no-op reply on ready_review/in_progress/verifying/queued MUST NOT drop, clobber title/summary, or strand worktree
   if (isReplyEvent && existing && effectiveRoute === 'ignore' && PROTECTED_REPLY_STATUSES.has(existing.status)) {
@@ -517,11 +606,27 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   let workOrder: WorkOrderRecord;
   if (!dryRun) {
     workOrder = opts.store.upsertWorkOrder({ ...baseFields, threadIds: [opts.event.threadId] });
+    if (triageEngineAttempted) {
+      opts.store.recordWorkOrderEvent?.({
+        workOrderId: workOrder.id,
+        kind: triageFailureError ? 'triage_failed' : 'triage_completed',
+        fromStatus: existing?.status ?? null,
+        toStatus: workOrder.status,
+        model: triageModel ?? (model || null),
+        accountSlot: triageAccountSlot,
+        costCny,
+        acpSessionId: triageAcpSessionId,
+        summary: triageFailureError
+          ? `ACP triage failed after ${policy.triage.maxAttempts} attempt(s)`
+          : `ACP triage completed: ${effectiveRoute}`,
+        error: triageFailureDiagnostic,
+      });
+    }
     if (triageFailureError) {
       emitSelfHealIncident(opts.onIncident, {
         kind: 'triage_failed', appId: opts.event.appId, workOrderId: workOrder.id,
         threadId: opts.event.threadId, title: workOrder.title, targetRepoRoot: repoRoot,
-        workerModel: model, error: triageFailureError,
+        workerModel: model, error: triageFailureError, detail: triageFailureDiagnostic,
       }, opts.logger);
     }
     if (effectiveRoute === 'ignore' && policy.triage.autoCloseNoise && (opts.inbox || opts.store.enqueueOutbox)) {

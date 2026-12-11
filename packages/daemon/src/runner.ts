@@ -31,7 +31,7 @@ import { createSseClient } from './sse-client';
 import { DaemonStore, resolveDaemonDbPath } from './store';
 import type {
   AcpTriageVerdict, DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin,
-  DaemonStoreApi, TriageEngine, TriagePolicyConfig, WorkOrderRecord,
+  DaemonStoreApi, TriageDecision, TriageEngine, TriagePolicyConfig, WorkOrderRecord,
 } from './types';
 
 const ACTIVE_SYNC_STATUSES = ['open', 'needs_info', 'in_progress'] as const;
@@ -111,7 +111,7 @@ export interface SyncCloudFeedbacksOptions extends CloudActionBaseOptions {
   readonly appId?: string; readonly autoTriage?: boolean;
 }
 export interface TriageWorkOrderOrFeedbackOptions extends CloudActionBaseOptions {
-  readonly id: string; readonly model?: string; readonly dryRun?: boolean;
+  readonly id: string; readonly model?: string; readonly dryRun?: boolean; readonly allowAutoDispatch?: boolean;
 }
 export interface TriggerWorkOrderAcpWorkerOptions {
   readonly workOrderId: string; readonly store: DaemonStoreApi; readonly homeDir?: string; readonly model?: string;
@@ -202,6 +202,7 @@ export async function syncCloudFeedbacksToStore(opts: SyncCloudFeedbacksOptions)
 
 export async function triageWorkOrderOrFeedback(opts: TriageWorkOrderOrFeedbackOptions): Promise<{
   readonly workOrder: WorkOrderRecord; readonly verdict: AcpTriageVerdict; readonly costCny: number | null;
+  readonly decision: TriageDecision;
 }> {
   const homeDir = opts.homeDir ?? resolveHomeDir();
   const [cfgPath, engine, trimmedId] = [resolveDaemonConfigPath(homeDir), resolveEngineOverride(opts.triageEngine), opts.id.trim()];
@@ -218,11 +219,11 @@ export async function triageWorkOrderOrFeedback(opts: TriageWorkOrderOrFeedbackO
 
   return withTriagePool(opts.triagePool, true, homeDir, opts.logger, async pool => {
     const res = await runSingleFeedbackTriage({
-      event, store: opts.store, logger: opts.logger, homeDir, dryRun: opts.dryRun, forceWorkOrderId, allowAutoDispatch: false, triagePool: pool, inbox,
+      event, store: opts.store, logger: opts.logger, homeDir, dryRun: opts.dryRun, forceWorkOrderId, allowAutoDispatch: opts.allowAutoDispatch ?? false, triagePool: pool, inbox,
       loadGlobalConfig: () => loadDaemonGlobalConfig(false),
       loadDaemonConfig: () => applyTriageOverride(loadDaemonLocalConfig(cfgPath), { engine, model: opts.model?.trim() || undefined }),
     });
-    return { workOrder: res.workOrder, verdict: res.verdict, costCny: res.costCny };
+    return { workOrder: res.workOrder, verdict: res.verdict, costCny: res.costCny, decision: res.decision };
   });
 }
 
@@ -615,7 +616,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions): Promis
           ...(input.digestUpdatedAt !== undefined ? { digestUpdatedAt: input.digestUpdatedAt } : {}),
         }),
         isWorkerActive: workOrderId => workerManager.isRunning(workOrderId),
-        onTriageWorkOrder: (id, o) => triageWorkOrderOrFeedback({ ...runtimeCtx, id, model: o?.model }),
+        onTriageWorkOrder: (id, o) => triageWorkOrderOrFeedback({ ...runtimeCtx, id, model: o?.model, allowAutoDispatch: Boolean(o?.dispatch) }),
         onRunAcpWorker: (workOrderId, o) => {
           syncWorkerConcurrency(readDaemonConfig(), true);
           return triggerWorkOrderAcpWorker({

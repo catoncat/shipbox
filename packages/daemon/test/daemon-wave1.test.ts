@@ -632,7 +632,8 @@ describe('P0-3 Triage invariants, 2D skill matrix, policy gates, pool fixes, exe
       const { wo: wo2, runPromise: p2 } = await startHangingWorker('wo_handoff_race_fail', mgr);
       const failingRexExec: ExecCmdFn = async (_cmd, args) => {
         if (args[0] === 'ls') return { exitCode: 0, stdout: JSON.stringify({ sessions: [] }), stderr: '' };
-        if (args[0] === 'window' && args[1] === 'new') return { exitCode: 1, stdout: '', stderr: 'rex server unavailable' };
+        // With no live sessions the spawn is `session new` outside Rex and `window new` inside it (REX_SESSION set).
+        if ((args[0] === 'window' || args[0] === 'session') && args[1] === 'new') return { exitCode: 1, stdout: '', stderr: 'rex server unavailable' };
         return { exitCode: 0, stdout: '', stderr: '' };
       };
       await expect(attachWorkOrderRex({

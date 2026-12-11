@@ -51,13 +51,14 @@ shipbox daemon policy \
 
 ## Built-in Agent Runners
 
-Set `triage.engine` (`heuristic | claude | codex | agy-acp | command`) and `dispatch.runner` (`claude | codex | agy-acp | command`):
+Set `triage.engine` (`heuristic | claude | codex | agy-acp | command`) and `dispatch.runner` (`claude | codex | agy-acp | command | amp-orb`):
 
 | Runner | Binary / Invocation | Notes |
 | :--- | :--- | :--- |
 | `claude` | `claude -p <prompt> --permission-mode bypassPermissions --output-format text [--model <model>]` | Default worker runner for Claude Code CLI |
 | `codex` | `codex exec --full-auto [--model <model>] <prompt>` | OpenAI Codex CLI |
 | `agy-acp` | `agy acp --disable-telemetry` (JSON-RPC 2.0 over stdio) | Persistent streaming ACP session with soft-failure detection & live progress |
+| `amp-orb` | `amp -ox --stream-json --no-archive-after-execute [--model <provider/name>]` | Runs the fix in an [Amp orb](https://ampcode.com/docs/orbs) of the Amp project matching the repo's Git remote. The orb pushes its commits to the work order branch; the daemon fetches it into the worktree and verifies, ships, and bills it (by Amp thread ID) like any other worker. Models without a `/` fall back to `anthropic/claude-opus-5-5`. Pick it per app with `dispatch.runner`, or per work order with `POST /api/work-orders/:id/run-acp {"runner":"amp-orb"}` or `shipbox daemon run-acp <id> --runner amp-orb`. |
 | `command` | Custom shell template via `dispatch.runnerCommand` / `--runner-command` | Supports `{{prompt}}`, `{{model}}`, `{{cwd}}`, `{{workOrderId}}` placeholders |
 
 Example custom runner command:

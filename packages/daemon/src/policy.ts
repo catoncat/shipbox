@@ -22,6 +22,7 @@ export const MAX_WORKER_TIMEOUT_MS = 7_200_000;
 export const DEFAULT_MAX_CONCURRENT_WORKERS = 3;
 export const MAX_CONCURRENT_WORKERS_LIMIT = 10;
 export const DEFAULT_AGENT_RUNNER: AgentRunnerKind = 'claude';
+export const DEFAULT_AMP_ORB_MODEL = 'anthropic/claude-opus-5-5';
 export const DEFAULT_WORKER_MODELS: Readonly<Record<WorkOrderTrack, string>> = {
   A: '',
   B: '',
@@ -67,7 +68,8 @@ export const DEFAULT_DISPATCH_POLICY: DispatchPolicyConfig = {
 
 const VALID_MODES = new Set<string>(['acp-triage', 'notify', 'direct-rex']);
 const VALID_ENGINES = new Set<string>(['runner', 'agy-acp', 'heuristic']);
-const VALID_RUNNERS = new Set<string>(['claude', 'codex', 'agy-acp', 'command']);
+const VALID_RUNNERS = new Set<string>(['claude', 'codex', 'agy-acp', 'command', 'amp-orb']);
+export const isAgentRunnerKind = (v: string): v is AgentRunnerKind => VALID_RUNNERS.has(v);
 const VALID_TARGETS = new Set<string>(['acp-worker', 'rex', 'manual']);
 const VALID_TRACKS = new Set<string>(WORK_ORDER_TRACKS);
 const VALID_ROUTES = new Set<string>(TRIAGE_ROUTES);

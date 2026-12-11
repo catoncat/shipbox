@@ -281,7 +281,7 @@ export async function runCliAgentPrompt(input: RunnerPromptInput): Promise<Runne
       writeFileSync(imgPath, Buffer.from(img.data, 'base64'));
       imagePaths.push(imgPath);
     }
-    const imageNote = imagePaths.length > 0
+    const imageNote = imagePaths.length > 0 && input.runner !== 'amp-orb'
       ? `\n\nAttached evidence images saved locally:\n${imagePaths.map(p => `- ${p}`).join('\n')}`
       : '';
     const fullPrompt = `${input.systemPrompt?.trim() ? `${input.systemPrompt.trim()}\n\n` : ''}${input.prompt}${imageNote}`;
@@ -305,6 +305,13 @@ export async function runCliAgentPrompt(input: RunnerPromptInput): Promise<Runne
       if (model) cmd.push('--model', model);
       if (resumeSid) cmd.push('--resume', resumeSid);
       if (input.allowWrite) cmd.push('--dangerously-skip-permissions');
+    } else if (input.runner === 'amp-orb') {
+      // `amp -ox --stream-json` starts an Amp thread in an orb of the Amp project matching the cwd's Git remote
+      // and streams Claude Code-compatible JSON until the turn ends; session_id is the thread ID (T-...).
+      const bin = input.bin?.trim() || process.env.SHIPBOX_AMP_BIN?.trim() || 'amp';
+      cmd = [bin, '-ox', '--stream-json', '--no-archive-after-execute', '--label', 'shipbox'];
+      if (model) cmd.push('--model', model);
+      for (const imgPath of imagePaths) cmd.push('--attach', imgPath);
     } else if (input.runner === 'codex') {
       const bin = input.bin?.trim() || process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex';
       cmd = [bin, 'exec', '-C', input.cwd];
@@ -397,7 +404,8 @@ export async function runCliAgentPrompt(input: RunnerPromptInput): Promise<Runne
       if (line) input.onActivity?.(line.slice(0, 140));
     };
 
-    const onStdoutChunk = input.runner === 'claude'
+    const streamJson = input.runner === 'claude' || input.runner === 'amp-orb';
+    const onStdoutChunk = streamJson
       ? (chunk: string) => {
         idleWatchdog?.touch();
         claudeStdoutBuf += chunk;
@@ -413,14 +421,14 @@ export async function runCliAgentPrompt(input: RunnerPromptInput): Promise<Runne
         readStreamWithActivity(proc.stderr, onGenericChunk),
         proc.exited,
       ]);
-      if (input.runner === 'claude' && claudeStdoutBuf.trim()) {
+      if (streamJson && claudeStdoutBuf.trim()) {
         processClaudeLine(claudeStdoutBuf);
         claudeStdoutBuf = '';
       }
       if (abortedReason) {
         throw new Error(abortedReason);
       }
-      const claudeParsed = input.runner === 'claude' ? parseClaudeJsonOutput(stdout) : null;
+      const claudeParsed = streamJson ? parseClaudeJsonOutput(stdout) : null;
       if (exitCode !== 0) {
         const structuredErr = claudeParsed?.parsedStructured && claudeParsed.text.trim() ? claudeParsed.text.trim() : '';
         const detail = (stderr.trim() || structuredErr || stdout.trim()).slice(-400) || `exit code ${exitCode}`;
@@ -428,7 +436,7 @@ export async function runCliAgentPrompt(input: RunnerPromptInput): Promise<Runne
       }
       if (claudeParsed?.isError) {
         const detail = (claudeParsed.text.trim() || stderr.trim() || 'unknown error').slice(-400);
-        throw new Error(`Runner 'claude' failed: ${detail}`);
+        throw new Error(`Runner '${input.runner}' failed: ${detail}`);
       }
       const parsed = claudeParsed ?? parseGenericCommandOutput(stdout);
       return {

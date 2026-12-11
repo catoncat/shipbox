@@ -45,7 +45,7 @@ export async function resolveAgySessionCostCny(
     const config = opts.globalConfig ?? loadDaemonGlobalConfig(false);
     const report = await aggFn({
       config,
-      agents: ['agy'],
+      agents: ['agy', 'amp'],
       sessionIds: [clean],
       includeChildren: true,
       adapters: { agy: { homeDir: opts.homeDir } },
@@ -83,7 +83,7 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
     const config = opts.globalConfig ?? loadDaemonGlobalConfig(false);
     report = await aggFn({
       config,
-      agents: ['agy'],
+      agents: ['agy', 'amp'],
       sessionIds,
       includeChildren: true,
       adapters: { agy: { homeDir: opts.homeDir } },

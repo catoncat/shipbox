@@ -7,7 +7,7 @@ import {
   loadDaemonLocalConfig, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveDaemonHttpPort, resolvePolicyForApp, runShipboxDaemon, runWorkerSidecarFromSpec, sanitizeDaemonConfigPatch, saveDaemonLocalConfig,
   shipWorkOrderAction, startLaunchAgent, stopLaunchAgent, syncCloudFeedbacksToStore, SYSTEMD_USER_SERVICE_NAME, triageWorkOrderOrFeedback,
-  triggerWorkOrderAcpWorker, uninstallLaunchAgent, WORK_ORDER_STATUSES,
+  isAgentRunnerKind, triggerWorkOrderAcpWorker, uninstallLaunchAgent, WORK_ORDER_STATUSES,
   type AgentRunnerKind, type AppPolicyOverride, type DaemonMode, type TriageEngine, type TriagePolicyConfig, type WorkOrderStatus,
 } from '@shipbox/daemon';
 import {
@@ -20,7 +20,6 @@ import {
 
 const VALID_MODES = new Set<string>(['acp-triage', 'notify', 'direct-rex']);
 const VALID_ENGINES = new Set<string>(['runner', 'agy-acp', 'heuristic']);
-const VALID_RUNNERS = new Set<string>(['claude', 'codex', 'agy-acp', 'command']);
 
 interface DaemonHealthProbe {
   readonly ok?: boolean;
@@ -178,10 +177,14 @@ async function runDaemonTriageSubcommand(argv: readonly string[]): Promise<numbe
 async function runDaemonRunAcpSubcommand(argv: readonly string[]): Promise<number> {
   const parsed = parseArgs({
     args: [...argv], allowPositionals: true, strict: true,
-    options: { model: { type: 'string' }, cwd: { type: 'string' }, json: { type: 'boolean', default: false } },
+    options: { model: { type: 'string' }, runner: { type: 'string' }, cwd: { type: 'string' }, json: { type: 'boolean', default: false } },
   });
   const [workOrderId, ...extra] = parsed.positionals;
-  if (!workOrderId || extra.length > 0) throw new CliUsageError('Usage: shipbox daemon run-acp <workOrderId> [--model <modelId>] [--json]');
+  const rawRunner = parseNonEmptyFlag(parsed.values.runner, '--runner');
+  const runner = rawRunner && isAgentRunnerKind(rawRunner) ? rawRunner : undefined;
+  if (!workOrderId || extra.length > 0 || (rawRunner && !runner)) {
+    throw new CliUsageError('Usage: shipbox daemon run-acp <workOrderId> [--model <modelId>] [--runner <agy-acp|amp-orb|claude|codex|command>] [--json]');
+  }
   const homeDir = resolveHomeDir();
   const logger = createDaemonLogger();
   const conn = resolveInboxConnection(path.resolve(parsed.values.cwd || process.cwd()), loadCliGlobalConfig(false), false);
@@ -190,7 +193,7 @@ async function runDaemonRunAcpSubcommand(argv: readonly string[]): Promise<numbe
   const workerManager = new AcpWorkerManager({ homeDir, inbox, logger });
   try {
     const res = await triggerWorkOrderAcpWorker({
-      workOrderId, store, homeDir, model: parseNonEmptyFlag(parsed.values.model, '--model'),
+      workOrderId, store, homeDir, model: parseNonEmptyFlag(parsed.values.model, '--model'), runner,
       logger, workerManager, inbox, background: false,
     });
     const failed = res.result?.outcome === 'failed';
@@ -353,8 +356,8 @@ function runDaemonPolicySubcommand(argv: readonly string[]): number {
     throw new CliUsageError(`Invalid --engine '${rawEngine}'. Expected one of: runner, agy-acp, heuristic`);
   }
   const rawRunner = parseNonEmptyFlag(parsed.values.runner, '--runner');
-  if (rawRunner && !VALID_RUNNERS.has(rawRunner)) {
-    throw new CliUsageError(`Invalid --runner '${rawRunner}'. Expected one of: claude, codex, agy-acp, command`);
+  if (rawRunner && !isAgentRunnerKind(rawRunner)) {
+    throw new CliUsageError(`Invalid --runner '${rawRunner}'. Expected one of: claude, codex, agy-acp, command, amp-orb`);
   }
   const runnerCommand = parseNonEmptyFlag(parsed.values['runner-command'], '--runner-command');
   const hooksModule = parseNonEmptyFlag(parsed.values['hooks-module'], '--hooks-module');

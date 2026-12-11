@@ -9,7 +9,7 @@ import {
   readJsonObject, serializeWorkOrder, sortWorkOrders, toInboxItem,
 } from './http-helpers';
 import type { InboxAdminClient } from './plugin-acp-triage';
-import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
+import { isAgentRunnerKind, mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
 import { collectWorkOrderThreadIds, enqueueCloudSync } from './work-order-state';
 import type { RequirementDigestOutput } from './requirement-digest';
 import type { SelfHealTriggerResult } from './self-heal';
@@ -19,7 +19,7 @@ import { computeInboxOverviewStats } from './work-order-history';
 import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
   WORK_ORDER_STATUSES,
-  type AcpTriageVerdict, type DaemonLocalConfig, type DaemonLogger,
+  type AcpTriageVerdict, type AgentRunnerKind, type DaemonLocalConfig, type DaemonLogger,
   type DaemonStoreApi, type TriageDecision, type WorkerLiveProgress, type WorkOrderRecord, type WorkOrderStatus,
 } from './types';
 
@@ -116,7 +116,7 @@ export interface DaemonHttpServerDeps {
     readonly aiSummary?: string | null; readonly relatedIds?: readonly string[] | null; readonly digestUpdatedAt?: string | null;
   }) => Promise<boolean>;
   readonly onTriageWorkOrder: (workOrderId: string, opts?: { readonly model?: string; readonly force?: boolean; readonly dispatch?: boolean }) => Promise<{ readonly workOrder: WorkOrderRecord; readonly verdict: AcpTriageVerdict; readonly costCny: number | null; readonly decision?: TriageDecision }>;
-  readonly onRunAcpWorker: (workOrderId: string, opts?: { readonly model?: string; readonly skills?: readonly string[]; readonly prompt?: string; readonly replyOnShip?: boolean }) => Promise<{ readonly started: boolean; readonly workOrder: WorkOrderRecord }>;
+  readonly onRunAcpWorker: (workOrderId: string, opts?: { readonly model?: string; readonly runner?: AgentRunnerKind; readonly skills?: readonly string[]; readonly prompt?: string; readonly replyOnShip?: boolean }) => Promise<{ readonly started: boolean; readonly workOrder: WorkOrderRecord }>;
   readonly onCancelAcpWorker?: (workOrderId: string) => Promise<{ readonly cancelled: boolean; readonly workOrder: WorkOrderRecord; readonly message?: string }>;
   readonly onAttachRex: (workOrderId: string, opts?: { readonly forceNew?: boolean; readonly prompt?: string; readonly autoContinue?: boolean }) => Promise<{ readonly outcome: 'resumed_acp' | 'woke_existing' | 'spawned_new'; readonly rexBlockId: string | null; readonly rexWindowId: string | null; readonly acpSessionId: string | null }>;
   readonly onShipWorkOrder?: (workOrderId: string, opts?: { readonly commitDirty?: boolean; readonly dryRun?: boolean; readonly waitForLock?: boolean; readonly shipCommand?: string; readonly resolutionNote?: string }) => Promise<{ readonly ok: boolean; readonly code: string; readonly message: string; readonly workOrder: WorkOrderRecord; readonly merged: boolean; readonly deployed: boolean; readonly deployCommand: string | null; readonly worktreeCleaned: boolean; readonly mainBranch: string | null; readonly outputTail: string | null }>;
@@ -410,8 +410,12 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const wo = requireWorkOrder(c.req.param('id')), body = await readJsonObject(c, true);
     const model = optString(body.model, 'model'), skills = optStringList(body.skills, 'skills');
     const prompt = optString(body.prompt, 'prompt'), replyOnShip = optBool(body.replyOnShip, 'replyOnShip');
+    const rawRunner = optString(body.runner, 'runner');
+    const runner = rawRunner && isAgentRunnerKind(rawRunner) ? rawRunner : undefined;
+    if (rawRunner && !runner) throw new HttpApiError(400, 'invalid_runner', `Unknown runner '${rawRunner}'`);
     const res = await deps.onRunAcpWorker(wo.id, {
       ...(model ? { model } : {}),
+      ...(runner ? { runner } : {}),
       ...(skills !== undefined ? { skills } : {}),
       ...(prompt ? { prompt } : {}),
       ...(replyOnShip !== undefined ? { replyOnShip } : {}),

@@ -30,7 +30,7 @@ import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRou
 import { createSseClient } from './sse-client';
 import { DaemonStore, resolveDaemonDbPath } from './store';
 import type {
-  AcpTriageVerdict, DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin,
+  AcpTriageVerdict, AgentRunnerKind, DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin,
   DaemonStoreApi, TriageDecision, TriageEngine, TriagePolicyConfig, WorkOrderRecord,
 } from './types';
 
@@ -115,7 +115,7 @@ export interface TriageWorkOrderOrFeedbackOptions extends CloudActionBaseOptions
 }
 export interface TriggerWorkOrderAcpWorkerOptions {
   readonly workOrderId: string; readonly store: DaemonStoreApi; readonly homeDir?: string; readonly model?: string;
-  readonly skills?: readonly string[]; readonly prompt?: string; readonly replyOnShip?: boolean;
+  readonly runner?: AgentRunnerKind; readonly skills?: readonly string[]; readonly prompt?: string; readonly replyOnShip?: boolean;
   readonly logger: DaemonLogger; readonly workerManager: AcpWorkerManager;
   readonly inbox?: InboxAdminClient | null; readonly background?: boolean;
 }
@@ -247,7 +247,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   const resolvedSkillIds = opts.skills === undefined && wo.injectedSkills.length > 0 ? wo.injectedSkills : skills.map(s => s.id);
   const buildRunOpts = (targetWo: WorkOrderRecord) => ({
     repoRoot, store: opts.store, logger: opts.logger, homeDir, inbox: opts.inbox ?? null, skillsCatalog: catalog,
-    runner: policy.dispatch.runner,
+    runner: opts.runner ?? policy.dispatch.runner,
     runnerCommand: policy.dispatch.runnerCommand,
     workerModel: opts.model?.trim() || selectWorkerModel(policy.dispatch, targetWo),
     ...(opts.prompt?.trim() ? { operatorPrompt: opts.prompt.trim() } : {}),
@@ -620,7 +620,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions): Promis
         onRunAcpWorker: (workOrderId, o) => {
           syncWorkerConcurrency(readDaemonConfig(), true);
           return triggerWorkOrderAcpWorker({
-            workOrderId, store, homeDir, model: o?.model, skills: o?.skills,
+            workOrderId, store, homeDir, model: o?.model, runner: o?.runner, skills: o?.skills,
             prompt: o?.prompt, replyOnShip: o?.replyOnShip, logger, workerManager, inbox, background: true,
           });
         },

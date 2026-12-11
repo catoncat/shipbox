@@ -362,6 +362,83 @@ describe('Shipbox open-source daemon: Safe by Default, AgentRunner, and Hooks', 
     }
   });
 
+  test('amp-orb worker runs the fix in an Amp orb and brings its pushed branch back for the normal ship path', async () => {
+    const homeDir = harness.makeTempDir('amp-orb-e2e');
+    const originDir = path.join(homeDir, 'origin.git');
+    const repoRoot = path.join(homeDir, 'repo');
+    const orbDir = path.join(homeDir, 'orb-checkout');
+    const git = (cwd: string, ...args: string[]) => defaultExecCmd('git', args, { cwd });
+    mkdirSync(repoRoot, { recursive: true });
+    await defaultExecCmd('git', ['init', '--bare', '-b', 'main', originDir]);
+    writeFileSync(path.join(repoRoot, 'app.ts'), 'export const ok = false;\n', 'utf8');
+    await git(repoRoot, 'init', '-b', 'main');
+    await git(repoRoot, 'config', 'user.email', 'dev@example.com');
+    await git(repoRoot, 'config', 'user.name', 'Dev');
+    await git(repoRoot, 'add', '.');
+    await git(repoRoot, 'commit', '-m', 'init');
+    await git(repoRoot, 'remote', 'add', 'origin', originDir);
+    await git(repoRoot, 'push', '-q', 'origin', 'main');
+
+    const prevAmpBin = process.env.SHIPBOX_AMP_BIN;
+    process.env.SHIPBOX_AMP_BIN = 'false'; // cost lookup must not reach the real Amp CLI
+    const store = new DaemonStore(':memory:');
+    try {
+      const wo = store.upsertWorkOrder({
+        id: 'wo_fb_orb_1', appId: 'demo-app', title: 'Fix ok flag', status: 'queued', track: 'A',
+        primaryThreadId: 'fb_orb_1', threadIds: ['fb_orb_1'], triageRoute: 'auto_acp',
+      });
+      let seenCmd: readonly string[] = [];
+      // Stands in for `amp -ox`: the orb works in its own clone and pushes the branch the prompt names.
+      const orbSpawn: CliRunnerSpawnFn = (cmd) => {
+        seenCmd = cmd;
+        let prompt = '';
+        let resolveExit!: (code: number) => void;
+        const exited = new Promise<number>(r => { resolveExit = r; });
+        let stdoutCtrl!: ReadableStreamDefaultController<Uint8Array>;
+        const stdout = new ReadableStream<Uint8Array>({ start(c) { stdoutCtrl = c; } });
+        const run = async () => {
+          const branch = /git checkout -B (\S+) (\S+)/.exec(prompt);
+          if (!branch) throw new Error('prompt does not name the orb branch');
+          await defaultExecCmd('git', ['clone', '-q', originDir, orbDir]);
+          await git(orbDir, 'config', 'user.email', 'orb@example.com');
+          await git(orbDir, 'config', 'user.name', 'Orb');
+          await git(orbDir, 'checkout', '-q', '-B', branch[1]!, branch[2]!);
+          writeFileSync(path.join(orbDir, 'app.ts'), 'export const ok = true;\n', 'utf8');
+          await git(orbDir, 'commit', '-qam', 'fix: set ok = true (orb)');
+          await git(orbDir, 'push', '-q', '-f', 'origin', `HEAD:refs/heads/${branch[1]}`);
+          stdoutCtrl.enqueue(new TextEncoder().encode([
+            JSON.stringify({ type: 'system', subtype: 'init', session_id: 'T-01a265db-cd6c-7762-82aa-489597984778' }),
+            JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'USER_SUMMARY: 已修好。', session_id: 'T-01a265db-cd6c-7762-82aa-489597984778' }),
+          ].join('\n') + '\n'));
+          stdoutCtrl.close();
+          resolveExit(0);
+        };
+        return {
+          stdin: { write(chunk: string | Uint8Array) { prompt += String(chunk); }, end() { void run(); } },
+          stdout, stderr: makeStream(''), exited, kill() {},
+        };
+      };
+      const mgr = new AcpWorkerManager({
+        homeDir, logger: silentLogger, highRiskReview: false,
+        accountResolver: () => { throw new Error('amp-orb must not reserve an agy account slot'); },
+      });
+      const res = await mgr.runWorkOrder(wo, {
+        repoRoot, store, logger: silentLogger, homeDir, runner: 'amp-orb', cliSpawnImpl: orbSpawn,
+        workerModel: 'gemini-4-neon-high',
+      });
+
+      expect(seenCmd.slice(1, 3)).toEqual(['-ox', '--stream-json']);
+      expect(seenCmd).toContain('anthropic/claude-opus-5-5');
+      expect(res.outcome).toBe('completed');
+      expect(res.acpSessionId).toBe('T-01a265db-cd6c-7762-82aa-489597984778');
+      expect(readFileSync(path.join(res.worktreePath!, 'app.ts'), 'utf8')).toBe('export const ok = true;\n');
+      expect((await git(originDir, 'branch', '--list')).stdout.trim()).toBe('* main');
+    } finally {
+      if (prevAmpBin === undefined) delete process.env.SHIPBOX_AMP_BIN; else process.env.SHIPBOX_AMP_BIN = prevAmpBin;
+      store.close();
+    }
+  });
+
   test('single-file hooks.ts handles resolveExecution, onFeedbackReceived, onHandoff, and onShipped without Rex', async () => {
     const homeDir = harness.makeTempDir('hooks-e2e');
     const repoRoot = path.join(homeDir, 'repo');

@@ -349,7 +349,7 @@ export interface DaemonPlugin {
 
 export type DaemonMode = 'acp-triage' | 'notify' | 'direct-rex';
 export type TriageEngine = 'runner' | 'agy-acp' | 'heuristic';
-export type AgentRunnerKind = 'claude' | 'codex' | 'agy-acp' | 'command';
+export type AgentRunnerKind = 'claude' | 'codex' | 'agy-acp' | 'command' | 'amp-orb';
 export type DispatchTarget = 'acp-worker' | 'rex' | 'manual';
 
 export interface TriagePolicyConfig {

@@ -13,7 +13,7 @@ import { DEFAULT_HIGH_RISK_REVIEW_MODEL, type RiskReviewPromptRunner } from './r
 import type { InboxAdminClient } from './plugin-acp-triage';
 import { resolveRepoRootForApp } from './repo';
 import {
-  DEFAULT_MAX_CONCURRENT_WORKERS, DEFAULT_WORKER_IDLE_TIMEOUT_MS, DEFAULT_WORKER_MODELS,
+  DEFAULT_AMP_ORB_MODEL, DEFAULT_MAX_CONCURRENT_WORKERS, DEFAULT_WORKER_IDLE_TIMEOUT_MS, DEFAULT_WORKER_MODELS,
   DEFAULT_WORKER_TIMEOUT_MS, MAX_CONCURRENT_WORKERS_LIMIT, resolvePolicyForApp,
   selectWorkerModel,
 } from './policy';
@@ -295,7 +295,7 @@ export class AcpWorkerManager {
       return Promise.resolve({ outcome: 'already_running', workOrderId: wo.id, workOrder: wo, worktreePath: wo.worktreePath, acpSessionId: wo.acpSessionId, costCny: null });
     }
     const detached = this.opts.detachedWorkers;
-    const requestedModel = runOpts.workerModel?.trim() || DEFAULT_WORKER_MODELS[wo.track];
+    const requestedModel = resolveWorkerModel(runOpts.runner ?? this.opts.runner, runOpts.workerModel, wo.track);
     this.cancelledWoIds.delete(wo.id); this.handedOffWoIds.delete(wo.id); this.progress.init(wo.id, requestedModel);
     if (detached?.enabled && !runOpts.spawnImpl && !this.opts.spawnImpl && !runOpts.cliSpawnImpl && !this.opts.cliSpawnImpl && !runOpts.accountResolver && !this.opts.accountResolver && !runOpts.execCmd && !this.opts.execCmd) {
       const homeDir = runOpts.homeDir ?? this.opts.homeDir ?? resolveHomeDir();
@@ -337,7 +337,8 @@ export class AcpWorkerManager {
     const execCmd = runOpts.execCmd ?? this.opts.execCmd ?? defaultExecCmd;
     const inbox = runOpts.inbox !== undefined ? runOpts.inbox : (this.opts.inbox ?? null);
     const logger = runOpts.logger ?? this.opts.logger;
-    const requestedModel = runOpts.workerModel?.trim() || DEFAULT_WORKER_MODELS[wo.track];
+    const runnerKind: AgentRunnerKind = runOpts.runner ?? this.opts.runner ?? 'agy-acp';
+    const requestedModel = resolveWorkerModel(runnerKind, runOpts.workerModel, wo.track);
     const promptTimeoutMs = runOpts.promptTimeoutMs ?? this.opts.promptTimeoutMs ?? DEFAULT_WORKER_TIMEOUT_MS;
     const idleTimeoutMs = runOpts.idleTimeoutMs ?? this.opts.idleTimeoutMs ?? DEFAULT_WORKER_IDLE_TIMEOUT_MS;
     const killGraceMs = runOpts.killGraceMs ?? this.opts.killGraceMs;
@@ -349,7 +350,6 @@ export class AcpWorkerManager {
     const agyBinOverride = runOpts.agyBin ?? this.opts.agyBin;
     const spawnImpl = runOpts.spawnImpl ?? this.opts.spawnImpl;
     const cliSpawnImpl = runOpts.cliSpawnImpl ?? this.opts.cliSpawnImpl;
-    const runnerKind: AgentRunnerKind = runOpts.runner ?? this.opts.runner ?? 'agy-acp';
     const runnerCommand = runOpts.runnerCommand !== undefined ? runOpts.runnerCommand : this.opts.runnerCommand;
     const accountResolver = runOpts.accountResolver ?? this.opts.accountResolver;
     const executionResolver = runOpts.executionResolver ?? this.opts.executionResolver;
@@ -442,7 +442,10 @@ export class AcpWorkerManager {
 
       this.progress.update(wo.id, { phase: 'resolving_account', lastActivity: 'Preparing worker execution' });
       const fallbackModel = FALLBACK_MODEL_ENV();
-      let resolved = await resolveExec(requestedModel, { fallbackGeminiModel: fallbackModel });
+      // Amp orbs bill the Amp account, so they bypass the agy account slots and quota checks.
+      let resolved: ResolvedExecution = runnerKind === 'amp-orb'
+        ? { model: requestedModel, fallbackFromModel: null, bin: null, launcherPath: null, env: undefined, slot: null, source: 'default' }
+        : await resolveExec(requestedModel, { fallbackGeminiModel: fallbackModel });
       if (resolved.exhausted || resolved.source === 'exhausted') {
         throw new QuotaExhaustedError(requestedModel, classifyModelFamily(requestedModel) === 'claude' ? fallbackModel : null, resolved.exhaustedReason);
       }
@@ -459,7 +462,10 @@ export class AcpWorkerManager {
         this.progress.update(wo.id, { phase: 'running', accountSlot: activeAccountSlot, model: activeModel, lastActivity: `Running ${runnerKind}` });
         const abortCtrl = new AbortController();
         this.activeAbortsByWo.set(wo.id, abortCtrl);
-        const textPrompt = promptBlocks.filter(b => b.type === 'text').map(b => b.text).join('\n\n');
+        const textPrompt = [
+          ...promptBlocks.filter(b => b.type === 'text').map(b => b.text),
+          ...(runnerKind === 'amp-orb' ? [buildAmpOrbDeliveryNote(branchName, baseMainHead)] : []),
+        ].join('\n\n');
         const images = promptBlocks
           .filter((b): b is { readonly type: 'image'; readonly mimeType: string; readonly data: string } => b.type === 'image')
           .map(b => ({ mimeType: b.mimeType, data: b.data }));
@@ -494,6 +500,7 @@ export class AcpWorkerManager {
             spawnImpl: cliSpawnImpl,
           });
           acpSessionId = cliRes.sessionId ?? acpSessionId;
+          if (runnerKind === 'amp-orb') await pullAmpOrbBranch(worktreePath, branchName, execCmd, logger);
           runOpts.store.upsertWorkOrder({
             id: wo.id, appId: wo.appId, title: wo.title, status: 'in_progress', track: wo.track,
             worktreePath, acpSessionId, sessionRef: acpSessionId, accountSlot: activeAccountSlot, workerModel: activeModel, workerError: null,
@@ -933,3 +940,31 @@ export function createAcpWorkerPlugin(options: AcpWorkerPluginOptions): DaemonPl
   };
 }
 const errMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** Amp orbs take Amp model IDs (provider/name); the per-track defaults name agy models, so they fall back. */
+function resolveWorkerModel(runner: AgentRunnerKind | undefined, model: string | null | undefined, track: WorkOrderRecord['track']): string {
+  const chosen = model?.trim() || '';
+  if (runner === 'amp-orb') return chosen.includes('/') ? chosen : DEFAULT_AMP_ORB_MODEL;
+  return chosen || DEFAULT_WORKER_MODELS[track];
+}
+
+function buildAmpOrbDeliveryNote(branchName: string, baseMainHead: string | null): string {
+  return [
+    'AMP ORB DELIVERY (overrides the worktree paths above): You run in an Amp orb, not on the Mac, so the local worktree path above does not exist here. Work in your own checkout of this repository:',
+    `1. \`git fetch origin && git checkout -B ${branchName} ${baseMainHead ?? 'origin/main'}\` (use origin/main if that commit is not on origin).`,
+    `2. Implement, verify, and commit on ${branchName} as described above, then push it: \`git push -f origin HEAD:refs/heads/${branchName}\`.`,
+    '3. Do not push main, run `bun run sync`, or deploy. The Shipbox daemon fetches this branch, merges it into main, deploys it, and replies to the feedback.',
+  ].join('\n');
+}
+
+/** Brings the orb's pushed branch into the local worktree so the normal verify/ship path takes over. */
+async function pullAmpOrbBranch(worktreePath: string, branchName: string, execCmd: ExecCmdFn, logger?: DaemonLogger): Promise<void> {
+  const fetched = await execCmd('git', ['fetch', 'origin', `+refs/heads/${branchName}`], { cwd: worktreePath });
+  if (fetched.exitCode !== 0) {
+    logger?.info('Amp orb pushed no branch; treating the run as having no commits', { branchName });
+    return;
+  }
+  const reset = await execCmd('git', ['reset', '--hard', 'FETCH_HEAD'], { cwd: worktreePath });
+  if (reset.exitCode !== 0) throw new Error(`Failed to check out the Amp orb branch ${branchName}: ${reset.stderr.trim()}`);
+  await execCmd('git', ['push', 'origin', '--delete', branchName], { cwd: worktreePath });
+}

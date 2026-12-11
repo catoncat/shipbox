@@ -344,6 +344,8 @@ describe('direct-to-main allowAutoShip policy and safe worktree auto-cleanup', (
       let peakPrompts = 0;
       let releaseFirst!: () => void;
       const firstGate = new Promise<void>(r => { releaseFirst = r; });
+      let firstRunning!: () => void;
+      const firstRunningPromise = new Promise<void>(resolve => { firstRunning = resolve; });
       let threeRunning!: () => void;
       const threeRunningPromise = new Promise<void>(r => { threeRunning = r; });
 
@@ -375,6 +377,7 @@ describe('direct-to-main allowAutoShip policy and safe worktree auto-cleanup', (
         spawnImpl: makeFakeAcpSpawn(async (cwd, promptText) => {
           runningPrompts += 1;
           peakPrompts = Math.max(peakPrompts, runningPrompts);
+          if (runningPrompts === 1) firstRunning();
           if (runningPrompts === 3) threeRunning();
           await firstGate;
           if (promptText.includes('wo_par_a')) {
@@ -402,8 +405,8 @@ describe('direct-to-main allowAutoShip policy and safe worktree auto-cleanup', (
       const pB = mgr.runWorkOrder(woB, { repoRoot, store, logger: silentLogger, allowAutoShip: true });
       const pNoop = mgr.runWorkOrder(woNoop, { repoRoot, store, logger: silentLogger, allowAutoShip: true });
 
-      // Wait briefly under cap=1: only 1 prompt should be running, others remain queued
-      await Bun.sleep(40);
+      // Wait for worker A to reach its prompt while the other jobs are held by the cap.
+      await Promise.race([firstRunningPromise, pA]);
       expect(peakPrompts).toBe(1);
       expect(store.getWorkOrder('wo_par_b')?.status).toBe('queued');
 

@@ -12,11 +12,12 @@ import { discoverLiveRexTargets, type LiveRexTarget } from './plugin-rex';
 import { resolveConfiguredRouteSkills, resolvePolicyForApp, selectWorkerModel } from './policy';
 import { resolveRepoRootForApp } from './repo';
 import { enqueueCloudSync, isMergeableWorkOrder } from './work-order-state';
+import { buildWorkOrderContext } from './work-order-context';
 import { runRequirementDigest } from './requirement-digest';
 import { emitSelfHealIncident } from './self-heal';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute, type InstalledSkill } from './skills';
 import {
-  buildTriageSystemPrompt, buildTriageUserPrompt, cleanOneLine, looksLikeVisibilityOrScopeBug,
+  buildTriageSystemPrompt, buildTriageUserPrompt, cleanOneLine, formatFeedbackDiagnosticsLines, looksLikeVisibilityOrScopeBug,
   normalizeVerdictObj, parseAcpTriageVerdict,
   type FeedbackDetail,
 } from './triage-prompt';
@@ -259,7 +260,14 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
       : null;
     const userPromptText = buildTriageUserPrompt({
       event: opts.event, feedback, existingWorkOrder: existing,
-      openWorkOrders: candidateOpenWorkOrders, availableSkillIds: catalog.map(s => s.id),
+      workOrderContext: buildWorkOrderContext({
+        store: opts.store, appId: opts.event.appId, threadId: opts.event.threadId, workOrderId: existing?.id,
+        query: [feedback?.title ?? fallbackTitle, feedback?.route ?? opts.event.payload.route,
+          formatFeedbackDiagnosticsLines(feedback).join(' '), feedback?.message ?? opts.event.payload.bodyPreview]
+          .map(value => cleanOneLine(value, 900)).join(' '),
+        openWorkOrders: candidateOpenWorkOrders,
+      }),
+      availableSkillIds: catalog.map(s => s.id),
       liveRexTargets: discoveredTargets, repoRoot,
       ...(media?.manifestLines.length ? { imageManifestLines: media.manifestLines } : {}),
     });

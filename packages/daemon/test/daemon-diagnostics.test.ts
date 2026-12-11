@@ -240,7 +240,7 @@ describe('daemon diagnostics formatting, prompts, HTTP pass-through, and Rex tak
       createdAt: fbWithDiag.createdAt,
     };
 
-    const triagePrompt = buildTriageUserPrompt({ event: ev, feedback: fbWithDiag, openWorkOrders: [], repoRoot: '/tmp/repo' });
+    const triagePrompt = buildTriageUserPrompt({ event: ev, feedback: fbWithDiag, repoRoot: '/tmp/repo' });
     expect(triagePrompt).toContain('POST /api/orders -> 500 (req=req_500_a)');
     expect(triagePrompt).toContain('correlatedBackendErrors: [backend/http_5xx /api/orders TypeError@v2.4.1 fp=fp_order_500 req=req_500_a at reserveStock (src/orders.ts:42)]');
     expect(triagePrompt).toContain('correlatedStack(fp_order_500):');

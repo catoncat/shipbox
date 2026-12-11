@@ -80,15 +80,15 @@ describe('Daemon WorkOrder state machine hardening', () => {
     const store = new DaemonStore(':memory:');
     try {
       store.upsertWorkOrder({
-        id: 'wo_verifying', appId: 'demo-hub', title: 'Deploying filter refactor', status: 'verifying', track: 'B',
+        id: 'wo_verifying', appId: 'demo-hub', title: '网络渠道筛选正在发布', status: 'verifying', track: 'B',
         primaryThreadId: 'fb_v0', threadIds: ['fb_v0'],
       });
       store.upsertWorkOrder({
-        id: 'wo_ready', appId: 'demo-hub', title: 'Ready review item', status: 'ready_review', track: 'A',
+        id: 'wo_ready', appId: 'demo-hub', title: '网络渠道标题待验收', status: 'ready_review', track: 'A',
         primaryThreadId: 'fb_r0', threadIds: ['fb_r0'],
       });
       store.upsertWorkOrder({
-        id: 'wo_running', appId: 'demo-hub', title: 'Active worker item', status: 'in_progress', track: 'A',
+        id: 'wo_running', appId: 'demo-hub', title: '网络平台改名为网络渠道', status: 'in_progress', track: 'A',
         primaryThreadId: 'fb_run0', threadIds: ['fb_run0'],
       });
 

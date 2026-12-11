@@ -254,12 +254,19 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
     const store = new DaemonStore(':memory:');
     const wo1 = store.upsertWorkOrder({ id: 'wo_fix_1', appId: 'shop-web', title: 'Fix checkout null guard', status: 'queued', track: 'A', primaryThreadId: 'fb_fix_1', threadIds: ['fb_fix_1'], triageRoute: 'auto_acp', injectedSkills: ['auto-fix', 'unslop'] });
     const wo2 = store.upsertWorkOrder({ id: 'wo_fix_2', appId: 'shop-web', title: 'Fix second bug', status: 'queued', track: 'A', primaryThreadId: 'fb_fix_2', threadIds: ['fb_fix_2'], triageRoute: 'auto_acp' });
+    store.upsertWorkOrder({
+      id: 'wo_prior_checkout', appId: 'shop-web', title: 'Checkout null guard', status: 'shipped', track: 'A',
+      primaryThreadId: 'fb_prior_checkout', triageSummary: 'Reject empty checkout state',
+      workerSummary: 'Implementation log\nUSER_SUMMARY: Checkout handles an empty cart.',
+    });
+    let promptSeen = '';
     let [activeWorkers, peakWorkers] = [0, 0];
     const midFlight = { status: null as string | null, sessionId: null as string | null };
     const workerMock = createMockAcpHarness(async ({ sessionId, cwd, prompt, sendUpdate }) => {
       activeWorkers += 1;
       peakWorkers = Math.max(peakWorkers, activeWorkers);
-      if (String((prompt[0] as { text?: string })?.text ?? '').includes('wo_fix_1')) {
+      if (String((prompt[0] as { text?: string })?.text ?? '').includes('workOrder=wo_fix_1 ')) {
+        promptSeen = String((prompt[0] as { text?: string })?.text ?? '');
         const snap = store.getWorkOrder('wo_fix_1');
         [midFlight.status, midFlight.sessionId] = [snap?.status ?? null, snap?.acpSessionId ?? null];
         writeFileSync(path.join(cwd!, 'app.ts'), 'export const ok = true;\n', 'utf8');
@@ -278,6 +285,9 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
     const [res1, res2] = await Promise.all([p1, p2]);
     expect([peakWorkers, res1.outcome, res2.outcome]).toEqual([1, 'completed', 'completed']);
     expect(midFlight).toEqual({ status: 'in_progress', sessionId: 'acp_sess_1' });
+    expect(promptSeen).toContain('wo_prior_checkout | shipped | threadId=fb_prior_checkout');
+    expect(promptSeen).toContain('result=Checkout handles an empty cart.');
+    expect(promptSeen).not.toContain('Implementation log');
     const saved1 = store.getWorkOrder('wo_fix_1')!;
     expect(saved1).toMatchObject({ status: 'ready_review', acpSessionId: 'acp_sess_1' });
     expect([saved1.workerSummary?.includes('Fixed in acp_sess_1'), saved1.workerSummary?.includes('app.ts'), existsSync(saved1.worktreePath!), workerMock.spawnedCmds[0]?.cmd.includes('--dangerously-skip-permissions')]).toEqual([true, true, true, true]);
@@ -448,7 +458,9 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
     expect(promptsSeen.fb_self).not.toContain('- wo_self |');
     expect(rSelf.workOrder).toMatchObject({ id: 'wo_self', status: 'needs_human', triageRoute: 'needs_human' });
     const rCross = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(2, { threadId: 'fb_cross' }) });
-    const rShip = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(3, { threadId: 'fb_closed_ship' }) });
+    const rShip = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(3, { threadId: 'fb_closed_ship', payload: { title: 'Shipped bug still reproduces' } }) });
+    expect(promptsSeen.fb_closed_ship).toContain('recentlyShippedWorkOrders:\n- wo_shipped | shipped');
+    expect(promptsSeen.fb_closed_ship).not.toContain('- wo_other_app |');
     const rDrop = await runSingleFeedbackTriage({ ...baseOpts, event: makeEvent(4, { threadId: 'fb_closed_drop' }) });
     expect([rCross.workOrder.status, rCross.workOrder.triageRoute, rShip.workOrder.status, rDrop.workOrder.status])
       .toEqual(['needs_human', 'needs_human', 'needs_human', 'needs_human']);

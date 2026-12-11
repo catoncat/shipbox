@@ -268,7 +268,7 @@ export interface DaemonStoreApi {
   findOpenWorkOrderForThread(appId: string, threadId: string): WorkOrderRecord | null;
   findWorkOrderForThread?(appId: string, threadId: string): WorkOrderRecord | null;
   listOpenWorkOrders(appId?: string): WorkOrderRecord[];
-  listWorkOrders(filter?: { readonly appId?: string; readonly status?: WorkOrderStatus }): WorkOrderRecord[];
+  listWorkOrders(filter?: { readonly appId?: string; readonly status?: WorkOrderStatus; readonly limit?: number }): WorkOrderRecord[];
   getOrchestrator(appId: string): OrchestratorRecord | null;
   upsertOrchestrator(input: OrchestratorRecord): OrchestratorRecord;
   deleteWorkOrder?(workOrderId: string): boolean;

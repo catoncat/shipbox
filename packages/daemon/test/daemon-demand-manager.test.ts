@@ -123,7 +123,7 @@ describe('demand-manager triage, 304 filtering, Rex cloud sync, and worker QUEST
       payload: { route: '/schedule', title: blankFb.title, bodyPreview: blankFb.messagePreview, author: '婷婷' },
       createdAt: blankFb.createdAt,
     };
-    const prompt = buildTriageUserPrompt({ event: ev, feedback: blankFb, openWorkOrders: [], repoRoot: '/tmp/repo' });
+    const prompt = buildTriageUserPrompt({ event: ev, feedback: blankFb, repoRoot: '/tmp/repo' });
     expect(prompt).toContain('userTextStatus: MISSING');
     expect(prompt).not.toContain('-> 304');
     expect(prompt).toContain('POST /api/v2/save -> 500');
@@ -460,7 +460,6 @@ describe('demand-manager triage, 304 filtering, Rex cloud sync, and worker QUEST
         createdAt: '2026-12-10T01:00:00.000Z',
       },
       feedback: scopeFb,
-      openWorkOrders: [],
       repoRoot: '/tmp/demo-hub',
     });
     expect(triagePrompt).toContain('submitter: user=小李 | role=渠道专员 | shop=网络店 | channel=抖音');

@@ -475,15 +475,16 @@ export class DaemonStore implements DaemonStoreApi {
     return rows.map(r => this.rowToWorkOrder(r));
   }
 
-  listWorkOrders(filter: { readonly appId?: string; readonly status?: WorkOrderStatus } = {}): WorkOrderRecord[] {
+  listWorkOrders(filter: { readonly appId?: string; readonly status?: WorkOrderStatus; readonly limit?: number } = {}): WorkOrderRecord[] {
     const clauses: string[] = [];
     const params: string[] = [];
     if (filter.appId) { clauses.push('app_id = ?'); params.push(filter.appId); }
     if (filter.status) { clauses.push('status = ?'); params.push(filter.status); }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = typeof filter.limit === 'number' && Number.isSafeInteger(filter.limit) && filter.limit > 0 ? filter.limit : null;
     return this.db
-      .query<WorkOrderRow, string[]>(`SELECT * FROM work_orders ${where} ORDER BY updated_at DESC, id ASC`)
-      .all(...params)
+      .query<WorkOrderRow, (string | number)[]>(`SELECT * FROM work_orders ${where} ORDER BY updated_at DESC, id ASC ${limit !== null ? 'LIMIT ?' : ''}`)
+      .all(...params, ...(limit !== null ? [limit] : []))
       .map(r => this.rowToWorkOrder(r));
   }
 

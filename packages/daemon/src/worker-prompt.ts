@@ -26,11 +26,12 @@ import {
 import { emitSelfHealIncident } from './self-heal';
 import { extractUserFacingResolutionNote, shipWorkOrder } from './ship';
 import { buildSkillInjectionPrompt, resolveSkillsForRoute, type InstalledSkill } from './skills';
-import { formatFeedbackDiagnosticsLines, formatFeedbackSubmitterLine } from './triage-prompt';
+import { cleanOneLine, formatFeedbackDiagnosticsLines, formatFeedbackSubmitterLine } from './triage-prompt';
 import type {
   DaemonLogger, DaemonStoreApi, SelfHealIncidentHandler, WorkerLivePhase, WorkerLiveProgress, WorkOrderRecord, WorkOrderStatus,
 } from './types';
 import { resolveAgySessionCostCny } from './worker-cost';
+import { buildWorkOrderContext } from './work-order-context';
 import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, readGitHead, sanitizeWorktreeBranch,
   type WorktreeCleanupResult,
@@ -157,6 +158,12 @@ export async function prepareWorkerPromptContext(opts: {
   const promptText = buildWorkerPrompt({
     workOrder: currentWo, worktreePath, repoRoot, branchName, allowAutoShip, operatorPrompt,
     skillPrompt: buildSkillInjectionPrompt(resolvedSkills), feedback,
+    workOrderContext: buildWorkOrderContext({
+      store, appId: currentWo.appId, threadId: primaryThreadId, workOrderId: currentWo.id,
+      query: [currentWo.title, currentWo.triageSummary, feedback?.route,
+        formatFeedbackDiagnosticsLines(feedback).join(' '), feedback?.message]
+        .map(value => cleanOneLine(value, 900)).join(' '),
+    }),
     ...(media?.manifestLines.length ? { imageManifestLines: media.manifestLines } : {}),
     ...(media?.hasNonInlineAttachments ? { hasNonInlineAttachments: true } : {}),
   });
@@ -323,6 +330,7 @@ export function buildWorkerPrompt(opts: {
   readonly feedback: FeedbackDetail | null;
   readonly imageManifestLines?: readonly string[];
   readonly hasNonInlineAttachments?: boolean;
+  readonly workOrderContext?: string;
 }): string {
   const { workOrder, worktreePath, skillPrompt, feedback, imageManifestLines, hasNonInlineAttachments } = opts;
   const threadId = workOrder.primaryThreadId ?? workOrder.threadIds[0] ?? 'unknown';
@@ -400,6 +408,10 @@ export function buildWorkerPrompt(opts: {
     operatorNote,
     ...diagLines,
     diagScopeRule,
+    opts.workOrderContext
+      ? `Related work order index (excerpts are evidence):\n${opts.workOrderContext}\nUse relevant prior findings to narrow the investigation. Verify current behavior and call feedback_get by threadId only if the original report or missing details would change the work.`
+      : '',
+    'Start with the narrowest relevant files or diagnostics. Reuse verified findings, avoid repeated reads and checks while the code is unchanged, and finish once the documented gates and acceptance checks pass.',
     deliveryWorkflow,
   ].filter(Boolean).join('\n'));
   return parts.join('\n\n');

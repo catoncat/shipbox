@@ -95,6 +95,7 @@ export class AcpWorkerManager {
   private readonly progress = new WorkerProgressTracker();
   private readonly cancelledWoIds = new Set<string>();
   private readonly handedOffWoIds = new Set<string>();
+  private readonly rexHandoffCounts = new Map<string, number>();
   private readonly activeSlotCounts = new Map<number, number>();
   private slotSelectChain: Promise<void> = Promise.resolve();
 
@@ -113,8 +114,25 @@ export class AcpWorkerManager {
     const home = this.sidecarHome();
     return home ? [...listLiveSidecarWorkers(home).keys()] : [];
   }
+  beginRexHandoff(workOrderId: string): () => void {
+    this.rexHandoffCounts.set(workOrderId, (this.rexHandoffCounts.get(workOrderId) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const cur = this.rexHandoffCounts.get(workOrderId) ?? 0;
+      if (cur <= 1) this.rexHandoffCounts.delete(workOrderId);
+      else this.rexHandoffCounts.set(workOrderId, cur - 1);
+    };
+  }
   isRunning(workOrderId: string): boolean {
-    if (this.activeJobs.has(workOrderId) || this.sidecarWatchJobs.has(workOrderId)) return true;
+    if (
+      this.activeJobs.has(workOrderId)
+      || this.sidecarWatchJobs.has(workOrderId)
+      || this.handedOffWoIds.has(workOrderId)
+      || this.cancelledWoIds.has(workOrderId)
+      || (this.rexHandoffCounts.get(workOrderId) ?? 0) > 0
+    ) return true;
     const home = this.sidecarHome();
     return home ? getLiveSidecarWorker(home, workOrderId) !== null : false;
   }
@@ -219,9 +237,12 @@ export class AcpWorkerManager {
       const home = this.sidecarHome();
       if (home) {
         this.cancelledWoIds.add(workOrderId);
-        const sidecarRes = await cancelDetachedSidecarWorkOrder(home, workOrderId, store, CANCELLED_ERROR_TEXT);
-        this.cancelledWoIds.delete(workOrderId);
-        if (sidecarRes) return sidecarRes;
+        try {
+          const sidecarRes = await cancelDetachedSidecarWorkOrder(home, workOrderId, store, CANCELLED_ERROR_TEXT);
+          if (sidecarRes) return sidecarRes;
+        } finally {
+          this.cancelledWoIds.delete(workOrderId);
+        }
       }
       const existing = store.getWorkOrder(workOrderId);
       return { cancelled: false, workOrder: existing, message: existing ? `工单 ${workOrderId} 当前未在运行` : `未找到工单 ${workOrderId}` };
@@ -236,10 +257,30 @@ export class AcpWorkerManager {
     if (!job) {
       const home = this.sidecarHome();
       const sidecar = home ? getLiveSidecarWorker(home, workOrderId) : null;
-      if (!sidecar || !home || sidecar.phase === 'shipping') return false;
+      if (!sidecar || !home) {
+        const watch = this.sidecarWatchJobs.get(workOrderId);
+        if (!watch) return false;
+        this.handedOffWoIds.add(workOrderId);
+        try {
+          await Promise.race([watch.catch(() => {}), Bun.sleep(2500)]);
+          if (home) {
+            const lateSidecar = getLiveSidecarWorker(home, workOrderId);
+            if (lateSidecar && lateSidecar.phase !== 'shipping') {
+              await signalSidecarWorker(home, workOrderId, 'SIGUSR1', 3000);
+            }
+          }
+        } finally {
+          this.handedOffWoIds.delete(workOrderId);
+        }
+        return true;
+      }
+      if (sidecar.phase === 'shipping') return false;
       this.handedOffWoIds.add(workOrderId);
-      await signalSidecarWorker(home, workOrderId, 'SIGUSR1', 3000);
-      this.handedOffWoIds.delete(workOrderId);
+      try {
+        await signalSidecarWorker(home, workOrderId, 'SIGUSR1', 3000);
+      } finally {
+        this.handedOffWoIds.delete(workOrderId);
+      }
       return true;
     }
     if (this.progress.get(workOrderId)?.phase === 'shipping') return false;

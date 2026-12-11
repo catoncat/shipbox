@@ -10,6 +10,7 @@ import { runSingleFeedbackTriage, type InboxAdminClient } from '../src/plugin-ac
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import type { ExecCmdFn } from '../src/exec';
 import { saveDaemonLocalConfig } from '../src/policy';
+import { DaemonReconciler } from '../src/reconciler';
 import { attachWorkOrderRex } from '../src/runner';
 import { shipWorkOrder } from '../src/ship';
 import { discoverInstalledSkills, resolveSkillsForRoute } from '../src/skills';
@@ -539,6 +540,110 @@ describe('P0-3 Triage invariants, 2D skill matrix, policy gates, pool fixes, exe
       });
       expect(shipped.ok).toBe(true);
       expect(shipped.code).toBe('shipped');
+    } finally {
+      store.close();
+    }
+  });
+
+  test('reconcileOrphanedWorkers does not demote or emit self-heal during Rex handoff window, and failed Rex spawn transitions cleanly to needs_human', async () => {
+    const homeDir = harness.makeTempDir('handoff-race');
+    const repoDir = path.join(homeDir, 'repo');
+    initTempGitRepo(repoDir);
+    const fakeBin = path.join(homeDir, '.local', 'bin');
+    mkdirSync(fakeBin, { recursive: true });
+    for (const bin of ['rex', 'agy']) {
+      const p = path.join(fakeBin, bin);
+      writeFileSync(p, '#!/bin/sh\nexit 0\n', 'utf8');
+      chmodSync(p, 0o755);
+    }
+    saveDaemonLocalConfig({ repoPaths: { 'shop-web': repoDir } }, path.join(homeDir, '.config', 'shipbox', 'daemon.json'));
+
+    const store = new DaemonStore(':memory:');
+    try {
+      const startHangingWorker = async (woId: string, mgr: AcpWorkerManager) => {
+        let enteredRunning!: () => void;
+        const ready = new Promise<void>(r => { enteredRunning = r; });
+        const mockAcp = makeInteractiveMockAcp(async ({ sendChunk }) => {
+          sendChunk('working...');
+          enteredRunning();
+          return await new Promise(() => {});
+        });
+        const wo = store.upsertWorkOrder({
+          id: woId, appId: 'shop-web', title: `Handoff ${woId}`, status: 'queued', track: 'B',
+          primaryThreadId: `fb_${woId}`, threadIds: [`fb_${woId}`],
+        });
+        const runPromise = mgr.runWorkOrder(wo, {
+          repoRoot: repoDir, store, logger: silentLogger, homeDir, spawnImpl: mockAcp.spawnImpl,
+          accountResolver: async modelId => ({
+            model: modelId, fallbackFromModel: null, bin: '/mock/agy',
+            launcherPath: path.join(fakeBin, 'agy'), env: { AGY_ACCOUNT_SLOT: '11' }, slot: 11, source: 'hook',
+          }),
+        });
+        await ready;
+        return { wo, runPromise };
+      };
+
+      const mgr = new AcpWorkerManager({ maxConcurrentWorkers: 2, homeDir, logger: silentLogger, skillsCatalog: [], killGraceMs: 20 });
+      const incidents: Array<{ readonly kind: string; readonly workOrderId?: string | null }> = [];
+      const reconciler = new DaemonReconciler({
+        store, inbox: null, homeDir, rexGraceMs: 30_000, nowFn: () => Date.now() + 120_000, enableCostSync: false,
+        isWorkerActive: id => mgr.isRunning(id),
+        onIncident: inc => { incidents.push({ kind: inc.kind, workOrderId: inc.workOrderId }); },
+      });
+
+      // Case 1: Reconciler ticks right between worker exit and rex window creation
+      const { wo: wo1, runPromise: p1 } = await startHangingWorker('wo_handoff_race_ok', mgr);
+      let enteredRexSpawn!: () => void;
+      let releaseRexSpawn!: () => void;
+      const rexSpawnEntered = new Promise<void>(r => { enteredRexSpawn = r; });
+      const rexSpawnGate = new Promise<void>(r => { releaseRexSpawn = r; });
+      const blockingRexExec: ExecCmdFn = async (_cmd, args) => {
+        if (args[0] === 'ls') return { exitCode: 0, stdout: JSON.stringify({ sessions: [{ session_id: 'session:shop', label: 'shop-web' }] }), stderr: '' };
+        if (args[0] === 'window' && args[1] === 'new') {
+          enteredRexSpawn();
+          await rexSpawnGate;
+          return { exitCode: 0, stdout: JSON.stringify({ session_id: 'session:shop', window_id: 'win:race-1', block_id: 'block:race-1' }), stderr: '' };
+        }
+        return { exitCode: 0, stdout: '', stderr: '' };
+      };
+
+      const attachPromise = attachWorkOrderRex({
+        workOrderId: wo1.id, store, homeDir, workerManager: mgr, logger: silentLogger, execCmd: blockingRexExec,
+      });
+      await rexSpawnEntered;
+      // ACP worker has already exited, while Rex spawn is still in flight
+      expect((await p1).outcome).toBe('completed');
+      expect(mgr.isRunning(wo1.id)).toBe(true);
+
+      const midReconcile = await reconciler.reconcileOnce();
+      expect(midReconcile.orphanedWorkersDemoted).toBe(0);
+      expect(incidents).toHaveLength(0);
+      expect(store.getWorkOrder(wo1.id)?.status).toBe('in_progress');
+      expect(store.getWorkOrder(wo1.id)?.workerError).toBeNull();
+
+      releaseRexSpawn();
+      const attachRes = await attachPromise;
+      expect(attachRes.rexBlockId).toBe('block:race-1');
+      expect(mgr.isRunning(wo1.id)).toBe(false);
+      expect(store.getWorkOrder(wo1.id)).toMatchObject({ status: 'in_progress', sessionRef: 'block:race-1', workerError: null });
+      expect(store.listWorkOrderEvents(wo1.id).some(e => e.kind === 'run_failed')).toBe(false);
+
+      // Case 2: Rex spawn fails after stopping worker -> transitions cleanly to needs_human without orphan false-alarm
+      const { wo: wo2, runPromise: p2 } = await startHangingWorker('wo_handoff_race_fail', mgr);
+      const failingRexExec: ExecCmdFn = async (_cmd, args) => {
+        if (args[0] === 'ls') return { exitCode: 0, stdout: JSON.stringify({ sessions: [] }), stderr: '' };
+        if (args[0] === 'window' && args[1] === 'new') return { exitCode: 1, stdout: '', stderr: 'rex server unavailable' };
+        return { exitCode: 0, stdout: '', stderr: '' };
+      };
+      await expect(attachWorkOrderRex({
+        workOrderId: wo2.id, store, homeDir, workerManager: mgr, logger: silentLogger, execCmd: failingRexExec,
+      })).rejects.toThrow('rex attach spawn failed');
+      await p2;
+      expect(mgr.isRunning(wo2.id)).toBe(false);
+      expect(store.getWorkOrder(wo2.id)?.status).toBe('needs_human');
+      expect(store.getWorkOrder(wo2.id)?.workerError).toContain('移交 Rex 失败');
+      expect((await reconciler.reconcileOnce()).orphanedWorkersDemoted).toBe(0);
+      expect(incidents).toHaveLength(0);
     } finally {
       store.close();
     }

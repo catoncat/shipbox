@@ -278,58 +278,80 @@ export async function attachWorkOrderRex(opts: AttachWorkOrderRexOptions): Promi
   const homeDir = opts.homeDir ?? resolveHomeDir();
   const cfgPath = resolveDaemonConfigPath(homeDir);
   const { wo, repoRoot, daemonConfig, policy } = resolveWorkOrderRepo(opts.workOrderId, opts.store, homeDir, true);
-  const handedOffFromWorker = opts.workerManager?.isRunning(wo.id) ? await opts.workerManager.handoffWorkOrderToRex(wo.id) : false;
-  const latestWo = opts.store.getWorkOrder(wo.id) ?? wo;
-
-  const hooksPath = policy.hooksModule ?? policy.policyModule;
-  if (hooksPath) {
-    const hooks = await loadDaemonHooks(hooksPath, repoRoot).catch(() => null);
-    if (hooks?.onHandoff) {
-      const hookRes = await hooks.onHandoff({
-        workOrder: latestWo, repoRoot, worktreePath: latestWo.worktreePath,
-        prompt: opts.prompt, forceNew: opts.forceNew, autoContinue: opts.autoContinue, policy,
+  const releaseHandoff = opts.workerManager?.beginRexHandoff(wo.id);
+  let handedOffFromWorker = false;
+  try {
+    handedOffFromWorker = opts.workerManager ? await opts.workerManager.handoffWorkOrderToRex(wo.id) : false;
+    let latestWo = opts.store.getWorkOrder(wo.id) ?? wo;
+    if (handedOffFromWorker && (latestWo.status === 'in_progress' || latestWo.status === 'verifying')) {
+      latestWo = opts.store.upsertWorkOrder({
+        id: latestWo.id, appId: latestWo.appId, title: latestWo.title, status: latestWo.status, track: latestWo.track,
       });
-      if (hookRes?.handled) {
-        const nextStatus = latestWo.status === 'ready_review' || latestWo.status === 'shipped' || latestWo.status === 'dropped' ? latestWo.status : 'in_progress';
-        opts.store.upsertWorkOrder({
-          id: latestWo.id, appId: latestWo.appId, title: latestWo.title, status: nextStatus, track: latestWo.track,
-          ...(hookRes.targetRef ? { sessionRef: hookRes.targetRef } : {}), workerError: null,
+    }
+
+    const hooksPath = policy.hooksModule ?? policy.policyModule;
+    if (hooksPath) {
+      const hooks = await loadDaemonHooks(hooksPath, repoRoot).catch(() => null);
+      if (hooks?.onHandoff) {
+        const hookRes = await hooks.onHandoff({
+          workOrder: latestWo, repoRoot, worktreePath: latestWo.worktreePath,
+          prompt: opts.prompt, forceNew: opts.forceNew, autoContinue: opts.autoContinue, policy,
         });
-        return { outcome: 'spawned_new', rexWindowId: null, rexBlockId: hookRes.targetRef ?? null, acpSessionId: latestWo.acpSessionId };
+        if (hookRes?.handled) {
+          const nextStatus = latestWo.status === 'ready_review' || latestWo.status === 'shipped' || latestWo.status === 'dropped' ? latestWo.status : 'in_progress';
+          opts.store.upsertWorkOrder({
+            id: latestWo.id, appId: latestWo.appId, title: latestWo.title, status: nextStatus, track: latestWo.track,
+            ...(hookRes.targetRef ? { sessionRef: hookRes.targetRef } : {}), workerError: null,
+          });
+          return { outcome: 'spawned_new', rexWindowId: null, rexBlockId: hookRes.targetRef ?? null, acpSessionId: latestWo.acpSessionId };
+        }
       }
     }
-  }
 
-  const { skills } = resolveOrderSkills(latestWo, daemonConfig, homeDir, 'escalate_rex');
-  const willResumeAcp = !opts.forceNew && Boolean(latestWo.acpSessionId);
-  const primaryThreadId = latestWo.primaryThreadId ?? latestWo.threadIds[0] ?? null;
-  let diagnosticLines: string[] | undefined;
-  if (!willResumeAcp && opts.inbox && primaryThreadId) {
-    try {
-      const feedback = await opts.inbox.getFeedback(primaryThreadId);
-      const formatted = formatFeedbackDiagnosticsLines(feedback);
-      if (formatted.length > 0) diagnosticLines = formatted;
-    } catch (err) {
-      opts.logger.warn('Failed to fetch feedback diagnostics for Rex takeover; continuing without diagnostics', {
-        workOrderId: latestWo.id, threadId: primaryThreadId, error: errMsg(err),
-      });
+    const { skills } = resolveOrderSkills(latestWo, daemonConfig, homeDir, 'escalate_rex');
+    const willResumeAcp = !opts.forceNew && Boolean(latestWo.acpSessionId);
+    const primaryThreadId = latestWo.primaryThreadId ?? latestWo.threadIds[0] ?? null;
+    let diagnosticLines: string[] | undefined;
+    if (!willResumeAcp && opts.inbox && primaryThreadId) {
+      try {
+        const feedback = await opts.inbox.getFeedback(primaryThreadId);
+        const formatted = formatFeedbackDiagnosticsLines(feedback);
+        if (formatted.length > 0) diagnosticLines = formatted;
+      } catch (err) {
+        opts.logger.warn('Failed to fetch feedback diagnostics for Rex takeover; continuing without diagnostics', {
+          workOrderId: latestWo.id, threadId: primaryThreadId, error: errMsg(err),
+        });
+      }
     }
+    const res = await attachWorkOrderInRex({
+      workOrder: latestWo, repoRoot, homeDir, forceNew: opts.forceNew,
+      resumePrompt: opts.prompt, autoContinue: opts.autoContinue, handedOffFromWorker,
+      allowAutoShip: policy.dispatch.allowAutoShip,
+      diagnosticLines,
+      skillPrompt: buildSkillInjectionPrompt(skills),
+      executionResolver: ctx => resolveHooksExecution(cfgPath, latestWo.appId, ctx, opts.logger),
+      execCmd: opts.execCmd,
+    });
+    const nextStatus = latestWo.status === 'ready_review' || latestWo.status === 'shipped' || latestWo.status === 'dropped' ? latestWo.status : 'in_progress';
+    opts.store.upsertWorkOrder({
+      id: latestWo.id, appId: latestWo.appId, title: latestWo.title, status: nextStatus, track: latestWo.track,
+      ...(res.rexBlockId ? { sessionRef: res.rexBlockId } : {}), workerError: null,
+    });
+    return res;
+  } catch (err) {
+    if (handedOffFromWorker) {
+      const current = opts.store.getWorkOrder(wo.id);
+      if (current && (current.status === 'in_progress' || current.status === 'verifying') && !current.sessionRef?.startsWith('block:')) {
+        opts.store.upsertWorkOrder({
+          id: current.id, appId: current.appId, title: current.title, status: 'needs_human', track: current.track,
+          workerError: `移交 Rex 失败：${errMsg(err)}`,
+        });
+      }
+    }
+    throw err;
+  } finally {
+    releaseHandoff?.();
   }
-  const res = await attachWorkOrderInRex({
-    workOrder: latestWo, repoRoot, homeDir, forceNew: opts.forceNew,
-    resumePrompt: opts.prompt, autoContinue: opts.autoContinue, handedOffFromWorker,
-    allowAutoShip: policy.dispatch.allowAutoShip,
-    diagnosticLines,
-    skillPrompt: buildSkillInjectionPrompt(skills),
-    executionResolver: ctx => resolveHooksExecution(cfgPath, latestWo.appId, ctx, opts.logger),
-    execCmd: opts.execCmd,
-  });
-  const nextStatus = latestWo.status === 'ready_review' || latestWo.status === 'shipped' || latestWo.status === 'dropped' ? latestWo.status : 'in_progress';
-  opts.store.upsertWorkOrder({
-    id: latestWo.id, appId: latestWo.appId, title: latestWo.title, status: nextStatus, track: latestWo.track,
-    ...(res.rexBlockId ? { sessionRef: res.rexBlockId } : {}), workerError: null,
-  });
-  return res;
 }
 
 export async function shipWorkOrderAction(opts: ShipWorkOrderActionOptions): Promise<ShipWorkOrderResult> {

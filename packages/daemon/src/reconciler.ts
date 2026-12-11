@@ -445,28 +445,39 @@ export class DaemonReconciler {
         ? latest.worktreePath
         : (existsSync(managedWt) ? managedWt : null);
       const partial = effectiveWt ? await capturePartialWorktreeSummary(effectiveWt, execCmd) : null;
+      const latestBeforeDemote = store.getWorkOrder(wo.id);
+      if (!latestBeforeDemote || (latestBeforeDemote.status !== 'in_progress' && latestBeforeDemote.status !== 'verifying')) continue;
+      if (
+        latestBeforeDemote.sessionRef?.startsWith('block:')
+        || isWorkerActive(latestBeforeDemote.id)
+        || getLiveSidecarWorker(homeDir, latestBeforeDemote.id) !== null
+      ) continue;
+      const latestUpdatedMs = Date.parse(latestBeforeDemote.updatedAt);
+      const checkNowMs = (this.opts.nowFn ?? Date.now)();
+      if (Number.isFinite(latestUpdatedMs) && checkNowMs - latestUpdatedMs < graceMs) continue;
+
       const err = '独立 Worker 进程意外退出（未写入终态），已自动转交人工或自愈处理';
       store.upsertWorkOrder({
-        id: latest.id, appId: latest.appId, title: latest.title, status: 'needs_human', track: latest.track,
+        id: latestBeforeDemote.id, appId: latestBeforeDemote.appId, title: latestBeforeDemote.title, status: 'needs_human', track: latestBeforeDemote.track,
         worktreePath: effectiveWt,
         workerError: err,
-        ...(partial ? { workerSummary: appendNoteOnce(latest.workerSummary, partial) } : {}),
+        ...(partial ? { workerSummary: appendNoteOnce(latestBeforeDemote.workerSummary, partial) } : {}),
       });
       demoted += 1;
       logger?.warn('Demoted orphaned inactive ACP WorkOrder to needs_human', {
-        workOrderId: latest.id, previousStatus: latest.status, worktreePath: effectiveWt,
+        workOrderId: latestBeforeDemote.id, previousStatus: latestBeforeDemote.status, worktreePath: effectiveWt,
       });
       emitSelfHealIncident(this.opts.onIncident, {
         kind: 'worker_failed',
-        appId: latest.appId,
-        workOrderId: latest.id,
-        threadId: resolvePrimaryThreadId(latest),
-        title: latest.title,
-        targetRepoRoot: resolveRepoRoot?.(latest.appId) ?? null,
+        appId: latestBeforeDemote.appId,
+        workOrderId: latestBeforeDemote.id,
+        threadId: resolvePrimaryThreadId(latestBeforeDemote),
+        title: latestBeforeDemote.title,
+        targetRepoRoot: resolveRepoRoot?.(latestBeforeDemote.appId) ?? null,
         worktreePath: effectiveWt,
-        acpSessionId: latest.acpSessionId,
-        accountSlot: latest.accountSlot,
-        workerModel: latest.workerModel,
+        acpSessionId: latestBeforeDemote.acpSessionId,
+        accountSlot: latestBeforeDemote.accountSlot,
+        workerModel: latestBeforeDemote.workerModel,
         error: err,
       }, logger);
     }

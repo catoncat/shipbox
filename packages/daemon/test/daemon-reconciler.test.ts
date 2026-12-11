@@ -427,4 +427,48 @@ describe('Wave 1 cloud_outbox, DaemonReconciler, worker progressNote sync, wontf
       store.close();
     }
   });
+
+  test('reconcileOrphanedWorkers aborts demotion when Rex attaches during async worktree summary capture (TOCTOU)', async () => {
+    const homeDir = mkTmpDir('reconciler-orphan-toctou-');
+    const wtDir = path.join(homeDir, 'wt');
+    mkdirSync(wtDir, { recursive: true });
+    const store = new DaemonStore(':memory:');
+    const incidents: Array<{ readonly kind: string; readonly workOrderId?: string | null }> = [];
+    try {
+      store.upsertWorkOrder({
+        id: 'wo_orphan_toctou', appId: 'demo-hub', title: 'Concurrent Rex attach', status: 'in_progress', track: 'B',
+        primaryThreadId: 'fb_orphan_toctou', threadIds: ['fb_orphan_toctou'],
+        acpSessionId: 'acp-toctou-1', sessionRef: 'acp-toctou-1', worktreePath: wtDir,
+      });
+
+      const racingExec: ExecCmdFn = async (_cmd, args) => {
+        if (args[0] === 'status') {
+          store.upsertWorkOrder({
+            id: 'wo_orphan_toctou', appId: 'demo-hub', title: 'Concurrent Rex attach', status: 'in_progress', track: 'B',
+            sessionRef: 'block:rex-toctou-1', workerError: null,
+          });
+          return { exitCode: 0, stdout: ' M file.ts\n', stderr: '' };
+        }
+        return { exitCode: 0, stdout: '', stderr: '' };
+      };
+
+      const reconciler = new DaemonReconciler({
+        store, inbox: null, homeDir, rexGraceMs: 30_000, nowFn: () => Date.now() + 60_000, enableCostSync: false,
+        isWorkerActive: () => false,
+        execCmd: racingExec,
+        onIncident: inc => { incidents.push({ kind: inc.kind, workOrderId: inc.workOrderId }); },
+      });
+
+      const demoted = await reconciler.reconcileOrphanedWorkers();
+      expect(demoted).toBe(0);
+      expect(incidents).toHaveLength(0);
+      expect(store.getWorkOrder('wo_orphan_toctou')).toMatchObject({
+        status: 'in_progress',
+        sessionRef: 'block:rex-toctou-1',
+        workerError: null,
+      });
+    } finally {
+      store.close();
+    }
+  });
 });

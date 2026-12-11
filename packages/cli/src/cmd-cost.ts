@@ -176,7 +176,7 @@ async function runCostCurrent(argv: readonly string[], globalRate?: number): Pro
   });
 
   const rate = parsePositiveNumber(parsed.values.rate, '--rate') ?? globalRate;
-  const agents = parseAgentList(parsed.values.agent) ?? (['agy', 'claude', 'codex'] as const);
+  const agents = parseAgentList(parsed.values.agent) ?? (['agy', 'claude', 'codex', 'amp'] as const);
   const targetCwd = path.resolve(parsed.values.cwd || process.cwd());
   const picked = await findMostRecentRootSession(targetCwd, agents);
   if (!picked) {

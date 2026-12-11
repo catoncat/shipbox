@@ -386,6 +386,58 @@ describe('multi-agent cost accounting engine', () => {
   });
 });
 
+describe('Amp thread cost source', () => {
+  const threadId = 'T-01a26560-c47f-77f5-8ed5-96eabb3bcb1c';
+  const usage = (model: string, timestamp: string, input: number, cacheRead: number, cacheWrite: number, output: number) => ({
+    role: 'assistant',
+    usage: { model, timestamp, inputTokens: input, cacheReadInputTokens: cacheRead, cacheCreationInputTokens: cacheWrite, outputTokens: output },
+  });
+  const makeThread = (extra: unknown[] = []) => ({
+    id: threadId,
+    title: 'orb setup',
+    env: { initial: { trees: [{ uri: 'file:///home/user/workspace/repo', repository: { url: 'https://github.com/acme/hub.git' } }] } },
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'go' }] },
+      usage('claude-opus-4-6', '2026-12-11T10:00:00.000Z', 1_000, 100_000, 20_000, 5_000),
+      usage('codex/gpt-5', '2026-12-11T10:30:00.000Z', 2_000, 40_000, 0, 1_000),
+      ...extra,
+    ],
+  });
+
+  test('bills only named T- threads, prices cache reads and writes separately, and dedups via the claim ledger', async () => {
+    const exported: string[] = [];
+    let thread = makeThread();
+    const exportThread = (id: string) => { exported.push(id); return thread; };
+    const config = createDefaultGlobalConfig();
+
+    const swept = await aggregateCosts({ config, agents: ['amp'], matchWorkspaces: ['hub'], adapters: { amp: { exportThread } } });
+    expect(swept.total.turns).toBe(0);
+    expect(exported).toEqual([]);
+
+    const first = await aggregateCosts({
+      config, agents: ['amp'], sessionIds: [threadId, 'agy-session-1'], adapters: { amp: { exportThread } },
+    });
+    expect(exported).toEqual([threadId]);
+    // opus-4-6: 1k*5 + 100k*0.5 + 20k*6.25 + 5k*25 = $0.305; gpt-5: 2k*2.5 + 40k*0.25 + 1k*10 = $0.025
+    expect(first.total.usd).toBeCloseTo(0.33, 6);
+    expect(first.byAgent.amp?.turns).toBe(2);
+    expect(first.sessions[0]?.workspacePaths).toContain('https://github.com/acme/hub');
+    const detail = first.releaseNoteCost.costDetail;
+    expect(detail.agents).toEqual(['amp']);
+    expect(detail.claimedSessions).toEqual([
+      { sessionId: threadId, sinceIso: '2026-12-11T10:00:00.000Z', untilIso: '2026-12-11T10:30:00.000Z' },
+    ]);
+
+    thread = makeThread([usage('claude-opus-4-6', '2026-12-11T11:00:00.000Z', 0, 0, 0, 1_000)]);
+    const second = await aggregateCosts({
+      config, agents: ['amp'], sessionIds: [threadId], excludeClaimedIntervals: detail.claimedSessions,
+      adapters: { amp: { exportThread } },
+    });
+    expect(second.total.turns).toBe(1);
+    expect(second.total.usd).toBeCloseTo(0.025, 6);
+  });
+});
+
 describe('release notes toolkit, gate, and Vite plugin', () => {
   test('upserts new notes, merges costs in --append mode, and rejects invalid dates', async () => {
     const dir = makeTempDir('release-notes');

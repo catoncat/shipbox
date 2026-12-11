@@ -279,7 +279,7 @@ export interface RequirementsDigestResponse {
   readonly recentHistory: readonly FeedbackSummaryItem[];
 }
 
-export type AgentSource = 'agy' | 'claude' | 'codex';
+export type AgentSource = 'agy' | 'claude' | 'codex' | 'amp';
 
 export interface UsageTurn {
   readonly agent: AgentSource;

@@ -27,6 +27,7 @@ export function buildIsolatedEnv(homeDir: string, extraEnv?: Record<string, stri
   delete env.SHIPBOX_CONV_ID;
   delete env.ANTIGRAVITY_CONVERSATION_ID;
   delete env.AGY_CONVERSATION_ID;
+  delete env.AMP_CURRENT_THREAD_ID;
   delete env.AGY_COST_EXTRA_DIRS;
   return extraEnv ? { ...env, ...extraEnv } : env;
 }

@@ -205,6 +205,7 @@ async function runReleaseWrite(argv: readonly string[]): Promise<number> {
     process.env.SHIPBOX_CONV_ID
     || process.env.ANTIGRAVITY_CONVERSATION_ID
     || process.env.AGY_CONVERSATION_ID
+    || process.env.AMP_CURRENT_THREAD_ID
     || ''
   ).trim();
   const forceProjectWide = parsed.values['all-sessions'];
@@ -242,7 +243,7 @@ async function runReleaseWrite(argv: readonly string[]): Promise<number> {
         ? ' Note: --since-last no longer implies --all-sessions.'
         : '';
       throw new CliUsageError(
-        'Cannot auto-detect current conversation ID (checked --conv, SHIPBOX_CONV_ID, ANTIGRAVITY_CONVERSATION_ID, AGY_CONVERSATION_ID). '
+        'Cannot auto-detect current conversation ID (checked --conv, SHIPBOX_CONV_ID, ANTIGRAVITY_CONVERSATION_ID, AGY_CONVERSATION_ID, AMP_CURRENT_THREAD_ID). '
         + 'Refusing silent project-wide sweep across concurrent sessions.'
         + sinceLastHint
         + ' Pass --conv <sessionId>, --no-cost, or --all-sessions (explicit multi-session rollup).',

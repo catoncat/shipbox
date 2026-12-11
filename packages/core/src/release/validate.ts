@@ -44,7 +44,7 @@ const ALLOWED_COST_DETAIL_KEYS = new Set([
   'note',
 ]);
 
-const VALID_AGENTS = new Set<string>(['agy', 'claude', 'codex']);
+const VALID_AGENTS = new Set<string>(['agy', 'claude', 'codex', 'amp']);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);

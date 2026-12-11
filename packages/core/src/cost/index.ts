@@ -7,6 +7,7 @@ import type {
   UsageTurn,
 } from '../types';
 import { type AgyAdapterOptions, scanAgy } from './adapters/agy';
+import { type AmpAdapterOptions, isAmpThreadId, scanAmp } from './adapters/amp';
 import { type ClaudeAdapterOptions, scanClaude } from './adapters/claude';
 import { type CodexAdapterOptions, scanCodex } from './adapters/codex';
 import { type AdapterScanResult, normalizeIsoUtc } from './adapters/types';
@@ -23,6 +24,7 @@ export * from './pricing';
 export * from './adapters/types';
 export { expandDescendants, type SessionFilterOptions } from './select';
 export { type AgyAdapterOptions, type AgyScanOptions, discoverAgyDirs, scanAgy } from './adapters/agy';
+export { type AmpAdapterOptions, isAmpThreadId, scanAmp } from './adapters/amp';
 export { type ClaudeAdapterOptions, scanClaude } from './adapters/claude';
 export { type CodexAdapterOptions, scanCodex } from './adapters/codex';
 
@@ -76,6 +78,7 @@ export interface AggregateCostsOptions extends SessionFilterOptions {
     readonly agy?: AgyAdapterOptions;
     readonly claude?: ClaudeAdapterOptions;
     readonly codex?: CodexAdapterOptions;
+    readonly amp?: AmpAdapterOptions;
   };
 }
 
@@ -88,7 +91,7 @@ interface MutableBucket {
   usd: number;
 }
 
-const DEFAULT_AGENTS: readonly AgentSource[] = ['agy', 'claude', 'codex'];
+const DEFAULT_AGENTS: readonly AgentSource[] = ['agy', 'claude', 'codex', 'amp'];
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
 
@@ -189,6 +192,10 @@ export async function aggregateCosts(options: AggregateCostsOptions = {}): Promi
       scanTasks.push(scanClaude(options.adapters?.claude));
     } else if (agent === 'codex') {
       scanTasks.push(scanCodex(options.adapters?.codex));
+    } else if (agent === 'amp') {
+      // Amp threads cannot be listed locally; only explicitly named `T-...` threads are billed.
+      const threadIds = [...(options.sessionIds ?? []), ...(options.includeSessions ?? [])].filter(isAmpThreadId);
+      if (threadIds.length > 0) scanTasks.push(scanAmp({ threadIds, ...options.adapters?.amp }));
     }
   }
 

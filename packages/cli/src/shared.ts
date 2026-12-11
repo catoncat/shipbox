@@ -12,7 +12,7 @@ import {
 
 export const CLI_VERSION = '0.5.0';
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
-const VALID_AGENTS = new Set<string>(['agy', 'claude', 'codex']);
+const VALID_AGENTS = new Set<string>(['agy', 'claude', 'codex', 'amp']);
 
 export class CliUsageError extends Error {
   readonly exitCode: number;

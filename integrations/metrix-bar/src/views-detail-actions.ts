@@ -82,6 +82,10 @@ export function DetailHeaderActions(
     runWorkOrderAction(woId, 'run-acp', `/api/work-orders/${enc}/run-acp`, {}, res =>
       res?.started === false ? '该工单已在后台执行中' : '已启动后台无头 ACP 修复',
     );
+  const doOrb = () =>
+    runWorkOrderAction(woId, 'run-orb', `/api/work-orders/${enc}/run-acp`, { runner: 'amp-orb' }, res =>
+      res?.started === false ? '该工单已在后台执行中' : '已派给 Amp Orb，改完后照常验收并发布',
+    );
   const doCancel = () =>
     runWorkOrderAction(woId, 'cancel', `/api/work-orders/${enc}/cancel`, {}, res =>
       res?.message || (res?.cancelled ? '已中止后台运行' : '当前无运行中的后台任务'),
@@ -89,6 +93,9 @@ export function DetailHeaderActions(
 
   const rexLabel = ui.busy === 'attach-rex' ? '打开中…' : rexOwned ? '切到 Rex' : hasAcp ? '在 Rex 恢复' : 'Rex 接管';
   const acpLabel = ui.busy === 'run-acp' ? '启动中…' : '无头 ACP 修复';
+  const orbButton = () =>
+    h('Button', { key: 'act-orb', text: ui.busy === 'run-orb' ? '派单中…' : '派给 Orb', disabled: Boolean(ui.busy), onClick: doOrb });
+  const orbItem: MenuItemSpec = { id: 'act-orb', label: '派给 Amp Orb 修复', disabled: Boolean(ui.busy), onClick: doOrb };
   const visibleButtons: VNode[] = [];
   const overflowItems: MenuItemSpec[] = [];
 
@@ -106,6 +113,7 @@ export function DetailHeaderActions(
     overflowItems.push(
       { id: 'act-rex', label: hasAcp ? '在 Rex 恢复会话' : '在 Rex 打开新会话', disabled: Boolean(ui.busy), onClick: doRex },
       { id: 'act-acp', label: '发起无头返工重跑', disabled: Boolean(ui.busy), onClick: doAcp },
+      { ...orbItem, label: '派给 Amp Orb 返工' },
       { id: 'act-triage', label: '重新分诊', disabled: Boolean(ui.busy), onClick: doTriage },
     );
   } else if (headlessRunning) {
@@ -228,7 +236,7 @@ export function DetailHeaderActions(
         }),
       );
     }
-    visibleButtons.push(h('PrimaryButton', { key: 'act-acp', text: acpLabel, disabled: Boolean(ui.busy), onClick: doAcp }));
+    visibleButtons.push(orbButton(), h('PrimaryButton', { key: 'act-acp', text: acpLabel, disabled: Boolean(ui.busy), onClick: doAcp }));
     overflowItems.push({ id: 'act-rex', label: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }, ...commonTail());
   } else if (wo.status === 'needs_info') {
     visibleButtons.push(
@@ -243,6 +251,7 @@ export function DetailHeaderActions(
     );
     overflowItems.push(
       { id: 'act-acp', label: '无头 ACP 修复', disabled: Boolean(ui.busy), onClick: doAcp },
+      orbItem,
       { id: 'act-rex', label: rexLabel, disabled: Boolean(ui.busy), onClick: doRex },
       ...commonTail('仅标上线'),
     );
@@ -262,13 +271,14 @@ export function DetailHeaderActions(
     visibleButtons.push(h('PrimaryButton', { key: 'act-rex', text: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }));
     overflowItems.push(
       { id: 'act-acp', label: '无头 ACP 修复', disabled: Boolean(ui.busy), onClick: doAcp },
+      orbItem,
       ...(hasErr ? [{ id: 'act-self-heal', label: '发起自愈排查', disabled: Boolean(ui.busy), onClick: () => triggerWorkOrderSelfHeal(woId) }] : []),
       ...commonTail(),
     );
   } else {
     if (isSplit) visibleButtons.push(h('Button', { key: 'act-rex', text: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }));
     else overflowItems.push({ id: 'act-rex', label: rexLabel, disabled: Boolean(ui.busy), onClick: doRex });
-    visibleButtons.push(h('PrimaryButton', { key: 'act-acp', text: acpLabel, disabled: Boolean(ui.busy), onClick: doAcp }));
+    visibleButtons.push(orbButton(), h('PrimaryButton', { key: 'act-acp', text: acpLabel, disabled: Boolean(ui.busy), onClick: doAcp }));
     overflowItems.push(
       ...(canRealDeploy ? [{ id: 'act-deploy', label: '合入并部署', disabled: Boolean(ui.busy), onClick: doDeploy }] : []),
       ...(hasErr ? [{ id: 'act-self-heal', label: '发起自愈排查', disabled: Boolean(ui.busy), onClick: () => triggerWorkOrderSelfHeal(woId) }] : []),

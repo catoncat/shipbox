@@ -169,6 +169,35 @@ describe('dashboards/shipbox-inbox.bar structure, bug fixes, and Wave 1 UX', () 
     expect(acpClean).toBeNull();
   });
 
+  test('one-click 派给 Orb dispatches an open work order to the amp-orb runner', async () => {
+    const item = {
+      workOrderId: 'wo_new', appId: 'shop-web', title: 'Fresh bug', status: 'needs_human', track: 'A',
+      updatedAt: '2026-12-07T04:00:00Z', createdAt: '2026-12-07T03:00:00Z',
+    };
+    const posts: Array<{ url: string; body: string }> = [];
+    const { mod } = loadDashboardRuntime(async (url, init) => {
+      if (init?.method === 'POST') {
+        posts.push({ url, body: String(init.body ?? '') });
+        return jsonResp({ ok: true, started: true, workOrder: { ...item, id: 'wo_new', status: 'queued' } });
+      }
+      if (url.endsWith('/api/health')) {
+        return jsonResp({ ok: true, sseConnected: true, counts: { triaging: 0, needsHuman: 1, readyReview: 0, inProgress: 0, queued: 0, needsInfo: 0, dropped: 0, shipped: 0, totalOpen: 1 } });
+      }
+      if (url.includes('/api/inbox')) return jsonResp({ ok: true, items: [item], apps: ['shop-web'] });
+      if (url.includes('/api/work-orders/wo_new')) return jsonResp({ ok: true, workOrder: { ...item, id: 'wo_new' }, screenshotUrls: [] });
+      return jsonResp({ ok: false }, 404);
+    });
+    const env = splitEnv();
+    await mod.scheduled(env);
+    const orb = findNode(mod.render(env).panel, n => n.key === 'act-orb');
+    expect(orb?.type).toBe('Button');
+    expect(orb?.props.text).toBe('派给 Orb');
+    await (orb!.props.onClick as () => Promise<void>)();
+    expect(posts.map(p => [p.url.replace('http://127.0.0.1:4195', ''), JSON.parse(p.body)])).toContainEqual(
+      ['/api/work-orders/wo_new/run-acp', { runner: 'amp-orb' }],
+    );
+  });
+
   test('Bug (b): triaging work order is visible in tray/header/widget and never double-counted in notch', async () => {
     const triagingItem = {
       workOrderId: 'wo_tri', appId: 'shop-web', title: 'Triaging checkout report', status: 'triaging', track: 'A',

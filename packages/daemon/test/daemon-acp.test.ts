@@ -26,14 +26,20 @@ interface PromptCtx {
   sessionId: string; prompt: unknown[]; cwd?: string;
   sendUpdate: (text: string) => void; sendPermissionReq: (id: number) => void; sendRawSplit: (line: string) => void;
 }
-function createMockAcpHarness(onPrompt: (req: PromptCtx) => Promise<{ text?: string; usage?: Record<string, unknown>; stopReason?: string }>) {
-  const spawnedCmds: Array<{ cmd: readonly string[]; cwd?: string }> = [];
+function createMockAcpHarness(
+  onPrompt: (req: PromptCtx) => Promise<{ text?: string; usage?: Record<string, unknown>; stopReason?: string }>,
+  harnessOpts?: {
+    readonly onNewSession?: (ctx: { spawnIndex: number; env?: Readonly<Record<string, string | undefined>> }) => string | null | void;
+  },
+) {
+  const spawnedCmds: Array<{ cmd: readonly string[]; cwd?: string; env?: Readonly<Record<string, string | undefined>> }> = [];
   const receivedFrames: Array<Record<string, unknown>> = [];
   let sessionSeq = 0;
   let currentExit: ((code: number) => void) | null = null;
   let currentCtrl: ReadableStreamDefaultController<Uint8Array> | null = null;
   const spawnImpl: AcpSpawnFn = (cmd, opts) => {
-    spawnedCmds.push({ cmd, cwd: opts.cwd });
+    const spawnIndex = spawnedCmds.length + 1;
+    spawnedCmds.push({ cmd, cwd: opts.cwd, env: opts.env });
     let resolveExit!: (code: number) => void;
     const exited = new Promise<number>(r => { resolveExit = r; });
     let outCtrl!: ReadableStreamDefaultController<Uint8Array>;
@@ -62,7 +68,11 @@ function createMockAcpHarness(onPrompt: (req: PromptCtx) => Promise<{ text?: str
             const { id, method } = frame;
             const params = (frame.params ?? {}) as Record<string, unknown>;
             if (method === 'initialize') emit({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } });
-            else if (method === 'session/new') emit({ jsonrpc: '2.0', id, result: { sessionId: `acp_sess_${++sessionSeq}`, models: { currentModelId: 'gemini-2.5-flash', availableModels: [] } } });
+            else if (method === 'session/new') {
+              const newSessionErr = harnessOpts?.onNewSession?.({ spawnIndex, env: opts.env });
+              if (newSessionErr) emit({ jsonrpc: '2.0', id, error: { code: -32000, message: newSessionErr } });
+              else emit({ jsonrpc: '2.0', id, result: { sessionId: `acp_sess_${++sessionSeq}`, models: { currentModelId: 'gemini-2.5-flash', availableModels: [] } } });
+            }
             else if (method === 'session/set_model' || method === 'session/close') emit({ jsonrpc: '2.0', id, result: {} });
             else if (method === 'session/prompt') {
               const sid = String(params.sessionId ?? '');
@@ -209,6 +219,123 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
       ]);
       const events = store.listWorkOrderEvents(res.workOrder.id);
       expect(events.some(ev => ev.kind === 'triage_completed' && ev.accountSlot === 11 && ev.acpSessionId === 'acp_sess_3')).toBe(true);
+    } finally {
+      await pool.close();
+      store.close();
+    }
+  });
+
+  test('AcpRpcClient respawns on transient cold-boot Authentication required, and triage fails over or preserves real auth error when a slot stays unauthenticated', async () => {
+    // 1. Transient cold-boot auth_required race recovers transparently inside AcpRpcClient.newSession
+    const transientMock = createMockAcpHarness(
+      async ({ sendUpdate }) => {
+        sendUpdate('ok-after-respawn');
+        return { usage: { inputTokens: 100, cachedReadTokens: 0, outputTokens: 20, thoughtTokens: 0 } };
+      },
+      { onNewSession: ({ spawnIndex }) => (spawnIndex <= 2 ? 'Authentication required' : null) },
+    );
+    const client = new AcpRpcClient({
+      agyBin: '/mock/agy', spawnImpl: transientMock.spawnImpl, logger: silentLogger,
+      authBootRetries: 2, authBootRetryDelayMs: 0,
+    });
+    await client.initialize();
+    const sess = await client.newSession({ cwd: '/tmp' });
+    const promptRes = await client.prompt(sess.sessionId, [{ type: 'text', text: 'ping' }]);
+    expect([sess.sessionId, promptRes.text, transientMock.spawnedCmds.length]).toEqual(['acp_sess_1', 'ok-after-respawn', 3]);
+    await client.dispose();
+
+    // 2. External dispose() during retry backoff aborts immediately without spawning a zombie process
+    const abortMock = createMockAcpHarness(
+      async () => ({ text: 'unused' }),
+      { onNewSession: () => 'Authentication required' },
+    );
+    const abortClient = new AcpRpcClient({
+      agyBin: '/mock/agy', spawnImpl: abortMock.spawnImpl, logger: silentLogger,
+      authBootRetries: 2, authBootRetryDelayMs: 5000,
+    });
+    await abortClient.initialize();
+    const pendingSession = abortClient.newSession({ cwd: '/tmp' });
+    setTimeout(() => { void abortClient.dispose(); }, 15);
+    await expect(pendingSession).rejects.toThrow(/disposed/i);
+    expect(abortMock.spawnedCmds).toHaveLength(1);
+
+    // 3. Persistent auth failure on slot 1 fails over to slot 11 in runSingleFeedbackTriage
+    const homeDir = harness.makeTempDir('triage-auth-failover');
+    const shopRepo = path.join(homeDir, 'src', 'shop-web');
+    mkdirSync(shopRepo, { recursive: true });
+    const store = new DaemonStore(':memory:');
+    const failoverMock = createMockAcpHarness(
+      async ({ sendUpdate }) => {
+        sendUpdate(JSON.stringify({ route: 'auto_acp', track: 'A', title: 'Fix slow outreach', reason: 'Reproducible slow interaction' }));
+        return { usage: { inputTokens: 200, cachedReadTokens: 0, outputTokens: 40, thoughtTokens: 0 } };
+      },
+      { onNewSession: ({ env }) => (env?.AGY_ACCOUNT_SLOT === '1' ? 'Authentication required' : null) },
+    );
+    const resolverCalls: Array<{ bypassCache: boolean; excluded: number[] }> = [];
+    const pool = new AcpTriageSessionPool({
+      agyBin: '/mock/agy', spawnImpl: failoverMock.spawnImpl, logger: silentLogger,
+      authBootRetries: 1, authBootRetryDelayMs: 0,
+      accountResolver: async (modelId, opts) => {
+        const excluded = [...(opts?.excludeSlots ?? [])];
+        resolverCalls.push({ bypassCache: Boolean(opts?.bypassCache), excluded });
+        const slot = excluded.includes(1) ? 11 : 1;
+        return {
+          model: modelId, fallbackFromModel: null, bin: '/mock/agy', launcherPath: `/bin/agyx${slot}`,
+          env: { AGY_ACCOUNT_SLOT: String(slot) }, slot, source: 'hook',
+        };
+      },
+    });
+    const daemonCfg: DaemonLocalConfig = {
+      mode: 'acp-triage', repoPaths: { 'shop-web': shopRepo },
+      triage: { engine: 'agy-acp', autoRunBugfix: true },
+    };
+    try {
+      const okRes = await runSingleFeedbackTriage({
+        event: makeEvent(78), store, logger: silentLogger, homeDir,
+        loadGlobalConfig: createDefaultGlobalConfig, loadDaemonConfig: () => daemonCfg, triagePool: pool,
+      });
+      expect(okRes.workOrder).toMatchObject({ status: 'queued', triageRoute: 'auto_acp' });
+      expect(resolverCalls).toEqual([
+        { bypassCache: false, excluded: [] },
+        { bypassCache: true, excluded: [1] },
+      ]);
+      // 2 attempts on slot 1 (1 initial + 1 cold-boot retry) + 1 attempt on slot 11
+      expect(failoverMock.spawnedCmds).toHaveLength(3);
+
+      // 4. Single-slot persistent auth failure preserves the real Authentication required error & records accountSlot
+      const singleSlotMock = createMockAcpHarness(
+        async () => ({ text: 'unused' }),
+        { onNewSession: () => 'Authentication required' },
+      );
+      const singleSlotPool = new AcpTriageSessionPool({
+        agyBin: '/mock/agy', spawnImpl: singleSlotMock.spawnImpl, logger: silentLogger,
+        authBootRetries: 1, authBootRetryDelayMs: 0,
+        accountResolver: async (modelId, opts) => {
+          if (opts?.excludeSlots?.has(11)) {
+            return {
+              model: modelId, fallbackFromModel: null, bin: null, launcherPath: null,
+              env: undefined, slot: null, source: 'exhausted', exhausted: true, exhaustedReason: 'quota exhausted',
+            };
+          }
+          return {
+            model: modelId, fallbackFromModel: null, bin: '/mock/agy', launcherPath: '/bin/agyx11',
+            env: { AGY_ACCOUNT_SLOT: '11' }, slot: 11, source: 'hook',
+          };
+        },
+      });
+      try {
+        const failRes = await runSingleFeedbackTriage({
+          event: makeEvent(79), store, logger: silentLogger, homeDir,
+          loadGlobalConfig: createDefaultGlobalConfig, loadDaemonConfig: () => daemonCfg, triagePool: singleSlotPool,
+        });
+        expect(failRes.workOrder.status).toBe('needs_human');
+        expect(failRes.workOrder.triageReason).toMatch(/Authentication required/i);
+        expect(failRes.workOrder.triageReason).not.toMatch(/quota exhausted/i);
+        const failEvents = store.listWorkOrderEvents(failRes.workOrder.id);
+        expect(failEvents.some(ev => ev.kind === 'triage_failed' && ev.accountSlot === 11 && /Authentication required/i.test(ev.error ?? ''))).toBe(true);
+      } finally {
+        await singleSlotPool.close();
+      }
     } finally {
       await pool.close();
       store.close();

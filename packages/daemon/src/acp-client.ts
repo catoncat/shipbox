@@ -46,11 +46,13 @@ export interface AcpRpcClientOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly includeDefaultCustomizations?: boolean; readonly dangerouslySkipPermissions?: boolean;
   readonly requestTimeoutMs?: number; readonly killGraceMs?: number;
+  readonly authBootRetries?: number; readonly authBootRetryDelayMs?: number;
   readonly onActivity?: (activity: string) => void;
   readonly logger?: DaemonLogger; readonly spawnImpl?: AcpSpawnFn;
 }
 export interface AcpTriagePoolOptions {
   readonly agyBin?: string; readonly homeDir?: string; readonly requestTimeoutMs?: number;
+  readonly authBootRetries?: number; readonly authBootRetryDelayMs?: number;
   readonly logger?: DaemonLogger; readonly spawnImpl?: AcpSpawnFn;
   readonly executionResolver?: ExecutionResolverFn | null;
   readonly accountResolver?: (
@@ -74,6 +76,11 @@ interface PoolSlot {
 }
 
 const ZERO_USAGE: AcpUsage = { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0 };
+const DEFAULT_AUTH_BOOT_RETRIES = 2;
+const DEFAULT_AUTH_BOOT_RETRY_DELAY_MS = 150;
+export const ACP_AUTH_REQUIRED_RE = /\b(?:authentication required|auth_required)\b/i;
+export const isAcpAuthRequiredError = (err: unknown): boolean =>
+  ACP_AUTH_REQUIRED_RE.test(err instanceof Error ? err.message : String(err));
 const isExec = (p: string): boolean => { try { accessSync(p, constants.X_OK); return statSync(p).isFile(); } catch { return false; } };
 const nonNegInt = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0);
 const defaultSpawnAcp: AcpSpawnFn = (cmd, opts) =>
@@ -129,7 +136,10 @@ export class AcpRpcClient {
   private proc: AcpProcessLike | null = null;
   private nextId = 1;
   private closed = false;
+  private initialized = false;
+  private hasOpenedSession = false;
   private stderrTail = '';
+  private retrySleepCancel: (() => void) | null = null;
   private readonly pending = new Map<string, PendingRpc>();
   private readonly chunkBuffers = new Map<string, string[]>();
   private readonly activityListeners = new Map<string, (activity: string) => void>();
@@ -151,20 +161,21 @@ export class AcpRpcClient {
       ...(this.opts.env ? { env: this.opts.env } : {}),
     });
     this.proc = proc;
-    void this.readStream(proc.stdout, true);
-    if (proc.stderr) void this.readStream(proc.stderr, false);
+    void this.readStream(proc, proc.stdout, true);
+    if (proc.stderr) void this.readStream(proc, proc.stderr, false);
     void proc.exited.then(
-      code => this.handleProcessExit(`ACP process exited with code ${code}`),
-      err => this.handleProcessExit(`ACP process failed: ${err instanceof Error ? err.message : String(err)}`),
+      code => { if (this.proc === proc) this.handleProcessExit(`ACP process exited with code ${code}`); },
+      err => { if (this.proc === proc) this.handleProcessExit(`ACP process failed: ${err instanceof Error ? err.message : String(err)}`); },
     );
     return proc;
   }
-  private async readStream(stream: ReadableStream<Uint8Array>, isStdout: boolean): Promise<void> {
+  private async readStream(proc: AcpProcessLike, stream: ReadableStream<Uint8Array>, isStdout: boolean): Promise<void> {
     const reader = stream.getReader();
     const dec = new TextDecoder();
     let buf = '';
     try {
       for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        if (this.proc !== proc) break;
         if (!chunk.value) continue;
         const decoded = dec.decode(chunk.value, { stream: true });
         if (!isStdout) { this.stderrTail = (this.stderrTail + decoded).slice(-1500); continue; }
@@ -172,12 +183,12 @@ export class AcpRpcClient {
         for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
           const line = buf.slice(0, nl).replace(/\r$/, '').trim();
           buf = buf.slice(nl + 1);
-          if (line) this.handleLine(line);
+          if (line && this.proc === proc) this.handleLine(line);
         }
       }
-      if (isStdout) { const tail = (buf + dec.decode()).trim(); if (tail) this.handleLine(tail); }
+      if (isStdout && this.proc === proc) { const tail = (buf + dec.decode()).trim(); if (tail) this.handleLine(tail); }
     } catch (err) {
-      if (isStdout && !this.closed) this.handleProcessExit(`ACP stdout read error: ${err instanceof Error ? err.message : String(err)}`);
+      if (isStdout && !this.closed && this.proc === proc) this.handleProcessExit(`ACP stdout read error: ${err instanceof Error ? err.message : String(err)}`);
     } finally { try { reader.releaseLock(); } catch {} }
   }
   private handleLine(line: string): void {
@@ -258,23 +269,76 @@ export class AcpRpcClient {
     });
   }
   async initialize(): Promise<Record<string, unknown>> {
-    return (await this.request<Record<string, unknown>>('initialize', {
+    const res = (await this.request<Record<string, unknown>>('initialize', {
       protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'shipboxd', version: '0.4.0' },
     })) ?? {};
+    this.initialized = true;
+    return res;
+  }
+  private async terminateProcess(proc: AcpProcessLike): Promise<void> {
+    try { proc.stdin.end?.(); } catch {}
+    try { proc.kill('SIGTERM'); } catch {}
+    const graceMs = Math.max(0, this.opts.killGraceMs ?? 1500);
+    let exited = false;
+    const onExit = proc.exited.then(() => { exited = true; }, () => { exited = true; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([onExit, new Promise<void>(resolve => { timer = setTimeout(resolve, graceMs); timer.unref?.(); })]);
+    } finally { if (timer) clearTimeout(timer); }
+    if (!exited) { try { proc.kill('SIGKILL'); } catch {} }
+  }
+  private async respawnForColdBootRetry(delayMs: number): Promise<void> {
+    const oldProc = this.proc;
+    this.proc = null;
+    this.stderrTail = '';
+    this.initialized = false;
+    if (oldProc) await this.terminateProcess(oldProc);
+    if (this.closed) throw new Error('ACP client disposed');
+    if (delayMs > 0) {
+      await new Promise<void>(resolve => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (this.retrySleepCancel === finish) this.retrySleepCancel = null;
+          resolve();
+        };
+        const timer = setTimeout(finish, delayMs);
+        timer.unref?.();
+        this.retrySleepCancel = finish;
+      });
+    }
+    if (this.closed) throw new Error('ACP client disposed');
   }
   async newSession(opts: { readonly cwd: string; readonly systemPromptAppend?: string; readonly mcpServers?: readonly unknown[] }): Promise<AcpNewSessionResult> {
-    const res = await this.request<Record<string, unknown>>('session/new', {
-      cwd: opts.cwd, mcpServers: opts.mcpServers ? [...opts.mcpServers] : [],
-      ...(opts.systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: opts.systemPromptAppend } } } } : {}),
-    });
-    const sessionId = typeof res?.sessionId === 'string' && res.sessionId.trim() ? res.sessionId.trim() : '';
-    if (!sessionId) throw new Error('ACP session/new did not return a valid sessionId');
-    const models = typeof res.models === 'object' && res.models !== null ? (res.models as Record<string, unknown>) : null;
-    return {
-      sessionId,
-      currentModelId: typeof models?.currentModelId === 'string' ? models.currentModelId : null,
-      availableModels: Array.isArray(models?.availableModels) ? models.availableModels : [],
-    };
+    const canRetryColdBoot = !this.hasOpenedSession && this.initialized && this.pending.size === 0;
+    const maxRetries = canRetryColdBoot ? Math.max(0, Math.trunc(this.opts.authBootRetries ?? DEFAULT_AUTH_BOOT_RETRIES)) : 0;
+    const retryDelayMs = Math.max(0, Math.trunc(this.opts.authBootRetryDelayMs ?? DEFAULT_AUTH_BOOT_RETRY_DELAY_MS));
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const res = await this.request<Record<string, unknown>>('session/new', {
+          cwd: opts.cwd, mcpServers: opts.mcpServers ? [...opts.mcpServers] : [],
+          ...(opts.systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: opts.systemPromptAppend } } } } : {}),
+        });
+        const sessionId = typeof res?.sessionId === 'string' && res.sessionId.trim() ? res.sessionId.trim() : '';
+        if (!sessionId) throw new Error('ACP session/new did not return a valid sessionId');
+        this.hasOpenedSession = true;
+        const models = typeof res.models === 'object' && res.models !== null ? (res.models as Record<string, unknown>) : null;
+        return {
+          sessionId,
+          currentModelId: typeof models?.currentModelId === 'string' ? models.currentModelId : null,
+          availableModels: Array.isArray(models?.availableModels) ? models.availableModels : [],
+        };
+      } catch (err) {
+        if (this.closed || attempt >= maxRetries || !isAcpAuthRequiredError(err)) throw err;
+        this.opts.logger?.warn('ACP session/new hit transient auth_required during cold boot; respawning fresh ACP process', {
+          attempt: attempt + 1, maxRetries, cwd: opts.cwd, error: err instanceof Error ? err.message : String(err),
+        });
+        await this.respawnForColdBootRetry(retryDelayMs);
+        await this.initialize();
+      }
+    }
   }
   async setModel(sessionId: string, modelId: string): Promise<void> { await this.request('session/set_model', { sessionId, modelId }); }
   async prompt(
@@ -332,17 +396,9 @@ export class AcpRpcClient {
     const proc = this.proc;
     this.proc = null;
     this.handleProcessExit('ACP client disposed');
+    this.retrySleepCancel?.();
     if (!proc) return;
-    try { proc.stdin.end?.(); } catch {}
-    try { proc.kill('SIGTERM'); } catch {}
-    const graceMs = Math.max(0, this.opts.killGraceMs ?? 1500);
-    let exited = false;
-    const onExit = proc.exited.then(() => { exited = true; }, () => { exited = true; });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([onExit, new Promise<void>(resolve => { timer = setTimeout(resolve, graceMs); timer.unref?.(); })]);
-    } finally { if (timer) clearTimeout(timer); }
-    if (!exited) { try { proc.kill('SIGKILL'); } catch {} }
+    await this.terminateProcess(proc);
   }
 }
 
@@ -405,7 +461,10 @@ export class AcpTriageSessionPool {
     const client = new AcpRpcClient({
       agyBin, homeDir: this.opts.homeDir, cwd: input.cwd, env,
       includeDefaultCustomizations: false, dangerouslySkipPermissions: false,
-      requestTimeoutMs: this.opts.requestTimeoutMs, logger: this.opts.logger, spawnImpl: this.opts.spawnImpl,
+      requestTimeoutMs: this.opts.requestTimeoutMs,
+      authBootRetries: this.opts.authBootRetries,
+      authBootRetryDelayMs: this.opts.authBootRetryDelayMs,
+      logger: this.opts.logger, spawnImpl: this.opts.spawnImpl,
     });
     this.openingClients.add(client);
     try {
@@ -420,6 +479,11 @@ export class AcpTriageSessionPool {
       };
     } catch (err) {
       await client.dispose();
+      if (!this.closed && isAcpAuthRequiredError(err)) {
+        this.bypassNextCache.add(input.appId);
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new AgentResponseFailureError('soft_failure', msg, { model: effectiveModel, accountSlot });
+      }
       throw err;
     } finally {
       this.openingClients.delete(client);

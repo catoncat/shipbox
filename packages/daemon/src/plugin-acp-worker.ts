@@ -1,6 +1,6 @@
 import { DEFAULT_USD_TO_CNY, type GlobalShipboxConfig } from '@shipbox/core';
 import { resolveHomeDir } from './env';
-import { AcpRpcClient, type AcpPromptResult, type AcpSpawnFn } from './acp-client';
+import { AcpRpcClient, isAcpAuthRequiredError, type AcpPromptResult, type AcpSpawnFn } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
 import type { ConflictResolvePromptRunner } from './conflict-resolve';
 import type { DeployGateRepairRunner } from './deploy-repair';
@@ -450,7 +450,7 @@ export class AcpWorkerManager {
         throw new QuotaExhaustedError(requestedModel, classifyModelFamily(requestedModel) === 'claude' ? fallbackModel : null, resolved.exhaustedReason);
       }
       reservedAccountSlot = resolved.slot;
-      let [retriedClaudeToGemini, retriedGeminiSlot, retriedUnsupportedModel] = [false, false, false];
+      let [retriedClaudeToGemini, retriedGeminiSlot, retriedUnsupportedModel, retriedAuthSlot] = [false, false, false, false];
       const failedGeminiSlots = new Set<number>();
       let res!: AcpPromptResult;
 
@@ -534,8 +534,47 @@ export class AcpWorkerManager {
           this.activeClients.add(client);
           this.activeClientByWo.set(wo.id, client);
 
+          const retryOnNextSlot = async (reason: string, lastActivity: string, originalErr: unknown): Promise<boolean> => {
+            const excludedSlots = new Set(failedGeminiSlots);
+            if (activeAccountSlot !== null) excludedSlots.add(activeAccountSlot);
+            logger?.warn(reason, {
+              appId: wo.appId, workOrderId: wo.id, model: activeModel, accountSlot: activeAccountSlot,
+              error: originalErr instanceof Error ? originalErr.message : String(originalErr),
+            });
+            await releaseClientAndAccount();
+            acpSessionId = null;
+            this.progress.update(wo.id, { phase: 'resolving_account', lastActivity });
+            const nextResolved = await resolveExec(requestedModel, {
+              bypassCache: true,
+              fallbackGeminiModel: fallbackModel,
+              ...(excludedSlots.size > 0 ? { excludeSlots: excludedSlots } : {}),
+            });
+            if (nextResolved.exhausted || nextResolved.source === 'exhausted') {
+              if (isAcpAuthRequiredError(originalErr)) return false;
+              throw new QuotaExhaustedError(requestedModel, classifyModelFamily(requestedModel) === 'claude' ? fallbackModel : null, nextResolved.exhaustedReason);
+            }
+            if (nextResolved.slot === activeAccountSlot && nextResolved.model === activeModel) {
+              this.releaseAccountSlot(nextResolved.slot);
+              return false;
+            }
+            resolved = nextResolved;
+            reservedAccountSlot = resolved.slot;
+            return true;
+          };
+
           await client.initialize();
-          const session = await client.newSession({ cwd: worktreePath });
+          let session;
+          try {
+            session = await client.newSession({ cwd: worktreePath });
+          } catch (newSessionErr) {
+            if (!retriedAuthSlot && isAcpAuthRequiredError(newSessionErr)) {
+              retriedAuthSlot = true;
+              if (await retryOnNextSlot('ACP newSession auth_required persisted; re-resolving execution slot once', 'Auth failed on current slot; retrying execution resolution', newSessionErr)) {
+                continue;
+              }
+            }
+            throw newSessionErr;
+          }
           acpSessionId = session.sessionId;
           if (activeModel.trim()) {
             try {
@@ -544,32 +583,9 @@ export class AcpWorkerManager {
               const setModelMsg = setModelErr instanceof Error ? setModelErr.message : String(setModelErr);
               if (!retriedUnsupportedModel && UNSUPPORTED_MODEL_ERR_RE.test(setModelMsg)) {
                 retriedUnsupportedModel = true;
-                const excludedSlots = new Set(failedGeminiSlots);
-                if (activeAccountSlot !== null) excludedSlots.add(activeAccountSlot);
-                logger?.warn('ACP setModel rejected model; re-resolving execution slot once', {
-                  appId: wo.appId, workOrderId: wo.id, model: activeModel, accountSlot: activeAccountSlot, error: setModelMsg,
-                });
-                await releaseClientAndAccount();
-                acpSessionId = null;
-                this.progress.update(wo.id, {
-                  phase: 'resolving_account',
-                  lastActivity: 'Model unavailable on current slot; retrying execution resolution',
-                });
-                const nextResolved = await resolveExec(requestedModel, {
-                  bypassCache: true,
-                  fallbackGeminiModel: fallbackModel,
-                  ...(excludedSlots.size > 0 ? { excludeSlots: excludedSlots } : {}),
-                });
-                if (nextResolved.exhausted || nextResolved.source === 'exhausted') {
-                  throw new QuotaExhaustedError(requestedModel, classifyModelFamily(requestedModel) === 'claude' ? fallbackModel : null, nextResolved.exhaustedReason);
+                if (await retryOnNextSlot('ACP setModel rejected model; re-resolving execution slot once', 'Model unavailable on current slot; retrying execution resolution', setModelErr)) {
+                  continue;
                 }
-                if (nextResolved.slot === activeAccountSlot && nextResolved.model === activeModel) {
-                  this.releaseAccountSlot(nextResolved.slot);
-                  throw setModelErr;
-                }
-                resolved = nextResolved;
-                reservedAccountSlot = resolved.slot;
-                continue;
               }
               throw setModelErr;
             }

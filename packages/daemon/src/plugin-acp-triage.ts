@@ -5,7 +5,7 @@ import type {
 import { resolveHomeDir } from './env';
 import type { AcpContentBlock, AcpTriageSessionPool } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
-import { AgentResponseFailureError, detectAcpSoftFailure, resolveExecution } from './execution';
+import { AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution } from './execution';
 import { fetchThreadImageBlocks } from './feedback-media';
 import { loadDaemonHooks, type ShipboxDaemonHooks } from './hooks';
 import { discoverLiveRexTargets, type LiveRexTarget } from './plugin-rex';
@@ -356,15 +356,20 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
           parsedVerdict = parseAcpTriageVerdictStrict(responseText, fallbackTitle);
           break;
         } catch (err) {
+          if (err instanceof QuotaExhaustedError && excludedSlots.size > 0 && lastFailure instanceof AgentResponseFailureError) {
+            throw lastFailure;
+          }
           lastFailure = err;
-          const retriable = err instanceof AgentResponseFailureError || err instanceof MalformedAcpTriageVerdictError;
-          if (!retriable || attempt >= maxAttempts) throw err;
           if (err instanceof AgentResponseFailureError) {
             if (err.costCny !== null) failedTriageCostCny = (failedTriageCostCny ?? 0) + err.costCny;
+            if (err.accountSlot !== null) {
+              triageAccountSlot ??= err.accountSlot;
+              triageAcpSessionId ??= err.sessionId;
+            }
           }
+          const retriable = err instanceof AgentResponseFailureError || err instanceof MalformedAcpTriageVerdictError;
+          if (!retriable || attempt >= maxAttempts) throw err;
           if (err instanceof AgentResponseFailureError && err.accountSlot !== null) {
-            triageAccountSlot ??= err.accountSlot;
-            triageAcpSessionId ??= err.sessionId;
             const count = (slotFailureCounts.get(err.accountSlot) ?? 0) + 1;
             slotFailureCounts.set(err.accountSlot, count);
             if (err.kind === 'soft_failure' || count >= 2) excludedSlots.add(err.accountSlot);

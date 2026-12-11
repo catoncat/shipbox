@@ -80,6 +80,7 @@ export interface AcpWorkerPluginOptions extends AcpWorkerManagerOptions {
 }
 
 const FALLBACK_MODEL_ENV = () => process.env.SHIPBOX_FALLBACK_MODEL?.trim() || null;
+const UNSUPPORTED_MODEL_ERR_RE = /unknown model id|unsupported model|model not found|model\b[^.\n]*\bnot available|does not support model/i;
 
 export class AcpWorkerManager {
   private readonly opts: AcpWorkerManagerOptions;
@@ -446,7 +447,7 @@ export class AcpWorkerManager {
         throw new QuotaExhaustedError(requestedModel, classifyModelFamily(requestedModel) === 'claude' ? fallbackModel : null, resolved.exhaustedReason);
       }
       reservedAccountSlot = resolved.slot;
-      let [retriedClaudeToGemini, retriedGeminiSlot] = [false, false];
+      let [retriedClaudeToGemini, retriedGeminiSlot, retriedUnsupportedModel] = [false, false, false];
       const failedGeminiSlots = new Set<number>();
       let res!: AcpPromptResult;
 
@@ -529,7 +530,43 @@ export class AcpWorkerManager {
           await client.initialize();
           const session = await client.newSession({ cwd: worktreePath });
           acpSessionId = session.sessionId;
-          if (activeModel.trim()) await client.setModel(acpSessionId, activeModel);
+          if (activeModel.trim()) {
+            try {
+              await client.setModel(acpSessionId, activeModel);
+            } catch (setModelErr) {
+              const setModelMsg = setModelErr instanceof Error ? setModelErr.message : String(setModelErr);
+              if (!retriedUnsupportedModel && UNSUPPORTED_MODEL_ERR_RE.test(setModelMsg)) {
+                retriedUnsupportedModel = true;
+                const excludedSlots = new Set(failedGeminiSlots);
+                if (activeAccountSlot !== null) excludedSlots.add(activeAccountSlot);
+                logger?.warn('ACP setModel rejected model; re-resolving execution slot once', {
+                  appId: wo.appId, workOrderId: wo.id, model: activeModel, accountSlot: activeAccountSlot, error: setModelMsg,
+                });
+                await releaseClientAndAccount();
+                acpSessionId = null;
+                this.progress.update(wo.id, {
+                  phase: 'resolving_account',
+                  lastActivity: 'Model unavailable on current slot; retrying execution resolution',
+                });
+                const nextResolved = await resolveExec(requestedModel, {
+                  bypassCache: true,
+                  fallbackGeminiModel: fallbackModel,
+                  ...(excludedSlots.size > 0 ? { excludeSlots: excludedSlots } : {}),
+                });
+                if (nextResolved.exhausted || nextResolved.source === 'exhausted') {
+                  throw new QuotaExhaustedError(requestedModel, classifyModelFamily(requestedModel) === 'claude' ? fallbackModel : null, nextResolved.exhaustedReason);
+                }
+                if (nextResolved.slot === activeAccountSlot && nextResolved.model === activeModel) {
+                  this.releaseAccountSlot(nextResolved.slot);
+                  throw setModelErr;
+                }
+                resolved = nextResolved;
+                reservedAccountSlot = resolved.slot;
+                continue;
+              }
+              throw setModelErr;
+            }
+          }
 
           runOpts.store.upsertWorkOrder({
             id: wo.id, appId: wo.appId, title: wo.title, status: 'in_progress', track: wo.track,

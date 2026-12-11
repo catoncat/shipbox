@@ -648,4 +648,86 @@ describe('P0-3 Triage invariants, 2D skill matrix, policy gates, pool fixes, exe
       store.close();
     }
   });
+
+  test('AcpWorkerManager retries execution resolution with bypassCache when setModel rejects Unknown model ID on fallback slot', async () => {
+    const homeDir = harness.makeTempDir('setmodel-retry');
+    const repoDir = path.join(homeDir, 'repo');
+    initTempGitRepo(repoDir);
+    const store = new DaemonStore(':memory:');
+    try {
+      let resolveCalls = 0;
+      let sawBypassCache = false;
+      const seenSlots: Array<string | undefined> = [];
+
+      const spawnImpl: AcpSpawnFn = (_cmd, opts) => {
+        const slot = opts.env?.AGY_ACCOUNT_SLOT;
+        seenSlots.push(slot);
+        let outCtrl!: ReadableStreamDefaultController<Uint8Array>;
+        let exitedResolve!: (code: number) => void;
+        const stdout = new ReadableStream<Uint8Array>({ start(c) { outCtrl = c; } });
+        const exited = new Promise<number>(r => { exitedResolve = r; });
+        const send = (obj: unknown) => { try { outCtrl.enqueue(enc.encode(`${JSON.stringify(obj)}\n`)); } catch {} };
+        const exitNow = () => { try { outCtrl.close(); } catch {} exitedResolve(0); };
+        let buf = '';
+        return {
+          stdin: {
+            write(chunk: string) {
+              buf += chunk;
+              for (const line of buf.split('\n').slice(0, -1)) {
+                if (!line.trim()) continue;
+                const msg = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown> };
+                if (msg.method === 'initialize') send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+                else if (msg.method === 'session/new') send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: `sid_${slot ?? 'default'}` } });
+                else if (msg.method === 'session/set_model') {
+                  if (slot !== '11') {
+                    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: `Unknown model ID: ${String(msg.params?.modelId)}` } });
+                  } else {
+                    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+                  }
+                } else if (msg.method === 'session/prompt') {
+                  writeFileSync(path.join(opts.cwd!, 'fixed.ts'), 'export const fixed = true;\n', 'utf8');
+                  execFileSync('git', ['add', 'fixed.ts'], { cwd: opts.cwd!, stdio: 'pipe' });
+                  execFileSync('git', ['commit', '-m', 'fix: recovered on slot 11'], { cwd: opts.cwd!, stdio: 'pipe' });
+                  send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+                } else if (msg.id !== undefined) {
+                  send({ jsonrpc: '2.0', id: msg.id, result: {} });
+                }
+              }
+              buf = buf.slice(buf.lastIndexOf('\n') + 1);
+            },
+            flush() {},
+            end() { exitNow(); },
+          },
+          stdout, exited,
+          kill() { exitNow(); },
+        };
+      };
+
+      const mgr = new AcpWorkerManager({
+        maxConcurrentWorkers: 1, homeDir, logger: silentLogger, skillsCatalog: [], killGraceMs: 20, spawnImpl,
+        accountResolver: async (modelId, opts) => {
+          resolveCalls += 1;
+          if (opts?.bypassCache) sawBypassCache = true;
+          if (resolveCalls === 1) {
+            return { model: modelId, fallbackFromModel: null, bin: '/mock/agy', launcherPath: null, env: {} as Record<string, string>, slot: null, source: 'default' };
+          }
+          return { model: modelId, fallbackFromModel: null, bin: '/mock/agy', launcherPath: null, env: { AGY_ACCOUNT_SLOT: '11' } as Record<string, string>, slot: 11, source: 'hook' };
+        },
+      });
+      const wo = store.upsertWorkOrder({
+        id: 'wo_setmodel_retry', appId: 'shop-web', title: 'Recover unknown model', status: 'queued', track: 'B',
+        primaryThreadId: 'fb_sm1', threadIds: ['fb_sm1'],
+      });
+      const res = await mgr.runWorkOrder(wo, {
+        repoRoot: repoDir, store, logger: silentLogger, homeDir, workerModel: 'model-pro-high', allowAutoShip: false,
+      });
+      expect(res.outcome).toBe('completed');
+      expect(resolveCalls).toBe(2);
+      expect(sawBypassCache).toBe(true);
+      expect(seenSlots).toEqual([undefined, '11']);
+      expect(store.getWorkOrder(wo.id)).toMatchObject({ status: 'ready_review', accountSlot: 11, workerError: null });
+    } finally {
+      store.close();
+    }
+  });
 });

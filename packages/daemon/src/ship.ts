@@ -370,7 +370,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
               workerError: `${iso.message}${iso.outputTail ? `\n${iso.outputTail.slice(-300)}` : ''}`.slice(0, 1000),
             });
           return fail('deploy_failed', iso.message, {
-            workOrder: failedWo, merged: iso.merged, rolledBack: false,
+            workOrder: failedWo, merged: merged || iso.merged, rolledBack: false,
             deployCommand: iso.deployCommand, mainBranch, outputTail: iso.outputTail,
             ...(iso.conflictTargetRef ? { conflictTargetRef: iso.conflictTargetRef } : {}),
           });
@@ -382,7 +382,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
           ...(iso.conflictTargetRef ? { conflictTargetRef: iso.conflictTargetRef } : {}),
         });
       }
-      merged = iso.merged;
+      merged = merged || iso.merged;
       deployed = iso.deployed;
       outputTail = iso.outputTail;
       return null;
@@ -462,16 +462,31 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
         break;
       }
 
-      const baseErrMessage = summarizeDeployFailure(shipCmd.cmd, deployRes.exitCode, outputTail ?? '');
+      const postDeployStatus = await execCmd('git', ['status', '--porcelain'], { cwd: repoRoot })
+        .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));
+      const dirtiedDuringDeploy = postDeployStatus.exitCode === 0 && postDeployStatus.stdout.trim().length > 0;
+
+      const baseErrMessage = dirtiedDuringDeploy
+        ? '部署门禁拦截（部署期间主目录出现并发未提交改动，已跳过回滚以防覆盖）'
+        : summarizeDeployFailure(shipCmd.cmd, deployRes.exitCode, outputTail ?? '');
       const expectedHead = merged ? postMergeHead : syncRes.afterHead;
       const alreadyPushed = hasOrigin && (merged || syncRes.method === 'merge')
         ? await isCommitOnOrigin(repoRoot, mainBranch, expectedHead, execCmd)
         : false;
-      const shouldRollback = (merged || syncRes.method === 'merge') && !alreadyPushed;
+      const shouldRollback = (merged || syncRes.method === 'merge') && !alreadyPushed && !dirtiedDuringDeploy;
       const rolledBack = shouldRollback
         ? await rollbackMainIfAt(repoRoot, preMergeHead, expectedHead, execCmd, logger, wo.id)
         : false;
       if (rolledBack) merged = false;
+
+      if (dirtiedDuringDeploy && hasOrigin && Boolean(shipCmd.cmd)) {
+        logger?.warn('Main working tree became dirty during deploy; retrying in isolated worktree (main tree untouched)', {
+          workOrderId: wo.id, mainBranch, alreadyPushed,
+        });
+        const isoFailure = await executeIsolatedShip();
+        if (isoFailure) return isoFailure;
+        break;
+      }
 
       if (attempt === 0 && hasOrigin && isNonFastForwardOutput(outputTail) && (rolledBack || !shouldRollback)) {
         const resync = await syncMainWithOrigin(repoRoot, mainBranch, execCmd, logger, syncRes.remoteSha);

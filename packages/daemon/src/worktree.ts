@@ -532,6 +532,14 @@ export async function rollbackMainIfAt(
   if (!targetHead) return false;
   const currentHead = await readGitHead(repoRoot, execCmd);
   if (!currentHead || (expectedHead && currentHead !== expectedHead)) return false;
+  const statusRes = await execCmd('git', ['status', '--porcelain'], { cwd: repoRoot })
+    .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));
+  if (statusRes.exitCode !== 0 || statusRes.stdout.trim().length > 0) {
+    logger?.warn('Skipped main rollback because working tree became dirty during deploy', {
+      workOrderId, preMergeHead: targetHead,
+    });
+    return false;
+  }
   const resetRes = await execCmd('git', ['reset', '--hard', targetHead], { cwd: repoRoot })
     .catch(() => ({ exitCode: 1, stdout: '', stderr: 'reset failed' }));
   if (resetRes.exitCode === 0) return true;

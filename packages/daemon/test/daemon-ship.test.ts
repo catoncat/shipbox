@@ -571,4 +571,79 @@ describe('shipWorkOrder origin/main sync & concurrent push recovery', () => {
     const missingOut = 'FAIL: Changed 2 watched file(s) without adding or updating a release note in release-notes.\nNext step: run `shipbox release write`.';
     expect(summarizeDeployFailure('bun run sync', 1, missingOut)).toContain('缺少发布说明');
   });
+
+  test('falls back to isolated worktree without resetting main when concurrent edits dirty main mid-deploy', async () => {
+    const root = mkTmpDir('ship-mid-dirty-');
+    const homeDir = path.join(root, 'home');
+    const { repoRoot, peerDir } = await initRepoWithOrigin(root);
+    const store = new DaemonStore(':memory:');
+    try {
+      const wo = store.upsertWorkOrder({
+        id: 'wo_mid_dirty_1', appId: 'demo-hub', title: 'Fix overview card', status: 'ready_review', track: 'A',
+        primaryThreadId: 'fb_mid_dirty_1', threadIds: ['fb_mid_dirty_1'],
+      });
+      const wt = resolveWorktreePath(homeDir, wo.appId, wo.id);
+      await ensureWorktree(repoRoot, wt, sanitizeWorktreeBranch(wo.id), defaultExecCmd);
+      await commitFile(wt, 'overview.ts', 'export const breakdown = true;\n', 'feat: overview breakdown');
+      const saved = store.upsertWorkOrder({ ...wo, worktreePath: wt });
+
+      // Simulate deploy pushing main, then a parallel session editing tracked + untracked files in repoRoot
+      // right before a release-note gate runs; in clean isolated worktree the same check passes.
+      const trackedEdit = '# concurrent wip edit\n';
+      const untrackedEdit = 'export const foreign = 1;\n';
+      const deployScript = [
+        'git push origin HEAD:main',
+        `if [ "$(pwd -P)" = "$(cd "${repoRoot}" && pwd -P)" ]; then`,
+        `  printf '%s' "${trackedEdit}" > README.md`,
+        `  printf '%s' "${untrackedEdit}" > foreign-untracked.ts`,
+        '  echo "FAIL: Changed 1 watched file(s) without adding or updating a release note in release-notes." >&2',
+        '  echo "  - foreign-untracked.ts" >&2',
+        '  exit 1',
+        'fi',
+        'if [ -n "$(git status --porcelain)" ]; then echo "DIRTY_ISOLATED" >&2; exit 1; fi',
+        'echo "ISOLATED_DEPLOY_OK"',
+      ].join('\n');
+
+      const res = await shipWorkOrder({
+        workOrder: saved, repoRoot, store, homeDir, shipCommand: deployScript, logger: silentLogger,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.code).toBe('shipped');
+      expect(res.merged).toBe(true);
+      expect(res.deployed).toBe(true);
+      expect(res.outputTail).toContain('ISOLATED_DEPLOY_OK');
+      expect(existsSync(wt)).toBe(false);
+
+      // Concurrent edits in main repoRoot must remain completely intact (never wiped by git reset --hard)
+      expect(await Bun.file(path.join(repoRoot, 'README.md')).text()).toBe(trackedEdit);
+      expect(await Bun.file(path.join(repoRoot, 'foreign-untracked.ts')).text()).toBe(untrackedEdit);
+
+      // Origin received the merged commit
+      await defaultExecCmd('git', ['pull', '--ff-only', 'origin', 'main'], { cwd: peerDir });
+      expect(existsSync(path.join(peerDir, 'overview.ts'))).toBe(true);
+
+      // Also verify local-only repo (no origin) skips git reset --hard when dirtied mid-deploy
+      const localRoot = mkTmpDir('ship-local-dirty-');
+      const localRepo = path.join(localRoot, 'repo');
+      await initGitRepo(localRepo);
+      const woLocal = store.upsertWorkOrder({
+        id: 'wo_mid_dirty_local', appId: 'demo-hub', title: 'Local dirty fail', status: 'ready_review', track: 'A',
+      });
+      const wtLocal = resolveWorktreePath(homeDir, woLocal.appId, woLocal.id);
+      await ensureWorktree(localRepo, wtLocal, sanitizeWorktreeBranch(woLocal.id), defaultExecCmd);
+      await commitFile(wtLocal, 'local-fix.ts', 'export const x = 1;\n', 'fix: local');
+      const localFail = await shipWorkOrder({
+        workOrder: store.upsertWorkOrder({ ...woLocal, worktreePath: wtLocal }),
+        repoRoot: localRepo, store, homeDir, logger: silentLogger,
+        shipCommand: 'printf "keep-local-wip\\n" > README.md && exit 1',
+      });
+      expect(localFail.ok).toBe(false);
+      expect(localFail.code).toBe('deploy_failed');
+      expect(localFail.rolledBack).toBe(false);
+      expect(localFail.message).toContain('并发未提交改动');
+      expect(await Bun.file(path.join(localRepo, 'README.md')).text()).toBe('keep-local-wip\n');
+    } finally {
+      store.close();
+    }
+  });
 });

@@ -192,6 +192,12 @@ export async function runDeployWithRecovery(
     }
 
     if (flakyRetries < 1 && isRetryableDeployFailure(outputTail)) {
+      if (!isolated) {
+        const st = await execCmd('git', ['status', '--porcelain'], { cwd }).catch(() => ({ exitCode: 1, stdout: '', stderr: '' }));
+        if (st.exitCode === 0 && st.stdout.trim().length > 0) {
+          return { exitCode: res.exitCode, outputTail, attempts, lockRetries, flakyRetries };
+        }
+      }
       logger?.warn(`${label} failed with transient/flaky signature; retrying once in-place`, {
         workOrderId, cmd, exitCode: res.exitCode,
       });

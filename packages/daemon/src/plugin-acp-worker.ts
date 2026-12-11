@@ -954,6 +954,7 @@ function buildAmpOrbDeliveryNote(branchName: string, baseMainHead: string | null
     `1. \`git fetch origin && git checkout -B ${branchName} ${baseMainHead ?? 'origin/main'}\` (use origin/main if that commit is not on origin).`,
     `2. Implement, verify, and commit on ${branchName} as described above, then push it: \`git push -f origin HEAD:refs/heads/${branchName}\`.`,
     '3. Do not push main, run `bun run sync`, or deploy. The Shipbox daemon fetches this branch, merges it into main, deploys it, and replies to the feedback.',
+    '4. The Shipbox MCP tools are not available here; use the `shipbox` CLI for the same data: `shipbox feedback get <threadId>` instead of feedback_get (downloads screenshots and attachments), `shipbox feedback list --q <text>` for related reports, and `shipbox requirements digest` for the requirement pool.',
   ].join('\n');
 }
 

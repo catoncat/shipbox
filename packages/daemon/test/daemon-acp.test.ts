@@ -132,7 +132,7 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
       sendUpdate(`turn-${turn}`);
       return { usage: { inputTokens: 500, cachedReadTokens: 8000, outputTokens: 100, thoughtTokens: 0 } };
     });
-    const pool = new AcpTriageSessionPool({ agyBin: '/mock/agy', spawnImpl: mock.spawnImpl, logger: silentLogger, requestTimeoutMs: 5000 });
+    const pool = new AcpTriageSessionPool({ agyBin: '/mock/agy', homeDir: fakeHome, spawnImpl: mock.spawnImpl, logger: silentLogger, requestTimeoutMs: 5000 });
     const baseReq = { appId: 'shop-web', cwd: '/tmp', model: 'gemini-2.5-flash', systemPromptAppend: 'sys-v1', maxSessionTurns: 2 };
     const r1 = await pool.prompt({ ...baseReq, blocks: [{ type: 'text', text: 'hi' }] });
     expect(r1).toMatchObject({ text: '中文分块回复完成', sessionId: 'acp_sess_1', costCny: 0.0153 });
@@ -563,7 +563,7 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
       sendUpdate(`clean-${call}`);
       return { usage: { inputTokens: 100, cachedReadTokens: 0, outputTokens: 20, thoughtTokens: 0 } };
     });
-    const pool = new AcpTriageSessionPool({ agyBin: '/mock/agy', spawnImpl: mock.spawnImpl, logger: silentLogger, requestTimeoutMs: 5000 });
+    const pool = new AcpTriageSessionPool({ agyBin: '/mock/agy', homeDir: harness.makeTempDir('agy-pool-timeout'), spawnImpl: mock.spawnImpl, logger: silentLogger, requestTimeoutMs: 5000 });
     const req = { appId: 'shop-web', cwd: '/tmp', model: 'gemini-2.5-flash', blocks: [{ type: 'text' as const, text: 'hi' }] };
     expect((await pool.prompt(req)).sessionId).toBe('acp_sess_1');
     await expect(pool.prompt({ ...req, timeoutMs: 25 })).rejects.toThrow(/timed out after 25ms/i);

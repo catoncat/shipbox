@@ -14,7 +14,7 @@ import type { InboxAdminClient } from './plugin-acp-triage';
 import { resolveRepoRootForApp } from './repo';
 import {
   DEFAULT_AMP_ORB_MODEL, DEFAULT_MAX_CONCURRENT_WORKERS, DEFAULT_WORKER_IDLE_TIMEOUT_MS, DEFAULT_WORKER_MODELS,
-  DEFAULT_WORKER_TIMEOUT_MS, MAX_CONCURRENT_WORKERS_LIMIT, resolvePolicyForApp,
+  DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS, DEFAULT_WORKER_TIMEOUT_MS, MAX_CONCURRENT_WORKERS_LIMIT, resolvePolicyForApp,
   selectWorkerModel,
 } from './policy';
 import { discoverInstalledSkills, type InstalledSkill } from './skills';
@@ -56,7 +56,7 @@ export interface AcpWorkerManagerOptions {
   readonly runner?: AgentRunnerKind; readonly runnerCommand?: string | null;
   readonly execCmd?: ExecCmdFn; readonly spawnImpl?: AcpSpawnFn; readonly cliSpawnImpl?: CliRunnerSpawnFn;
   readonly inbox?: InboxAdminClient | null;
-  readonly logger?: DaemonLogger; readonly promptTimeoutMs?: number; readonly idleTimeoutMs?: number; readonly killGraceMs?: number;
+  readonly logger?: DaemonLogger; readonly promptTimeoutMs?: number; readonly idleTimeoutMs?: number; readonly orphanedTaskSettleMs?: number; readonly killGraceMs?: number;
   readonly allowAutoShip?: boolean; readonly autoReplyNeedsInfo?: boolean; readonly shipCommand?: string | null;
   readonly verifyCommand?: string | null; readonly bootstrapCommand?: string | null;
   readonly highRiskReview?: boolean; readonly highRiskReviewModel?: string;
@@ -343,6 +343,7 @@ export class AcpWorkerManager {
     const requestedModel = resolveWorkerModel(runnerKind, runOpts.workerModel, wo.track);
     const promptTimeoutMs = runOpts.promptTimeoutMs ?? this.opts.promptTimeoutMs ?? DEFAULT_WORKER_TIMEOUT_MS;
     const idleTimeoutMs = runOpts.idleTimeoutMs ?? this.opts.idleTimeoutMs ?? DEFAULT_WORKER_IDLE_TIMEOUT_MS;
+    const orphanedTaskSettleMs = runOpts.orphanedTaskSettleMs ?? this.opts.orphanedTaskSettleMs ?? DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS;
     const killGraceMs = runOpts.killGraceMs ?? this.opts.killGraceMs;
     const allowAutoShip = runOpts.allowAutoShip ?? this.opts.allowAutoShip ?? false;
     const shipCommand = runOpts.shipCommand !== undefined ? runOpts.shipCommand : this.opts.shipCommand;
@@ -604,8 +605,10 @@ export class AcpWorkerManager {
           const activeWt = worktreePath;
           res = await client.prompt(acpSessionId, promptBlocks, {
             billing: ledger && { ledger, orderId: wo.id, phase: 'worker' },
-            model: activeModel, timeoutMs: promptTimeoutMs, idleTimeoutMs, anySessionResetsIdle: true,
-            probeActivity: () => probeAgySessionActivity({ slotHome, sessionId: activeSid, worktreePath: activeWt, execCmd }),
+            model: activeModel, timeoutMs: promptTimeoutMs, idleTimeoutMs, orphanedTaskSettleMs, anySessionResetsIdle: true,
+            probeActivity: ({ startedAtMs }) => probeAgySessionActivity({
+              slotHome, sessionId: activeSid, worktreePath: activeWt, execCmd, promptStartedAtMs: startedAtMs,
+            }),
             onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
           });
           checkCancelled();
@@ -648,7 +651,7 @@ export class AcpWorkerManager {
       if (slotAcquired) { slotAcquired = false; this.releaseSlot(); }
       checkCancelled();
 
-      const runHotWorkerTurn = (client && acpSessionId) || runnerKind !== 'agy-acp'
+      const runHotWorkerTurn = (client?.isAlive() && acpSessionId) || runnerKind !== 'agy-acp'
         ? async (input: {
           readonly promptText: string;
           readonly timeoutMs: number;
@@ -704,7 +707,7 @@ export class AcpWorkerManager {
               this.activeAbortsByWo.delete(wo.id);
             }
           }
-          if (!client || !acpSessionId) throw new Error('原 ACP 会话已关闭，无法继续收尾');
+          if (!client || !client.isAlive() || !acpSessionId) throw new Error('原 ACP 会话已关闭，无法继续收尾');
           const turnSlotHome = resolved.env?.HOME ?? homeDir;
           const sid = acpSessionId;
           const wt = worktreePath!;
@@ -713,8 +716,11 @@ export class AcpWorkerManager {
             model: activeModel ?? '',
             timeoutMs: input.timeoutMs,
             idleTimeoutMs: input.idleTimeoutMs,
+            orphanedTaskSettleMs,
             anySessionResetsIdle: true,
-            probeActivity: () => probeAgySessionActivity({ slotHome: turnSlotHome, sessionId: sid, worktreePath: wt, execCmd }),
+            probeActivity: ({ startedAtMs }) => probeAgySessionActivity({
+              slotHome: turnSlotHome, sessionId: sid, worktreePath: wt, execCmd, promptStartedAtMs: startedAtMs,
+            }),
             onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
           });
           const softFail = detectAcpSoftFailure(turnRes.text);
@@ -811,8 +817,10 @@ export class AcpWorkerManager {
           const sid = reviewSid;
           const promptResult = await reviewClient.prompt(sid, [{ type: 'text', text: input.promptText }], {
             billing: ledger && { ledger, orderId: wo.id, phase: 'review' },
-            model: reviewModel, timeoutMs: input.timeoutMs, idleTimeoutMs: input.idleTimeoutMs, anySessionResetsIdle: true,
-            probeActivity: () => probeAgySessionActivity({ slotHome: reviewSlotHome, sessionId: sid, worktreePath: input.worktreePath, execCmd }),
+            model: reviewModel, timeoutMs: input.timeoutMs, idleTimeoutMs: input.idleTimeoutMs, orphanedTaskSettleMs, anySessionResetsIdle: true,
+            probeActivity: ({ startedAtMs }) => probeAgySessionActivity({
+              slotHome: reviewSlotHome, sessionId: sid, worktreePath: input.worktreePath, execCmd, promptStartedAtMs: startedAtMs,
+            }),
             onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
           });
           const softFail = detectAcpSoftFailure(promptResult.text);

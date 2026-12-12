@@ -1,10 +1,17 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { ExecCmdFn } from './exec';
+import {
+  inspectAgyOrphanedTaskCompletion, MAX_TRANSCRIPT_TAIL_BYTES, readTailWithMeta,
+  type AcpOrphanedTaskCompletion,
+} from './worker-orphaned-task';
+
+export { hasTerminalWorkerDirective, inspectAgyOrphanedTaskCompletion, type AcpOrphanedTaskCompletion } from './worker-orphaned-task';
 
 export interface AcpExternalActivityProbeResult {
   readonly lastActivityMs: number;
   readonly activity?: string;
+  readonly orphanedTaskCompletion?: AcpOrphanedTaskCompletion;
 }
 
 export interface ProbeAgySessionActivityOptions {
@@ -14,11 +21,11 @@ export interface ProbeAgySessionActivityOptions {
   readonly execCmd?: ExecCmdFn;
   readonly maxDepth?: number;
   readonly maxSessions?: number;
+  readonly promptStartedAtMs?: number;
 }
 
 const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9_-]{4,120}$/;
 const BRAIN_REF_RE = /\.gemini\/antigravity-cli\/brain\/([a-zA-Z0-9_-]{4,120})\/\.system_generated\/(?:logs\/transcript|tasks\/)/g;
-const MAX_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024;
 const MAX_TASK_FILES_PER_SESSION = 50;
 const MAX_DIRTY_FILES_CHECKED = 60;
 
@@ -42,23 +49,7 @@ function safeMtimeMs(filePath: string): number | null {
 }
 
 function readTailUtf8(filePath: string, maxBytes = MAX_TRANSCRIPT_TAIL_BYTES): string {
-  let fd: number | null = null;
-  try {
-    const st = statSync(filePath);
-    if (!st.isFile() || st.size <= 0) return '';
-    const size = Math.min(st.size, maxBytes);
-    const offset = Math.max(0, st.size - size);
-    fd = openSync(filePath, 'r');
-    const buf = Buffer.allocUnsafe(size);
-    const bytesRead = readSync(fd, buf, 0, size, offset);
-    return buf.subarray(0, bytesRead).toString('utf8');
-  } catch {
-    return '';
-  } finally {
-    if (fd !== null) {
-      try { closeSync(fd); } catch {}
-    }
-  }
+  return readTailWithMeta(filePath, maxBytes).text;
 }
 
 function extractReferencedSessionIds(transcriptText: string): string[] {
@@ -181,6 +172,7 @@ export async function probeAgySessionActivity(opts: ProbeAgySessionActivityOptio
 
   let newestMs = -1;
   let newestActivity: string | undefined;
+  let orphanedTaskCompletion: AcpOrphanedTaskCompletion | undefined;
   const record = (ms: number | null, label: string) => {
     if (ms !== null && ms > newestMs) {
       newestMs = ms;
@@ -202,6 +194,15 @@ export async function probeAgySessionActivity(opts: ProbeAgySessionActivityOptio
       record(transcriptMtime, logLabel);
       record(safeMtimeMs(fullTranscriptPath), logLabel);
 
+      if (isRoot && typeof opts.promptStartedAtMs === 'number' && Number.isFinite(opts.promptStartedAtMs)) {
+        orphanedTaskCompletion = inspectAgyOrphanedTaskCompletion({
+          transcriptPath,
+          fullTranscriptPath,
+          transcriptMtimeMs: transcriptMtime,
+          promptStartedAtMs: opts.promptStartedAtMs,
+        });
+      }
+
       const tasksDir = path.join(sysGenDir, 'tasks');
       try {
         const entries = readdirSync(tasksDir).slice(0, MAX_TASK_FILES_PER_SESSION);
@@ -222,13 +223,20 @@ export async function probeAgySessionActivity(opts: ProbeAgySessionActivityOptio
 
   await probeWorktreeActivityInternal(opts.worktreePath, opts.execCmd, record);
 
-  return newestMs > 0 ? { lastActivityMs: newestMs, activity: newestActivity } : null;
+  return newestMs > 0
+    ? {
+      lastActivityMs: newestMs,
+      activity: newestActivity,
+      ...(orphanedTaskCompletion ? { orphanedTaskCompletion } : {}),
+    }
+    : null;
 }
 
 export interface PromptIdleWatchdog {
   readonly touch: () => void;
   readonly stop: () => void;
   readonly getStalledError: () => Error | null;
+  readonly getSettledCompletion: () => AcpOrphanedTaskCompletion | null;
 }
 
 export function createPromptIdleWatchdog(opts: {
@@ -238,14 +246,24 @@ export function createPromptIdleWatchdog(opts: {
   readonly isClosed: () => boolean;
   readonly stalledMessage?: string;
   readonly unrefTimer?: boolean;
+  readonly orphanedTaskSettleMs?: number;
+  readonly hasTerminalHint?: () => boolean;
   readonly probeActivity?: () => Promise<AcpExternalActivityProbeResult | null> | AcpExternalActivityProbeResult | null;
   readonly onExtended?: (activity: string | undefined, remainingMs: number) => void;
+  readonly onOrphanedTaskCompleted?: (completion: AcpOrphanedTaskCompletion) => void;
   readonly onStalled: (err: Error) => void;
 }): PromptIdleWatchdog {
-  const { idleMs, isClosed, probeActivity, onExtended, onStalled } = opts;
+  const { idleMs, isClosed, probeActivity, onExtended, onOrphanedTaskCompleted, onStalled } = opts;
   const minRecheckMs = Math.max(10, Math.min(1000, Math.ceil(idleMs / 4)));
+  const settleMs = opts.orphanedTaskSettleMs && opts.orphanedTaskSettleMs > 0
+    ? Math.min(opts.orphanedTaskSettleMs, idleMs)
+    : 0;
+  const minSettleRecheckMs = settleMs > 0 ? Math.max(10, Math.min(1000, Math.ceil(settleMs / 4))) : minRecheckMs;
+  const canEarlySettle = () => Boolean(settleMs > 0 && onOrphanedTaskCompleted && probeActivity && opts.hasTerminalHint?.());
+  const nextWaitMs = () => (canEarlySettle() ? settleMs : idleMs);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stalledErr: Error | null = null;
+  let settledCompletion: AcpOrphanedTaskCompletion | null = null;
   let lastActivityMs = opts.startedAtMs;
   let stopped = false;
   let probing = false;
@@ -259,10 +277,12 @@ export function createPromptIdleWatchdog(opts: {
 
   const check = async () => {
     if (stopped || isClosed() || probing) return;
+    const thresholdMs = canEarlySettle() ? settleMs : idleMs;
     const elapsed = Date.now() - lastActivityMs;
-    if (elapsed < idleMs) { schedule(idleMs - elapsed); return; }
+    if (elapsed < thresholdMs) { schedule(thresholdMs - elapsed); return; }
     if (probeActivity) {
       probing = true;
+      const activityBeforeProbe = lastActivityMs;
       let probeTimer: ReturnType<typeof setTimeout> | undefined;
       let probed: AcpExternalActivityProbeResult | null = null;
       try {
@@ -275,26 +295,43 @@ export function createPromptIdleWatchdog(opts: {
         probing = false;
       }
       if (stopped || isClosed()) return;
+      if (lastActivityMs > activityBeforeProbe) {
+        const wait = nextWaitMs();
+        schedule(Math.max(1, wait - (Date.now() - lastActivityMs)));
+        return;
+      }
       if (probed && Number.isFinite(probed.lastActivityMs) && probed.lastActivityMs > lastActivityMs) {
         lastActivityMs = probed.lastActivityMs;
-        const remaining = idleMs - (Date.now() - lastActivityMs);
+        const activeThreshold = canEarlySettle() ? settleMs : idleMs;
+        const remaining = activeThreshold - (Date.now() - lastActivityMs);
         if (remaining > 0) {
           onExtended?.(probed.activity, remaining);
-          schedule(Math.max(minRecheckMs, remaining));
+          schedule(Math.max(activeThreshold === settleMs ? minSettleRecheckMs : minRecheckMs, remaining));
           return;
         }
       }
       const afterElapsed = Date.now() - lastActivityMs;
+      const settleRequiredMs = settleMs > 0 ? settleMs : idleMs;
+      if (probed?.orphanedTaskCompletion && onOrphanedTaskCompleted && afterElapsed >= settleRequiredMs) {
+        settledCompletion = probed.orphanedTaskCompletion;
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        onOrphanedTaskCompleted(settledCompletion);
+        return;
+      }
       if (afterElapsed < idleMs) { schedule(Math.max(minRecheckMs, idleMs - afterElapsed)); return; }
     }
+    const finalElapsed = Date.now() - lastActivityMs;
+    if (finalElapsed < idleMs) { schedule(Math.max(minRecheckMs, idleMs - finalElapsed)); return; }
     stalledErr = new Error(opts.stalledMessage || `ACP prompt stalled (no activity for ${idleMs}ms)`);
     onStalled(stalledErr);
   };
 
-  schedule(idleMs);
+  schedule(nextWaitMs());
   return {
-    touch: () => { lastActivityMs = Date.now(); if (!probing) schedule(idleMs); },
+    touch: () => { lastActivityMs = Date.now(); if (!probing) schedule(nextWaitMs()); },
     stop: () => { stopped = true; if (timer) clearTimeout(timer); },
     getStalledError: () => stalledErr,
+    getSettledCompletion: () => settledCompletion,
   };
 }

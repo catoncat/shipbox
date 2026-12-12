@@ -7,7 +7,7 @@ import { AcpRpcClient, type AcpProcessLike, type AcpSpawnFn } from '../src/acp-c
 import { QuotaExhaustedError } from '../src/execution';
 import { createDaemonLogger, PluginBus } from '../src/index';
 import { runSingleFeedbackTriage } from '../src/plugin-acp-triage';
-import { AcpWorkerManager } from '../src/plugin-acp-worker';
+import { AcpWorkerManager, buildWorkerPrompt } from '../src/plugin-acp-worker';
 import { type ExecCmdFn } from '../src/plugin-rex';
 import { DEFAULT_SELF_HEAL_POLICY, DEFAULT_TRIAGE_POLICY, mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from '../src/policy';
 import { DaemonReconciler } from '../src/reconciler';
@@ -15,7 +15,7 @@ import { buildIncidentFingerprint, resolveShipboxRepoRoot, ShipboxSelfHealer, sh
 import { focusSelfHealSession, readSelfHealStatus } from '../src/self-heal-status';
 import { DaemonStore } from '../src/store';
 import type { DaemonEvent, SelfHealIncident, SelfHealPolicyConfig } from '../src/types';
-import { probeAgySessionActivity } from '../src/worker-activity';
+import { hasTerminalWorkerDirective, inspectAgyOrphanedTaskCompletion, probeAgySessionActivity } from '../src/worker-activity';
 import { createTestHarness } from './helpers';
 
 const harness = createTestHarness();
@@ -272,6 +272,146 @@ describe('worker external activity probe & idle watchdog', () => {
       const wo3 = store.upsertWorkOrder({ id: 'wo_quota', appId: 'demo-hub', title: 'Quota', status: 'queued', track: 'A', threadIds: ['fb_3'] });
       await mgr3.runWorkOrder(wo3, { repoRoot: repoDir, store, logger: silentLogger, homeDir });
       expect(incidents).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  test('detects completed turn wedged by unclosed background task while rejecting active waits, fenced directives, and stale turns', () => {
+    const slotHome = harness.makeTempDir('orphan-inspect');
+    const sid = 'orphan-sess-1111';
+    const startedAtMs = Date.now() - 2_000;
+    const nowIso = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    const oldIso = new Date(startedAtMs - 10_000).toISOString().replace(/\.\d+Z$/, 'Z');
+    const nowSec = Date.now() / 1000;
+
+    expect(hasTerminalWorkerDirective('已完成。\n\nUSER_SUMMARY: 新增纯文字改图模式。')).toBe(true);
+    expect(hasTerminalWorkerDirective('QUESTION: 请确认是否保留旧入口？')).toBe(true);
+    expect(hasTerminalWorkerDirective('NO_CODE_CHANGE: true\nUSER_SUMMARY: 符合设计预期。')).toBe(true);
+    expect(hasTerminalWorkerDirective('```text\nUSER_SUMMARY: 仅示例\n```\n等待后台任务中…')).toBe(false);
+    expect(hasTerminalWorkerDirective('USER_SUMMARY: <placeholder>')).toBe(false);
+
+    // 1) task-67 closed by SYSTEM_MESSAGE, task-84 still unclosed, final PLANNER_RESPONSE has USER_SUMMARY
+    const lines = [
+      JSON.stringify({ step_index: 67, type: 'GENERIC', status: 'RUNNING', created_at: nowIso, content: `Tool is running as a background task with task id: ${sid}/task-67` }),
+      JSON.stringify({ step_index: 72, type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: nowIso, content: `[Message] sender=${sid}/task-67 finished` }),
+      JSON.stringify({ step_index: 84, type: 'GENERIC', status: 'RUNNING', created_at: nowIso, content: `Tool is running as a background task with task id: ${sid}/task-84` }),
+      JSON.stringify({ step_index: 101, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: nowIso, content: '已提交修复。\n\nUSER_SUMMARY: 支持无需参考图的纯文字改图能力。' }),
+    ].join('\n') + '\n';
+    const tp = writeTranscript(slotHome, sid, lines, nowSec);
+    const fullTp = path.join(path.dirname(tp), 'transcript_full.jsonl');
+
+    const hit = inspectAgyOrphanedTaskCompletion({ transcriptPath: tp, fullTranscriptPath: fullTp, promptStartedAtMs: startedAtMs });
+    expect(hit).toBeDefined();
+    expect(hit!.unclosedTaskIds).toEqual([`${sid}/task-84`]);
+    expect(hit!.text).toContain('USER_SUMMARY: 支持无需参考图的纯文字改图能力。');
+
+    // 2) Truncated compact transcript falls back to transcript_full.jsonl
+    const truncatedLines = [
+      JSON.stringify({ step_index: 84, type: 'GENERIC', status: 'RUNNING', created_at: nowIso, content: `Tool is running as a background task with task id: ${sid}/task-84` }),
+      JSON.stringify({ step_index: 101, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: nowIso, content: '截断摘要…', truncated_fields: ['content'] }),
+    ].join('\n') + '\n';
+    writeFileSync(tp, truncatedLines, 'utf8');
+    writeFileSync(fullTp, `${JSON.stringify({ step_index: 101, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: nowIso, content: '完整输出\n\nUSER_SUMMARY: 已上线纯文字改图。' })}\n`, 'utf8');
+    const fromFull = inspectAgyOrphanedTaskCompletion({ transcriptPath: tp, fullTranscriptPath: fullTp, promptStartedAtMs: startedAtMs });
+    expect(fromFull?.text).toContain('USER_SUMMARY: 已上线纯文字改图。');
+
+    // 3) Closed via manage_task(kill) -> no unclosed tasks -> undefined
+    const killedLines = [
+      JSON.stringify({ step_index: 84, type: 'GENERIC', status: 'RUNNING', created_at: nowIso, content: `Tool is running as a background task with task id: ${sid}/task-84` }),
+      JSON.stringify({ step_index: 85, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: nowIso, tool_calls: [{ name: 'manage_task', args: { Action: '"kill"', TaskId: `"${sid}/task-84"` } }] }),
+      JSON.stringify({ step_index: 86, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: nowIso, content: '完成。\n\nUSER_SUMMARY: 已修复。' }),
+    ].join('\n') + '\n';
+    writeFileSync(tp, killedLines, 'utf8');
+    expect(inspectAgyOrphanedTaskCompletion({ transcriptPath: tp, promptStartedAtMs: startedAtMs })).toBeUndefined();
+
+    // 4) Waiting mid-flight on background task (no terminal directive) -> undefined
+    const midFlightLines = [
+      JSON.stringify({ step_index: 84, type: 'GENERIC', status: 'RUNNING', created_at: nowIso, content: `Tool is running as a background task with task id: ${sid}/task-84` }),
+      JSON.stringify({ step_index: 85, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: nowIso, content: '已启动后台测试任务，等待完成后继续处理。' }),
+    ].join('\n') + '\n';
+    writeFileSync(tp, midFlightLines, 'utf8');
+    expect(inspectAgyOrphanedTaskCompletion({ transcriptPath: tp, promptStartedAtMs: startedAtMs })).toBeUndefined();
+
+    // 5) Stale previous turn created before promptStartedAtMs -> undefined
+    const staleLines = [
+      JSON.stringify({ step_index: 84, type: 'GENERIC', status: 'RUNNING', created_at: oldIso, content: `Tool is running as a background task with task id: ${sid}/task-84` }),
+      JSON.stringify({ step_index: 85, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: oldIso, content: '旧轮次。\n\nUSER_SUMMARY: 旧提交。' }),
+    ].join('\n') + '\n';
+    writeFileSync(tp, staleLines, 'utf8');
+    expect(inspectAgyOrphanedTaskCompletion({ transcriptPath: tp, promptStartedAtMs: startedAtMs })).toBeUndefined();
+  });
+
+  test('AcpWorkerManager settles completed turn wedged by orphaned background task without stalling, while still stalling mid-flight waits', async () => {
+    const homeDir = harness.makeTempDir('worker-orphan-settle');
+    const repoDir = path.join(homeDir, 'repo');
+    initGitRepo(repoDir);
+    const store = new DaemonStore(':memory:');
+    try {
+      const wedgedSid = 'orphan-wedged-session-1';
+      const wedgedMock = createMockAcp(async ({ sessionId, cwd, emitUpdate }) => {
+        // Simulate worker committing verified code and emitting final USER_SUMMARY, while task-84 never exits.
+        writeFileSync(path.join(cwd!, 'feature.ts'), 'export const textEdit = true;\n', 'utf8');
+        execFileSync('git', ['add', 'feature.ts'], { cwd: cwd!, stdio: 'ignore' });
+        execFileSync('git', ['commit', '-m', 'feat: text edit'], { cwd: cwd!, stdio: 'ignore' });
+        const nowIso = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+        const finalText = '已完成开发与验收并提交。\n\nUSER_SUMMARY: 新增无需参考图的文字改图能力。';
+        const transcript = [
+          JSON.stringify({ step_index: 84, type: 'GENERIC', status: 'RUNNING', created_at: nowIso, content: `Tool is running as a background task with task id: ${sessionId}/task-84` }),
+          JSON.stringify({ step_index: 101, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: nowIso, content: finalText }),
+        ].join('\n') + '\n';
+        writeTranscript(homeDir, sessionId, transcript, Date.now() / 1000);
+        emitUpdate(sessionId, finalText);
+        // Never resolve session/prompt (simulates agy acp waiting forever for leaked grandchild server in task-84)
+        return new Promise(() => {});
+      }, wedgedSid);
+
+      const incidents: SelfHealIncident[] = [];
+      const mgr = new AcpWorkerManager({
+        homeDir, agyBin: '/mock/agy', spawnImpl: wedgedMock.spawnImpl, logger: silentLogger,
+        skillsCatalog: [], idleTimeoutMs: 1500, orphanedTaskSettleMs: 45, killGraceMs: 10, allowAutoShip: false,
+        onIncident: inc => { incidents.push(inc); },
+      });
+      const wo = store.upsertWorkOrder({ id: 'wo_orphan_ok', appId: 'demo-hub', title: 'Text edit', status: 'queued', track: 'B', threadIds: ['fb_orphan_1'] });
+      const started = Date.now();
+      const res = await mgr.runWorkOrder(wo, { repoRoot: repoDir, store, logger: silentLogger, homeDir });
+      const elapsedMs = Date.now() - started;
+      expect(res.outcome).toBe('completed');
+      expect(elapsedMs).toBeLessThan(1200);
+      expect(incidents).toHaveLength(0);
+      expect(res.workOrder.status).toBe('ready_review');
+      expect(res.workOrder.workerError).toBeNull();
+      expect(res.workOrder.workerSummary).toContain('USER_SUMMARY: 新增无需参考图的文字改图能力。');
+
+      // Mid-flight background wait (NO terminal directive) must STILL stall cleanly and emit worker_stalled
+      const midSid = 'orphan-midflight-session-2';
+      const midMock = createMockAcp(async ({ sessionId, emitUpdate }) => {
+        const nowIso = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+        const msg = '已启动后台构建任务，等待执行结束。';
+        const transcript = [
+          JSON.stringify({ step_index: 20, type: 'GENERIC', status: 'RUNNING', created_at: nowIso, content: `Tool is running as a background task with task id: ${sessionId}/task-20` }),
+          JSON.stringify({ step_index: 21, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: nowIso, content: msg }),
+        ].join('\n') + '\n';
+        writeTranscript(homeDir, sessionId, transcript, Date.now() / 1000);
+        emitUpdate(sessionId, msg);
+        return new Promise(() => {});
+      }, midSid);
+      const mgr2 = new AcpWorkerManager({
+        homeDir, agyBin: '/mock/agy', spawnImpl: midMock.spawnImpl, logger: silentLogger,
+        skillsCatalog: [], idleTimeoutMs: 80, orphanedTaskSettleMs: 30, killGraceMs: 10, allowAutoShip: false,
+        onIncident: inc => { incidents.push(inc); },
+      });
+      const wo2 = store.upsertWorkOrder({ id: 'wo_orphan_mid', appId: 'demo-hub', title: 'Mid wait', status: 'queued', track: 'B', threadIds: ['fb_orphan_2'] });
+      const res2 = await mgr2.runWorkOrder(wo2, { repoRoot: repoDir, store, logger: silentLogger, homeDir });
+      expect(res2.outcome).toBe('failed');
+      expect(res2.error).toMatch(/ACP prompt stalled/i);
+      expect(incidents).toHaveLength(1);
+      expect(incidents[0]).toMatchObject({ kind: 'worker_stalled', workOrderId: 'wo_orphan_mid' });
+
+      // Guardrail prompt warns workers to clean up background run_command tasks and spawned server process groups
+      const prompt = buildWorkerPrompt({ workOrder: wo, worktreePath: '/tmp/wt', skillPrompt: '', feedback: null });
+      expect(prompt).toContain('manage_task(kill)');
+      expect(prompt).toContain('process.exit()');
     } finally {
       store.close();
     }

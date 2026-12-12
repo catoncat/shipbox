@@ -9,7 +9,7 @@ import {
 } from './execution';
 import { DEFAULT_TRIAGE_MODEL } from './policy';
 import type { DaemonLogger } from './types';
-import { createPromptIdleWatchdog, type AcpExternalActivityProbeResult } from './worker-activity';
+import { createPromptIdleWatchdog, hasTerminalWorkerDirective, type AcpExternalActivityProbeResult } from './worker-activity';
 
 export type AcpContentBlock =
   | { readonly type: 'text'; readonly text: string }
@@ -224,14 +224,14 @@ export class AcpRpcClient {
     if (msg.method === 'session/update' && typeof msg.params === 'object' && msg.params !== null) {
       const p = msg.params as { sessionId?: unknown; update?: Record<string, unknown> };
       const sid = typeof p.sessionId === 'string' ? p.sessionId : null;
+      if (sid !== null && p.update && typeof p.update === 'object' && p.update.sessionUpdate === 'agent_message_chunk') {
+        const text = extractChunkText(p.update.content);
+        if (text) this.chunkBuffers.get(sid)?.push(text);
+      }
       for (const [key, entry] of this.idleResetters.entries()) {
         if (entry.anySession || (sid !== null && key === sid)) entry.reset();
       }
       if (sid !== null && p.update && typeof p.update === 'object') {
-        if (p.update.sessionUpdate === 'agent_message_chunk') {
-          const text = extractChunkText(p.update.content);
-          if (text) this.chunkBuffers.get(sid)?.push(text);
-        }
         const activity = extractActivityText(p.update);
         if (activity) {
           const snippet = activity.slice(0, 180);
@@ -350,8 +350,8 @@ export class AcpRpcClient {
     blocks: readonly AcpContentBlock[],
     opts?: {
       readonly model?: string; readonly timeoutMs?: number; readonly idleTimeoutMs?: number;
-      readonly anySessionResetsIdle?: boolean;
-      readonly probeActivity?: () => Promise<AcpExternalActivityProbeResult | null> | AcpExternalActivityProbeResult | null;
+      readonly orphanedTaskSettleMs?: number; readonly anySessionResetsIdle?: boolean;
+      readonly probeActivity?: (ctx: { readonly startedAtMs: number }) => Promise<AcpExternalActivityProbeResult | null> | AcpExternalActivityProbeResult | null;
       readonly usdToCny?: number; readonly onActivity?: (activity: string) => void;
       readonly billing?: { ledger: PromptLedger; orderId: string; phase: 'worker' | 'review' | 'repair' };
     },
@@ -366,9 +366,14 @@ export class AcpRpcClient {
     this.chunkBuffers.set(sessionId, []);
     if (opts?.onActivity) this.activityListeners.set(sessionId, opts.onActivity);
     const idleMs = opts?.idleTimeoutMs && opts.idleTimeoutMs > 0 ? opts.idleTimeoutMs : 0;
+    let settledBufferedText = '';
+    let settledDisposePromise: Promise<void> | null = null;
     const watchdog = idleMs
       ? createPromptIdleWatchdog({
-        sessionId, idleMs, startedAtMs: startedAt, isClosed: () => this.closed, probeActivity: opts?.probeActivity,
+        sessionId, idleMs, startedAtMs: startedAt, isClosed: () => this.closed,
+        orphanedTaskSettleMs: opts?.orphanedTaskSettleMs,
+        hasTerminalHint: () => hasTerminalWorkerDirective((this.chunkBuffers.get(sessionId) ?? []).join('')),
+        probeActivity: opts?.probeActivity ? () => opts.probeActivity!({ startedAtMs: startedAt }) : undefined,
         onExtended: (activity, remainingMs) => {
           if (activity) {
             const snippet = activity.slice(0, 180);
@@ -376,6 +381,13 @@ export class AcpRpcClient {
             try { this.opts.onActivity?.(snippet); } catch {}
           }
           this.opts.logger?.info('ACP prompt idle extended by external activity', { sessionId, activity: activity ?? 'external', remainingMs });
+        },
+        onOrphanedTaskCompleted: completion => {
+          settledBufferedText = (this.chunkBuffers.get(sessionId) ?? []).join('');
+          this.opts.logger?.warn('ACP prompt completed turn with unclosed background task(s); settling cleanly', {
+            sessionId, unclosedTaskIds: completion.unclosedTaskIds,
+          });
+          settledDisposePromise = this.dispose();
         },
         onStalled: () => { void this.dispose(); },
       })
@@ -390,7 +402,11 @@ export class AcpRpcClient {
       text = (this.chunkBuffers.get(sessionId) ?? []).join('') || (typeof res?.text === 'string' ? res.text : '');
       usage = parseUsage(res?.usage);
     } catch (err) {
-      throw watchdog?.getStalledError() ?? err;
+      const settled = watchdog?.getSettledCompletion();
+      if (!settled) throw watchdog?.getStalledError() ?? err;
+      await settledDisposePromise;
+      text = settledBufferedText && hasTerminalWorkerDirective(settledBufferedText) ? settledBufferedText : (settled.text || settledBufferedText);
+      res = { stopReason: 'end_turn' };
     } finally {
       watchdog?.stop();
       this.idleResetters.delete(sessionId);

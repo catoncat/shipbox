@@ -364,6 +364,7 @@ export function buildWorkerPrompt(opts: {
   const headlessGuardrailRule = [
     'HEADLESS ACP EXECUTION GUARDRAIL (STRICT): You are running in a single-turn headless ACP session where ending your turn exits immediately (or stalls 600s waiting for callbacks).',
     '- NEVER spawn async `invoke_subagent` or `swarm` workers, and NEVER call `swarm_wait` or end your turn waiting for background callbacks. Execute ALL file reads, searches, edits, builds, and verification synchronously inside this single session.',
+    '- NEVER leave any background `run_command` task in `RUNNING` state before emitting your final reply: call `manage_task(list)` / `manage_task(kill)` on any lingering task, and in verification scripts that spawn local dev/preview servers (`pnpm start` / `next` / `vite` / Chrome) kill the spawned process group and call `process.exit()` in `finally` so grandchild processes cannot hold stdio open and wedge ACP until the 600s idle timeout.',
     '- When modifying frontend/UI files, you MUST pass the repository\'s documented lint/typecheck/build/test gates (per AGENTS.md / package.json, e.g. check:strict, lint, typecheck, build) AND complete live visual verification against a running local/preview server (via the project\'s `verify-*` skill, `probe-ui`, or headless Chrome screenshot/DOM inspection) before committing. Include concrete verification evidence (commands run + live visual verification result) in your final summary; never rely on static compilation alone.',
   ].join('\n');
   const questionRule =

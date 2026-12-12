@@ -21,6 +21,7 @@ interface WorkOrderRow {
   triage_cost_cny: number | null; triage_summary: string | null; acp_session_id: string | null;
   account_slot: number | null; worker_model: string | null; worker_cost_cny: number | null; worker_tier: string | null;
   injected_skills_json: string | null; worker_summary: string | null; worker_error: string | null; created_at: string; updated_at: string;
+  delivery_git: string | null;
 }
 
 interface ProcessedEventRow {
@@ -55,6 +56,7 @@ const WORK_ORDER_MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ['triage_model', 'TEXT'], ['triage_cost_cny', 'REAL'], ['triage_summary', 'TEXT'],
   ['acp_session_id', 'TEXT'], ['account_slot', 'INTEGER'], ['worker_model', 'TEXT'],
   ['worker_cost_cny', 'REAL'], ['worker_tier', 'TEXT'], ['injected_skills_json', 'TEXT'], ['worker_summary', 'TEXT'], ['worker_error', 'TEXT'],
+  ['delivery_git', 'TEXT'],
 ];
 
 const pickField = <T>(incoming: T | undefined, existing: T | null | undefined): T | null =>
@@ -120,7 +122,7 @@ export class DaemonStore implements DaemonStoreApi {
         primary_thread_id TEXT, triage_route TEXT, triage_reason TEXT, triage_model TEXT,
         triage_cost_cny REAL, triage_summary TEXT, acp_session_id TEXT,
         account_slot INTEGER, worker_model TEXT, worker_cost_cny REAL, worker_tier TEXT,
-        injected_skills_json TEXT, worker_summary TEXT, worker_error TEXT,
+        injected_skills_json TEXT, worker_summary TEXT, worker_error TEXT, delivery_git TEXT,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS work_order_threads (
@@ -279,6 +281,12 @@ export class DaemonStore implements DaemonStoreApi {
     return row ? this.rowToWorkOrder(row) : null;
   }
 
+  getDeliveryGit(appId: string, workOrderId: string): string | null {
+    return this.db.query<{ delivery_git: string | null }, [string, string]>(
+      `SELECT delivery_git FROM work_orders WHERE app_id = ? AND id = ? AND status = 'shipped'`,
+    ).get(appId, workOrderId)?.delivery_git ?? null;
+  }
+
   upsertWorkOrder(input: UpsertWorkOrderInput): WorkOrderRecord {
     return this.db.transaction(() => {
       const existing = this.db.query<WorkOrderRow, [string]>('SELECT * FROM work_orders WHERE id = ?').get(input.id);
@@ -297,6 +305,10 @@ export class DaemonStore implements DaemonStoreApi {
       const injectedSkillsJson = input.injectedSkills !== undefined
         ? JSON.stringify([...input.injectedSkills])
         : (existing?.injected_skills_json ?? null);
+      // A reopened order may next close with no code change. Never carry over the old merge.
+      const deliveryGit = input.status === 'shipped'
+        ? pickField(input.deliveryGit, existing?.app_id === input.appId ? existing.delivery_git : null)
+        : null;
 
       const kind = input.kind === 'requirement' || input.kind === 'feedback'
         ? input.kind
@@ -307,8 +319,8 @@ export class DaemonStore implements DaemonStoreApi {
            id, app_id, title, status, track, kind, worktree_path, session_ref,
            primary_thread_id, triage_route, triage_reason, triage_model,
            triage_cost_cny, triage_summary, acp_session_id, account_slot, worker_model, worker_cost_cny,
-           worker_tier, injected_skills_json, worker_summary, worker_error, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           worker_tier, injected_skills_json, worker_summary, worker_error, delivery_git, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            app_id = excluded.app_id, title = excluded.title, status = excluded.status,
            track = excluded.track, kind = excluded.kind, worktree_path = excluded.worktree_path,
@@ -319,7 +331,7 @@ export class DaemonStore implements DaemonStoreApi {
            account_slot = excluded.account_slot, worker_model = excluded.worker_model,
            worker_cost_cny = excluded.worker_cost_cny, worker_tier = excluded.worker_tier,
            injected_skills_json = excluded.injected_skills_json, worker_summary = excluded.worker_summary,
-           worker_error = excluded.worker_error, updated_at = excluded.updated_at`,
+           worker_error = excluded.worker_error, delivery_git = excluded.delivery_git, updated_at = excluded.updated_at`,
         [
           input.id, input.appId, input.title, input.status, input.track, kind,
           pickField(input.worktreePath, existing?.worktree_path),
@@ -338,7 +350,7 @@ export class DaemonStore implements DaemonStoreApi {
           injectedSkillsJson,
           pickField(input.workerSummary, existing?.worker_summary),
           pickField(input.workerError, existing?.worker_error),
-          createdAt, updatedAt,
+          deliveryGit, createdAt, updatedAt,
         ],
       );
       for (const tid of input.threadIds ?? []) {

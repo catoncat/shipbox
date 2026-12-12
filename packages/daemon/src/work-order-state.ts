@@ -229,6 +229,7 @@ export interface CloseWorkOrderAndSyncCloudOptions {
   readonly workerCostCny?: number | null;
   readonly triageSummary?: string | null;
   readonly workerSummary?: string | null;
+  readonly deliveryGit?: string | null;
   readonly workerError?: string | null;
   readonly updatedAt?: string;
   readonly inbox?: InboxAdminClient | null;
@@ -268,6 +269,7 @@ export async function closeWorkOrderAndSyncCloud(
     ...(opts.workerCostCny !== undefined ? { workerCostCny: opts.workerCostCny } : {}),
     ...(opts.triageSummary !== undefined ? { triageSummary: opts.triageSummary } : {}),
     ...(opts.workerSummary !== undefined ? { workerSummary: opts.workerSummary } : {}),
+    ...(opts.deliveryGit !== undefined ? { deliveryGit: opts.deliveryGit } : {}),
     ...(opts.workerError !== undefined ? { workerError: opts.workerError } : (opts.status === 'shipped' ? { workerError: null } : {})),
     ...(opts.updatedAt !== undefined ? { updatedAt: opts.updatedAt } : {}),
   });

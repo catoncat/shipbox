@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { readDeliveryGit } from './delivery-git';
 import { resolveHomeDir } from './env';
 import { detectPackageManager, formatRunScriptCommand } from './package-manager';
 import type { InboxAdminClient } from './plugin-acp-triage';
@@ -534,6 +535,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     }
     }
 
+    const deliveryGit = await readDeliveryGit(repoRoot, effectiveBaseRef, wo.id, branchSha, execCmd);
     const freshWo = store.getWorkOrder(wo.id) ?? latestWo;
     let worktreeCleaned = false;
     if (freshWo.worktreePath) {
@@ -560,6 +562,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       status: 'shipped',
       worktreePath: worktreeCleaned ? null : freshWo.worktreePath,
       workerSummary: nextSummary,
+      deliveryGit,
       workerError: null,
       inbox: opts.inbox ?? null,
       updateStatusPayload: { status: 'resolved', resolutionNote: note },

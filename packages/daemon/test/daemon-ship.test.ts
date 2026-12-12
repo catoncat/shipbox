@@ -9,6 +9,8 @@ import { DEFAULT_TRIAGE_POLICY } from '../src/policy';
 import { extractUserFacingResolutionNote, shipWorkOrder, summarizeDeployFailure } from '../src/ship';
 import { DaemonStore } from '../src/store';
 import type { DaemonLogger } from '../src/types';
+import { buildWorkOrderContext } from '../src/work-order-context';
+import { prepareWorkerPromptContext } from '../src/worker-prompt';
 import { ensureWorktree, readGitHead, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 
 const tmpDirs: string[] = [];
@@ -203,12 +205,14 @@ describe('P0-2 shipWorkOrder integrity: rollback on deploy fail, 0-commit guard,
       const wo = store.upsertWorkOrder({
         id: 'wo_outbox_ship', appId: 'shop-web', title: 'Offline cloud ship', status: 'ready_review', track: 'A',
         primaryThreadId: 'fb_outbox_1', threadIds: ['fb_outbox_1', 'fb_outbox_2'],
+        workerModel: 'previous-agent', workerSummary: 'Root cause: missing retry\n验证：重试用例通过\nUSER_SUMMARY: 已恢复重试。',
       });
       const wt = resolveWorktreePath(homeDir, wo.appId, wo.id);
       await ensureWorktree(repoRoot, wt, sanitizeWorktreeBranch(wo.id), defaultExecCmd);
       writeFileSync(path.join(wt, 'ok.ts'), 'export const ok = 1;\n', 'utf8');
       await defaultExecCmd('git', ['add', 'ok.ts'], { cwd: wt });
       await defaultExecCmd('git', ['commit', '-m', 'feat: ok'], { cwd: wt });
+      const tip = await readGitHead(wt, defaultExecCmd);
       const saved = store.upsertWorkOrder({ ...wo, worktreePath: wt });
 
       let cloudOnline = false;
@@ -231,6 +235,28 @@ describe('P0-2 shipWorkOrder integrity: rollback on deploy fail, 0-commit guard,
       const pending = store.listOutbox({ status: 'pending', workOrderId: 'wo_outbox_ship' });
       expect(pending).toHaveLength(2);
       expect(pending.map(p => p.threadId).sort()).toEqual(['fb_outbox_1', 'fb_outbox_2']);
+      for (const entry of pending) expect(entry.payload).toEqual({ status: 'resolved', resolutionNote: '已上线：已恢复重试。' });
+
+      const merge = await readGitHead(repoRoot, defaultExecCmd);
+      const evidence = `merge=${merge} | workerCommit=${tip} | files=["ok.ts"]`;
+      expect(store.getDeliveryGit(wo.appId, wo.id)).toBe(evidence);
+      expect(store.getDeliveryGit('other', wo.id)).toBeNull();
+      expect(JSON.stringify(res.workOrder)).not.toContain(merge!);
+      const triage = buildWorkOrderContext({ store, appId: wo.appId, query: wo.title });
+      expect(triage).toContain('result=已恢复重试。');
+      expect(triage).not.toMatch(/ok\.ts|missing retry|重试用例通过|workerCommit/);
+      const next = store.upsertWorkOrder({
+        id: 'wo_next', appId: wo.appId, title: 'Offline cloud retry', status: 'queued', track: 'A', workerModel: 'next-agent',
+      });
+      const handoffs: unknown[] = [];
+      const { promptText } = await prepareWorkerPromptContext({
+        store, wo: next, repoRoot, homeDir, worktreePath: repoRoot, branchName: 'next', allowAutoShip: true, catalog: [], inbox: null,
+        logger: { ...silentLogger, info(msg, meta) { if (msg === 'Prepared worker handoff') handoffs.push(meta); } },
+      });
+      expect(handoffs).toEqual([{ appId: wo.appId, workOrderId: next.id, sources: [{ id: wo.id, hasGit: true }] }]);
+      expect(promptText).toContain(evidence);
+      expect(promptText).toContain('reportedFinding=missing retry');
+      expect(promptText).toContain('reportedVerification=重试用例通过');
 
       // Cloud recovers -> reconciler flushes after backoff window
       cloudOnline = true;
@@ -384,6 +410,7 @@ describe('shipWorkOrder origin/main sync & concurrent push recovery', () => {
       expect(failed.ok).toBe(false);
       expect(failed.code).toBe('deploy_failed');
       expect(failed.rolledBack).toBe(true);
+      expect(store.getDeliveryGit(wo.appId, wo.id)).toBeNull();
       expect(await readGitHead(repoRoot, defaultExecCmd)).toBe(preSyncHead);
       expect(existsSync(path.join(repoRoot, 'remote.ts'))).toBe(false);
 
@@ -396,6 +423,7 @@ describe('shipWorkOrder origin/main sync & concurrent push recovery', () => {
       expect(existsSync(path.join(repoRoot, 'local.ts'))).toBe(true);
       expect(existsSync(path.join(repoRoot, 'remote.ts'))).toBe(true);
       expect(existsSync(path.join(repoRoot, 'feature.ts'))).toBe(true);
+      expect(store.getDeliveryGit(wo.appId, wo.id)).toContain('files=["feature.ts"]');
 
       // Conflicting local main vs origin/main: falls back to isolated worktree when push/deploy is configured (local main untouched)
       await defaultExecCmd('git', ['pull', '--ff-only', 'origin', 'main'], { cwd: peerDir });
@@ -423,6 +451,9 @@ describe('shipWorkOrder origin/main sync & concurrent push recovery', () => {
       expect(existsSync(wt2)).toBe(false);
       await defaultExecCmd('git', ['pull', '--ff-only', 'origin', 'main'], { cwd: peerDir });
       expect(existsSync(path.join(peerDir, 'other.ts'))).toBe(true);
+      const isolatedGit = store.getDeliveryGit(wo2.appId, wo2.id);
+      expect(isolatedGit).toContain(`merge=${await readGitHead(peerDir, defaultExecCmd)}`);
+      expect(isolatedGit).toContain('files=["other.ts"]');
 
       // When the worktree branch itself also conflicts with origin/main, isolated fallback aborts cleanly with merge_conflict
       const wo3 = store.upsertWorkOrder({

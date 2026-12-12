@@ -311,6 +311,8 @@ describe('ship-recovery: transient/flaky deploy retry and sibling piggyback conv
       expect(updated1.worktreePath).toBeNull();
       expect(updated1.workerError).toBeNull();
       expect(updated1.workerSummary).toContain('已随同仓后续部署（wo_next_2）一并上线');
+      expect(store.getDeliveryGit(wo1.appId, wo1.id)).toContain('files=["care.ts"]');
+      expect(store.getDeliveryGit(wo2.appId, wo2.id)).toContain('files=["search.ts"]');
       expect(existsSync(wt1)).toBe(false);
       expect(resolvedCalls).toEqual([
         { id: 'fb_next_2', note: '已上线：排档页新增搜索框。' },

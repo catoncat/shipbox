@@ -104,6 +104,8 @@ export interface WorkOrderRecord extends WorkOrderCore, WorkOrderOptionalFields 
 }
 
 export interface UpsertWorkOrderInput extends WorkOrderCore, Partial<WorkOrderOptionalFields> {
+  /** Private to the worker index, deliberately absent from WorkOrderRecord. */
+  readonly deliveryGit?: string | null;
   readonly threadIds?: readonly string[];
   readonly injectedSkills?: readonly string[];
   readonly createdAt?: string;
@@ -276,6 +278,7 @@ export interface DaemonStoreApi {
   findWorkOrderForThread?(appId: string, threadId: string): WorkOrderRecord | null;
   listOpenWorkOrders(appId?: string): WorkOrderRecord[];
   listWorkOrders(filter?: { readonly appId?: string; readonly status?: WorkOrderStatus; readonly limit?: number }): WorkOrderRecord[];
+  getDeliveryGit?(appId: string, workOrderId: string): string | null;
   getOrchestrator(appId: string): OrchestratorRecord | null;
   upsertOrchestrator(input: OrchestratorRecord): OrchestratorRecord;
   deleteWorkOrder?(workOrderId: string): boolean;

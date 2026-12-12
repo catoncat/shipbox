@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { readDeliveryGit } from './delivery-git';
 import type { InboxAdminClient } from './plugin-acp-triage';
 import type { ExecCmdFn } from './exec';
 import type { DaemonLogger, DaemonStoreApi } from './types';
@@ -267,6 +268,7 @@ export async function convergeMergedPendingWorkOrders(
       );
       if (!mergedIntoDeployed) continue;
 
+      const deliveryGit = await readDeliveryGit(repoRoot, deployedRef, cand.id, candSha, execCmd);
       const freshCand = store.getWorkOrder(cand.id);
       if (!freshCand || freshCand.status !== 'ready_review' || freshCand.sessionRef?.startsWith('block:')) continue;
 
@@ -291,6 +293,7 @@ export async function convergeMergedPendingWorkOrders(
         status: 'shipped',
         worktreePath: cleaned ? null : freshCand.worktreePath,
         workerSummary: nextSummary,
+        deliveryGit,
         workerError: null,
         inbox: inbox ?? null,
         updateStatusPayload: { status: 'resolved', resolutionNote: note },

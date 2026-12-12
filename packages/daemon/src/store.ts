@@ -424,6 +424,7 @@ export class DaemonStore implements DaemonStoreApi {
     threadId: string,
     opts?: {
       readonly allowedStatuses?: readonly WorkOrderStatus[];
+      readonly queuedPairVersion?: string;
       readonly appendTriageSummary?: string;
       readonly triageCostDeltaCny?: number | null;
     },
@@ -433,9 +434,10 @@ export class DaemonStore implements DaemonStoreApi {
     const allowed = opts?.allowedStatuses ? new Set<WorkOrderStatus>(opts.allowedStatuses) : MERGEABLE_WORK_ORDER_STATUSES;
     return this.db.transaction(() => {
       const row = this.db.query<WorkOrderRow, [string]>('SELECT * FROM work_orders WHERE id = ?').get(workOrderId);
-      if (!row) return null;
-      if (row.kind === 'requirement') return null;
+      if (!row || row.manual_control || row.kind === 'requirement') return null;
       if (!allowed.has(row.status as WorkOrderStatus)) return null;
+      if (opts?.queuedPairVersion !== undefined && (row.status !== 'queued' || row.triage_route !== 'auto_acp'
+        || row.updated_at !== opts.queuedPairVersion || this.rowToWorkOrder(row).threadIds.length !== 1)) return null;
       const now = new Date().toISOString();
       this.db.run('INSERT INTO work_order_threads (work_order_id, thread_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [
         workOrderId, cleanTid,

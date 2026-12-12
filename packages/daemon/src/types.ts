@@ -271,6 +271,7 @@ export interface DaemonStoreApi {
     threadId: string,
     opts?: {
       readonly allowedStatuses?: readonly WorkOrderStatus[];
+      readonly queuedPairVersion?: string;
       readonly appendTriageSummary?: string;
       readonly triageCostDeltaCny?: number | null;
     },

@@ -34,8 +34,8 @@ export const MERGEABLE_WORK_ORDER_STATUSES: ReadonlySet<WorkOrderStatus> = new S
 export const isTerminalWorkOrderStatus = (status: WorkOrderStatus): boolean =>
   TERMINAL_WORK_ORDER_STATUSES.has(status);
 
-export const isMergeableWorkOrder = (wo: Pick<WorkOrderRecord, 'status' | 'kind'>): boolean =>
-  wo.kind !== 'requirement' && MERGEABLE_WORK_ORDER_STATUSES.has(wo.status);
+export const isMergeableWorkOrder = (wo: Pick<WorkOrderRecord, 'status' | 'kind' | 'manualControl'>): boolean =>
+  !wo.manualControl && wo.kind !== 'requirement' && MERGEABLE_WORK_ORDER_STATUSES.has(wo.status);
 
 export function canCloudStatusOverwriteLocal(
   current: WorkOrderStatus,

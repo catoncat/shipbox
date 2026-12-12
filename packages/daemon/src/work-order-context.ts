@@ -57,6 +57,7 @@ export function buildWorkOrderContext(input: {
   readonly worker?: { readonly linkedThreadIds: readonly string[]; readonly logger?: DaemonLogger };
   readonly query: string;
   readonly openWorkOrders?: readonly WorkOrderRecord[];
+  readonly pairCandidates?: Map<string, WorkOrderRecord>;
 }): string {
   const query = searchTerms(input.query.slice(0, 3000));
   if (query.size === 0) return '';
@@ -81,6 +82,14 @@ export function buildWorkOrderContext(input: {
     .map(({ wo }) => {
       const threadId = wo.primaryThreadId ?? wo.threadIds[0];
       const scope = cleanOneLine(wo.triageSummary ?? wo.triageReason, 160);
+      let scopeLine = scope ? `scope=${scope}` : '';
+      const acceptance = wo.triageSummary?.match(/^验收：(.+)$/m)?.[1];
+      if (input.pairCandidates && wo.status === 'queued' && wo.triageRoute === 'auto_acp'
+        && !wo.sessionRef && !wo.worktreePath && !wo.acpSessionId && wo.threadIds.length === 1
+        && wo.primaryThreadId === wo.threadIds[0] && acceptance && (wo.triageSummary?.length ?? 0) <= 650) {
+        input.pairCandidates.set(wo.id, wo);
+        scopeLine = `pairable track=${wo.track} acceptance=${cleanOneLine(acceptance, 240)}`;
+      }
       const shipped = wo.status === 'shipped';
       const git = shipped && input.worker ? store.getDeliveryGit?.(appId, wo.id) : null;
       if (shipped) sources.push({ id: wo.id, hasGit: Boolean(git) });
@@ -88,7 +97,7 @@ export function buildWorkOrderContext(input: {
         `- ${wo.id} | ${wo.status}`,
         threadId ? `threadId=${threadId}` : '',
         cleanOneLine(wo.title, 110),
-        scope ? `scope=${scope}` : '',
+        scopeLine,
         ...(shipped ? reportedResults(wo.workerSummary, Boolean(input.worker)) : []),
         git,
         shipped ? `updated=${wo.updatedAt}` : '',
@@ -98,6 +107,9 @@ export function buildWorkOrderContext(input: {
   const delivered = rank(shipped, 2);
   input.worker?.logger?.info('Prepared worker handoff', { appId, workOrderId: input.workOrderId, sources });
   return [
+    ...(input.pairCandidates?.size ? [
+      'For a small complementary change to the same control or behavior that one check can verify together, keep auto_acp and set mergeIntoWorkOrderId to a pairable order of the same track. Specify the new acceptance. Same page alone, independent fixes, conflicting goals or different permissions: leave the ID null.',
+    ] : []),
     ...(active.length ? ['openWorkOrders:', ...active] : []),
     ...(delivered.length ? ['recentlyShippedWorkOrders:', ...delivered] : []),
   ].join('\n');

@@ -240,6 +240,10 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
     : undefined;
 
   const model = beforeRes?.model?.trim() || policy.triage.model;
+  const allowAutoDispatch = opts.allowAutoDispatch ?? true;
+  const pairCandidates = !existing && !opts.forceWorkOrderId && opts.event.eventType === 'feedback.created'
+    && allowAutoDispatch && repoRoot && policy.mode === 'acp-triage' && policy.triage.enabled && policy.triage.autonomousDefault
+    && opts.store.tryLinkThreadToWorkOrder ? new Map<string, WorkOrderRecord>() : undefined;
   let verdict: AcpTriageVerdict;
   let costCny: number | null = null;
   let triageModel: string | null = null;
@@ -282,7 +286,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
         query: [feedback?.title ?? fallbackTitle, feedback?.route ?? opts.event.payload.route,
           formatFeedbackDiagnosticsLines(feedback).join(' '), feedback?.message ?? opts.event.payload.bodyPreview]
           .map(value => cleanOneLine(value, 900)).join(' '),
-        openWorkOrders: candidateOpenWorkOrders,
+        openWorkOrders: candidateOpenWorkOrders, pairCandidates,
       }),
       availableSkillIds: catalog.map(s => s.id),
       liveRexTargets: discoveredTargets, repoRoot,
@@ -463,12 +467,12 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   if (after) verdict = normalizeVerdictObj(after as unknown as Record<string, unknown>, fallbackTitle);
 
   const rawMergeTarget = verdict.route === 'merge' && verdict.mergeIntoWorkOrderId ? opts.store.getWorkOrder(verdict.mergeIntoWorkOrderId) : null;
-  const mergeTarget = rawMergeTarget
+  const duplicate = rawMergeTarget
     && rawMergeTarget.appId === opts.event.appId
     && rawMergeTarget.id !== existing?.id
     && isMergeableWorkOrder(rawMergeTarget)
     ? rawMergeTarget : null;
-  let effectiveRoute: TriageRoute = mergeTarget ? 'merge' : (verdict.route === 'merge' ? 'needs_human' : verdict.route);
+  let effectiveRoute: TriageRoute = verdict.route === 'merge' && !duplicate ? 'needs_human' : verdict.route;
   let effectiveTrack: WorkOrderTrack = verdict.route === 'merge' && effectiveRoute === 'needs_human' ? 'B' : verdict.track;
   let matchedRexTarget: LiveRexTarget | null = null;
   let owningRexBlockAlive = false;
@@ -511,8 +515,16 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   };
   const takeover = checkTakeover();
   if (takeover) return takeover;
+  const autoRunAllowedByPolicy = effectiveTrack === 'A' ? policy.triage.autoRunBugfix : policy.triage.autonomousDefault;
+  const canAutoRun = allowAutoDispatch && effectiveRoute === 'auto_acp' && autoRunAllowedByPolicy && Boolean(repoRoot);
+  const proposed = canAutoRun && verdict.route === 'auto_acp' && verdict.acceptance && verdict.mergeIntoWorkOrderId
+    ? pairCandidates?.get(verdict.mergeIntoWorkOrderId) : null;
+  const pair = proposed && proposed.track === effectiveTrack && effectiveTrack !== 'C'
+    && (proposed.workerTier ?? 'standard') === (verdict.workerTier ?? 'standard')
+    && injectedSkills.every(skill => proposed.injectedSkills.includes(skill)) ? proposed : null;
+  const mergeTarget = duplicate ?? pair;
   if (mergeTarget) {
-    const clusterNote = `[已聚合 ${opts.event.threadId}] ${verdict.title}: ${verdict.reason}`;
+    const clusterNote = `[已聚合 ${opts.event.threadId}] ${verdict.title}: ${verdict.reason}${pair ? `\n验收：${verdict.acceptance}` : ''}`;
     let updated: WorkOrderRecord | null;
     if (dryRun) {
       const mergedSummary = mergeTarget.triageSummary ? `${mergeTarget.triageSummary}\n${clusterNote}` : clusterNote;
@@ -520,6 +532,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
       updated = { ...mergeTarget, threadIds: [...new Set([...mergeTarget.threadIds, opts.event.threadId])], triageSummary: mergedSummary, triageCostCny: nextCost };
     } else if (opts.store.tryLinkThreadToWorkOrder) {
       updated = opts.store.tryLinkThreadToWorkOrder(mergeTarget.id, opts.event.threadId, {
+        ...(pair ? { queuedPairVersion: pair.updatedAt } : {}),
         appendTriageSummary: clusterNote,
         triageCostDeltaCny: costCny,
       });
@@ -539,6 +552,13 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
       }
     }
     if (updated) {
+      if (!dryRun && pair) {
+        opts.store.recordWorkOrderEvent?.({
+          workOrderId: updated.id, kind: 'triage_completed', fromStatus: 'queued', toStatus: 'queued',
+          model: triageModel, accountSlot: triageAccountSlot, acpSessionId: triageAcpSessionId, costCny,
+          summary: `Paired before dispatch: ${opts.event.threadId}`, error: null,
+        });
+      }
       if (!dryRun && updated.status === 'in_progress' && (opts.inbox || opts.store.enqueueOutbox)) {
         await enqueueCloudSync({
           store: opts.store, inbox: opts.inbox ?? null, workOrderId: updated.id,
@@ -552,11 +572,13 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
         workOrder: updated, verdict, costCny,
       };
     }
-    opts.logger.info('Merge target became non-mergeable concurrently; falling back to standalone needs_human WorkOrder', {
+    opts.logger.info('Merge target changed; keeping feedback separate', {
       appId: opts.event.appId, threadId: opts.event.threadId, targetWorkOrderId: mergeTarget.id,
     });
-    effectiveRoute = 'needs_human';
-    effectiveTrack = 'B';
+    if (duplicate) {
+      effectiveRoute = 'needs_human';
+      effectiveTrack = 'B';
+    }
   }
 
   const isReplyEvent = opts.event.eventType === 'feedback.replied';
@@ -583,9 +605,6 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
     };
   }
 
-  const allowAutoDispatch = opts.allowAutoDispatch ?? true;
-  const autoRunAllowedByPolicy = effectiveTrack === 'A' ? policy.triage.autoRunBugfix : policy.triage.autonomousDefault;
-  const canAutoRun = allowAutoDispatch && effectiveRoute === 'auto_acp' && autoRunAllowedByPolicy && Boolean(repoRoot);
   const canAppendRex = allowAutoDispatch && effectiveRoute === 'append_rex' && policy.triage.autoAppendRex && Boolean(matchedRexTarget);
   const canEscalateRex = allowAutoDispatch && effectiveRoute === 'escalate_rex';
 

@@ -390,8 +390,9 @@ export function buildWorkerPrompt(opts: {
       deferRule,
     ].join('\n')
     : `DELIVERY WORKFLOW (Worktree-only mode): Work inside this git worktree (${worktreePath}, branch ${branchName}), run typecheck/tests to prove the fix, and commit your verified changes on ${branchName}. Do NOT merge into main, git push, or deploy while running unattended in background mode (if a human later resumes this session interactively in Rex and asks to ship/deploy, follow their instruction). Finish with a concise summary of root cause, edits, and verification results.\n${headlessGuardrailRule}\n${questionRule}\n${deferRule}`;
+  const clustered = workOrder.threadIds.length > 1;
   const acceptanceNote = workOrder.triageSummary && workOrder.triageSummary !== workOrder.triageReason
-    ? workOrder.triageSummary.slice(0, 500)
+    ? workOrder.triageSummary.slice(0, clustered ? 1600 : 500)
     : '';
   const submitterLine = formatFeedbackSubmitterLine(feedback);
   parts.push([
@@ -401,6 +402,7 @@ export function buildWorkerPrompt(opts: {
     submitterLine,
     workOrder.triageReason ? `triageReason: ${workOrder.triageReason}` : '',
     acceptanceNote ? `triageSummary: ${acceptanceNote}` : '',
+    clustered ? 'Verify every linked acceptance condition before closing. The resolution goes to all reporters: omit individual details and thread IDs.' : '',
     feedback?.message ? `feedbackMessage: ${feedback.message.slice(0, 1500)}` : '',
     ...conversationLines,
     ...attachmentLines,

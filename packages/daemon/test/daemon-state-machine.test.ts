@@ -11,7 +11,7 @@ import { shipWorkOrder } from '../src/ship';
 import { DaemonStore } from '../src/store';
 import type { DaemonEvent, DaemonLogger } from '../src/types';
 import { enqueueCloudSync } from '../src/work-order-state';
-import { finalizeWorkerRun } from '../src/worker-prompt';
+import { finalizeWorkerRun, prepareWorkerPromptContext } from '../src/worker-prompt';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness } from './helpers';
 
@@ -75,6 +75,83 @@ function makeSimpleTriagePool(verdictJson: string, onPromptText?: (text: string)
 }
 
 describe('Daemon WorkOrder state machine hardening', () => {
+  test('a queued worker receives both acceptance checks once, even with a long original summary', async () => {
+    const homeDir = harness.makeTempDir('triage-pair');
+    const store = new DaemonStore(':memory:');
+    const original = store.upsertWorkOrder({
+      id: 'wo_first', appId: 'demo-hub', title: '网络渠道筛选', status: 'queued', track: 'B', triageRoute: 'auto_acp',
+      primaryThreadId: 'fb_first', threadIds: ['fb_first'], triageCostCny: 1, triageSummary: `${'原'.repeat(400)}\n验收：${'查'.repeat(120)}保留筛选值`,
+    });
+    const input = {
+      route: 'auto_acp', track: 'B', title: '网络渠道筛选', reason: '同一控件',
+      acceptance: '清空时恢复全部渠道', mergeIntoWorkOrderId: original.id,
+    };
+    const run = async (id: number, acceptance: string, onPrompt?: (text: string) => void, allowAutoDispatch = true) => {
+      const triagePool = makeSimpleTriagePool(JSON.stringify({ ...input, acceptance }), onPrompt);
+      try {
+        return await runSingleFeedbackTriage({
+          event: { id, eventType: 'feedback.created', appId: original.appId, threadId: `fb_${id}`, payload: { title: input.title }, createdAt: original.createdAt },
+          store, logger: silentLogger, homeDir, triagePool, skillsCatalog: [], allowAutoDispatch,
+          loadGlobalConfig: () => createDefaultGlobalConfig(),
+          loadDaemonConfig: () => ({ mode: 'acp-triage', repoPaths: { 'demo-hub': homeDir }, triage: { engine: 'agy-acp', autonomousDefault: true } }),
+        });
+      } finally { await triagePool.close(); }
+    };
+    try {
+      expect((await run(1, '展示渠道总数', undefined, false)).workOrder.status).toBe('needs_human');
+      let prompt = '';
+      const paired = await run(2, input.acceptance, text => { prompt = text; });
+      expect(paired.decision.action).toBe('link_existing');
+      expect(prompt).toContain('pairable track=B');
+      expect(prompt).toContain('保留筛选值');
+      expect(paired.workOrder.threadIds).toEqual(['fb_first', 'fb_2']);
+      expect(paired.workOrder.triageCostCny).toBeCloseTo(1 + (paired.costCny ?? 0), 4);
+      expect(store.listWorkOrderEvents(original.id).filter(ev => ev.kind === 'triage_completed')).toMatchObject([
+        { summary: 'Paired before dispatch: fb_2', costCny: paired.costCny },
+      ]);
+      expect(store.getWorkOrder('wo_fb_2')).toBeNull();
+      expect((await run(3, '点击渠道跳转', text => { prompt = text; })).decision.action).toBe('dispatch');
+      expect(prompt).not.toContain('pairable');
+      expect(store.tryLinkThreadToWorkOrder(original.id, 'fb_competing', { queuedPairVersion: paired.workOrder.updatedAt })).toBeNull();
+      const { promptText } = await prepareWorkerPromptContext({
+        wo: original, store, homeDir, worktreePath: homeDir, repoRoot: homeDir, branchName: 'test', allowAutoShip: true, catalog: [], inbox: null,
+      });
+      expect(promptText).toContain('保留筛选值');
+      expect(promptText).toContain('fb_2');
+      expect(promptText.split(input.acceptance)).toHaveLength(2);
+    } finally { store.close(); }
+  });
+
+  test.each(['started', 'manual', 'other tier', 'missing acceptance', 'unlisted'])(
+    'dispatches separately if a proposed pair is ineligible: %s', async reason => {
+      const homeDir = harness.makeTempDir('triage-pair-fallback');
+      const store = new DaemonStore(':memory:');
+      const target = store.upsertWorkOrder({
+        id: 'wo_first', appId: 'demo-hub', title: '网络渠道筛选', status: 'queued', track: 'A', triageRoute: 'auto_acp',
+        primaryThreadId: 'fb_first', threadIds: ['fb_first'], triageSummary: '验收：保留筛选值',
+      });
+      const triagePool = makeSimpleTriagePool(JSON.stringify({
+        route: 'auto_acp', track: 'A', title: '网络渠道筛选', reason: '同一控件', mergeIntoWorkOrderId: target.id,
+        acceptance: reason === 'missing acceptance' ? null : '清空时恢复全部渠道', workerTier: reason === 'other tier' ? 'economy' : null,
+      }), () => {
+        if (reason === 'started') store.upsertWorkOrder({ ...target, status: 'in_progress' });
+        if (reason === 'manual') store.upsertWorkOrder({ ...target, manualControl: true });
+      });
+      try {
+        const result = await runSingleFeedbackTriage({
+          event: { id: 1, eventType: 'feedback.created', appId: target.appId, threadId: 'fb_new', payload: { title: reason === 'unlisted' ? '订单日期' : target.title }, createdAt: target.createdAt },
+          store, logger: silentLogger, homeDir, triagePool, skillsCatalog: [],
+          loadGlobalConfig: () => createDefaultGlobalConfig(),
+          loadDaemonConfig: () => ({ mode: 'acp-triage', repoPaths: { 'demo-hub': homeDir }, triage: { engine: 'agy-acp', autonomousDefault: true, autoRunBugfix: true } }),
+        });
+        expect(result.decision.action).toBe('dispatch');
+        expect(result.workOrder.id).toBe('wo_fb_new');
+        expect(store.getWorkOrder(target.id)?.threadIds).toEqual(['fb_first']);
+        if (reason === 'manual') expect(store.tryLinkThreadToWorkOrder(target.id, 'fb_late')).toBeNull();
+      } finally { await triagePool.close(); store.close(); }
+    },
+  );
+
   test('triage rejects merge into verifying/ready_review, excludes them from prompt candidates, and syncs in_progress on valid merge', async () => {
     const homeDir = harness.makeTempDir('triage-merge-guard');
     const store = new DaemonStore(':memory:');

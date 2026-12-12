@@ -4,7 +4,6 @@ import path from 'node:path';
 import { createDefaultGlobalConfig, saveGlobalConfig, upsertReleaseNote } from '@shipbox/core';
 import { createInboxApp } from '@shipbox/server';
 import { createInboxClient, InboxClientError } from '../src/inbox-client';
-import { resolveScriptEndpoint } from '../../widget/src/auto-script';
 import {
   ADMIN_TOKEN,
   buildIsolatedEnv,
@@ -491,18 +490,6 @@ describe('Shipbox CLI, MCP stdio server, hook-hint, release gate, and dev-cost',
     const saved = await validClient.downloadScreenshot('fb_ok_01', 'png', cacheDir);
     expect(saved).toBe(path.join(cacheDir, 'fb_ok_01.png'));
     expect(Buffer.compare(readFileSync(saved), Buffer.from(REAL_PNG_BYTES))).toBe(0);
-  });
-
-  test('resolveScriptEndpoint preserves reverse-proxy subpath and honors explicit data-endpoint', () => {
-    expect(
-      resolveScriptEndpoint({ src: 'https://203.0.113.10/shipbox/widget.js', dataset: {} as DOMStringMap }, 'https://203.0.113.10/'),
-    ).toBe('https://203.0.113.10/shipbox');
-    expect(
-      resolveScriptEndpoint({ src: 'https://feedback.example.com/widget.js?v=1', dataset: {} as DOMStringMap }, 'https://app.example.com/'),
-    ).toBe('https://feedback.example.com');
-    expect(
-      resolveScriptEndpoint({ src: 'https://cdn.example.com/widget.js', dataset: { endpoint: 'https://203.0.113.10/shipbox/' } as unknown as DOMStringMap }),
-    ).toBe('https://203.0.113.10/shipbox');
   });
 
   test('MCP feedback_reply posts agent clarification and feedback_get downloads evidence assets', async () => {

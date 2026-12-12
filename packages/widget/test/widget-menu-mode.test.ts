@@ -423,7 +423,8 @@ describe('ShipboxFeedback menu mode, open targets, and state subscription', () =
   });
 
   test('window.ShipboxFeedback preserves pre-mount and cross-remount subscriptions and resets on destroy', async () => {
-    await import('../src/auto-script.ts');
+    const tag = 'global-subscriptions';
+    await import(`../src/auto-script.ts?${tag}`);
     const globalApi = env.window.ShipboxFeedback;
     expect(globalApi).toBeDefined();
     cleanupHandles.push(() => globalApi!.destroy());
@@ -706,6 +707,19 @@ describe('ShipboxFeedback menu mode, open targets, and state subscription', () =
     opaqueA.setReporterAssertion('opaque-token-b');
     await flushMicrotasks();
     expect(opaqueA.getState().cartCount).toBe(0);
+  });
+
+  test('resolveScriptEndpoint preserves reverse-proxy subpath and honors explicit data-endpoint', async () => {
+    const { resolveScriptEndpoint } = await import('../src/auto-script.ts');
+    expect(
+      resolveScriptEndpoint({ src: 'https://203.0.113.10/shipbox/widget.js', dataset: {} as DOMStringMap }, 'https://203.0.113.10/'),
+    ).toBe('https://203.0.113.10/shipbox');
+    expect(
+      resolveScriptEndpoint({ src: 'https://feedback.example.com/widget.js?v=1', dataset: {} as DOMStringMap }, 'https://app.example.com/'),
+    ).toBe('https://feedback.example.com');
+    expect(
+      resolveScriptEndpoint({ src: 'https://cdn.example.com/widget.js', dataset: { endpoint: 'https://203.0.113.10/shipbox/' } as unknown as DOMStringMap }),
+    ).toBe('https://203.0.113.10/shipbox');
   });
 
   test('auto-script handles pre-DOMContentLoaded destroy/open/assertion and clears stale assertion on explicit mount()', async () => {

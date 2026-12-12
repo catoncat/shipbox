@@ -9,7 +9,7 @@ import type { InboxAdminClient } from './plugin-acp-triage';
 import { enqueueCloudSync } from './reconciler';
 import { resolveRepoRootForApp } from './repo';
 import {
-  appendToLiveRexBlock, buildAgyTrustedWorkspaceArgs, containsBlockId, extractRexIds, findLiveRexBlock, listRexSessions, resolveRexBinary,
+  appendToLiveRexBlock, buildAgyTrustedWorkspaceArgs, containsBlockId, extractRexIds, findLiveRexBlock, listAllLiveRexBlockIds, listRexSessions, resolveRexBinary,
 } from './rex-live';
 import { sanitizeWorktreeBranch } from './worktree';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
@@ -116,8 +116,31 @@ export function createRexAgyCodexPlugin(options: RexPluginOptions): DaemonPlugin
     },
 
     async dispatch(decision: TriageDecision, ev: DaemonEvent, ctx: DaemonPluginContext): Promise<DispatchResult | void> {
+      if (decision.route === 'auto_acp') return;
+      const owner = ctx.store.getWorkOrder(decision.workOrderId);
+      const policy = resolvePolicyForApp(options.loadDaemonConfig(), ev.appId);
+      const autoWake = options.autoWakeRex ?? policy.autoWakeRex;
+      if (owner?.manualControl) {
+        if (ctx.dryRun || options.dryRun) return { outcome: 'dry_run', workOrderId: owner.id };
+        const repoRoot = decision.repoRoot ?? owner.worktreePath;
+        const blockId = owner.sessionRef;
+        if (ev.eventType === 'feedback.replied' && repoRoot && blockId?.startsWith('block:') && autoWake && policy.mode !== 'notify') {
+          const sent = await appendToLiveRexBlock({
+            homeDir, rexBin: options.rexBin, execCmd, repoRoot, blockId, sessionId: null,
+            prompt: `[Shipbox 反馈补充回复] ${ev.threadId}：${String(ev.payload.bodyPreview ?? '').slice(0, 240)}\n请在当前接管会话查看完整反馈，按人工安排继续。`,
+          });
+          if (sent.ok) return { outcome: 'appended_rex', workOrderId: owner.id, rexBlockId: blockId };
+        }
+        const latest = ctx.store.getWorkOrder(owner.id);
+        if (latest?.manualControl && latest.sessionRef === blockId) {
+          ctx.store.upsertWorkOrder({
+            id: owner.id, appId: owner.appId, title: latest.title, track: latest.track, status: 'needs_human',
+            workerError: '有新回复未送达接管窗口，请查看反馈后继续。',
+          });
+        }
+        return { outcome: 'parked_human', workOrderId: owner.id };
+      }
       if (decision.route && decision.route !== 'escalate_rex' && decision.route !== 'append_rex') return;
-      const autoWake = options.autoWakeRex ?? resolvePolicyForApp(options.loadDaemonConfig(), ev.appId).autoWakeRex;
       const rexBin = options.rexBin !== undefined ? options.rexBin : resolveRexBinary(homeDir);
       if (!decision.repoRoot || !autoWake || !rexBin) {
         ctx.logger.info('Recorded WorkOrder without Rex wakeup', { appId: ev.appId, workOrderId: decision.workOrderId });
@@ -328,7 +351,7 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
 
   let cachedSessions: Array<{ session_id: string; label?: string }> | null | undefined;
   let cachedPreferredSid: string | null | undefined;
-  if (!opts.forceNew && wo.sessionRef?.startsWith('block:')) {
+  if ((!opts.forceNew || wo.manualControl) && wo.sessionRef?.startsWith('block:')) {
     const found = await findLiveRexBlock(rexBin, wo.sessionRef, wo.appId, cwd, execCmd);
     if (found.alive) {
       await execCmd(rexBin, ['block', 'focus', found.blockId, ...(found.sessionId ? ['-s', found.sessionId] : [])], { cwd }).catch(() => {});
@@ -341,6 +364,10 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
         }
       }
       return { outcome: 'woke_existing', rexWindowId: found.windowId, rexBlockId: found.blockId, acpSessionId: wo.acpSessionId };
+    }
+    if (wo.manualControl) {
+      const live = await listAllLiveRexBlockIds(rexBin, execCmd);
+      if (!live || live.has(wo.sessionRef)) throw new Error('无法确认原接管窗口已关闭，请稍后再试。');
     }
     cachedSessions = found.sessions;
     cachedPreferredSid = found.preferredSid;

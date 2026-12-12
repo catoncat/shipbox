@@ -1,10 +1,12 @@
 import type { FeedbackStatus } from '@shipbox/core';
 import { DAEMON_VERSION, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { AcpTriageSessionPool } from './acp-client';
-import type { ExecCmdFn } from './exec';
+import { defaultExecCmd, type ExecCmdFn } from './exec';
 import type { ExecutionResolveContext } from './execution';
 import { createDaemonHooksPlugin, loadDaemonHooks } from './hooks';
 import { startDaemonHttpServer, type CloudFeedbackSummaryLite } from './http-api';
+import { HttpApiError } from './http-helpers';
+import { listAllLiveRexBlockIds, resolveRexBinary } from './rex-live';
 import { createAcpTriagePlugin, createInboxAdminClient, formatFeedbackDiagnosticsLines, runSingleFeedbackTriage, type InboxAdminClient } from './plugin-acp-triage';
 import { AcpWorkerManager, cleanupWorkOrderWorktreeIfSafe, createAcpWorkerPlugin, type AcpWorkerRunResult } from './plugin-acp-worker';
 import { PluginBus } from './plugin-bus';
@@ -65,7 +67,7 @@ function resolveEngineOverride(explicit?: TriageEngine): TriageEngine | undefine
 }
 
 function isAcpWorkerOwned(wo: WorkOrderRecord): boolean {
-  if (wo.sessionRef?.startsWith('block:')) return false;
+  if (wo.manualControl || wo.sessionRef?.startsWith('block:')) return false;
   return Boolean(wo.worktreePath || wo.acpSessionId || (!wo.sessionRef && wo.triageRoute === 'auto_acp'));
 }
 
@@ -115,6 +117,7 @@ export interface TriageWorkOrderOrFeedbackOptions extends CloudActionBaseOptions
 }
 export interface TriggerWorkOrderAcpWorkerOptions {
   readonly workOrderId: string; readonly store: DaemonStoreApi; readonly homeDir?: string; readonly model?: string;
+  readonly handback?: boolean; readonly execCmd?: ExecCmdFn;
   readonly runner?: AgentRunnerKind; readonly skills?: readonly string[]; readonly prompt?: string; readonly replyOnShip?: boolean;
   readonly logger: DaemonLogger; readonly workerManager: AcpWorkerManager;
   readonly inbox?: InboxAdminClient | null; readonly background?: boolean;
@@ -243,14 +246,37 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
 }> {
   const homeDir = opts.homeDir ?? resolveHomeDir();
   const { wo, repoRoot, daemonConfig, policy } = resolveWorkOrderRepo(opts.workOrderId, opts.store, homeDir, false);
+  if (wo.manualControl && !opts.handback) {
+    throw new HttpApiError(409, 'manual_control', '工单已由人工接管。请先关闭接管窗口，再确认交还自动开发（--handback）。');
+  }
+  if (opts.handback) {
+    if (wo.sessionRef?.startsWith('block:')) {
+      const rex = resolveRexBinary(homeDir);
+      const live = rex ? await listAllLiveRexBlockIds(rex, opts.execCmd ?? defaultExecCmd) : null;
+      if (!live || live.has(wo.sessionRef)) {
+        throw new HttpApiError(409, 'manual_control', live ? '请先关闭该工单的 Rex 接管窗口，再交还自动开发。' : '无法确认 Rex 窗口已关闭，请稍后再试。');
+      }
+    }
+    const latest = opts.store.getWorkOrder(wo.id);
+    if (!latest?.manualControl || latest.sessionRef !== wo.sessionRef || latest.updatedAt !== wo.updatedAt) {
+      throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
+    }
+  }
+  if (opts.workerManager.isRunning(wo.id)) return { started: false, workOrder: opts.store.getWorkOrder(wo.id) ?? wo };
   const { catalog, skills } = resolveOrderSkills(wo, daemonConfig, homeDir, 'auto_acp', opts.skills);
   const resolvedSkillIds = opts.skills === undefined && wo.injectedSkills.length > 0 ? wo.injectedSkills : skills.map(s => s.id);
-  const buildRunOpts = (targetWo: WorkOrderRecord) => ({
+  const operatorPrompt = [opts.handback ? '人工已交还开发。先检查当前分支的提交和未提交改动，保留已有成果，结合最新反馈继续。' : '', opts.prompt?.trim()].filter(Boolean).join('\n');
+  const targetWo = opts.store.upsertWorkOrder({
+    id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track,
+    injectedSkills: resolvedSkillIds, workerError: null,
+    ...(opts.handback ? { manualControl: false, sessionRef: wo.acpSessionId } : {}),
+  });
+  const job = opts.workerManager.runWorkOrder(targetWo, {
     repoRoot, store: opts.store, logger: opts.logger, homeDir, inbox: opts.inbox ?? null, skillsCatalog: catalog,
     runner: opts.runner ?? policy.dispatch.runner,
     runnerCommand: policy.dispatch.runnerCommand,
     workerModel: opts.model?.trim() || selectWorkerModel(policy.dispatch, targetWo),
-    ...(opts.prompt?.trim() ? { operatorPrompt: opts.prompt.trim() } : {}),
+    ...(operatorPrompt ? { operatorPrompt } : {}),
     ...(opts.replyOnShip ? { replyOnShip: true } : {}),
     promptTimeoutMs: policy.dispatch.workerTimeoutMs, allowAutoShip: policy.dispatch.allowAutoShip,
     autoReplyNeedsInfo: policy.triage.autoReplyNeedsInfo,
@@ -258,20 +284,10 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
     highRiskReview: policy.dispatch.highRiskReview, highRiskReviewModel: policy.dispatch.highRiskReviewModel,
   });
   if (opts.background) {
-    if (opts.workerManager.isRunning(wo.id)) return { started: false, workOrder: opts.store.getWorkOrder(wo.id) ?? wo };
-    const queuedWo = opts.store.upsertWorkOrder({
-      id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track,
-      injectedSkills: resolvedSkillIds, workerError: null,
-    });
-    void opts.workerManager.runWorkOrder(queuedWo, buildRunOpts(queuedWo)).catch(err =>
-      opts.logger.error('Background ACP worker error', { workOrderId: queuedWo.id, error: errMsg(err) }),
-    );
-    return { started: true, workOrder: queuedWo };
+    void job.catch(err => opts.logger.error('Background ACP worker error', { workOrderId: wo.id, error: errMsg(err) }));
+    return { started: true, workOrder: targetWo };
   }
-  const targetWo = (opts.skills !== undefined || (wo.injectedSkills.length === 0 && resolvedSkillIds.length > 0))
-    ? opts.store.upsertWorkOrder({ id: wo.id, appId: wo.appId, title: wo.title, status: wo.status, track: wo.track, injectedSkills: resolvedSkillIds })
-    : wo;
-  const result = await opts.workerManager.runWorkOrder(targetWo, buildRunOpts(targetWo));
+  const result = await job;
   return { started: result.outcome !== 'already_running', workOrder: result.workOrder, result };
 }
 
@@ -283,12 +299,15 @@ export async function attachWorkOrderRex(opts: AttachWorkOrderRexOptions): Promi
   let handedOffFromWorker = false;
   try {
     handedOffFromWorker = opts.workerManager ? await opts.workerManager.handoffWorkOrderToRex(wo.id) : false;
-    let latestWo = opts.store.getWorkOrder(wo.id) ?? wo;
-    if (handedOffFromWorker && (latestWo.status === 'in_progress' || latestWo.status === 'verifying')) {
-      latestWo = opts.store.upsertWorkOrder({
-        id: latestWo.id, appId: latestWo.appId, title: latestWo.title, status: latestWo.status, track: latestWo.track,
+    const latestWo = opts.store.getWorkOrder(wo.id) ?? wo;
+    const takeControl = (sessionRef: string | null) => {
+      const current = opts.store.getWorkOrder(wo.id) ?? latestWo;
+      const status = current.status === 'ready_review' || current.status === 'shipped' || current.status === 'dropped' ? current.status : 'in_progress';
+      opts.store.upsertWorkOrder({
+        id: current.id, appId: current.appId, title: current.title, status, track: current.track,
+        manualControl: true, sessionRef, workerError: null,
       });
-    }
+    };
 
     const hooksPath = policy.hooksModule ?? policy.policyModule;
     if (hooksPath) {
@@ -299,11 +318,7 @@ export async function attachWorkOrderRex(opts: AttachWorkOrderRexOptions): Promi
           prompt: opts.prompt, forceNew: opts.forceNew, autoContinue: opts.autoContinue, policy,
         });
         if (hookRes?.handled) {
-          const nextStatus = latestWo.status === 'ready_review' || latestWo.status === 'shipped' || latestWo.status === 'dropped' ? latestWo.status : 'in_progress';
-          opts.store.upsertWorkOrder({
-            id: latestWo.id, appId: latestWo.appId, title: latestWo.title, status: nextStatus, track: latestWo.track,
-            ...(hookRes.targetRef ? { sessionRef: hookRes.targetRef } : {}), workerError: null,
-          });
+          takeControl(hookRes.targetRef ?? null);
           return { outcome: 'spawned_new', rexWindowId: null, rexBlockId: hookRes.targetRef ?? null, acpSessionId: latestWo.acpSessionId };
         }
       }
@@ -333,11 +348,7 @@ export async function attachWorkOrderRex(opts: AttachWorkOrderRexOptions): Promi
       executionResolver: ctx => resolveHooksExecution(cfgPath, latestWo.appId, ctx, opts.logger),
       execCmd: opts.execCmd,
     });
-    const nextStatus = latestWo.status === 'ready_review' || latestWo.status === 'shipped' || latestWo.status === 'dropped' ? latestWo.status : 'in_progress';
-    opts.store.upsertWorkOrder({
-      id: latestWo.id, appId: latestWo.appId, title: latestWo.title, status: nextStatus, track: latestWo.track,
-      ...(res.rexBlockId ? { sessionRef: res.rexBlockId } : {}), workerError: null,
-    });
+    takeControl(res.rexBlockId);
     return res;
   } catch (err) {
     if (handedOffFromWorker) {
@@ -621,6 +632,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions): Promis
           syncWorkerConcurrency(readDaemonConfig(), true);
           return triggerWorkOrderAcpWorker({
             workOrderId, store, homeDir, model: o?.model, runner: o?.runner, skills: o?.skills,
+            handback: o?.handback, execCmd: options.execCmd,
             prompt: o?.prompt, replyOnShip: o?.replyOnShip, logger, workerManager, inbox, background: true,
           });
         },

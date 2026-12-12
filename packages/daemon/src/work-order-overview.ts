@@ -11,6 +11,7 @@ import type {
 export interface WorkOrderTransitionInput {
   readonly existing: {
     readonly status: string;
+    readonly manualControl?: boolean;
     readonly acpSessionId: string | null;
     readonly sessionRef: string | null;
     readonly workerError: string | null;
@@ -19,6 +20,7 @@ export interface WorkOrderTransitionInput {
   } | null;
   readonly next: {
     readonly status: WorkOrderStatus;
+    readonly manualControl?: boolean;
     readonly title: string;
     readonly acpSessionId: string | null;
     readonly sessionRef: string | null;
@@ -103,6 +105,14 @@ export function classifyWorkOrderTransition(input: WorkOrderTransitionInput): Pe
   }
   const wDelta = costDelta(next.workerCostCny, existing.workerCostCny);
   const tDelta = costDelta(next.triageCostCny, existing.triageCostCny);
+
+  if (next.manualControl && !existing.manualControl) {
+    return {
+      kind: 'rex_attached', fromStatus: existing.status, toStatus: next.status,
+      model: next.workerModel, accountSlot: next.accountSlot, costCny: null,
+      acpSessionId: next.acpSessionId, summary: next.sessionRef, error: null,
+    };
+  }
 
   if (existing.status !== next.status) {
     let kind: WorkOrderEventKind = 'status_changed';

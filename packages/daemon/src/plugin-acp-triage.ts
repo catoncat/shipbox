@@ -143,6 +143,17 @@ async function tryCatch<T>(fn: () => Promise<T>, onError: (msg: string) => void)
   try { return await fn(); } catch (err) { onError(err instanceof Error ? err.message : String(err)); return undefined; }
 }
 
+function manualTriage(wo: WorkOrderRecord, event: DaemonEvent, repoRoot: string | null, costCny: number | null = null): RunSingleFeedbackTriageResult {
+  const forward = event.eventType === 'feedback.replied' && event.payload.role === 'reporter';
+  const verdict: AcpTriageVerdict = { route: 'needs_human', title: wo.title, track: wo.track, reason: '工单已由人工接管' };
+  return {
+    workOrder: wo, verdict, costCny,
+    decision: {
+      ...verdict, action: forward ? 'dispatch' : 'ignore', workOrderId: wo.id, status: wo.status, repoRoot,
+    },
+  };
+}
+
 export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptions): Promise<RunSingleFeedbackTriageResult> {
   const homeDir = opts.homeDir ?? resolveHomeDir();
   const dryRun = Boolean(opts.dryRun);
@@ -152,6 +163,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   const catalog = opts.skillsCatalog ?? discoverInstalledSkills(homeDir);
   const existing = (opts.forceWorkOrderId ? opts.store.getWorkOrder(opts.forceWorkOrderId) : null)
     ?? opts.store.findOpenWorkOrderForThread(opts.event.appId, opts.event.threadId);
+  if (existing?.manualControl) return manualTriage(existing, opts.event, repoRoot);
   const openWorkOrders = opts.store.listOpenWorkOrders(opts.event.appId).filter(isMergeableWorkOrder);
   const candidateOpenWorkOrders = existing ? openWorkOrders.filter(w => w.id !== existing.id) : openWorkOrders;
   const hooksPath = policy.hooksModule ?? policy.policyModule;
@@ -486,6 +498,19 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   const injectedSkills = resolvedSkills.map(s => s.id);
 
   costCny = sumCostCny(failedTriageCostCny, costCny);
+  const workOrderId = existing?.id ?? opts.forceWorkOrderId ?? `wo_${opts.event.threadId}`;
+  // A takeover can finish while the model, a hook or an inbox reply is pending.
+  const checkTakeover = () => {
+    const current = opts.store.getWorkOrder(workOrderId);
+    if (!current?.manualControl) return null;
+    const saved = !dryRun && costCny !== null ? opts.store.upsertWorkOrder({
+      id: current.id, appId: current.appId, title: current.title, track: current.track, status: current.status,
+      triageCostCny: sumCostCny(current.triageCostCny, costCny),
+    }) : current;
+    return manualTriage(saved, opts.event, repoRoot, costCny);
+  };
+  const takeover = checkTakeover();
+  if (takeover) return takeover;
   if (mergeTarget) {
     const clusterNote = `[已聚合 ${opts.event.threadId}] ${verdict.title}: ${verdict.reason}`;
     let updated: WorkOrderRecord | null;
@@ -575,6 +600,8 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
       });
       return false;
     });
+    const duringReply = checkTakeover();
+    if (duringReply) return duringReply;
   }
 
   let nextStatus: WorkOrderStatus;
@@ -593,7 +620,6 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
     nextStatus = 'needs_human';
   }
 
-  const workOrderId = existing?.id ?? opts.forceWorkOrderId ?? `wo_${opts.event.threadId}`;
   const preserveExistingTitle = Boolean(isReplyEvent && existing && effectiveRoute === 'ignore');
   const nextTitle = preserveExistingTitle ? existing!.title : verdict.title;
   const summaryEntry = verdict.acceptance ? `${verdict.reason}\n验收：${verdict.acceptance}` : verdict.reason;
@@ -674,6 +700,11 @@ export function createAcpTriagePlugin(options: AcpTriagePluginOptions): DaemonPl
     async triage(ev: DaemonEvent, ctx: DaemonPluginContext): Promise<TriageDecision | null> {
       const daemonConfig = options.loadDaemonConfig();
       const policy = resolvePolicyForApp(daemonConfig, ev.appId);
+      const owner = ctx.store.findOpenWorkOrderForThread(ev.appId, ev.threadId);
+      if (owner?.manualControl) {
+        const repoRoot = resolveRepoRootForApp(ev.appId, { globalConfig: options.loadGlobalConfig(), daemonConfig, store: ctx.store, homeDir: options.homeDir });
+        return manualTriage(owner, ev, repoRoot).decision;
+      }
       if (policy.mode === 'direct-rex') return null;
       if (policy.mode === 'notify' || !policy.triage.enabled) {
         const dryRun = ctx.dryRun || Boolean(options.dryRun);

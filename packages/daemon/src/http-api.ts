@@ -116,7 +116,7 @@ export interface DaemonHttpServerDeps {
     readonly aiSummary?: string | null; readonly relatedIds?: readonly string[] | null; readonly digestUpdatedAt?: string | null;
   }) => Promise<boolean>;
   readonly onTriageWorkOrder: (workOrderId: string, opts?: { readonly model?: string; readonly force?: boolean; readonly dispatch?: boolean }) => Promise<{ readonly workOrder: WorkOrderRecord; readonly verdict: AcpTriageVerdict; readonly costCny: number | null; readonly decision?: TriageDecision }>;
-  readonly onRunAcpWorker: (workOrderId: string, opts?: { readonly model?: string; readonly runner?: AgentRunnerKind; readonly skills?: readonly string[]; readonly prompt?: string; readonly replyOnShip?: boolean }) => Promise<{ readonly started: boolean; readonly workOrder: WorkOrderRecord }>;
+  readonly onRunAcpWorker: (workOrderId: string, opts?: { readonly model?: string; readonly runner?: AgentRunnerKind; readonly skills?: readonly string[]; readonly prompt?: string; readonly replyOnShip?: boolean; readonly handback?: boolean }) => Promise<{ readonly started: boolean; readonly workOrder: WorkOrderRecord }>;
   readonly onCancelAcpWorker?: (workOrderId: string) => Promise<{ readonly cancelled: boolean; readonly workOrder: WorkOrderRecord; readonly message?: string }>;
   readonly onAttachRex: (workOrderId: string, opts?: { readonly forceNew?: boolean; readonly prompt?: string; readonly autoContinue?: boolean }) => Promise<{ readonly outcome: 'resumed_acp' | 'woke_existing' | 'spawned_new'; readonly rexBlockId: string | null; readonly rexWindowId: string | null; readonly acpSessionId: string | null }>;
   readonly onShipWorkOrder?: (workOrderId: string, opts?: { readonly commitDirty?: boolean; readonly dryRun?: boolean; readonly waitForLock?: boolean; readonly shipCommand?: string; readonly resolutionNote?: string }) => Promise<{ readonly ok: boolean; readonly code: string; readonly message: string; readonly workOrder: WorkOrderRecord; readonly merged: boolean; readonly deployed: boolean; readonly deployCommand: string | null; readonly worktreeCleaned: boolean; readonly mainBranch: string | null; readonly outputTail: string | null }>;
@@ -393,6 +393,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
 
   app.post('/api/work-orders/:id/triage', async c => {
     const wo = requireWorkOrder(c.req.param('id')), body = await readJsonObject(c, true);
+    if (wo.manualControl) throw new HttpApiError(409, 'manual_control', '工单已由人工接管，无需重新分诊。');
     const model = optString(body.model, 'model'), force = optBool(body.force, 'force');
     const dispatch = optBool(body.dispatch, 'dispatch') ?? false;
     const res = await deps.onTriageWorkOrder(wo.id, { ...(model ? { model } : {}), ...(force !== undefined ? { force } : {}), ...(dispatch ? { dispatch } : {}) });
@@ -409,11 +410,13 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     }
     const wo = requireWorkOrder(c.req.param('id')), body = await readJsonObject(c, true);
     const model = optString(body.model, 'model'), skills = optStringList(body.skills, 'skills');
+    const handback = optBool(body.handback, 'handback');
     const prompt = optString(body.prompt, 'prompt'), replyOnShip = optBool(body.replyOnShip, 'replyOnShip');
     const rawRunner = optString(body.runner, 'runner');
     const runner = rawRunner && isAgentRunnerKind(rawRunner) ? rawRunner : undefined;
     if (rawRunner && !runner) throw new HttpApiError(400, 'invalid_runner', `Unknown runner '${rawRunner}'`);
     const res = await deps.onRunAcpWorker(wo.id, {
+      ...(handback ? { handback } : {}),
       ...(model ? { model } : {}),
       ...(runner ? { runner } : {}),
       ...(skills !== undefined ? { skills } : {}),
@@ -520,6 +523,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const kind = body.kind === 'feedback' || body.kind === 'requirement' ? body.kind : null;
     if (!kind) throw new HttpApiError(400, 'invalid_kind', 'kind must be feedback or requirement');
     const dispatch = optBool(body.dispatch, 'dispatch');
+    if (wo.manualControl && (dispatch || kind === 'requirement')) throw new HttpApiError(409, 'manual_control', '工单已由人工接管，请先交还自动开发。');
     const rt = deps.getRuntimeState();
     const workerActive = Boolean(
       deps.isWorkerActive?.(wo.id)

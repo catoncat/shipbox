@@ -32,15 +32,16 @@ export function DetailHeaderActions(
   const reqInProgress = isInProgressRequirement(wo, cloudStatus);
   const hasAcp = Boolean(wo.acpSessionId);
   const rexOwned = isRexOwned(wo);
-  const headlessRunning = running && !rexOwned;
+  const manual = wo.manualControl === true;
+  const headlessRunning = running && !rexOwned && !manual;
   const hasWorktree = Boolean(wo.worktreePath);
   const quotaWarn = hasQuotaSummaryWarning(wo);
   const conflictBlocked = hasMergeConflictBlocker(wo);
   const hasErr = Boolean(!isClosed && formatWorkerError(wo.workerError));
   const canRealDeploy = hasWorktree && !isClosed && !headlessRunning;
   const preferDeploy = canRealDeploy && wo.status === 'ready_review' && !quotaWarn && !conflictBlocked;
-  const preferAcp = quotaWarn && !headlessRunning && isOpenOrder(wo);
-  const preferRex = !preferDeploy && !preferAcp && (hasAcp || rexOwned || wo.status === 'ready_review');
+  const preferAcp = !manual && quotaWarn && !headlessRunning && isOpenOrder(wo);
+  const preferRex = !preferDeploy && !preferAcp && (manual || hasAcp || rexOwned || wo.status === 'ready_review');
   const enc = encodeURIComponent(woId);
 
   const doTriage = () =>
@@ -78,32 +79,61 @@ export function DetailHeaderActions(
           ? '已在 Rex 恢复并继续会话'
           : '已在 Rex 打开接管窗口',
     );
-  const doAcp = () =>
-    runWorkOrderAction(woId, 'run-acp', `/api/work-orders/${enc}/run-acp`, {}, res =>
-      res?.started === false ? '该工单已在后台执行中' : '已启动后台无头 ACP 修复',
+  const startDevelopment = (runner: 'ACP' | 'Amp Orb') => {
+    const orb = runner === 'Amp Orb';
+    const body = { ...(orb ? { runner: 'amp-orb' } : {}), ...(manual ? { handback: true } : {}) };
+    return runWorkOrderAction(woId, orb ? 'run-orb' : 'run-acp', `/api/work-orders/${enc}/run-acp`, body, res =>
+      res?.started === false ? '该工单已在后台执行中' : orb ? '已派给 Amp Orb，改完后照常验收并发布' : '已启动后台无头 ACP 修复',
     );
-  const doOrb = () =>
-    runWorkOrderAction(woId, 'run-orb', `/api/work-orders/${enc}/run-acp`, { runner: 'amp-orb' }, res =>
-      res?.started === false ? '该工单已在后台执行中' : '已派给 Amp Orb，改完后照常验收并发布',
+  };
+  const requestDevelopment = (runner: 'ACP' | 'Amp Orb') => {
+    if (!manual) return startDevelopment(runner);
+    if (ui.selectedId !== woId || ui.busy) return;
+    ui.pendingHandback = { runner };
+    $metrix.invalidate();
+  };
+  if (!manual) ui.pendingHandback = null;
+  const pending = ui.pendingHandback;
+  if (pending) {
+    const finish = (confirm: boolean) => {
+      if (ui.selectedId !== woId || ui.pendingHandback !== pending) return;
+      ui.pendingHandback = null;
+      if (confirm) return startDevelopment(pending.runner);
+      $metrix.invalidate();
+    };
+    return h(
+      'Column',
+      { key: 'detail-actions', gap: 4, alignItems: 'center', shrink: 0 },
+      tx('请先关闭 Rex 接管窗口', { fontSize: 12, textColor: 'warning' }),
+      h('Row', { gap: 6 },
+        h('Button', { key: 'handback-cancel', text: '取消', onClick: () => finish(false) }),
+        h('PrimaryButton', { key: 'handback-confirm', text: `确认交还 ${pending.runner}`, disabled: Boolean(ui.busy), onClick: () => finish(true) }),
+      ),
     );
+  }
+  const doAcp = () => requestDevelopment('ACP');
+  const doOrb = () => requestDevelopment('Amp Orb');
   const doCancel = () =>
     runWorkOrderAction(woId, 'cancel', `/api/work-orders/${enc}/cancel`, {}, res =>
       res?.message || (res?.cancelled ? '已中止后台运行' : '当前无运行中的后台任务'),
     );
 
-  const rexLabel = ui.busy === 'attach-rex' ? '打开中…' : rexOwned ? '切到 Rex' : hasAcp ? '在 Rex 恢复' : 'Rex 接管';
+  const rexLabel = ui.busy === 'attach-rex' ? '打开中…' : rexOwned ? '切到 Rex' : hasAcp ? '在 Rex 恢复' : manual ? '在 Rex 打开' : 'Rex 接管';
   const acpLabel = ui.busy === 'run-acp' ? '启动中…' : '无头 ACP 修复';
   const orbButton = () =>
     h('Button', { key: 'act-orb', text: ui.busy === 'run-orb' ? '派单中…' : '派给 Orb', disabled: Boolean(ui.busy), onClick: doOrb });
-  const orbItem: MenuItemSpec = { id: 'act-orb', label: '派给 Amp Orb 修复', disabled: Boolean(ui.busy), onClick: doOrb };
+  const runItems: MenuItemSpec[] = [
+    { id: 'act-acp', label: manual ? '交还自动开发（ACP）…' : isClosed ? '发起无头返工重跑' : '无头 ACP 修复', disabled: Boolean(ui.busy), onClick: doAcp },
+    { id: 'act-orb', label: manual ? '交还自动开发（Amp Orb）…' : isClosed ? '派给 Amp Orb 返工' : '派给 Amp Orb 修复', disabled: Boolean(ui.busy), onClick: doOrb },
+  ];
   const visibleButtons: VNode[] = [];
   const overflowItems: MenuItemSpec[] = [];
 
   const commonTail = (shipText = '仅标上线（不部署）', allowToReq = true): MenuItemSpec[] => [
-    ...(allowToReq
+    ...(allowToReq && !manual
       ? [{ id: 'act-to-req', label: '转入需求池', disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, 'requirement') }]
       : []),
-    { id: 'act-triage', label: '重新分诊', disabled: Boolean(ui.busy), onClick: doTriage },
+    ...(!manual ? [{ id: 'act-triage', label: '重新分诊', disabled: Boolean(ui.busy), onClick: doTriage }] : []),
     { id: 'act-ship', label: shipText, disabled: Boolean(ui.busy), onClick: doMarkShipped },
     { separator: true },
     { id: 'act-drop', label: '忽略并归档', danger: true, disabled: Boolean(ui.busy), onClick: doDrop },
@@ -112,8 +142,7 @@ export function DetailHeaderActions(
   if (isClosed) {
     overflowItems.push(
       { id: 'act-rex', label: hasAcp ? '在 Rex 恢复会话' : '在 Rex 打开新会话', disabled: Boolean(ui.busy), onClick: doRex },
-      { id: 'act-acp', label: '发起无头返工重跑', disabled: Boolean(ui.busy), onClick: doAcp },
-      { ...orbItem, label: '派给 Amp Orb 返工' },
+      ...runItems,
       { id: 'act-triage', label: '重新分诊', disabled: Boolean(ui.busy), onClick: doTriage },
     );
   } else if (headlessRunning) {
@@ -224,6 +253,7 @@ export function DetailHeaderActions(
         onClick: doDeploy,
       }),
     );
+    if (manual) overflowItems.push(...runItems);
     overflowItems.push(...commonTail());
   } else if (preferAcp) {
     if (canRealDeploy) {
@@ -250,8 +280,7 @@ export function DetailHeaderActions(
       }),
     );
     overflowItems.push(
-      { id: 'act-acp', label: '无头 ACP 修复', disabled: Boolean(ui.busy), onClick: doAcp },
-      orbItem,
+      ...runItems,
       { id: 'act-rex', label: rexLabel, disabled: Boolean(ui.busy), onClick: doRex },
       ...commonTail('仅标上线'),
     );
@@ -270,8 +299,7 @@ export function DetailHeaderActions(
     }
     visibleButtons.push(h('PrimaryButton', { key: 'act-rex', text: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }));
     overflowItems.push(
-      { id: 'act-acp', label: '无头 ACP 修复', disabled: Boolean(ui.busy), onClick: doAcp },
-      orbItem,
+      ...runItems,
       ...(hasErr ? [{ id: 'act-self-heal', label: '发起自愈排查', disabled: Boolean(ui.busy), onClick: () => triggerWorkOrderSelfHeal(woId) }] : []),
       ...commonTail(),
     );
@@ -303,8 +331,8 @@ export function DetailHeaderActions(
     ...visibleButtons,
     h('PopoverMenuButton', {
       key: 'act-more',
-      label: '更多',
-      tooltip: '更多工单操作',
+      label: manual && !isReq ? '交还 / 更多' : '更多',
+      tooltip: manual && !isReq ? '交还自动开发前，请先关闭 Rex 接管窗口' : '更多工单操作',
       menu: overflowItems,
       height: 28,
       padding: [0, 10],

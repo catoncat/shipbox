@@ -81,6 +81,7 @@ interface WorkOrderOptionalFields {
   readonly kind?: FeedbackKind;
   readonly worktreePath: string | null;
   readonly sessionRef: string | null;
+  readonly manualControl?: boolean;
   readonly primaryThreadId: string | null;
   readonly triageRoute: TriageRoute | null;
   readonly triageReason: string | null;

@@ -310,9 +310,9 @@ export class DaemonReconciler {
   async reconcileRexWorkOrders(): Promise<number> {
     const { store, appId, homeDir, resolveRepoRoot, inbox, logger } = this.opts;
     const execCmd = this.opts.execCmd ?? defaultExecCmd;
-    const filterBase = appId ? { appId } : {};
-    const rexOwned = store.listWorkOrders({ ...filterBase, status: 'in_progress' })
-      .filter(wo => Boolean(wo.sessionRef?.startsWith('block:')));
+    const rexOwned = store.listOpenWorkOrders(appId).filter(wo => wo.sessionRef?.startsWith('block:') && (
+      wo.status === 'in_progress' || (wo.manualControl && (wo.status === 'needs_info' || wo.status === 'ready_review'))
+    ));
     if (rexOwned.length === 0) return 0;
 
     const rexBin = this.opts.rexBin !== undefined ? this.opts.rexBin : resolveRexBinary(homeDir);
@@ -349,7 +349,7 @@ export class DaemonReconciler {
       }
 
       if (
-        repoRoot
+        wo.status === 'in_progress' && repoRoot
         && existsSync(repoRoot)
         && !isRepoShipLockHeld(repoRoot, homeDir)
         && !wtDirty
@@ -394,7 +394,15 @@ export class DaemonReconciler {
         aheadCount = Number.parseInt(rev.stdout.trim(), 10) || 0;
       }
       const latestBeforeDemote = store.getWorkOrder(wo.id);
-      if (!latestBeforeDemote || latestBeforeDemote.status !== 'in_progress' || latestBeforeDemote.sessionRef !== wo.sessionRef) {
+      if (!latestBeforeDemote || latestBeforeDemote.status !== wo.status || latestBeforeDemote.sessionRef !== wo.sessionRef) {
+        continue;
+      }
+      if (latestBeforeDemote.manualControl) {
+        store.upsertWorkOrder({
+          id: wo.id, appId: wo.appId, title: latestBeforeDemote.title, track: wo.track, status: 'needs_human',
+          sessionRef: null, workerError: 'Rex 接管窗口已关闭，请恢复接管或确认交还自动开发。',
+        });
+        converged += 1;
         continue;
       }
       const nextSessionRef = latestBeforeDemote.acpSessionId ?? null;
@@ -432,7 +440,7 @@ export class DaemonReconciler {
     const candidates = [
       ...store.listWorkOrders({ ...filterBase, status: 'in_progress' }),
       ...store.listWorkOrders({ ...filterBase, status: 'verifying' }),
-    ].filter(wo => !wo.sessionRef?.startsWith('block:'));
+    ].filter(wo => !wo.manualControl && !wo.sessionRef?.startsWith('block:'));
     if (candidates.length === 0) return 0;
 
     const nowMs = (this.opts.nowFn ?? Date.now)();
@@ -446,7 +454,7 @@ export class DaemonReconciler {
 
       const latest = store.getWorkOrder(wo.id);
       if (!latest || (latest.status !== 'in_progress' && latest.status !== 'verifying')) continue;
-      if (latest.sessionRef?.startsWith('block:') || isWorkerActive(latest.id) || getLiveSidecarWorker(homeDir, latest.id) !== null) continue;
+      if (latest.manualControl || latest.sessionRef?.startsWith('block:') || isWorkerActive(latest.id) || getLiveSidecarWorker(homeDir, latest.id) !== null) continue;
 
       const managedWt = resolveWorktreePath(homeDir, latest.appId, latest.id);
       const effectiveWt = latest.worktreePath && existsSync(latest.worktreePath)
@@ -456,7 +464,7 @@ export class DaemonReconciler {
       const latestBeforeDemote = store.getWorkOrder(wo.id);
       if (!latestBeforeDemote || (latestBeforeDemote.status !== 'in_progress' && latestBeforeDemote.status !== 'verifying')) continue;
       if (
-        latestBeforeDemote.sessionRef?.startsWith('block:')
+        latestBeforeDemote.manualControl || latestBeforeDemote.sessionRef?.startsWith('block:')
         || isWorkerActive(latestBeforeDemote.id)
         || getLiveSidecarWorker(homeDir, latestBeforeDemote.id) !== null
       ) continue;

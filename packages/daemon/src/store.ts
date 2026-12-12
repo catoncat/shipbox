@@ -12,10 +12,11 @@ import {
   type WorkOrderRecord, type WorkOrderStatus, type WorkOrderTrack,
 } from './types';
 import { classifyWorkOrderTransition } from './work-order-history';
-import { MERGEABLE_WORK_ORDER_STATUSES } from './work-order-state';
+import { isTerminalWorkOrderStatus, MERGEABLE_WORK_ORDER_STATUSES } from './work-order-state';
 
 interface WorkOrderRow {
   id: string; app_id: string; title: string; status: string; track: string; kind: string | null;
+  manual_control: number;
   worktree_path: string | null; session_ref: string | null; primary_thread_id: string | null;
   triage_route: string | null; triage_reason: string | null; triage_model: string | null;
   triage_cost_cny: number | null; triage_summary: string | null; acp_session_id: string | null;
@@ -52,6 +53,7 @@ interface WorkOrderEventRow {
 const TRIAGE_ROUTE_SET = new Set<string>(TRIAGE_ROUTES);
 const WORK_ORDER_MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ['kind', "TEXT NOT NULL DEFAULT 'feedback'"],
+  ['manual_control', 'INTEGER NOT NULL DEFAULT 0'],
   ['primary_thread_id', 'TEXT'], ['triage_route', 'TEXT'], ['triage_reason', 'TEXT'],
   ['triage_model', 'TEXT'], ['triage_cost_cny', 'REAL'], ['triage_summary', 'TEXT'],
   ['acp_session_id', 'TEXT'], ['account_slot', 'INTEGER'], ['worker_model', 'TEXT'],
@@ -119,6 +121,7 @@ export class DaemonStore implements DaemonStoreApi {
       CREATE TABLE IF NOT EXISTS work_orders (
         id TEXT PRIMARY KEY, app_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
         track TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'feedback', worktree_path TEXT, session_ref TEXT,
+        manual_control INTEGER NOT NULL DEFAULT 0,
         primary_thread_id TEXT, triage_route TEXT, triage_reason TEXT, triage_model TEXT,
         triage_cost_cny REAL, triage_summary TEXT, acp_session_id TEXT,
         account_slot INTEGER, worker_model TEXT, worker_cost_cny REAL, worker_tier TEXT,
@@ -256,6 +259,7 @@ export class DaemonStore implements DaemonStoreApi {
       kind: row.kind === 'requirement' ? 'requirement' : 'feedback',
       worktreePath: row.worktree_path,
       sessionRef: row.session_ref,
+      manualControl: Boolean(row.manual_control),
       threadIds,
       primaryThreadId: row.primary_thread_id ?? null,
       triageRoute: row.triage_route && TRIAGE_ROUTE_SET.has(row.triage_route) ? (row.triage_route as TriageRoute) : null,
@@ -313,16 +317,18 @@ export class DaemonStore implements DaemonStoreApi {
       const kind = input.kind === 'requirement' || input.kind === 'feedback'
         ? input.kind
         : (existing?.kind === 'requirement' ? 'requirement' : 'feedback');
+      const manualControl = !isTerminalWorkOrderStatus(input.status) && (input.manualControl ?? Boolean(existing?.manual_control));
 
       this.db.run(
         `INSERT INTO work_orders (
-           id, app_id, title, status, track, kind, worktree_path, session_ref,
+           id, app_id, title, status, track, kind, worktree_path, session_ref, manual_control,
            primary_thread_id, triage_route, triage_reason, triage_model,
            triage_cost_cny, triage_summary, acp_session_id, account_slot, worker_model, worker_cost_cny,
            worker_tier, injected_skills_json, worker_summary, worker_error, delivery_git, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            app_id = excluded.app_id, title = excluded.title, status = excluded.status,
+           manual_control = excluded.manual_control,
            track = excluded.track, kind = excluded.kind, worktree_path = excluded.worktree_path,
            session_ref = excluded.session_ref, primary_thread_id = excluded.primary_thread_id,
            triage_route = excluded.triage_route, triage_reason = excluded.triage_reason,
@@ -336,6 +342,7 @@ export class DaemonStore implements DaemonStoreApi {
           input.id, input.appId, input.title, input.status, input.track, kind,
           pickField(input.worktreePath, existing?.worktree_path),
           pickField(input.sessionRef, existing?.session_ref),
+          Number(manualControl),
           pickField(input.primaryThreadId, existing?.primary_thread_id),
           pickField(input.triageRoute, existing?.triage_route),
           pickField(input.triageReason, existing?.triage_reason),
@@ -363,6 +370,7 @@ export class DaemonStore implements DaemonStoreApi {
         existing: existing
           ? {
             status: existing.status,
+            manualControl: Boolean(existing.manual_control),
             acpSessionId: existing.acp_session_id,
             sessionRef: existing.session_ref,
             workerError: existing.worker_error,
@@ -372,6 +380,7 @@ export class DaemonStore implements DaemonStoreApi {
           : null,
         next: {
           status: saved.status,
+          manualControl: saved.manualControl,
           title: saved.title,
           acpSessionId: saved.acpSessionId,
           sessionRef: saved.sessionRef,

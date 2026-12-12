@@ -75,6 +75,7 @@ export interface UiState {
   verifyOpen: boolean;
   replyBody: string;
   replyStatus: string;
+  pendingHandback: { runner: 'ACP' | 'Amp Orb' } | null;
   busy: string;
   syncing: boolean;
   loading: boolean;
@@ -161,6 +162,7 @@ export const ui: UiState = {
   verifyOpen: false,
   replyBody: '',
   replyStatus: 'needs_info',
+  pendingHandback: null,
   busy: '',
   syncing: false,
   loading: true,
@@ -188,6 +190,7 @@ export function setSelectedWorkOrderId(nextId: string | null | undefined, initia
   ui.detailTab = initialTab || 'overview';
   ui.replyBody = '';
   ui.replyStatus = 'needs_info';
+  ui.pendingHandback = null;
   ui.shotIdx = 0;
   ui.shotZoom = false;
   ui.chatZoomAssetId = null;

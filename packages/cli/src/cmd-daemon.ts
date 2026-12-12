@@ -3,12 +3,12 @@ import { parseArgs } from 'node:util';
 import { parseAppId, parseFeedbackKind } from '@shipbox/core';
 import {
   AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, bindDaemonRepo, buildSystemdUserUnit, createDaemonLogger,
-  createInboxAdminClient, DaemonStore, DaemonUsageError, getLaunchAgentStatus, installLaunchAgent, LAUNCH_AGENT_LABEL,
+  createInboxAdminClient, DaemonStore, DaemonUsageError, getLaunchAgentStatus, getLiveSidecarWorker, installLaunchAgent, LAUNCH_AGENT_LABEL,
   loadDaemonLocalConfig, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveDaemonHttpPort, resolvePolicyForApp, runShipboxDaemon, runWorkerSidecarFromSpec, sanitizeDaemonConfigPatch, saveDaemonLocalConfig,
   shipWorkOrderAction, startLaunchAgent, stopLaunchAgent, syncCloudFeedbacksToStore, SYSTEMD_USER_SERVICE_NAME, triageWorkOrderOrFeedback,
   isAgentRunnerKind, triggerWorkOrderAcpWorker, uninstallLaunchAgent, WORK_ORDER_STATUSES,
-  type AgentRunnerKind, type AppPolicyOverride, type DaemonMode, type TriageEngine, type TriagePolicyConfig, type WorkOrderStatus,
+  type AgentRunnerKind, type AppPolicyOverride, type AttachWorkOrderInRexResult, type DaemonMode, type TriageEngine, type TriagePolicyConfig, type WorkOrderStatus,
 } from '@shipbox/daemon';
 import {
   CliUsageError, loadCliGlobalConfig, parsePositiveInt, resolveHomeDir, resolveInboxConnection, writeJson,
@@ -23,6 +23,7 @@ const VALID_ENGINES = new Set<string>(['runner', 'agy-acp', 'heuristic']);
 
 interface DaemonHealthProbe {
   readonly ok?: boolean;
+  readonly activeWorkers?: string[];
   readonly sseConnected?: boolean;
   readonly counts?: { readonly triaging?: number; readonly needsHuman?: number; readonly readyReview?: number; readonly totalOpen?: number };
   readonly [k: string]: unknown;
@@ -88,7 +89,7 @@ export function printDaemonHelp(): void {
       '  run                       Stream or poll (--once) feedback events into WorkOrders, ACP, and Rex',
       '  sync                      Import untracked cloud feedbacks into local WorkOrders (--triage, --app, --json)',
       '  triage <id>               Run ACP triage on a WorkOrder or cloud feedback id (--model, --dry-run, --json)',
-      '  run-acp <workOrderId>     Run headless ACP worktree worker for a WorkOrder (--model, --json)',
+      '  run-acp <workOrderId>     Run a worker; after closing a manual session, confirm with --handback (--model, --json)',
       '  cancel <workOrderId>      Cancel an in-flight or queued ACP worker via local shipboxd HTTP API (--json)',
       '  attach <workOrderId>      Resume ACP session or open fresh Rex takeover tab (--new, --json)',
       '  ship <workOrderId>        Merge worktree branch into main and deploy via shipboxd lock (--commit-dirty, --dry-run, --resolution-note, --no-wait, --json)',
@@ -174,18 +175,58 @@ async function runDaemonTriageSubcommand(argv: readonly string[]): Promise<numbe
   });
 }
 
+// Let the live daemon serialize console and CLI actions. Never retry an ambiguous POST locally.
+async function workerAction<T>(homeDir: string, id: string, action: 'attach-rex' | 'run-acp', body: object): Promise<T | null> {
+  const port = resolveDaemonHttpPort(homeDir);
+  if (port > 0) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/work-orders/${encodeURIComponent(id)}/${action}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+      });
+      const data = await res.json() as T & { error?: string };
+      if (!res.ok) throw new CliUsageError(data.error ?? res.statusText);
+      return data;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ECONNREFUSED') throw err;
+    }
+  }
+  if (getLiveSidecarWorker(homeDir, id)) throw new CliUsageError('该工单仍在后台运行，请先恢复守护进程。');
+  return null;
+}
+
 async function runDaemonRunAcpSubcommand(argv: readonly string[]): Promise<number> {
   const parsed = parseArgs({
     args: [...argv], allowPositionals: true, strict: true,
-    options: { model: { type: 'string' }, runner: { type: 'string' }, cwd: { type: 'string' }, json: { type: 'boolean', default: false } },
+    options: { model: { type: 'string' }, runner: { type: 'string' }, handback: { type: 'boolean' }, cwd: { type: 'string' }, json: { type: 'boolean', default: false } },
   });
   const [workOrderId, ...extra] = parsed.positionals;
   const rawRunner = parseNonEmptyFlag(parsed.values.runner, '--runner');
   const runner = rawRunner && isAgentRunnerKind(rawRunner) ? rawRunner : undefined;
   if (!workOrderId || extra.length > 0 || (rawRunner && !runner)) {
-    throw new CliUsageError('Usage: shipbox daemon run-acp <workOrderId> [--model <modelId>] [--runner <agy-acp|amp-orb|claude|codex|command>] [--json]');
+    throw new CliUsageError('Usage: shipbox daemon run-acp <workOrderId> [--handback] [--model <modelId>] [--runner <agy-acp|amp-orb|claude|codex|command>] [--json]');
   }
   const homeDir = resolveHomeDir();
+  const options = { model: parseNonEmptyFlag(parsed.values.model, '--model'), runner, handback: parsed.values.handback };
+  const remote = await workerAction<{ started: boolean }>(homeDir, workOrderId, 'run-acp', options);
+  if (remote) {
+    const port = resolveDaemonHttpPort(homeDir);
+    while (remote.started) {
+      const health = await probeDaemonHealth(port);
+      if (!health?.activeWorkers) throw new CliUsageError('联系不到守护进程，请查看工单进度，不要重复派单。');
+      if (!health.activeWorkers.includes(workOrderId)) break;
+      await Bun.sleep(1000);
+    }
+    return withDaemonStore(homeDir, async store => {
+      const workOrder = store.getWorkOrder(workOrderId);
+      if (!workOrder || (remote.started && (workOrder.manualControl || ['queued', 'in_progress', 'verifying'].includes(workOrder.status)))) {
+        throw new CliUsageError('后台任务已退出，未确认完成，请查看工单状态。');
+      }
+      const outcome = !remote.started ? 'already_running' : workOrder.workerError ? 'failed' : 'completed';
+      if (parsed.values.json) writeJson({ ok: outcome !== 'failed', started: remote.started, workOrder, result: { outcome } });
+      else process.stdout.write(`${workOrder.id}  outcome=${outcome}  status=${workOrder.status}\n`);
+      return outcome === 'failed' ? 1 : 0;
+    });
+  }
   const logger = createDaemonLogger();
   const conn = resolveInboxConnection(path.resolve(parsed.values.cwd || process.cwd()), loadCliGlobalConfig(false), false);
   const inbox = conn ? createInboxAdminClient(conn.baseUrl, conn.adminToken) : null;
@@ -193,7 +234,7 @@ async function runDaemonRunAcpSubcommand(argv: readonly string[]): Promise<numbe
   const workerManager = new AcpWorkerManager({ homeDir, inbox, logger });
   try {
     const res = await triggerWorkOrderAcpWorker({
-      workOrderId, store, homeDir, model: parseNonEmptyFlag(parsed.values.model, '--model'), runner,
+      workOrderId, store, homeDir, ...options,
       logger, workerManager, inbox, background: false,
     });
     const failed = res.result?.outcome === 'failed';
@@ -245,15 +286,14 @@ async function runDaemonAttachSubcommand(argv: readonly string[]): Promise<numbe
   const [workOrderId, ...extra] = parsed.positionals;
   if (!workOrderId || extra.length > 0) throw new CliUsageError('Usage: shipbox daemon attach <workOrderId> [--new] [--json]');
   const homeDir = resolveHomeDir();
-  return withDaemonStore(homeDir, async store => {
-    const res = await attachWorkOrderRex({ workOrderId, store, homeDir, forceNew: parsed.values.new, logger: createDaemonLogger() });
-    if (parsed.values.json) writeJson({ ok: true, workOrderId, ...res });
-    else {
-      const sess = res.acpSessionId ? `  acpSession=${res.acpSessionId}` : '';
-      process.stdout.write(`Attached ${workOrderId} in Rex: outcome=${res.outcome}  window=${res.rexWindowId ?? '-'}  block=${res.rexBlockId ?? '-'}${sess}\n`);
-    }
-    return 0;
-  });
+  const res = await workerAction<AttachWorkOrderInRexResult>(homeDir, workOrderId, 'attach-rex', { forceNew: parsed.values.new })
+    ?? await withDaemonStore(homeDir, store => attachWorkOrderRex({ workOrderId, store, homeDir, forceNew: parsed.values.new, logger: createDaemonLogger() }));
+  if (parsed.values.json) writeJson({ ok: true, workOrderId, ...res });
+  else {
+    const sess = res.acpSessionId ? `  acpSession=${res.acpSessionId}` : '';
+    process.stdout.write(`Attached ${workOrderId} in Rex: outcome=${res.outcome}  window=${res.rexWindowId ?? '-'}  block=${res.rexBlockId ?? '-'}${sess}\n`);
+  }
+  return 0;
 }
 
 async function runDaemonShipSubcommand(argv: readonly string[]): Promise<number> {

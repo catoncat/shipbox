@@ -6,12 +6,14 @@ import { createDefaultGlobalConfig } from '@shipbox/core';
 import { AcpRpcClient, AcpTriageSessionPool, type AcpSpawnFn } from '../src/acp-client';
 import { detectAcpSoftFailure, QuotaExhaustedError } from '../src/execution';
 import { createDaemonLogger } from '../src/index';
-import { runSingleFeedbackTriage, type InboxAdminClient } from '../src/plugin-acp-triage';
-import { AcpWorkerManager } from '../src/plugin-acp-worker';
+import { createAcpTriagePlugin, runSingleFeedbackTriage, type InboxAdminClient } from '../src/plugin-acp-triage';
+import { AcpWorkerManager, createAcpWorkerPlugin } from '../src/plugin-acp-worker';
+import { PluginBus } from '../src/plugin-bus';
+import { createRexAgyCodexPlugin } from '../src/plugin-rex';
 import type { ExecCmdFn } from '../src/exec';
 import { saveDaemonLocalConfig } from '../src/policy';
 import { DaemonReconciler } from '../src/reconciler';
-import { attachWorkOrderRex } from '../src/runner';
+import { attachWorkOrderRex, triggerWorkOrderAcpWorker } from '../src/runner';
 import { shipWorkOrder } from '../src/ship';
 import { discoverInstalledSkills, resolveSkillsForRoute } from '../src/skills';
 import { DaemonStore } from '../src/store';
@@ -447,6 +449,79 @@ describe('P0-3 Triage invariants, 2D skill matrix, policy gates, pool fixes, exe
     await silentClient.dispose();
   });
 
+  test('takeover survives restart and cloud needs_info; replies reach only the owner until explicit handback', async () => {
+    const homeDir = harness.makeTempDir('manual-owner');
+    const repoRoot = path.join(homeDir, 'repo');
+    initTempGitRepo(repoRoot);
+    const rex = path.join(homeDir, '.local/bin/rex');
+    mkdirSync(path.dirname(rex), { recursive: true });
+    writeFileSync(rex, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const cfg: DaemonLocalConfig = { mode: 'acp-triage', autoWakeRex: true, repoPaths: { demo: repoRoot }, triage: { autoRunBugfix: true }, dispatch: { runner: 'agy-acp' } };
+    saveDaemonLocalConfig(cfg, path.join(homeDir, '.config/shipbox/daemon.json'));
+    const db = path.join(homeDir, 'daemon.db');
+    let store = new DaemonStore(db);
+    const order = store.upsertWorkOrder({
+      id: 'wo_owner', appId: 'demo', title: 'Owner', status: 'needs_info', track: 'A',
+      primaryThreadId: 'fb_owner', threadIds: ['fb_owner'], acpSessionId: 'old', workerCostCny: 11,
+    });
+    let live = true;
+    const sends: string[][] = [];
+    const execCmd: ExecCmdFn = async (_bin, args) => {
+      if (args[0] === 'send') sends.push([...args]);
+      const json = args[0] === 'ls' ? { sessions: [{ session_id: 'session:1' }] }
+        : args[0] === 'block' ? { blocks: live ? [{ block_id: 'block:1' }] : [] } : { block_id: 'block:1' };
+      return { exitCode: 0, stdout: JSON.stringify(json), stderr: '' };
+    };
+    const mock = makeInteractiveMockAcp(async () => ({ text: 'NO_CODE_CHANGE: true\nUSER_SUMMARY: done' }));
+    const workerManager = new AcpWorkerManager({ homeDir, spawnImpl: mock.spawnImpl, agyBin: '/mock/agy' });
+    const opts = { homeDir, execCmd, workOrderId: order.id, workerManager, logger: silentLogger };
+    try {
+      await attachWorkOrderRex({ ...opts, store });
+      store.close();
+      store = new DaemonStore(db);
+      expect(store.listWorkOrderEvents(order.id).map(e => e.kind)).toEqual(['created', 'rex_attached']);
+      const reconciler = new DaemonReconciler({
+        store, homeDir, execCmd, rexGraceMs: 0, inbox: null, isWorkerActive: id => workerManager.isRunning(id),
+        listCloudFeedback: async f => f?.status === 'needs_info' ? [{ id: 'fb_owner', appId: 'demo', status: 'needs_info' }] : [],
+      });
+      expect(await reconciler.reconcileCloudClosedStatus()).toBe(1);
+      expect(store.getWorkOrder(order.id)).toMatchObject({ manualControl: true, status: 'needs_info', workerCostCny: 11 });
+      const config = { homeDir, loadGlobalConfig: createDefaultGlobalConfig, loadDaemonConfig: () => cfg };
+      const bus = new PluginBus({ store, logger: silentLogger, plugins: [
+        createAcpTriagePlugin(config), createAcpWorkerPlugin({ ...config, workerManager, awaitCompletion: true }),
+        createRexAgyCodexPlugin({ ...config, execCmd }),
+      ] });
+      const reply: DaemonEvent = { id: 585, eventType: 'feedback.replied', threadId: 'fb_owner', appId: 'demo', payload: { role: 'reporter', bodyPreview: 'detail' }, createdAt: new Date().toISOString() };
+      await bus.enqueue(reply);
+      await bus.enqueue(reply);
+      expect(sends).toHaveLength(1);
+      expect(sends[0]).toContain('block:1');
+      expect(sends[0]?.at(-1)).toContain('detail');
+      expect((await attachWorkOrderRex({ ...opts, store, forceNew: true })).outcome).toBe('woke_existing');
+      await expect(triggerWorkOrderAcpWorker({ ...opts, store, runner: 'amp-orb' })).rejects.toThrow('人工接管');
+      await expect(triggerWorkOrderAcpWorker({ ...opts, store, handback: true })).rejects.toThrow('关闭');
+      await expect(triggerWorkOrderAcpWorker({ ...opts, store, handback: true, execCmd: async (bin, args) =>
+        args[0] === 'block' ? { exitCode: 0, stdout: '{}', stderr: '' } : execCmd(bin, args),
+      })).rejects.toThrow('无法确认');
+      expect((await workerManager.runWorkOrder(order, { store, repoRoot, logger: silentLogger })).outcome).toBe('already_running');
+      live = false;
+      expect(await reconciler.reconcileRexWorkOrders()).toBe(1);
+      await bus.enqueue({ ...reply, id: 586 });
+      expect(store.getWorkOrder(order.id)).toMatchObject({ status: 'needs_human', manualControl: true, acpSessionId: 'old' });
+      expect(sends).toHaveLength(1);
+      expect(mock.spawns).toHaveLength(0);
+      const run = await triggerWorkOrderAcpWorker({ ...opts, store, handback: true });
+      expect(run.started).toBe(true);
+      expect(run.result?.outcome).toBe('completed');
+      expect(mock.spawns).toHaveLength(1);
+      expect(store.getWorkOrder(order.id)?.manualControl).toBe(false);
+      await expect(triggerWorkOrderAcpWorker({ ...opts, store, handback: true })).rejects.toThrow('已变化');
+    } finally {
+      await workerManager.dispose();
+      store.close();
+    }
+  });
+
   test('attachWorkOrderRex hands off running headless ACP worker seamlessly, auto-continues via agent -r -i, reuses live Rex block, and allows ship', async () => {
     const homeDir = harness.makeTempDir('handoff-rex');
     const repoDir = path.join(homeDir, 'repo');
@@ -540,6 +615,7 @@ describe('P0-3 Triage invariants, 2D skill matrix, policy gates, pool fixes, exe
       });
       expect(shipped.ok).toBe(true);
       expect(shipped.code).toBe('shipped');
+      expect(store.getWorkOrder(wo.id)?.manualControl).toBe(false);
     } finally {
       store.close();
     }

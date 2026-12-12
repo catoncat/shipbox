@@ -79,7 +79,7 @@ export interface ShipWorkOrderResult {
 const DEFAULT_MAIN_BRANCHES = new Set(['main', 'master']);
 const ACTIVE_SHIP_BLOCKED_STATUSES = new Set<WorkOrderStatus>(['in_progress', 'queued', 'verifying']);
 const isActiveBlockedForShip = (wo: WorkOrderRecord): boolean =>
-  ACTIVE_SHIP_BLOCKED_STATUSES.has(wo.status) && !(wo.status === 'in_progress' && Boolean(wo.sessionRef?.startsWith('block:')));
+  ACTIVE_SHIP_BLOCKED_STATUSES.has(wo.status) && !(wo.status === 'in_progress' && (wo.manualControl || wo.sessionRef?.startsWith('block:')));
 
 const INTERNAL_SUMMARY_LINE_RE =
   /^(?:git\s+(?:status|diff)|main\s+HEAD:|workerCostCny:|\[已合入|\[自动部署|\[worktree|\[待人工|[-*#>\s]*(?:bun\s+(?:run|test)|tsc|npm|pnpm|yarn|next\s+build|cargo|pytest|go\s+test|git\s)|##\s)/i;

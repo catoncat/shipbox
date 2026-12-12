@@ -198,6 +198,69 @@ describe('dashboards/shipbox-inbox.bar structure, bug fixes, and Wave 1 UX', () 
     );
   });
 
+  test('manual handback requires a fresh confirmation for the selected order and runner', async () => {
+    const items = [
+      { workOrderId: 'wo_manual', status: 'in_progress', manualControl: true, acpSessionId: 'acp_1' },
+      { workOrderId: 'wo_review', status: 'ready_review', manualControl: true, sessionRef: 'block:123', worktreePath: '/tmp/wt' },
+      { workOrderId: 'wo_old', status: 'needs_human', manualControl: false, sessionRef: 'block:456' },
+    ].map(item => ({ ...item, appId: 'shop-web', title: item.workOrderId, updatedAt: '2026-12-07T04:00:00Z' }));
+    const posts: unknown[] = [];
+    const { mod } = loadDashboardRuntime(async (url, init) => {
+      if (init?.method === 'POST') {
+        posts.push([new URL(url).pathname, JSON.parse(String(init.body))]);
+        if (posts.length === 1) return jsonResp({ ok: false, error: '请先关闭 Rex 接管窗口' }, 409);
+        return jsonResp({ ok: true, started: true });
+      }
+      if (url.endsWith('/api/health')) return jsonResp({ ok: true, sseConnected: true, counts: {} });
+      if (url.includes('/api/inbox')) return jsonResp({ ok: true, items, apps: ['shop-web'] });
+      const id = url.split('/').pop();
+      return jsonResp({ ok: true, workOrder: { ...items.find(item => item.workOrderId === id), id } });
+    });
+    const env = splitEnv();
+    await mod.scheduled(env);
+    const node = (key: string) => findNode(mod.render(env).panel, n => n.key === key);
+    const click = (key: string) => (node(key)!.props.onClick as () => Promise<void>)();
+    const menuItem = (id: string) => (node('act-more')!.props.menu as Array<{ id?: string; label: string; onClick: () => Promise<void> }>).find(m => m.id === id)!;
+
+    expect(collectTexts(mod.render(env).panel)).toContain('人工接管中');
+    expect(node('live-progress')).toBeNull();
+    expect(node('act-rex')?.props.text).toBe('在 Rex 恢复');
+    expect(node('act-cancel')).toBeNull();
+    expect(menuItem('act-triage')).toBeUndefined();
+    expect(menuItem('act-to-req')).toBeUndefined();
+    expect(menuItem('act-acp').label).toContain('交还自动开发');
+    await menuItem('act-acp').onClick();
+    expect(collectTexts(node('detail-actions'))).toContain('请先关闭 Rex 接管窗口');
+    const staleConfirm = node('handback-confirm')!.props.onClick as () => Promise<void>;
+    await click('wo-wo_review');
+    expect(node('handback-confirm')).toBeNull();
+    expect(node('act-rex')?.props.text).toBe('切到 Rex');
+    expect(node('act-deploy')?.type).toBe('PrimaryButton');
+    expect(menuItem('act-orb').label).toContain('交还自动开发');
+    await menuItem('act-orb').onClick();
+    await staleConfirm();
+    expect(node('handback-confirm')?.props.text).toContain('Amp Orb');
+    await click('handback-cancel');
+    expect(posts).toEqual([]);
+    await menuItem('act-orb').onClick();
+    await click('handback-confirm');
+    expect(node('handback-confirm')).toBeNull();
+    expect(findNode(mod.render(env).panel, n => n.type === 'Toast')?.props.title).toBe('操作失败：请先关闭 Rex 接管窗口');
+
+    await click('wo-wo_manual');
+    await staleConfirm();
+    await menuItem('act-acp').onClick();
+    expect(node('handback-confirm')?.props.text).toContain('ACP');
+    await click('handback-confirm');
+    await click('wo-wo_old');
+    await menuItem('act-acp').onClick();
+    expect(posts).toEqual([
+      ['/api/work-orders/wo_review/run-acp', { runner: 'amp-orb', handback: true }],
+      ['/api/work-orders/wo_manual/run-acp', { handback: true }],
+      ['/api/work-orders/wo_old/run-acp', {}],
+    ]);
+  });
+
   test('Bug (b): triaging work order is visible in tray/header/widget and never double-counted in notch', async () => {
     const triagingItem = {
       workOrderId: 'wo_tri', appId: 'shop-web', title: 'Triaging checkout report', status: 'triaging', track: 'A',

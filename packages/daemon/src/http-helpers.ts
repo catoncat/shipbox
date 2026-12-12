@@ -435,7 +435,7 @@ export function toInboxItem(
     workOrderId: wo.id, appId: wo.appId, title: wo.title, status: wo.status, track: wo.track,
     triageRoute: wo.triageRoute, triageReason: wo.triageReason, triageModel: wo.triageModel,
     triageCostCny: wo.triageCostCny, triageSummary: wo.triageSummary, acpSessionId: wo.acpSessionId,
-    sessionRef: wo.sessionRef, worktreePath: wo.worktreePath, injectedSkills: wo.injectedSkills,
+    sessionRef: wo.sessionRef, manualControl: wo.manualControl, worktreePath: wo.worktreePath, injectedSkills: wo.injectedSkills,
     workerCostCny: wo.workerCostCny ?? null, workerSummary: wo.workerSummary, workerError: wo.workerError, ...readProvenance(wo),
     primaryThreadId: primaryTid, threadIds: wo.threadIds, route: cloud?.route ?? null, author: cloud?.author ?? null,
     ...readCloudMeta(cloud), ...readRequirementMeta(wo, cloud), hasScreenshot, screenshotUrl: buildShotUrl(baseUrl, cloud?.primaryAssetId, hasScreenshot, primaryTid),

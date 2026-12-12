@@ -346,7 +346,7 @@ function rowContextMenu(item: WorkOrderSummary): MenuItemSpec[] {
   ];
   if (open) {
     menu.push({ separator: true });
-    if (!(running && !isRexOwned(item))) {
+    if (!item.manualControl && !(running && !isRexOwned(item))) {
       menu.push({ label: '转入需求池', onClick: () => convertWorkOrderKind(woId, 'requirement') });
     }
     menu.push({

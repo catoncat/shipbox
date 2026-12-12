@@ -363,6 +363,7 @@ export function formatLiveProgress(wo: WorkOrderFields | null | undefined): Form
     const activity = typeof lp.lastActivity === 'string' && lp.lastActivity.trim() ? truncateOneLine(lp.lastActivity, 96) : '';
     return { phase: lp.phase, phaseLabel, elapsed, slot, model, activity, isSpinning: lp.phase !== 'queued' };
   }
+  if (wo.manualControl) return null;
   if (wo.status === 'in_progress' || wo.status === 'queued') {
     const phase = wo.status === 'queued' ? 'queued' : 'running';
     const phaseLabel = isRexOwned(wo) ? 'Rex 会话进行中' : LIVE_PHASE_LABELS[phase];
@@ -486,7 +487,10 @@ export function formatCloudStatusNote(
 
 export function describeState(wo: WorkOrderFields | null | undefined, cloudStatus?: string | null): StateDescriptor {
   if (!wo) return { label: '未知', short: '未知', dot: 'textMuted' };
-  if (isRexOwned(wo)) return { label: '已转交 Rex 对话', short: 'Rex 对话', dot: 'success' };
+  if (wo.manualControl && (wo.status === 'in_progress' || wo.status === 'queued' || wo.status === 'needs_human')) {
+    return { label: '人工接管中', short: '人工接管', dot: 'accent' };
+  }
+  if (!wo.manualControl && isRexOwned(wo)) return { label: '已转交 Rex 对话', short: 'Rex 对话', dot: 'success' };
   if (wo.status === 'in_progress' && wo.acpSessionId) return { label: '后台无头修复中', short: '修复中', dot: 'accent' };
   if (wo.status === 'ready_review') {
     if (hasQuotaSummaryWarning(wo)) return { label: '待验收 · 检测到额度提示', short: '待重跑', dot: 'warning' };

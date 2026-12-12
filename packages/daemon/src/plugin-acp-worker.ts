@@ -96,7 +96,7 @@ export class AcpWorkerManager {
   private readonly progress = new WorkerProgressTracker();
   private readonly cancelledWoIds = new Set<string>();
   private readonly handedOffWoIds = new Set<string>();
-  private readonly rexHandoffCounts = new Map<string, number>();
+  private readonly rexHandoffs = new Set<string>();
   private readonly activeSlotCounts = new Map<number, number>();
   private slotSelectChain: Promise<void> = Promise.resolve();
 
@@ -116,15 +116,9 @@ export class AcpWorkerManager {
     return home ? [...listLiveSidecarWorkers(home).keys()] : [];
   }
   beginRexHandoff(workOrderId: string): () => void {
-    this.rexHandoffCounts.set(workOrderId, (this.rexHandoffCounts.get(workOrderId) ?? 0) + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const cur = this.rexHandoffCounts.get(workOrderId) ?? 0;
-      if (cur <= 1) this.rexHandoffCounts.delete(workOrderId);
-      else this.rexHandoffCounts.set(workOrderId, cur - 1);
-    };
+    if (this.rexHandoffs.has(workOrderId)) throw new Error('正在转交 Rex，请稍候');
+    this.rexHandoffs.add(workOrderId);
+    return () => this.rexHandoffs.delete(workOrderId);
   }
   isRunning(workOrderId: string): boolean {
     if (
@@ -132,7 +126,7 @@ export class AcpWorkerManager {
       || this.sidecarWatchJobs.has(workOrderId)
       || this.handedOffWoIds.has(workOrderId)
       || this.cancelledWoIds.has(workOrderId)
-      || (this.rexHandoffCounts.get(workOrderId) ?? 0) > 0
+      || this.rexHandoffs.has(workOrderId)
     ) return true;
     const home = this.sidecarHome();
     return home ? getLiveSidecarWorker(home, workOrderId) !== null : false;
@@ -255,44 +249,33 @@ export class AcpWorkerManager {
   }
   async handoffWorkOrderToRex(workOrderId: string): Promise<boolean> {
     const job = this.activeJobs.get(workOrderId);
-    if (!job) {
-      const home = this.sidecarHome();
-      const sidecar = home ? getLiveSidecarWorker(home, workOrderId) : null;
-      if (!sidecar || !home) {
-        const watch = this.sidecarWatchJobs.get(workOrderId);
-        if (!watch) return false;
-        this.handedOffWoIds.add(workOrderId);
-        try {
-          await Promise.race([watch.catch(() => {}), Bun.sleep(2500)]);
-          if (home) {
-            const lateSidecar = getLiveSidecarWorker(home, workOrderId);
-            if (lateSidecar && lateSidecar.phase !== 'shipping') {
-              await signalSidecarWorker(home, workOrderId, 'SIGUSR1', 3000);
-            }
-          }
-        } finally {
-          this.handedOffWoIds.delete(workOrderId);
-        }
-        return true;
+    const watch = this.sidecarWatchJobs.get(workOrderId);
+    const home = this.sidecarHome();
+    const sidecar = home ? getLiveSidecarWorker(home, workOrderId) : null;
+    if (!job && !watch && !sidecar) return false;
+    if (sidecar?.phase === 'shipping' || this.progress.get(workOrderId)?.phase === 'shipping') {
+      throw new Error('正在发布，请完成后再接管');
+    }
+    this.handedOffWoIds.add(workOrderId);
+    try {
+      if (job) await this.abortActiveWorkOrder(workOrderId, new WorkOrderHandedOffError());
+      if (sidecar && home && !(await signalSidecarWorker(home, workOrderId, 'SIGUSR1')).exited) {
+        throw new Error('后台任务尚未停止，请稍后再接管');
       }
-      if (sidecar.phase === 'shipping') return false;
-      this.handedOffWoIds.add(workOrderId);
-      try {
-        await signalSidecarWorker(home, workOrderId, 'SIGUSR1', 3000);
-      } finally {
-        this.handedOffWoIds.delete(workOrderId);
+      const pending = job ?? watch;
+      if (pending) await Promise.race([pending.catch(() => {}), Bun.sleep(2500)]);
+      if (this.activeJobs.has(workOrderId) || this.sidecarWatchJobs.has(workOrderId)) {
+        throw new Error('后台任务尚未停止，请稍后再接管');
       }
       return true;
+    } finally {
+      if (!job && !watch) this.handedOffWoIds.delete(workOrderId);
     }
-    if (this.progress.get(workOrderId)?.phase === 'shipping') return false;
-    this.handedOffWoIds.add(workOrderId);
-    await this.abortActiveWorkOrder(workOrderId, new WorkOrderHandedOffError());
-    await Promise.race([job.catch(() => {}), Bun.sleep(2500)]);
-    return true;
   }
   runWorkOrder(wo: WorkOrderRecord, runOpts: StartWorkOrderAcpWorkerOptions): Promise<AcpWorkerRunResult> {
-    if (this.isRunning(wo.id)) {
-      return Promise.resolve({ outcome: 'already_running', workOrderId: wo.id, workOrder: wo, worktreePath: wo.worktreePath, acpSessionId: wo.acpSessionId, costCny: null });
+    const current = runOpts.store.getWorkOrder(wo.id) ?? wo;
+    if (current.manualControl || this.isRunning(wo.id)) {
+      return Promise.resolve({ outcome: 'already_running', workOrderId: wo.id, workOrder: current, worktreePath: current.worktreePath, acpSessionId: current.acpSessionId, costCny: null });
     }
     const detached = this.opts.detachedWorkers;
     const requestedModel = resolveWorkerModel(runOpts.runner ?? this.opts.runner, runOpts.workerModel, wo.track);
@@ -302,7 +285,7 @@ export class AcpWorkerManager {
       const watch = launchAndWatchDetachedSidecar({
         wo, modelLabel: requestedModel || (runOpts.runner ?? this.opts.runner ?? 'agy-acp'), bunPath: detached.bunPath, cliMainPath: detached.cliMainPath,
         store: runOpts.store, logger: runOpts.logger ?? this.opts.logger, isDisposed: () => this.disposed,
-        shouldStopWaiting: () => this.disposed || this.cancelledWoIds.has(wo.id) || this.handedOffWoIds.has(wo.id),
+        shouldStopWaiting: () => this.disposed || this.cancelledWoIds.has(wo.id) || this.handedOffWoIds.has(wo.id) || Boolean(runOpts.store.getWorkOrder(wo.id)?.manualControl),
         canStartNow: sc => this.runningCount + sc < this.maxConcurrent, onSpawned: () => this.progress.delete(wo.id),
         spec: {
           workOrderId: wo.id, appId: wo.appId, repoRoot: runOpts.repoRoot, homeDir, dbPath: detached.dbPath, baseUrl: detached.baseUrl, adminToken: detached.adminToken,
@@ -424,6 +407,7 @@ export class AcpWorkerManager {
       await this.acquireSlot(wo.id);
       slotAcquired = true;
       checkCancelled();
+      if (runOpts.store.getWorkOrder(wo.id)?.manualControl) throw new WorkOrderHandedOffError();
 
       this.progress.update(wo.id, { phase: 'worktree', lastActivity: '正在准备工作区 worktree' });
       worktreePath = resolveWorktreePath(homeDir, wo.appId, wo.id);
@@ -932,6 +916,7 @@ export function createAcpWorkerPlugin(options: AcpWorkerPluginOptions): DaemonPl
         primaryThreadId: ev.threadId, threadIds: [ev.threadId], triageRoute: decision.route,
         injectedSkills: decision.injectedSkills ?? [],
       });
+      if (wo.manualControl || manager.isRunning(wo.id)) return { outcome: 'recorded_only', workOrderId: wo.id };
       const runOpts: StartWorkOrderAcpWorkerOptions = {
         repoRoot, store: ctx.store, logger: ctx.logger, homeDir, workerManager: manager,
         runner: options.runner ?? (options.spawnImpl ? 'agy-acp' : policy.dispatch.runner),

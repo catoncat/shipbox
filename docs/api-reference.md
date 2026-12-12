@@ -87,12 +87,12 @@ Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce
 | `GET` / `PATCH` | `/api/policy?app=<id>` | Inspect or update `~/.config/shipbox/daemon.json` policy (deep-merged & clamped) |
 | `POST` | `/api/sync-inbox` | Pull open cloud feedback into local daemon store (optional `{ autoTriage: true }`) |
 | `POST` | `/api/work-orders/:id/triage` | Trigger manual triage (`{ model?, force? }`) |
-| `POST` | `/api/work-orders/:id/run-acp` | Run headless agent worker in an isolated git worktree |
+| `POST` | `/api/work-orders/:id/run-acp` | Start a worker. For `manualControl: true`, close the interactive session first and pass `{ "handback": true }` (CLI: `shipbox daemon run-acp <id> --handback`). |
 | `POST` | `/api/work-orders/:id/cancel` | Cancel a queued/in-progress worker |
 | `POST` | `/api/work-orders/:id/ship` | Merge worktree to main, verify, deploy (if configured), and mark shipped |
 | `POST` | `/api/work-orders/:id/reply` | Reply to reporter from local console (`{ body, status?, quickReplies? }`) |
 | `POST` | `/api/work-orders/:id/status` | Transition local/cloud work-order status |
-| `POST` | `/api/work-orders/:id/open-rex` | Hand off work order to an interactive terminal session / custom `onHandoff` hook |
+| `POST` | `/api/work-orders/:id/attach-rex` | Stop the worker and take manual control until explicit handback or closure. Reading the activity timeline does not take control. |
 | `POST` | `/api/daemon/restart` | Graceful drain-and-restart (`{ cancel?: true }` to abort drain) |
 
 ---

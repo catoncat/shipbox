@@ -210,6 +210,7 @@ export interface WorkOrderFields {
   readonly screenshotUrl?: string | null;
   readonly cloudStatus?: CloudStatus | string | null;
   readonly cloudProgressNote?: string | null;
+  readonly manualControl?: boolean;
   readonly sessionRef?: string | null;
   readonly acpSessionId?: string | null;
   readonly worktreePath?: string | null;

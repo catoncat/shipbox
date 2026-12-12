@@ -147,16 +147,21 @@ export function extractRexIds(rawJson: string, fallbackSid: string | null): { se
   }
 }
 
-function parseBlockList(rawJson: string): Array<Record<string, unknown>> {
+function parseBlockList(rawJson: string): Array<Record<string, unknown>> | null {
   try {
     const p = JSON.parse(rawJson) as { blocks?: unknown[] } | unknown[];
-    const list = Array.isArray(p) ? p : (Array.isArray(p?.blocks) ? p.blocks : []);
-    return list.filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null && !Array.isArray(item));
-  } catch { return []; }
+    const list = Array.isArray(p) ? p : p?.blocks;
+    if (!Array.isArray(list) || !list.every((item): item is Record<string, unknown> => {
+      const block = item as Record<string, unknown> | null;
+      const id = block?.block_id ?? block?.id;
+      return typeof id === 'string' && id.trim().length > 0;
+    })) return null;
+    return list;
+  } catch { return null; }
 }
 
 export function containsBlockId(rawJson: string, targetBlockId: string): boolean {
-  return parseBlockList(rawJson).some(item => item.block_id === targetBlockId || item.id === targetBlockId);
+  return parseBlockList(rawJson)?.some(item => item.block_id === targetBlockId || item.id === targetBlockId) ?? false;
 }
 
 export async function listAllLiveRexBlockIds(rexBin: string, execCmd: ExecCmdFn): Promise<Set<string> | null> {
@@ -170,13 +175,11 @@ export async function listAllLiveRexBlockIds(rexBin: string, execCmd: ExecCmdFn)
       const sid = typeof (raw as { session_id?: unknown })?.session_id === 'string'
         ? (raw as { session_id: string }).session_id.trim()
         : '';
-      if (!sid) continue;
+      if (!sid) return null;
       const blk = await execCmd(rexBin, ['block', 'ls', '-s', sid, '--short=false', '--json']);
-      if (blk.exitCode !== 0) return null;
-      for (const item of parseBlockList(blk.stdout)) {
-        const bid = typeof item.block_id === 'string' ? item.block_id : (typeof item.id === 'string' ? item.id : '');
-        if (bid) ids.add(bid);
-      }
+      const blocks = blk.exitCode === 0 ? parseBlockList(blk.stdout) : null;
+      if (!blocks) return null;
+      for (const item of blocks) ids.add(String(item.block_id ?? item.id));
     }
     return ids;
   } catch {
@@ -196,12 +199,12 @@ export async function findLiveRexBlock(
 > {
   const { sessions, preferredSid } = await listRexSessions(rexBin, appId, cwd, execCmd);
   const matchBlock = (stdout: string) =>
-    parseBlockList(stdout).find(item => item.block_id === targetBlockId || item.id === targetBlockId);
+    parseBlockList(stdout)?.find(item => item.block_id === targetBlockId || item.id === targetBlockId);
   if (sessions && sessions.length > 0) {
     const ordered = preferredSid
       ? [preferredSid, ...sessions.map(s => s.session_id).filter(id => id !== preferredSid)]
       : sessions.map(s => s.session_id);
-    for (const sid of ordered.slice(0, 8)) {
+    for (const sid of ordered) {
       const blk = await execCmd(rexBin, ['block', 'ls', '-s', sid, '--short=false', '--json'], { cwd });
       if (blk.exitCode !== 0) continue;
       const hit = matchBlock(blk.stdout);
@@ -252,7 +255,7 @@ export async function discoverLiveRexTargets(opts: DiscoverLiveRexTargetsOptions
       const blkRes = await execCmd(rexBin, ['block', 'ls', '-s', sess.session_id, '--short=false', '--json'], cwd ? { cwd } : undefined);
       if (blkRes.exitCode !== 0 || !blkRes.stdout.trim()) continue;
       const sessionLabel = (sess.label?.trim() || sess.session_id);
-      for (const blk of parseBlockList(blkRes.stdout)) {
+      for (const blk of parseBlockList(blkRes.stdout) ?? []) {
         if (targets.length >= 20) break;
         const blockId = typeof blk.block_id === 'string' ? blk.block_id : (typeof blk.id === 'string' ? blk.id : '');
         if (!blockId) continue;
@@ -285,7 +288,7 @@ export async function appendToLiveRexBlock(opts: AppendToLiveRexBlockOptions): P
     } else {
       const { sessions } = await listRexSessions(rexBin, '', opts.repoRoot, execCmd);
       if (sessions && sessions.length > 0) {
-        for (const sess of sessions.slice(0, 5)) {
+        for (const sess of sessions) {
           const blk = await execCmd(rexBin, ['block', 'ls', '-s', sess.session_id, '--short=false', '--json'], { cwd: opts.repoRoot });
           if (blk.exitCode === 0 && containsBlockId(blk.stdout, opts.blockId)) {
             isAlive = true;

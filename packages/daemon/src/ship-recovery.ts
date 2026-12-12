@@ -245,7 +245,7 @@ export async function convergeMergedPendingWorkOrders(
 
   for (const cand of candidates) {
     if (cand.id === shippedWorkOrderId) continue;
-    if (cand.sessionRef?.startsWith('block:')) continue;
+    if (cand.manualControl || cand.sessionRef?.startsWith('block:')) continue;
     try {
       if (cand.worktreePath && existsSync(cand.worktreePath)) {
         const st = await execCmd('git', ['status', '--porcelain'], { cwd: cand.worktreePath })
@@ -270,7 +270,7 @@ export async function convergeMergedPendingWorkOrders(
 
       const deliveryGit = await readDeliveryGit(repoRoot, deployedRef, cand.id, candSha, execCmd);
       const freshCand = store.getWorkOrder(cand.id);
-      if (!freshCand || freshCand.status !== 'ready_review' || freshCand.sessionRef?.startsWith('block:')) continue;
+      if (!freshCand || freshCand.status !== 'ready_review' || freshCand.manualControl || freshCand.sessionRef?.startsWith('block:')) continue;
 
       let cleaned = false;
       if (freshCand.worktreePath) {

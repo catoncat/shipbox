@@ -1,5 +1,5 @@
-import { DEFAULT_USD_TO_CNY, type GlobalShipboxConfig } from '@shipbox/core';
-import { resolveHomeDir } from './env';
+import type { GlobalShipboxConfig } from '@shipbox/core';
+import { loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { AcpRpcClient, isAcpAuthRequiredError, type AcpPromptResult, type AcpSpawnFn } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
 import type { ConflictResolvePromptRunner } from './conflict-resolve';
@@ -338,6 +338,8 @@ export class AcpWorkerManager {
     const inbox = runOpts.inbox !== undefined ? runOpts.inbox : (this.opts.inbox ?? null);
     const logger = runOpts.logger ?? this.opts.logger;
     const runnerKind: AgentRunnerKind = runOpts.runner ?? this.opts.runner ?? 'agy-acp';
+    const ledger = runnerKind === 'agy-acp' ? runOpts.store.promptLedger : undefined;
+    const usdToCny = loadDaemonGlobalConfig(false, homeDir).usdToCny;
     const requestedModel = resolveWorkerModel(runnerKind, runOpts.workerModel, wo.track);
     const promptTimeoutMs = runOpts.promptTimeoutMs ?? this.opts.promptTimeoutMs ?? DEFAULT_WORKER_TIMEOUT_MS;
     const idleTimeoutMs = runOpts.idleTimeoutMs ?? this.opts.idleTimeoutMs ?? DEFAULT_WORKER_IDLE_TIMEOUT_MS;
@@ -512,7 +514,7 @@ export class AcpWorkerManager {
             stopReason: 'end_turn',
             text: cliRes.text,
             usage: { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0 },
-            costCny: cliRes.costUsd !== null ? Math.round(cliRes.costUsd * DEFAULT_USD_TO_CNY * 10000) / 10000 : null,
+            costCny: cliRes.costUsd !== null ? Math.round(cliRes.costUsd * usdToCny * 10000) / 10000 : null,
             durationMs: cliRes.durationMs,
           };
         } finally {
@@ -601,6 +603,7 @@ export class AcpWorkerManager {
           const activeSid = acpSessionId;
           const activeWt = worktreePath;
           res = await client.prompt(acpSessionId, promptBlocks, {
+            billing: ledger && { ledger, orderId: wo.id, phase: 'worker' },
             model: activeModel, timeoutMs: promptTimeoutMs, idleTimeoutMs, anySessionResetsIdle: true,
             probeActivity: () => probeAgySessionActivity({ slotHome, sessionId: activeSid, worktreePath: activeWt, execCmd }),
             onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
@@ -695,7 +698,7 @@ export class AcpWorkerManager {
               if (softFail) throw new Error(`Runner error (${activeModel}): ${softFail}`);
               return {
                 text: cliRes.text,
-                costCny: cliRes.costUsd !== null ? Math.round(cliRes.costUsd * DEFAULT_USD_TO_CNY * 10000) / 10000 : null,
+                costCny: cliRes.costUsd !== null ? Math.round(cliRes.costUsd * usdToCny * 10000) / 10000 : null,
               };
             } finally {
               this.activeAbortsByWo.delete(wo.id);
@@ -706,6 +709,7 @@ export class AcpWorkerManager {
           const sid = acpSessionId;
           const wt = worktreePath!;
           const turnRes = await client.prompt(sid, [{ type: 'text', text: input.promptText }], {
+            billing: ledger && { ledger, orderId: wo.id, phase: 'repair' },
             model: activeModel ?? '',
             timeoutMs: input.timeoutMs,
             idleTimeoutMs: input.idleTimeoutMs,
@@ -774,7 +778,7 @@ export class AcpWorkerManager {
             if (softFail) throw new Error(`Runner error (${reviewModel || runnerKind}): ${softFail}`);
             return {
               text: cliRes.text,
-              costCny: cliRes.costUsd !== null ? Math.round(cliRes.costUsd * DEFAULT_USD_TO_CNY * 10000) / 10000 : null,
+              costCny: cliRes.costUsd !== null ? Math.round(cliRes.costUsd * usdToCny * 10000) / 10000 : null,
               model: reviewModel || runnerKind,
             };
           } finally {
@@ -806,6 +810,7 @@ export class AcpWorkerManager {
           const reviewSlotHome = reviewResolved.env?.HOME ?? homeDir;
           const sid = reviewSid;
           const promptResult = await reviewClient.prompt(sid, [{ type: 'text', text: input.promptText }], {
+            billing: ledger && { ledger, orderId: wo.id, phase: 'review' },
             model: reviewModel, timeoutMs: input.timeoutMs, idleTimeoutMs: input.idleTimeoutMs, anySessionResetsIdle: true,
             probeActivity: () => probeAgySessionActivity({ slotHome: reviewSlotHome, sessionId: sid, worktreePath: input.worktreePath, execCmd }),
             onActivity: snippet => this.progress.update(wo.id, { lastActivity: snippet }),
@@ -833,6 +838,7 @@ export class AcpWorkerManager {
       };
 
       return await finalizeWorkerRun({
+        costsPosted: !!ledger,
         wo, repoRoot: runOpts.repoRoot, homeDir, worktreePath, branchName, baseMainHead,
         acpSessionId, activeAccountSlot, activeModel, modelText: res.text, costCny: res.costCny,
         allowAutoShip, autoReplyNeedsInfo: runOpts.autoReplyNeedsInfo ?? this.opts.autoReplyNeedsInfo ?? false,

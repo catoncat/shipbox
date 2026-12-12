@@ -1,4 +1,3 @@
-import { DEFAULT_USD_TO_CNY } from '@shipbox/core';
 import type {
   FeedbackKind, FeedbackStatus, GlobalShipboxConfig, RequirementPriority, RequirementsDigestResponse,
 } from '@shipbox/core';
@@ -325,7 +324,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
               spawnImpl: opts.cliSpawnImpl,
             });
             responseText = cliRes.text;
-            responseCostCny = cliRes.costUsd !== null ? Math.round(cliRes.costUsd * DEFAULT_USD_TO_CNY * 10000) / 10000 : null;
+            responseCostCny = cliRes.costUsd !== null ? Math.round(cliRes.costUsd * globalConfig.usdToCny * 10000) / 10000 : null;
             triageAcpSessionId = cliRes.sessionId;
             triageAccountSlot = resolved.slot;
             const softFailure = detectAcpSoftFailure(responseText);
@@ -486,6 +485,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   if (Array.isArray(customSkills)) resolvedSkills = resolveSkillsForRoute({ route: effectiveRoute, track: effectiveTrack, policySkills: customSkills, catalog });
   const injectedSkills = resolvedSkills.map(s => s.id);
 
+  costCny = sumCostCny(failedTriageCostCny, costCny);
   if (mergeTarget) {
     const clusterNote = `[已聚合 ${opts.event.threadId}] ${verdict.title}: ${verdict.reason}`;
     let updated: WorkOrderRecord | null;
@@ -535,7 +535,7 @@ export async function runSingleFeedbackTriage(opts: RunSingleFeedbackTriageOptio
   }
 
   const isReplyEvent = opts.event.eventType === 'feedback.replied';
-  const accumulatedCostCny = sumCostCny(sumCostCny(existing?.triageCostCny, failedTriageCostCny), costCny);
+  const accumulatedCostCny = sumCostCny(existing?.triageCostCny, costCny);
 
   // Hard invariant: courtesy/no-op reply on ready_review/in_progress/verifying/queued MUST NOT drop, clobber title/summary, or strand worktree
   if (isReplyEvent && existing && effectiveRoute === 'ignore' && PROTECTED_REPLY_STATUSES.has(existing.status)) {

@@ -30,7 +30,6 @@ import { cleanOneLine, formatFeedbackDiagnosticsLines, formatFeedbackSubmitterLi
 import type {
   DaemonLogger, DaemonStoreApi, SelfHealIncidentHandler, WorkerLivePhase, WorkerLiveProgress, WorkOrderRecord, WorkOrderStatus,
 } from './types';
-import { resolveAgySessionCostCny } from './worker-cost';
 import { buildWorkOrderContext } from './work-order-context';
 import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, readGitHead, sanitizeWorktreeBranch,
@@ -477,6 +476,7 @@ export async function finalizeWorkerRun(opts: {
   readonly activeModel: string | null;
   readonly modelText: string;
   readonly costCny: number | null;
+  readonly costsPosted?: boolean;
   readonly allowAutoShip: boolean;
   readonly autoReplyNeedsInfo?: boolean;
   readonly replyOnShip?: boolean;
@@ -516,19 +516,10 @@ export async function finalizeWorkerRun(opts: {
       worktreePath: initialFreshWo.worktreePath, acpSessionId: initialFreshWo.acpSessionId, costCny: null,
     };
   }
-  const transcriptCostCny = await resolveAgySessionCostCny(acpSessionId, { homeDir, logger });
-  const rpcRunCostCny = typeof costCny === 'number' && Number.isFinite(costCny) && costCny >= 0 ? costCny : null;
-  const effectiveRunCostCny = transcriptCostCny !== null && (rpcRunCostCny === null || transcriptCostCny > rpcRunCostCny)
-    ? transcriptCostCny
-    : rpcRunCostCny;
-  const rawSummary = await formatWorkerSummary(worktreePath, repoRoot, modelText, effectiveRunCostCny, execCmd);
-  const existingCost = typeof initialFreshWo.workerCostCny === 'number' && Number.isFinite(initialFreshWo.workerCostCny) ? initialFreshWo.workerCostCny : null;
-  const sameSession = Boolean(initialFreshWo.acpSessionId && acpSessionId && initialFreshWo.acpSessionId.trim() === acpSessionId.trim());
-  const combinedRpcCost = sumOptionalCostCny(existingCost, rpcRunCostCny);
-  let totalWorkerCostCny = sameSession
-    ? (transcriptCostCny !== null ? Math.round(Math.max(combinedRpcCost ?? 0, transcriptCostCny) * 10_000) / 10_000 : combinedRpcCost)
-    : sumOptionalCostCny(existingCost, effectiveRunCostCny);
-  let runTotalCostCny = effectiveRunCostCny;
+  const rawSummary = await formatWorkerSummary(worktreePath, repoRoot, modelText, costCny, execCmd);
+  let runTotalCostCny = costCny;
+  // Ledger postings already include retries, hot turns and review. Leave that column untouched.
+  const totalWorkerCostCny = () => opts.costsPosted ? undefined : sumOptionalCostCny(wo.workerCostCny ?? null, runTotalCostCny);
 
   const workerQuestion = extractWorkerQuestion(modelText);
   if (workerQuestion) {
@@ -569,7 +560,7 @@ export async function finalizeWorkerRun(opts: {
       status: delivered ? 'needs_info' : 'needs_human',
       track: curForQ.track, worktreePath: keptWt, acpSessionId, sessionRef: acpSessionId,
       accountSlot: activeAccountSlot, workerModel: activeModel,
-      workerCostCny: totalWorkerCostCny,
+      workerCostCny: totalWorkerCostCny(),
       workerSummary: `${rawSummary}\n\n${questionNote}`,
       workerError: null,
     });
@@ -605,7 +596,7 @@ export async function finalizeWorkerRun(opts: {
       sessionRef: acpSessionId,
       accountSlot: activeAccountSlot,
       workerModel: activeModel,
-      workerCostCny: totalWorkerCostCny,
+      workerCostCny: totalWorkerCostCny(),
       triageSummary: workerDefer.brief,
       workerSummary: `${rawSummary}\n\n[代码核查后转入需求池 · 0 提交 · 已附调查简报]`,
       workerError: null,
@@ -641,7 +632,6 @@ export async function finalizeWorkerRun(opts: {
         model: highRiskReviewModel, logger,
         isFatalError: err => err instanceof WorkOrderCancelledError || err instanceof WorkOrderHandedOffError,
       });
-      totalWorkerCostCny = sumOptionalCostCny(totalWorkerCostCny, review.costCny);
       runTotalCostCny = sumOptionalCostCny(runTotalCostCny, review.costCny);
       const reviewNote = formatRiskReviewNote(review);
       if (reviewNote) shipSummary = `${rawSummary}\n\n${reviewNote}`;
@@ -654,7 +644,7 @@ export async function finalizeWorkerRun(opts: {
           id: cur.id, appId: cur.appId, title: cur.title, status: 'ready_review', track: cur.track,
           worktreePath, acpSessionId, sessionRef: acpSessionId,
           accountSlot: activeAccountSlot, workerModel: activeModel,
-          workerCostCny: totalWorkerCostCny, workerSummary: shipSummary,
+          workerCostCny: totalWorkerCostCny(), workerSummary: shipSummary,
           workerError: `高风险语义审查拦截：${review.reason ?? ''}`.slice(0, 1000),
         });
         return { outcome: 'completed', workOrderId: wo.id, workOrder: blockedWo, worktreePath, acpSessionId, costCny: runTotalCostCny };
@@ -666,7 +656,7 @@ export async function finalizeWorkerRun(opts: {
         id: cur.id, appId: cur.appId, title: cur.title, status: 'verifying', track: cur.track,
         worktreePath, acpSessionId, sessionRef: acpSessionId,
         accountSlot: activeAccountSlot, workerModel: activeModel,
-        workerCostCny: totalWorkerCostCny, workerSummary: summary, workerError: null,
+        workerCostCny: totalWorkerCostCny(), workerSummary: summary, workerError: null,
       });
     };
     const attemptShip = (targetWo: WorkOrderRecord) => shipWorkOrder({
@@ -703,7 +693,6 @@ export async function finalizeWorkerRun(opts: {
           runPrompt: resolveConflict,
           logger,
         });
-        totalWorkerCostCny = sumOptionalCostCny(totalWorkerCostCny, resolveRes.costCny);
         runTotalCostCny = sumOptionalCostCny(runTotalCostCny, resolveRes.costCny);
         if (!resolveRes.ok) {
           recoveryErrorSuffix = resolveRes.reason ? `（原会话解冲突未通过：${resolveRes.reason}）` : '';
@@ -723,7 +712,6 @@ export async function finalizeWorkerRun(opts: {
         const rep = await runDeployGateSelfRepair({
           workOrderId: wo.id, worktreePath, branchName, shipRes, runRepair: repairDeployGate, execCmd, logger,
         });
-        totalWorkerCostCny = sumOptionalCostCny(totalWorkerCostCny, rep.costCny);
         runTotalCostCny = sumOptionalCostCny(runTotalCostCny, rep.costCny);
         if (!rep.ok) {
           recoveryErrorSuffix = rep.reason ? `（原会话门禁自修未通过：${rep.reason}）` : '';
@@ -766,7 +754,7 @@ export async function finalizeWorkerRun(opts: {
       id: curAfterFail.id, appId: curAfterFail.appId, title: curAfterFail.title, status: 'ready_review', track: curAfterFail.track,
       worktreePath: shipRes.workOrder.worktreePath, acpSessionId, sessionRef: acpSessionId,
       accountSlot: activeAccountSlot, workerModel: activeModel,
-      workerCostCny: totalWorkerCostCny,
+      workerCostCny: totalWorkerCostCny(),
       workerSummary: `${shipSummary}\n\n${shipNote}`,
       workerError: persistedWorkerError.slice(0, 1000),
     });
@@ -803,7 +791,7 @@ export async function finalizeWorkerRun(opts: {
       sessionRef: acpSessionId,
       accountSlot: activeAccountSlot,
       workerModel: activeModel,
-      workerCostCny: totalWorkerCostCny,
+      workerCostCny: totalWorkerCostCny(),
       workerSummary: `${rawSummary}\n\n[无需改代码 · 已自动回复排查结论并结单]`,
       workerError: null,
       inbox,
@@ -853,7 +841,7 @@ export async function finalizeWorkerRun(opts: {
       sessionRef: acpSessionId,
       accountSlot: activeAccountSlot,
       workerModel: activeModel,
-      workerCostCny: totalWorkerCostCny,
+      workerCostCny: totalWorkerCostCny(),
       workerSummary,
       workerError: null,
       inbox,
@@ -867,7 +855,7 @@ export async function finalizeWorkerRun(opts: {
     id: freshBeforeFallback.id, appId: freshBeforeFallback.appId, title: freshBeforeFallback.title, status: finalStatus, track: freshBeforeFallback.track,
     worktreePath: finalWorktreePath, acpSessionId, sessionRef: acpSessionId,
     accountSlot: activeAccountSlot, workerModel: activeModel,
-    workerCostCny: totalWorkerCostCny, workerSummary, workerError: null,
+    workerCostCny: totalWorkerCostCny(), workerSummary, workerError: null,
   });
   return { outcome: 'completed', workOrderId: wo.id, workOrder: updated, worktreePath: finalWorktreePath, acpSessionId, costCny };
 }

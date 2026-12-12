@@ -1,7 +1,8 @@
 import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
 import { computeTurnUsd, DEFAULT_FALLBACK_MODEL, DEFAULT_MODEL_RULES, DEFAULT_USD_TO_CNY, resolvePrice, type PricingContext } from '@shipbox/core';
-import { resolveHomeDir } from './env';
+import { loadDaemonGlobalConfig, resolveHomeDir } from './env';
+import { pricePrompts, type PromptCharge, type PromptLedger } from './prompt-cost';
 import {
   AgentResponseFailureError, classifyModelFamily, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution,
   type ExecutionResolverFn, type ResolvedExecution,
@@ -103,7 +104,9 @@ export function computeAcpUsageCostCny(
   if (!usage) return null;
   if (usage.inputTokens + usage.outputTokens + usage.cachedReadTokens + usage.cachedWriteTokens + usage.thoughtTokens <= 0) return 0;
   const price = resolvePrice(model, opts?.dateIso ?? new Date().toISOString().slice(0, 10), opts?.pricing ?? { models: DEFAULT_MODEL_RULES, fallbackModel: DEFAULT_FALLBACK_MODEL });
-  const usd = computeTurnUsd({ inputTokens: usage.inputTokens, cacheReadTokens: usage.cachedReadTokens, cacheWriteTokens: usage.cachedWriteTokens, outputTokens: usage.outputTokens + usage.thoughtTokens }, price);
+  // ACP reports the entire prompt, not a single model call. Only the transcript
+  // can establish a long-context tier. Thoughts are a subset of total output.
+  const usd = computeTurnUsd({ inputTokens: usage.inputTokens, cacheReadTokens: usage.cachedReadTokens, cacheWriteTokens: usage.cachedWriteTokens, outputTokens: usage.outputTokens }, { ...price, longContextThreshold: undefined });
   return Math.round(usd * (opts?.usdToCny ?? DEFAULT_USD_TO_CNY) * 10000) / 10000;
 }
 function parseUsage(raw: unknown): AcpUsage | null {
@@ -141,6 +144,7 @@ export class AcpRpcClient {
   private stderrTail = '';
   private retrySleepCancel: (() => void) | null = null;
   private readonly pending = new Map<string, PendingRpc>();
+  private readonly billedThrough = new Map<string, number>();
   private readonly chunkBuffers = new Map<string, string[]>();
   private readonly activityListeners = new Map<string, (activity: string) => void>();
   private readonly idleResetters = new Map<string, { readonly reset: () => void; readonly anySession: boolean }>();
@@ -349,9 +353,16 @@ export class AcpRpcClient {
       readonly anySessionResetsIdle?: boolean;
       readonly probeActivity?: () => Promise<AcpExternalActivityProbeResult | null> | AcpExternalActivityProbeResult | null;
       readonly usdToCny?: number; readonly onActivity?: (activity: string) => void;
+      readonly billing?: { ledger: PromptLedger; orderId: string; phase: 'worker' | 'review' | 'repair' };
     },
   ): Promise<AcpPromptResult> {
     const startedAt = Date.now();
+    const homeDir = this.opts.homeDir ?? resolveHomeDir();
+    const config = loadDaemonGlobalConfig(false, homeDir);
+    const billing = opts?.billing;
+    // AGY records whole seconds. Never reopen the last billed second on a hot turn.
+    const start = Math.max(Math.floor(startedAt / 1000) * 1000, (this.billedThrough.get(sessionId) ?? 0) + 1);
+    const promptId = billing?.ledger.start(billing.orderId, sessionId, billing.phase, start);
     this.chunkBuffers.set(sessionId, []);
     if (opts?.onActivity) this.activityListeners.set(sessionId, opts.onActivity);
     const idleMs = opts?.idleTimeoutMs && opts.idleTimeoutMs > 0 ? opts.idleTimeoutMs : 0;
@@ -370,26 +381,39 @@ export class AcpRpcClient {
       })
       : null;
     if (watchdog) this.idleResetters.set(sessionId, { reset: watchdog.touch, anySession: Boolean(opts?.anySessionResetsIdle) });
+    let res: Record<string, unknown> | undefined;
+    let costCny: number | null = null;
+    let text = '';
+    let usage: AcpUsage | null = null;
     try {
-      const res = await this.request<Record<string, unknown>>('session/prompt', { sessionId, prompt: blocks }, opts?.timeoutMs);
-      const text = (this.chunkBuffers.get(sessionId) ?? []).join('') || (typeof res?.text === 'string' ? res.text : '');
-      const parsedUsage = parseUsage(res?.usage);
-      return {
-        sessionId, stopReason: typeof res?.stopReason === 'string' ? res.stopReason : 'end_turn', text,
-        usage: parsedUsage ?? ZERO_USAGE,
-        costCny: parsedUsage ? computeAcpUsageCostCny(opts?.model ?? '', parsedUsage, { usdToCny: opts?.usdToCny }) : null,
-        durationMs: Date.now() - startedAt,
-      };
+      res = await this.request<Record<string, unknown>>('session/prompt', { sessionId, prompt: blocks }, opts?.timeoutMs);
+      text = (this.chunkBuffers.get(sessionId) ?? []).join('') || (typeof res?.text === 'string' ? res.text : '');
+      usage = parseUsage(res?.usage);
     } catch (err) {
-      const stalledErr = watchdog?.getStalledError();
-      if (stalledErr) throw stalledErr;
-      throw err;
+      throw watchdog?.getStalledError() ?? err;
     } finally {
       watchdog?.stop();
       this.idleResetters.delete(sessionId);
       this.chunkBuffers.delete(sessionId);
       this.activityListeners.delete(sessionId);
+      const window = { sessionId, start, end: Math.max(start, Date.now()) };
+      this.billedThrough.set(sessionId, window.end);
+      const rate = opts?.usdToCny ?? config.usdToCny;
+      const estimate = computeAcpUsageCostCny(opts?.model ?? '', usage, { pricing: config, usdToCny: rate });
+      let charge: PromptCharge | undefined;
+      try {
+        const amounts = await pricePrompts([window], homeDir, { ...config, usdToCny: rate });
+        charge = amounts.get(window);
+      } catch (error) {
+        this.opts.logger?.warn('Unable to price ACP transcript', { sessionId, error: String(error) });
+      }
+      costCny = charge?.cny ?? estimate;
+      if (billing && promptId !== undefined) billing.ledger.post(promptId, charge, { end: window.end, estimate });
     }
+    return {
+      sessionId, stopReason: typeof res?.stopReason === 'string' ? res.stopReason : 'end_turn', text,
+      usage: usage ?? ZERO_USAGE, costCny, durationMs: Date.now() - startedAt,
+    };
   }
   async closeSession(sessionId: string): Promise<void> { if (this.isAlive()) { try { await this.request('session/close', { sessionId }, 5000); } catch {} } }
   async dispose(): Promise<void> {

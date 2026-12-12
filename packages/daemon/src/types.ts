@@ -252,6 +252,7 @@ export interface DaemonLogger {
 }
 
 export interface DaemonStoreApi {
+  readonly promptLedger?: import('./prompt-cost').PromptLedger;
   getCursor(appId?: string): number;
   setCursor(eventId: number, appId?: string): void;
   hasProcessedEvent(eventId: number): boolean;

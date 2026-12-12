@@ -14,6 +14,7 @@ import {
 } from '../src/plugin-rex';
 import { discoverInstalledSkills } from '../src/skills';
 import { DaemonStore } from '../src/store';
+import { reconcileWorkOrderTranscriptCosts } from '../src/worker-cost';
 import type { DaemonEvent, DaemonLocalConfig, DaemonPolicyHooks, WorkOrderRecord } from '../src/types';
 import { createTestHarness } from './helpers';
 
@@ -125,7 +126,7 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
         sendPermissionReq(901);
         sendRawSplit(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '中文分块' } } } }));
         sendUpdate('回复完成');
-        return { usage: { inputTokens: 1200, cachedReadTokens: 10000, outputTokens: 200, thoughtTokens: 400 } };
+        return { usage: { inputTokens: 1200, cachedReadTokens: 10000, outputTokens: 600, thoughtTokens: 400 } };
       }
       if (turn === 5) { setTimeout(() => mock.crashCurrent(), 5); return await new Promise(() => {}); }
       sendUpdate(`turn-${turn}`);
@@ -448,6 +449,7 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
       workerSummary: 'Implementation log\nUSER_SUMMARY: Checkout handles an empty cart.',
     });
     let promptSeen = '';
+    await Bun.write(path.join(homeDir, '.config/shipbox/config.json'), JSON.stringify({ usdToCny: 6.4 }));
     let [activeWorkers, peakWorkers] = [0, 0];
     const midFlight = { status: null as string | null, sessionId: null as string | null };
     const workerMock = createMockAcpHarness(async ({ sessionId, cwd, prompt, sendUpdate }) => {
@@ -457,6 +459,13 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
         promptSeen = String((prompt[0] as { text?: string })?.text ?? '');
         const snap = store.getWorkOrder('wo_fix_1');
         [midFlight.status, midFlight.sessionId] = [snap?.status ?? null, snap?.acpSessionId ?? null];
+        const transcript = path.join(homeDir, '.gemini/antigravity-cli/brain', sessionId, '.system_generated/logs/transcript.jsonl');
+        const line = (step_index: number) => JSON.stringify({ model: 'gemini-2.5-pro', created_at: new Date(Math.floor(Date.now() / 1000) * 1000).toISOString(), step_index, input_tokens: 150000 });
+        const first = line(1);
+        await Bun.write(transcript, first + '\n');
+        await reconcileWorkOrderTranscriptCosts({ store, homeDir });
+        expect(store.getWorkOrder('wo_fix_1')?.workerCostCny).toBe(1.2);
+        await Bun.write(transcript, first + '\n' + line(2) + '\n');
         writeFileSync(path.join(cwd!, 'app.ts'), 'export const ok = true;\n', 'utf8');
       }
       await Bun.sleep(25);
@@ -478,6 +487,9 @@ describe('shipboxd v0.4 ACP client, triage pool, policy hooks, worktree worker, 
     expect(promptSeen).not.toContain('Implementation log');
     const saved1 = store.getWorkOrder('wo_fix_1')!;
     expect(saved1).toMatchObject({ status: 'ready_review', acpSessionId: 'acp_sess_1' });
+    expect(saved1.workerCostCny).toBe(2.4);
+    expect(res1.costCny).toBe(2.4);
+    expect(await reconcileWorkOrderTranscriptCosts({ store, homeDir })).toBe(0);
     expect([saved1.workerSummary?.includes('Fixed in acp_sess_1'), saved1.workerSummary?.includes('app.ts'), existsSync(saved1.worktreePath!), workerMock.spawnedCmds[0]?.cmd.includes('--dangerously-skip-permissions')]).toEqual([true, true, true, true]);
     expect([readFileSync(path.join(repoDir, 'dirty-local.txt'), 'utf8'), readFileSync(path.join(repoDir, 'app.ts'), 'utf8')]).toEqual(['uncommitted user work\n', 'export const ok = false;\n']);
 

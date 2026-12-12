@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir } from './env';
+import { PromptLedger } from './prompt-cost';
 import {
   TRIAGE_ROUTES,
   type CloudOutboxAction, type CloudOutboxRecord, type CloudOutboxStatus,
@@ -86,6 +87,7 @@ export function resolveDaemonDbPath(homeDir = resolveHomeDir()): string {
 export class DaemonStore implements DaemonStoreApi {
   readonly dbPath: string;
   private readonly db: Database;
+  readonly promptLedger: PromptLedger;
 
   constructor(dbPath = resolveDaemonDbPath()) {
     this.dbPath = dbPath === ':memory:' ? ':memory:' : path.resolve(dbPath);
@@ -99,6 +101,7 @@ export class DaemonStore implements DaemonStoreApi {
       try { chmodSync(this.dbPath, 0o600); } catch {}
     }
     this.initSchema();
+    this.promptLedger = new PromptLedger(this.db);
   }
 
   private initSchema(): void {
@@ -161,7 +164,8 @@ export class DaemonStore implements DaemonStoreApi {
     }
     const costRows = this.db
       .query<{ id: string; worker_summary: string }, []>(
-        "SELECT id, worker_summary FROM work_orders WHERE worker_cost_cny IS NULL AND worker_summary LIKE '%workerCostCny: ¥%'",
+        `SELECT id, worker_summary FROM work_orders WHERE worker_cost_cny IS NULL AND worker_summary LIKE '%workerCostCny: ¥%'
+         AND created_at >= (SELECT value FROM kv_state WHERE key='prompt_cost_since')`,
       )
       .all();
     for (const r of costRows) {
@@ -437,7 +441,9 @@ export class DaemonStore implements DaemonStoreApi {
 
   updateWorkOrderCost(workOrderId: string, workerCostCny: number | null): boolean {
     const safeCost = workerCostCny !== null && Number.isFinite(workerCostCny) ? workerCostCny : null;
-    return this.db.run('UPDATE work_orders SET worker_cost_cny = ? WHERE id = ?', [safeCost, workOrderId]).changes > 0;
+    return this.db.run(`UPDATE work_orders SET worker_cost_cny = ? WHERE id = ? AND created_at>=?
+      AND NOT EXISTS (SELECT 1 FROM worker_prompts WHERE order_id=work_orders.id)`,
+    [safeCost, workOrderId, this.promptLedger.cutoff]).changes > 0;
   }
 
   deleteWorkOrder(workOrderId: string): boolean {

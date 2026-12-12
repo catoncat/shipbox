@@ -1,5 +1,6 @@
 import { aggregateCosts, type AggregateCostsOptions, type CostReport, type GlobalShipboxConfig } from '@shipbox/core';
 import { loadDaemonGlobalConfig } from './env';
+import { pricePrompts } from './prompt-cost';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
 
 const DEFAULT_RECENT_CLOSED_WINDOW_MS = 10 * 60_000;
@@ -23,64 +24,51 @@ export interface ReconcileWorkerCostsOptions {
   readonly aggregateCostsImpl?: AggregateCostsFn;
 }
 
-export interface ResolveAgySessionCostOptions {
-  readonly homeDir: string;
-  readonly globalConfig?: GlobalShipboxConfig;
-  readonly logger?: DaemonLogger;
-  readonly aggregateCostsImpl?: AggregateCostsFn;
-}
-
 function isClosedOrder(wo: WorkOrderRecord): boolean {
   return wo.status === 'shipped' || wo.status === 'dropped';
-}
-
-export async function resolveAgySessionCostCny(
-  sessionId: string | null | undefined,
-  opts: ResolveAgySessionCostOptions,
-): Promise<number | null> {
-  const clean = typeof sessionId === 'string' ? sessionId.trim() : '';
-  if (!clean) return null;
-  try {
-    const aggFn = opts.aggregateCostsImpl ?? aggregateCosts;
-    const config = opts.globalConfig ?? loadDaemonGlobalConfig(false);
-    const report = await aggFn({
-      config,
-      agents: ['agy', 'amp'],
-      sessionIds: [clean],
-      includeChildren: true,
-      adapters: { agy: { homeDir: opts.homeDir } },
-    });
-    const row = report.sessions.find(s => s.sessionId === clean);
-    const cny = positiveFinite(row?.cny);
-    return cny > 0 ? round4(cny) : null;
-  } catch (err) {
-    opts.logger?.warn('Failed to resolve AGY transcript cost for session', {
-      sessionId: clean,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return null;
-  }
 }
 
 export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCostsOptions): Promise<number> {
   const nowMs = (opts.nowFn ?? Date.now)();
   const recentWindowMs = Math.max(0, opts.recentClosedWindowMs ?? DEFAULT_RECENT_CLOSED_WINDOW_MS);
-  const allOrders = opts.store.listWorkOrders(opts.appId ? { appId: opts.appId } : undefined);
+  const ledger = opts.store.promptLedger;
+  const posted = new Set<string>();
+  if (ledger) {
+    const prompts = ledger.recent(nowMs - recentWindowMs, nowMs, opts.appId);
+    if (prompts.length) {
+      const amounts = await pricePrompts(prompts, opts.homeDir, opts.globalConfig ?? loadDaemonGlobalConfig(false, opts.homeDir));
+      for (const p of prompts) {
+        const charge = amounts.get(p);
+        if (charge && charge.turns > p.turns && ledger.post(p.id, charge)) posted.add(p.orderId);
+      }
+    }
+  }
+  let updated = posted.size;
+  const allOrders = opts.store.listWorkOrders();
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const wo of allOrders) {
+    const sid = wo.acpSessionId?.trim();
+    if (!sid) continue;
+    if (seen.has(sid)) shared.add(sid);
+    seen.add(sid);
+  }
   const candidates = allOrders.filter(wo => {
     const sid = wo.acpSessionId?.trim();
-    if (!sid) return false;
+    if (!sid || shared.has(sid) || (opts.appId && wo.appId !== opts.appId)) return false;
+    if (ledger && (wo.createdAt < ledger.cutoff || ledger.tracked(wo.id))) return false;
     if (!isClosedOrder(wo)) return true;
     if (opts.includeAllClosed || wo.workerCostCny === null || wo.workerCostCny === undefined) return true;
     const updatedMs = Date.parse(wo.updatedAt);
     return Number.isFinite(updatedMs) && nowMs - updatedMs <= recentWindowMs;
   });
-  if (candidates.length === 0) return 0;
+  if (candidates.length === 0) return updated;
 
   const sessionIds = [...new Set(candidates.map(wo => wo.acpSessionId!.trim()))];
   let report: CostReport;
   try {
     const aggFn = opts.aggregateCostsImpl ?? aggregateCosts;
-    const config = opts.globalConfig ?? loadDaemonGlobalConfig(false);
+    const config = opts.globalConfig ?? loadDaemonGlobalConfig(false, opts.homeDir);
     report = await aggFn({
       config,
       agents: ['agy', 'amp'],
@@ -93,7 +81,7 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
       sessionCount: sessionIds.length,
       error: err instanceof Error ? err.message : String(err),
     });
-    return 0;
+    return updated;
   }
 
   const bySession = new Map<string, number>();
@@ -101,10 +89,11 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
     const cny = positiveFinite(row.cny);
     if (cny > 0) bySession.set(row.sessionId, round4(cny));
   }
-  if (bySession.size === 0) return 0;
+  if (bySession.size === 0) return updated;
 
-  let updated = 0;
   for (const wo of candidates) {
+    const current = opts.store.getWorkOrder(wo.id);
+    if (!current || current.acpSessionId !== wo.acpSessionId || current.workerCostCny !== wo.workerCostCny || ledger?.tracked(wo.id)) continue;
     const transcriptCny = bySession.get(wo.acpSessionId!.trim());
     if (transcriptCny === undefined) continue;
     const prev = positiveFinite(wo.workerCostCny);

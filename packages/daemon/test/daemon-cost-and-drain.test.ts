@@ -56,6 +56,43 @@ function makeMockAggregate(costsBySession: Readonly<Record<string, number>>): {
 }
 
 describe('transcript workerCostCny reconciliation & graceful drain-restart API', () => {
+  test('keeps old balances and replaces estimates once across restarts, retries, review and shared sessions', async () => {
+    const homeDir = harness.makeTempDir('cost-windows');
+    const db = path.join(homeDir, 'daemon.db');
+    const store = new DaemonStore(db);
+    const base = { appId: 'demo', title: 'Example', status: 'shipped', track: 'A' } as const;
+    const old = '2020-01-01T00:00:00Z';
+    store.upsertWorkOrder({ ...base, id: 'historical', createdAt: old, workerCostCny: 91, acpSessionId: 'old' });
+    store.upsertWorkOrder({ ...base, id: 'a', createdAt: old, workerCostCny: 10, acpSessionId: 'shared' });
+    store.upsertWorkOrder({ ...base, id: 'b', acpSessionId: 'shared' });
+    const now = Date.now();
+    const ledger = store.promptLedger;
+    const first = ledger.start('a', 'shared', 'worker', now - 9000);
+    ledger.post(first, undefined, { end: now - 8000, estimate: 9 });
+    const review = ledger.start('a', 'review', 'review', now - 7500);
+    ledger.post(review, { turns: 1, cny: 0.75 }, { end: now - 7000, estimate: 1 });
+    const retry = ledger.start('a', 'shared', 'repair', now - 6000);
+    ledger.post(retry, undefined, { end: now - 5000, estimate: null });
+    const other = ledger.start('b', 'shared', 'worker', now - 4000);
+    ledger.post(other, undefined, { end: now - 3000, estimate: null });
+    expect(store.getWorkOrder('a')?.workerCostCny).toBe(19.75);
+    store.close();
+    const reopened = new DaemonStore(db);
+    const inputs = [[10000, 300000], [8500, 100000], [5500, 50000], [3500, 300000], [1000, 300000]];
+    await Bun.write(path.join(homeDir, '.config/shipbox/config.json'), JSON.stringify({ usdToCny: 6.4 }));
+    await Bun.write(path.join(homeDir, '.gemini/antigravity-cli/brain/shared/.system_generated/logs/transcript.jsonl'),
+      inputs.map(([ago, input_tokens]) => JSON.stringify({ created_at: new Date(now - ago).toISOString(), model: 'gemini-2.5-pro', input_tokens })).join('\n'));
+    const mock = makeMockAggregate({ old: 1000, shared: 2000 });
+    const opts = { store: reopened, homeDir, includeAllClosed: true, aggregateCostsImpl: mock.fn };
+    expect(await reconcileWorkOrderTranscriptCosts(opts)).toBe(2);
+    expect(await reconcileWorkOrderTranscriptCosts(opts)).toBe(0);
+    expect(mock.calls).toHaveLength(0);
+    expect(reopened.getWorkOrder('historical')?.workerCostCny).toBe(91);
+    expect(reopened.getWorkOrder('a')?.workerCostCny).toBe(11.95);
+    expect(reopened.getWorkOrder('b')?.workerCostCny).toBe(4.8);
+    reopened.close();
+  });
+
   test('backfills null Rex-takeover costs, upgrades subagent undercounts, preserves higher multi-run cost, and keeps updatedAt unchanged', async () => {
     const dir = harness.makeTempDir('cost-sync');
     const store = new DaemonStore(path.join(dir, 'daemon.db'));

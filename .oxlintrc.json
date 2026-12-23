@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "oxc"],
+  "plugins": ["typescript", "oxc", "import"],
   "categories": { "correctness": "error" },
   "rules": {
     "oxc/no-accumulating-spread": "error",
@@ -35,6 +35,7 @@
     {
       "files": ["packages/daemon/src/**/*.ts"],
       "rules": {
+        "import/no-cycle": "error",
         "max-lines": ["warn", { "max": 450, "skipBlankLines": true, "skipComments": true }]
       }
     }

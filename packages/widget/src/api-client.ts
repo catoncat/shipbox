@@ -1,3 +1,4 @@
+import { authorToEnglish, reporterNoteToEnglish } from '../../core/src/reporter-notes.ts';
 import type {
   AssetSummary,
   FeedbackContext,
@@ -16,6 +17,22 @@ export interface WidgetApiOptions {
   readonly appId: string;
   readonly ingestKey: string;
   readonly getAssertion: () => string | undefined;
+  readonly i18n?: WidgetI18n;
+}
+
+function threadToEnglish<T extends ReporterThreadSummary | ReporterThreadDetail>(thread: T): T {
+  const note = (text: string | null | undefined) => text && reporterNoteToEnglish(text);
+  return {
+    ...thread,
+    progressNote: note(thread.progressNote),
+    ...('excerpt' in thread ? { excerpt: note(thread.excerpt) } : {}),
+    ...('messages' in thread ? {
+      resolutionNote: note(thread.resolutionNote),
+      messages: thread.messages.map(m => ({
+        ...m, author: authorToEnglish(m.author), body: m.role === 'reporter' ? m.body : reporterNoteToEnglish(m.body),
+      })),
+    } : {}),
+  };
 }
 
 export class WidgetApiError extends Error {
@@ -55,6 +72,10 @@ export class WidgetApiClient {
   constructor(private readonly opts: WidgetApiOptions) {
     this.baseUrl = opts.endpoint.trim().replace(/\/+$/, '').replace(/\/v1\/feedback$/, '');
     this.tokenKey = `shipbox_reporter_token:${opts.appId}`;
+  }
+
+  private localize<T extends ReporterThreadSummary | ReporterThreadDetail>(thread: T): T {
+    return this.opts.i18n?.locale === 'en' && thread ? threadToEnglish(thread) : thread;
   }
 
   getStoredToken(): string | null {
@@ -172,7 +193,7 @@ export class WidgetApiClient {
         ...payload,
       }),
     });
-    return { id: data.id, thread: data.thread };
+    return { id: data.id, thread: this.localize(data.thread) };
   }
 
   async listMyThreads(
@@ -197,7 +218,7 @@ export class WidgetApiClient {
       data.viewScope === 'all' || data.viewScope === 'group' || data.viewScope === 'shop'
         ? data.viewScope
         : 'self';
-    return { items: data.items ?? [], unreadCount: data.unreadCount ?? 0, viewScope };
+    return { items: (data.items ?? []).map(item => this.localize(item)), unreadCount: data.unreadCount ?? 0, viewScope };
   }
 
   recordCreateClick(id: string): void {
@@ -211,7 +232,7 @@ export class WidgetApiClient {
     const data = await this.requestJson<{ ok: true; thread: ReporterThreadDetail }>(
       `/v1/me/feedback/${encodeURIComponent(id)}?${qs}`,
     );
-    return data.thread;
+    return this.localize(data.thread);
   }
 
   async replyMyThread(
@@ -234,7 +255,7 @@ export class WidgetApiClient {
         }),
       },
     );
-    return data.thread;
+    return this.localize(data.thread);
   }
 
   getCachedAssetObjectUrl(assetId: string): string | null {

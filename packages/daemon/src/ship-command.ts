@@ -1,3 +1,4 @@
+import { reporterNote } from '@shipbox/core';
 import { Git } from './worktree';
 import { legacyWorkerResult } from './worker-directives';
 import { defaultExecCmd } from './exec';
@@ -21,9 +22,9 @@ export function extractUserFacingResolutionNote(
   fallbackTitle: string,
   deployed: boolean,
 ): string {
-  if (!deployed) return '修改已合入主分支，尚未部署。';
+  if (!deployed) return reporterNote('merged');
   const { summary } = legacyWorkerResult(rawText ?? '');
-  return summary || (fallbackTitle ? `「${fallbackTitle}」的修改已上线。` : '本次修改已上线。');
+  return summary || (fallbackTitle ? reporterNote('shippedTitle', { title: fallbackTitle }) : reporterNote('shipped'));
 }
 
 export async function resolveShipCommand(

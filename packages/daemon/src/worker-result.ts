@@ -1,3 +1,4 @@
+import { reporterNote } from '@shipbox/core';
 import { existsSync } from 'node:fs';
 import { runDeliveryPipeline, type DeliveryPipelineInput } from './delivery-pipeline';
 import { deploymentToReconcile } from './deployment-receipt';
@@ -160,7 +161,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
       triageSummary: defer.brief, workerSummary: rawSummary + '\n\n[代码核查后转入需求池 · 0 提交 · 已附调查简报]',
       updateStatusPayload: {
         kind: 'requirement', status: 'open', aiSummary: defer.brief, digestUpdatedAt: nowIso,
-        ...(defer.topic ? { topic: defer.topic } : {}), progressNote: '已收录至需求池，可随时继续补充资料',
+        ...(defer.topic ? { topic: defer.topic } : {}), progressNote: reporterNote('requirementSaved'),
       },
       primaryReplyPayload: { body: defer.userSummary, status: 'open' },
     });

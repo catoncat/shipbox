@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { AppPlan, FeedbackStatus } from '@shipbox/core';
+import { reporterNote } from '../../core/src/reporter-notes';
 import { isClosedFeedbackStatus } from '../../core/src/types';
 import { BoundaryValidationError } from '../../core/src/validation';
 import type { FeedbackRow } from './db-thread-mappers';
@@ -35,7 +36,7 @@ export function finishPlatform(db: Database, row: FeedbackRow, status?: Feedback
     // A shipped work order can send both a status PATCH and a resolution message.
     const delivery = deliveryFor(db, row.id);
     if (row.status === 'needs_info' && delivery?.afterPlatform && delivery.state === 'offered') {
-      return row.progress_note ?? '个人方案等待确认。';
+      return row.progress_note ?? reporterNote('followUpPending');
     }
     return;
   }
@@ -46,5 +47,5 @@ export function finishPlatform(db: Database, row: FeedbackRow, status?: Feedback
     row.id,
     JSON.stringify({ ...plan, state: 'offered', afterPlatform: true }),
   ]);
-  return '公共部分已处理。需要「' + plan.title + '」的话，可在下方创建或调整个人方案。';
+  return reporterNote('followUpOffer', { title: plan.title });
 }

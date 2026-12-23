@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { AppDelivery } from '../../core/src/delivery';
+import { defaultAuthors, reporterNote } from '../../core/src/reporter-notes';
 import type { InboxStore } from './db';
 
 export function deliveryFor(db: Database, id: string): AppDelivery | undefined {
@@ -37,13 +38,13 @@ export function actOnDelivery(
   const created = delivery.state === 'created',
     failed = delivery.state === 'failed';
   const note = created
-    ? '应用已创建，可在工作台打开并继续调整。'
+    ? reporterNote('appCreated')
     : failed
-      ? '应用未能创建，已转回原反馈继续核查。'
-      : '助手正在创建你的个人应用。';
+      ? reporterNote('appFailed')
+      : reporterNote('appRunning');
   store.addAdminReply(id, {
     role: 'system',
-    author: '工作台',
+    author: defaultAuthors.workspace,
     body: note,
     quickReplies: [],
     progressNote: created ? null : note,

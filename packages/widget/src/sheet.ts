@@ -1,4 +1,3 @@
-import { sourceLabels } from '../../core/src/delivery.ts';
 import type { WidgetApiClient } from './api-client.ts';
 import { AudienceToggle } from './audience-toggle.ts';
 import type { DraftStore } from './draft-store.ts';
@@ -414,14 +413,14 @@ export class FeedbackSheetController {
     if (!showSourceFilter) {
       this.closeSourceMenu();
     } else {
-      const activeLabel = effectiveSource !== 'all' ? (sourceLabels[effectiveSource] || effectiveSource) : '';
+      const activeLabel = effectiveSource !== 'all' ? (this.i18n.formatSource(effectiveSource) || effectiveSource) : '';
       this.sourceLabelEl.textContent = activeLabel;
       this.sourceBtn.classList.toggle('active', effectiveSource !== 'all');
       this.sourceMenuEl.innerHTML = '';
       const totalSourcesCount = availableSources.reduce((sum, item) => sum + item.count, 0);
       const options = [
         { key: 'all', label: s.historyAllSources, count: totalSourcesCount },
-        ...availableSources.map(item => ({ key: item.key, label: sourceLabels[item.key] || item.key, count: item.count })),
+        ...availableSources.map(item => ({ key: item.key, label: this.i18n.formatSource(item.key) || item.key, count: item.count })),
       ];
       for (const opt of options) {
         const btn = document.createElement('button');

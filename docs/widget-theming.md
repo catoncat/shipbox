@@ -21,6 +21,8 @@ Shipbox ships with built-in **English (`en`)** and **Simplified Chinese (`zh`)**
 - `data-locale="auto"` (default): Detects `document.documentElement.lang` first, then `navigator.language`. Any `zh*` locale resolves to Chinese; everything else resolves to English.
 - `data-locale="en"` or `data-locale="zh"`: Forces a specific locale.
 
+Status notes and default author names that Shipbox writes into a thread follow the viewer's locale too, including on older threads. Text written by people or a coding agent is shown as written.
+
 ### Programmatic API & Custom Strings
 
 ```ts

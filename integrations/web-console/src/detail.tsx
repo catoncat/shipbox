@@ -26,15 +26,17 @@ function Now(props: { order: Order }) {
   const fault = () => c.faults().find((f) => f.id === props.order.fault)
   const others = () => (fault()?.orders.length ?? 1) - 1
   const why = () => fault()?.apart.find((a) => a.id === props.order.id)?.why
+  /** 要人拿主意的单，先回答再说。上线收在菜单里，不放在问题旁边。 */
+  const asks = () => props.order.gate === 'owner'
   /** 没出错但停着的单，最该点的那一下。 */
-  const next = (): WorkOrderAction | undefined => ({ held: (['ship', 'run', 'triage'] as const).find((name) => props.order.can.includes(name)), later: 'wake' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]
+  const next = (): WorkOrderAction | undefined => ({ held: (['ship', 'run', 'triage'] as const).find((name) => !(asks() && name === 'ship') && props.order.can.includes(name)), later: 'wake' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]
   return (
     <section class={['now', toneOf(props.order)]}>
       <Show when={fault()} fallback={<>
         <strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show>
         <Show when={next() && props.order.can.includes(next()!)}>
           <div class="acts">
-            <button type="button" class="primary" onClick={() => c.run(props.order.id, next()!)}>{verbFor(props.order, next()!)}</button>
+            <button type="button" class={asks() ? 'plain' : 'primary'} onClick={() => c.run(props.order.id, next()!)}>{verbFor(props.order, next()!)}</button>
             <Show when={props.order.state === 'hand' && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>跳到窗口</button></Show>
             <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>看这一环的设置</button>}</Show>
           </div>

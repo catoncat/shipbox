@@ -1,0 +1,22 @@
+{
+  "name": "@shipbox/web-console",
+  "version": "0.5.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev --host 127.0.0.1 --port 5191",
+    "build": "vp build",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@shipbox/daemon": "workspace:*",
+    "@solidjs/web": "2.0.6",
+    "solid-js": "2.0.6"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "3.0.1",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+    "vite-plus": "1.11.1"
+  }
+}

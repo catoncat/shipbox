@@ -1,0 +1,211 @@
+import { createEffect, createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
+import type { WorkOrderAction } from '@shipbox/daemon/client'
+import { Resume } from './live'
+import { clock, menuFor, money, railOf, span, stages, toneOf, until, useConsole, verbFor, verbs } from './state'
+import { Gallery } from './shots'
+import { Story } from './story'
+import type { Child, Detail, Live, Order, Stage } from './types'
+import { Icon, Menu } from './ui'
+
+const stageName: Record<Stage, string> = { done: '完成', now: '进行中', fail: '停在这里', todo: '还没开始', skip: '不需要' }
+const Rail = (props: { at: Stage[] }) => (
+  <ol class="rail">
+    <For each={props.at} keyed={false}>
+      {(stage, i) => (
+        <li class={stage()} aria-label={`${stages[i]}：${stageName[stage()]}`}>
+          <i><Show when={stage() === 'done'}><Icon name="check" size={11} /></Show><Show when={stage() === 'fail'}><Icon name="x" size={11} /></Show></i><span>{stages[i]}</span>
+        </li>
+      )}
+    </For>
+  </ol>
+)
+
+/** 停在哪、Shipbox 接下来会怎么做、你能点哪一下。 */
+function Now(props: { order: Order }) {
+  const c = useConsole()
+  const fault = () => c.faults().find((f) => f.id === props.order.fault)
+  const others = () => (fault()?.orders.length ?? 1) - 1
+  const why = () => fault()?.apart.find((a) => a.id === props.order.id)?.why
+  /** 没出错但停着的单，最该点的那一下。 */
+  const next = (): WorkOrderAction | undefined => ({ held: (['ship', 'run', 'triage'] as const).find((name) => props.order.can.includes(name)), later: 'wake' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]
+  return (
+    <section class={['now', toneOf(props.order)]}>
+      <Show when={fault()} fallback={<>
+        <strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show>
+        <Show when={next() && props.order.can.includes(next()!)}>
+          <div class="acts">
+            <button type="button" class="primary" onClick={() => c.run(props.order.id, next()!)}>{verbFor(props.order, next()!)}</button>
+            <Show when={props.order.state === 'hand' && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>跳到窗口</button></Show>
+            <Show when={props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate())}>看这一环的设置</button>}</Show>
+          </div>
+        </Show>
+      </>}>
+        {(f) => (
+          <>
+            <strong>{f().title}</strong>
+            <p>{why() ?? f().text}<Show when={f().due}> 下一次在 {until(f().due!, c.now())}。</Show><Show when={others()}> 还有 {others()} 单也停在这里。</Show></p>
+            <Show when={f().error}><code class="error">{f().error}</code></Show>
+            <div class="acts">
+              <Show when={f().fix}>{(fix) => <button type="button" class="primary" onClick={() => c.inspect(fix().node)}>{fix().name}</button>}</Show>
+              <Resume fault={f()} class={f().fix ? 'plain' : 'primary'} />
+            </div>
+          </>
+        )}
+      </Show>
+    </section>
+  )
+}
+
+function Running(props: { order: Order }) {
+  const c = useConsole()
+  const live = (): Live => { const l = c.live(); return l?.id === props.order.id ? l : { id: '', steps: [], helpers: [], files: [] } }
+  return (
+    <section class="running">
+      <header><i class="spin" /><strong>{props.order.round ? `第 ${props.order.round} 轮，` : ''}{props.order.label}</strong><time>{span((c.now() - props.order.at) / 1000)}</time></header>
+      <Show when={!live().said && props.order.now}><p class="said">{props.order.now}</p></Show>
+      <ul class="plan"><For each={live().steps} keyed={false}>{(step) => <li class={step().state}><i><Show when={step().state === 'done'}><Icon name="check" size={14} /></Show></i>{step().title}</li>}</For></ul>
+      <Show when={live().said}><p class="said">{live().said}</p></Show>
+      <Show when={live().helpers.length}><h3>子代理</h3>
+        <ul class="helpers"><For each={live().helpers} keyed={(h) => h.id}>{(h) => <li><i class={h().active ? 'spin' : 'over'} /><span>{h().last}</span><small>{h().steps} 步 · {span(h().sec)}</small></li>}</For></ul>
+      </Show>
+      <Show when={live().files.length}><h3>正在改的文件</h3>
+        <ul class="files"><For each={live().files} keyed={false}>{(f) => <li><b class={added(f().mark) ? 'add' : ''}>{added(f().mark) ? '新增' : f().mark === 'D' ? '删除' : '修改'}</b><code>{f().path}</code></li>}</For></ul>
+      </Show>
+    </section>
+  )
+}
+
+const added = (mark: string) => mark === 'A' || mark === '??'
+
+function Children(props: { kids: Child[] }) {
+  const c = useConsole()
+  return (
+    <section><h2>子单<span>按顺序做</span></h2>
+      <ol class="group kids chain">
+        <For each={props.kids} keyed={(k) => k.id}>
+          {(kid) => (
+            <li class={kid().state}>
+              <button type="button" onClick={() => c.open(kid().id)}>
+                <i class="no"><Show when={kid().state === 'done'} fallback={kid().seq}><Icon name="check" size={12} /></Show></i>
+                <span><strong>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
+                <em>{c.orders().find((o) => o.id === kid().id)?.label ?? kid().label}</em>
+              </button>
+            </li>
+          )}
+        </For>
+      </ol>
+    </section>
+  )
+}
+
+function Facts(props: { order: Order; detail: Detail }) {
+  const c = useConsole()
+  const rows = (): Detail['facts'] => [...(props.order.person ? [{ name: '提交人', value: props.order.person }] : []), { name: '项目', value: props.order.app }, ...props.detail.facts]
+  return (
+    <div class="facts">
+      <dl>
+        <For each={rows()} keyed={false}>
+          {(fact) => <div><dt>{fact().name}</dt><dd><Show when={fact().copy} fallback={fact().value}><button type="button" title={`复制 ${fact().value}`} onClick={() => { void navigator.clipboard?.writeText(fact().value); c.say({ text: `已复制${fact().name}` }) }}><code>{fact().short ?? fact().value}</code></button></Show></dd></div>}
+        </For>
+      </dl>
+      <Show when={props.detail.linked.length}><details class="logs linked"><summary>合并的反馈<small>{props.detail.linked.length} 条</small></summary><For each={props.detail.linked} keyed={false}>{(m) => <p><small>{m().name} · {clock(m().at)}</small>{m().text}</p>}</For></details></Show>
+      <Show when={props.detail.logs.length}><details class="logs"><summary>页面诊断<small>{props.detail.logs.length} 条</small></summary><For each={props.detail.logs} keyed={false}>{(line) => <code>{line()}</code>}</For></details></Show>
+    </div>
+  )
+}
+
+function Meters(props: { order: Order; detail: Detail }) {
+  const d = () => props.detail
+  const redo = () => [d().rework && `返工 ${d().rework} 次`, d().retry && `自动再试 ${d().retry} 次`].filter(Boolean).join(' · ')
+  return (
+    <dl class="meters">
+      <div><dt>花费</dt><dd>{money(props.order.cost)}</dd><small>{d().triage ? `其中判断 ${money(d().triage)}` : ''}</small></div>
+      <div><dt>用时</dt><dd>{d().spent.total === undefined ? '—' : span(d().spent.total!)}</dd><small>{[d().spent.work && `AI 干活 ${span(d().spent.work!)}`, d().spent.wait && `等提交人 ${span(d().spent.wait!)}`].filter(Boolean).join(' · ')}</small></div>
+      <div><dt>轮次</dt><dd>{props.order.round ? `${props.order.round} 轮` : '—'}</dd><small>{redo() || (props.order.round ? '没有返工' : '还没开始改')}</small></div>
+    </dl>
+  )
+}
+
+function Body(props: { order: Order }) {
+  const c = useConsole()
+  return (
+    <Show when={c.detail()?.id === props.order.id && c.detail()} fallback={<div class="empty"><Icon name="alert" size={30} /><b>{c.detailError()}</b><button type="button" class="plain" onClick={c.reload}>再读一次</button></div>}>
+      {(d) => (
+        <div class="page">
+          <div class="story">
+            <Rail at={railOf(props.order)} />
+            <Show when={props.order.live} fallback={<Now order={props.order} />}><Running order={props.order} /></Show>
+            <Meters order={props.order} detail={d()} />
+            <Show when={d().children.length}><Children kids={d().children} /></Show>
+            <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
+            <Show when={d().story.length}><Story entries={d().story} /></Show>
+          </div>
+          <Facts order={props.order} detail={d()} />
+        </div>
+      )}
+    </Show>
+  )
+}
+
+/** 默认说给 AI。要直接回提交人时再切换。 */
+function Composer(props: { order: Order }) {
+  const c = useConsole()
+  const [text, setText] = createSignal('')
+  const [to, setTo] = createSignal<'note' | 'reply'>('note')
+  createEffect(() => props.order.id, () => { setText(''); setTo('note') }, { defer: true })
+  const hint = () => (to() === 'reply' ? `回复${props.order.person}` : props.order.live ? '边做边补充要求' : props.order.state === 'done' ? '哪里还不对，发出去就返工' : props.order.state === 'hand' ? '交还以后 AI 会看到' : props.order.state === 'later' ? '放回来做时 AI 会看到' : '告诉 AI 怎么做，发出去就接着做')
+  return (
+    <form class="composer" onSubmit={async (e) => {
+      e.preventDefault()
+      const body = text().trim()
+      if (!body) return
+      onFlush(() => setText(''))
+      if (!(await c.run(props.order.id, to(), body))) setText(body)
+    }}>
+      <Show when={props.order.person && props.order.can.includes('reply')}>
+        <Menu label="说给谁" class="target" side="up" trigger={<>{to() === 'note' ? 'AI' : props.order.person}<Icon name="updown" size={12} /></>}>
+          <For each={['note', 'reply'] as const}>
+            {(t) => <button type="button" class="item" data-close onClick={() => setTo(t)}><span>{t === 'note' ? 'AI' : props.order.person}<small>{t === 'note' ? '只有 AI 看得到' : '提交人会收到'}</small></span><Show when={to() === t}><Icon name="check" size={16} /></Show></button>}
+          </For>
+        </Menu>
+      </Show>
+      <input id="reply" autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
+      <button type="submit" class="send" aria-label="发送" disabled={!text().trim()}><Icon name="up" size={17} /></button>
+    </form>
+  )
+}
+
+/** 工单详情从右边滑出来，盖住一部分页面，左边的表还能点。 */
+export function DetailPane() {
+  const c = useConsole()
+  let scroller: HTMLDivElement | undefined
+  createEffect(() => c.currentId(), () => { scroller?.scrollTo(0, 0) }, { defer: true })
+  const parent = createMemo(() => c.orders().find((o) => o.id === c.current()?.parent))
+  return (
+    <aside class="detail" aria-label="工单详情" data-open={c.currentId() ? '' : undefined}>
+      <Loading>
+        <Show when={c.current()}>
+          {(order) => (
+            <>
+              <header class="bar">
+                <button type="button" class="round" aria-label="关闭" onClick={c.close}><span class="phone-only"><Icon name="back" size={22} /></span><span class="wide-only"><Icon name="x" size={17} /></span></button>
+                <p class="crumb"><Show when={parent()} fallback={`${order().app} · ${order().source}`}>{(p) => <button type="button" onClick={() => c.open(p().id)}><Icon name="split" size={14} />{p().title}</button>}</Show></p>
+                <Menu label="更多操作" class="round" trigger={<Icon name="more" size={20} />}>
+                  <For each={menuFor(order())}>
+                    {(name) => <button type="button" class={['item', { danger: name === 'drop' || name === 'cancel' }]} data-close onClick={() => c.run(order().id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbFor(order(), name)}</span></button>}
+                  </For>
+                  <Show when={c.detail()?.id === order().id && c.detail()!.blocked.find((b) => b.name === 'run')}>{(b) => <p class="menu-note">{b().why}</p>}</Show>
+                </Menu>
+              </header>
+              <div class="scroll" ref={(el) => { scroller = el }}>
+                <h1>{order().title}</h1>
+                <Loading on={c.currentId()} fallback={<div class="empty slow">正在读取</div>}><Body order={order()} /></Loading>
+              </div>
+              <footer><Composer order={order()} /></footer>
+            </>
+          )}
+        </Show>
+      </Loading>
+    </aside>
+  )
+}

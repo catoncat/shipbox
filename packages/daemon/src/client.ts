@@ -2,11 +2,15 @@
 // Keep this module and its imports free of Node APIs so a browser bundle can use it.
 export { isAgentRunnerKind, isModelCompatibleWithRunner, isPiModel } from './runner-models';
 export { resolutionLabel } from './resolution';
-export type { CloudFeedbackSummaryLite } from './http-api';
+export { extractConciseResolution } from './work-order-overview';
+export type { ErrorFamily } from './error-families';
+export type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite } from './http-api';
+export type { InboxItem } from './http-helpers';
+export type { OperatorNote } from './operator-notes';
 export type { SelfHealSessionState, SelfHealStatusSnapshot } from './self-heal-status';
 export type { WorkOrderActivityTimeline } from './worker-timeline';
 export type {
-  AgentRunnerKind, DaemonLocalConfig, DaemonMode, InboxLeadBucket, InboxOverviewHighlight, InboxOverviewStats, IntakeStep,
+  AgentRunnerKind, AppPolicyOverride, DaemonLocalConfig, DaemonMode, InboxLeadBucket, InboxOverviewHighlight, InboxOverviewStats, IntakeStep,
   ResolutionKind, ResolvedDaemonPolicy, TriageRoute, WorkerLivePhase, WorkerLiveProgress, WorkOrderMetrics, WorkOrderProofRecord,
   WorkOrderProofScreenshot, WorkOrderRound, WorkOrderRoundOutcome, WorkOrderRoundTrigger, WorkOrderStatus,
 } from './types';
@@ -33,6 +37,9 @@ export interface WorkOrderIssue {
   readonly message: string;
   readonly providerStatus?: number;
 }
+
+/** The steps of the pipeline in order. */
+export type WorkOrderStage = 'intake' | 'verify' | 'triage' | 'work' | 'check' | 'merge' | 'deploy';
 
 /** Why automatic recovery gave up. */
 export type WorkOrderRecoveryStop = 'attempts' | 'budget' | 'stale' | 'environment' | 'unverifiable' | 'edited' | 'reverted';

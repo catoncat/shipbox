@@ -18,7 +18,7 @@
     "integrations/*"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p integrations/web-console",
     "test": "bun test",
     "docs:check": "bun scripts/check-docs.ts",
     "verify:state": "bun .agents/skills/verify-daemon-state/verify.ts",
@@ -26,8 +26,9 @@
     "demo": "bun run scripts/demo.ts",
     "build:widget": "bun run packages/widget/build.ts",
     "build:bar": "bun run integrations/metrix-bar/build.ts",
+    "build:web": "bun run --cwd integrations/web-console build",
     "reload:bar": "bun run scripts/reload-metrix-bar.ts",
-    "build": "bun run build:widget && bun run build:bar && bun run typecheck",
+    "build": "bun run build:widget && bun run build:bar && bun run build:web && bun run typecheck",
     "dev:server": "bun --watch packages/server/src/main.ts",
     "install:local": "bun run scripts/install-local.ts",
     "lint": "oxlint -c .oxlintrc.json packages integrations scripts",
@@ -42,5 +43,8 @@
     "fast-check": "3.23.2",
     "oxlint": "1.89.0",
     "typescript": "^5.8.3"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001"
   }
 }

@@ -1,5 +1,7 @@
 # Shipbox Inbox for Metrix.Bar
 
+For a browser instead of the menu bar, use the [web console](../integrations/web-console/README.md). `web/` is its built page.
+
 [Download the dashboard](shipbox-inbox.bar) · [Source template](../integrations/metrix-bar/template.xml) · [Local API](../docs/api-reference.md) · [Metrix.Bar](https://metrix.bar)
 
 ## 在 Mac 上使用

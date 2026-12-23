@@ -96,8 +96,10 @@ Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
+| `GET` | `/` | Redirects to the web console |
+| `GET` | `/console/*` | The built [web console](../integrations/web-console/README.md) |
 | `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status |
-| `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|deferred\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket` |
+| `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|deferred\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket`. `stage` says where each order is in the pipeline, or where it stopped. `pendingNotes` counts what a person added since the last run |
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |
 | `GET` | `/api/observations/:id` | Read a pending finding before taking action |
 | `POST` | `/api/observations/:id/review` | Forward the same `decision` as the admin review route |

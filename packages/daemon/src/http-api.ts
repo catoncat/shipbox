@@ -30,6 +30,7 @@ import type { SelfHealTriggerResult } from './self-heal';
 import type { SelfHealDismissResult, SelfHealFocusResult, SelfHealStatusSnapshot } from './self-heal-status';
 import { discoverInstalledSkills } from './skills';
 import type { AvailableModelsSnapshot } from './model-discovery';
+import { registerWebConsole } from './web-console';
 import { computeInboxOverviewStats } from './work-order-history';
 import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
@@ -226,7 +227,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       const cloud = collectWorkOrderThreadIds(wo).map(id => feedback.get(id)).find(Boolean) ?? null;
       const metrics = computeMetricsFromBatch(wo, cloud, history);
       const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
-      const workOrder = serializeWorkOrder(wo, cloud, live ?? null, metrics, history.runs.get(wo.id), workOrderActions(actions, wo), recoveryOf(wo));
+      const workOrder = serializeWorkOrder(
+        wo, cloud, live ?? null, metrics, history.runs.get(wo.id), history.deliveries.get(wo.id), workOrderActions(actions, wo), recoveryOf(wo),
+      );
       return { workOrder, cloud, metrics };
     });
     return { entries, page: filterAndSortByBucket(entries, bucket) };
@@ -247,6 +250,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   });
   app.notFound(c => c.json({ ok: false, code: 'not_found', error: 'Not found' }, 404));
   app.use('*', loopbackMutationGuard);
+  registerWebConsole(app);
 
   app.get('/api/health', async c => {
     const rt = deps.getRuntimeState();
@@ -322,9 +326,10 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const { entries, page } = orderList(scoped, feedback, bucket, progress);
     const overview = { ...computeInboxOverviewStats(entries), deliveryPeople };
     const baseUrl = localBaseUrl();
+    const notes = deps.store.operatorNotes.waiting();
     const items = page
       .filter(({ workOrder }) => bucket !== 'actionable' || !pending.has(workOrder.id))
-      .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl))
+      .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl, notes.get(workOrder.id)))
       .filter(it => {
         if (!needle) return true;
         const fields: Array<string | null | undefined> = [
@@ -377,7 +382,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const withState = (o: WorkOrderRecord) => ({ ...o, issue: workOrderIssue(o), takeover: workOrderTakeover(o), recovery: recoveryOf(o) });
     const parent = wo.parentId ? deps.store.getWorkOrder(wo.parentId) : null;
     return c.json({
-      ok: true, workOrder: serializeWorkOrder(wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), available, recoveryOf(wo)),
+      ok: true, workOrder: serializeWorkOrder(
+        wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deps.store.deliveries.list(wo.id), available, recoveryOf(wo),
+      ),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
       primaryThread, linkedThreads,

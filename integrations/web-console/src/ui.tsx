@@ -1,0 +1,103 @@
+import { createUniqueId, onSettled } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+
+const paths: Record<string, string> = {
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  message: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>',
+  pause: '<circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/>',
+  archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  updown: '<path d="m7 15 5 5 5-5M7 9l5-5 5 5"/>',
+  up: '<path d="m5 12 7-7 7 7M12 19V5"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  play: '<path d="M6 4.5v15a1 1 0 0 0 1.53.85l12-7.5a1 1 0 0 0 0-1.7l-12-7.5A1 1 0 0 0 6 4.5z"/>',
+  redo: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
+  box: '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12M3.3 7 12 12l8.7-5"/>',
+  bug: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
+  bulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4"/>',
+  chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>',
+  split: '<path d="M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.17-2.87L3 3M15 9l6-6"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  merge: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
+  bell: '<path d="M10.27 21a2 2 0 0 0 3.46 0"/><path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/>',
+  flow: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
+  gear: '<path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>'
+}
+export function Icon(props: { name: string; size?: number }) {
+  return (
+    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width={props.size ?? 18} height={props.size ?? 18} innerHTML={paths[props.name]} />
+  )
+}
+
+/** 手机上把底部面板往下拖就关掉。电脑上是普通菜单，不受影响。 */
+function sheet(el: HTMLElement) {
+  let from = 0
+  let moved = 0
+  const phone = matchMedia('(width < 44rem)')
+  el.addEventListener('touchstart', (e) => { from = phone.matches && el.scrollTop <= 0 ? e.touches[0]!.clientY : 0 }, { passive: true })
+  el.addEventListener('touchmove', (e) => {
+    if (!from) return
+    moved = Math.max(0, e.touches[0]!.clientY - from)
+    if (moved && e.cancelable) e.preventDefault()
+    el.style.translate = `0 ${moved}px`
+    el.style.transitionDuration = '0s'
+  }, { passive: false })
+  const end = () => {
+    el.style.translate = el.style.transitionDuration = ''
+    if (moved > el.offsetHeight / 4) el.hidePopover()
+    from = moved = 0
+  }
+  el.addEventListener('touchend', end)
+  el.addEventListener('touchcancel', end)
+}
+
+/** 菜单。电脑上贴着按钮弹出，手机上是底部面板。层级、点外面关闭和 Esc 都由浏览器的 Popover 负责。 */
+export function Menu(props: { label: string; class?: JSX.HTMLAttributes<HTMLButtonElement>['class']; side?: 'up'; trigger: JSX.Element; children: JSX.Element }) {
+  const id = createUniqueId()
+  let panel!: HTMLDivElement
+  return (
+    <>
+      <button type="button" class={props.class} aria-label={props.label} popovertarget={id}>{props.trigger}</button>
+      <div
+        id={id} popover="auto" class={['menu', props.side]} ref={[(el: HTMLDivElement) => { panel = el }, sheet]}
+        onClick={(e) => { if ((e.target as Element).closest('[data-close]')) panel.hidePopover() }}
+      >
+        {props.children}
+      </div>
+    </>
+  )
+}
+
+export function Segments<T extends string>(props: { label: string; value: T; options: [T, string][]; onPick: (value: T) => void }) {
+  return (
+    <div class="segments" role="group" aria-label={props.label} style={{ '--n': props.options.length, '--i': props.options.findIndex(([v]) => v === props.value) }}>
+      {props.options.map(([value, name]) => (
+        <button type="button" aria-pressed={props.value === value ? 'true' : 'false'} onClick={() => props.onPick(value)}>{name}</button>
+      ))}
+    </div>
+  )
+}
+
+export const Switch = (props: { label: string; on: boolean; onFlip: (on: boolean) => void }) => (
+  <button type="button" role="switch" class="switch" aria-label={props.label} aria-checked={props.on ? 'true' : 'false'} onClick={() => props.onFlip(!props.on)} />
+)
+
+export function useKey(handler: (e: KeyboardEvent) => void) {
+  onSettled(() => {
+    document.addEventListener('keydown', handler)
+    return () => document.removeEventListener('keydown', handler)
+  })
+}

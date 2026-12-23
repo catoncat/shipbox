@@ -1,0 +1,66 @@
+import { createMemo, For, Show } from 'solid-js'
+import * as api from './api'
+import { clock, money, span, useConsole } from './state'
+import { Board } from './shell'
+import type { Stats } from './types'
+
+const buckets: Record<string, string> = { '≤5m': '5 分内', '5–15m': '5–15 分', '15–30m': '15–30 分', '30–60m': '30–60 分', '>1h': '1 小时以上' }
+function Spans(props: { list: Stats['leadBuckets'] }) {
+  const top = () => Math.max(1, ...props.list.map((s) => s.count))
+  const all = () => props.list.reduce((n, s) => n + s.count, 0) || 1
+  return (
+    <ol class="chart" aria-label="从收到到解决用了多久">
+      <For each={props.list} keyed={false}>
+        {(s) => (
+          <li tabindex="0" aria-label={`${buckets[s().label] ?? s().label}：${s().count} 单`} data-tip={`${s().count} 单，占 ${Math.round((s().count / all()) * 100)}%`}>
+            <b>{s().count}</b><i style={{ height: `${(s().count / top()) * 7.5}rem` }} /><span>{buckets[s().label] ?? s().label}</span>
+          </li>
+        )}
+      </For>
+    </ol>
+  )
+}
+
+const tiles = (s: Stats): [name: string, value: string, note: string][] => [
+  ['上线', `${s.deployedCount} 单`, `${s.openCount} 单在途`],
+  ['解决用时中位数', s.medianLeadSec === null ? '—' : span(s.medianLeadSec), s.p90LeadSec === null ? '' : `九成在 ${span(s.p90LeadSec)} 内`],
+  ['一次做对', s.oneShotRate === null ? '—' : `${Math.round(s.oneShotRate * 100)}%`, `${s.reworkOrders} 单返工过`],
+  ['平均每单', s.avgCostCny === null ? '—' : money(s.avgCostCny), `一共 ${money(s.totalOwnCostCny)}`]
+]
+
+function Report() {
+  const c = useConsole()
+  const data = createMemo(async () => api.stats(c.app()).catch(() => null))
+  const hard = (s: Stats) => s.highlights.filter((h) => h.roundCount > 1 || h.reworkCount || h.retryCount)
+  return (
+    <Show when={data()} fallback={<div class="empty"><b>没有读到</b></div>}>
+      {(s) => (
+        <div class="report">
+          <dl class="meters tiles"><For each={tiles(s())} keyed={false}>{(t) => <div><dt>{t()[0]}</dt><dd>{t()[1]}</dd><small>{t()[2]}</small></div>}</For></dl>
+          <section><h2>解决时间分布<span>{s().shippedCount} 单</span></h2><Spans list={s().leadBuckets} /></section>
+          <div class="pairs even">
+            <section><h2>返工和重试最多的</h2>
+              <Show when={hard(s()).length} fallback={<p class="none flat">还没有</p>}>
+                <div class="group"><For each={hard(s())} keyed={(h) => h.workOrderId}>
+                  {(h) => (
+                    <button type="button" class="line-row" onClick={() => c.open(h().workOrderId)}>
+                      <span><strong>{h().title}</strong><small>{[`${h().roundCount} 轮`, h().reworkCount && `返工 ${h().reworkCount} 次`, h().retryCount && `重试 ${h().retryCount} 次`, h().totalLeadSec !== null && span(h().totalLeadSec!)].filter(Boolean).join(' · ')}</small></span>
+                    </button>
+                  )}
+                </For></div>
+              </Show>
+            </section>
+            <section><h2>最近上线</h2>
+              <Show when={s().recentDeployments.length} fallback={<p class="none flat">还没有</p>}>
+                <div class="group"><For each={s().recentDeployments} keyed={(d) => d.workOrderId}>
+                  {(d) => <button type="button" class="line-row" onClick={() => c.open(d().workOrderId)}><span><strong>{d().title}</strong><small>{d().appId}<Show when={d().shippedAt}> · {clock(Date.parse(d().shippedAt!))}</Show></small></span><small>{money(d().ownCostCny)}</small></button>}
+                </For></div>
+              </Show>
+            </section>
+          </div>
+        </div>
+      )}
+    </Show>
+  )
+}
+export const StatsPage = () => <Board name="交付" title="交付"><Report /></Board>

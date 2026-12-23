@@ -34,7 +34,7 @@ jobs:
         run: bun run build
 
       - name: Check dashboard source matches the download
-        run: git diff --exit-code -- dashboards/shipbox-inbox.bar
+        run: git diff --exit-code -- dashboards
 
       - name: Run unit & integration tests
         run: bun test

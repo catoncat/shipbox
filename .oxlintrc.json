@@ -33,7 +33,7 @@
       }
     },
     {
-      "files": ["integrations/*/src/**/*.ts"],
+      "files": ["integrations/*/src/**/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": ["error", {
           "patterns": [{

@@ -7,7 +7,7 @@ const errors: string[] = [];
 const reference = read('docs/api-reference.md');
 const documented = new Set<string>();
 for (const row of reference.split('\n')) {
-  const path = row.match(/^\| ([^|]+)\| `(\/[^`?]+)/);
+  const path = row.match(/^\| ([^|]+)\| `(\/[^`?]*)/);
   if (!path) continue;
   for (const [, method] of path[1]!.matchAll(/`(GET|POST|PATCH|PUT|DELETE)`/g)) {
     documented.add(method + ' ' + path[2]);

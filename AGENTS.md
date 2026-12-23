@@ -18,6 +18,7 @@ Shipbox is a Bun + TypeScript monorepo organized into three composable Unix laye
 - **L3 — Autonomous Daemon & Optional Integrations**:
   - `packages/daemon/` (**AGPL-3.0**): `shipboxd` SSE consumer, triage engine (`heuristic` / `runner` / `agy-acp`), isolated git-worktree worker runner, single-file lifecycle hooks (`~/.config/shipbox/hooks.ts`), and loopback HTTP control API (`127.0.0.1:4195`).
   - `integrations/metrix-bar/` (**AGPL-3.0**): Optional macOS Metrix.Bar console compiled to `dashboards/shipbox-inbox.bar`.
+  - `integrations/web-console/` (**AGPL-3.0**): Browser console (Solid 2, Vite+) built into `dashboards/web/` and served by the daemon at `/console/`.
   - `integrations/example-console/` (**AGPL-3.0**): Small terminal console on the public daemon API. Consoles import daemon code only from `@shipbox/daemon/client`. Action rules live in `packages/daemon/src/work-order-eligibility.ts`.
   - `skills/`: Built-in `SKILL.md` playbooks for agents integrating, self-hosting, or customizing Shipbox.
 
@@ -51,7 +52,7 @@ Run the gates corresponding to your changes:
 ```bash
 bun run lint        # oxlint across packages/, integrations/, scripts/
 bun run typecheck   # tsc --noEmit
-bun run build       # builds widget.iife.js, dashboards/shipbox-inbox.bar, and runs typecheck
+bun run build       # builds widget.iife.js, both dashboards, and runs typecheck
 bun run docs:check  # links, skills and public interfaces
 bun test            # full Bun test suite
 bun run verify:state
@@ -60,4 +61,5 @@ bun run verify:state
 Additional targeted checks:
 - **Widget screenshot capture (`packages/widget/src/capture.ts`)**: `bun run build:widget && bun run test:widget:chrome` (add `-- --allow-missing-chrome` in environments without Chrome).
 - **Metrix.Bar console (`integrations/metrix-bar/`)**: `bun run build:bar && bun test packages/cli/test/metrix-bar-dashboard.test.ts`. **Always reload the live local Metrix.Bar dashboard afterward** via `bun run reload:bar` (uses `$METRIX_BAR_URL` and `$METRIX_BAR_TOKEN` from the environment; never skip reloading or print the token).
+- **Web console (`integrations/web-console/`)**: `bun run build:web && bun test integrations/web-console`. Commit `dashboards/web/` with the source.
 - **Local daemon reload**: Use `shipbox daemon restart --drain` to wait for active work. The default restart can preserve detached workers. Check `/api/health` for the event connection and active workers after restart.

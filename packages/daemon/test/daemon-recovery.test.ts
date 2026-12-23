@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startDelivery } from '../src/delivery-attempt';
 import { newDeploymentReceipt } from '../src/deployment-receipt';
 import { createDaemonHttpApp, type DaemonHttpServerDeps } from '../src/http-api';
+import { explainCheckFailure } from '../src/install-failure';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { loadDaemonLocalConfig, resolvePolicyForApp } from '../src/policy';
 import { WorkRecovery } from '../src/recovery';
@@ -230,8 +231,9 @@ test('a branch that was checked against a broken main receives the repair before
   git(repoRoot, 'add', '.');
   git(repoRoot, 'commit', '-qm', 'repair main');
 
+  let n = 0;
   const prepare = async (error: string, trigger: 'recover' | 'retry' = 'recover') => {
-    const wo = failedRuns(store, `wo_main_${trigger}`, [['initial', error]]);
+    const wo = failedRuns(store, `wo_main_${n++}`, [['initial', error]]);
     const running = claimWorkOrderExecution(store, wo.id, { ownerKind: 'acp', trigger, expectedEpoch: wo.executionEpoch });
     return prepareRecovery(store, running, { repoRoot, worktreePath, branchName, workOrderId: wo.id, execCmd: defaultExecCmd });
   };
@@ -241,6 +243,11 @@ test('a branch that was checked against a broken main receives the repair before
 
   git(repoRoot, 'commit', '-q', '--allow-empty', '-m', 'second repair');
   expect(await prepare('已跳过自动自修，待主干修复后重试', 'retry')).toContain('已并入最新主干');
+
+  // The branch holds the lockfile that main has repaired since. An outage has nothing to do with main.
+  git(repoRoot, 'commit', '-q', '--allow-empty', '-m', 'repair the lockfile');
+  expect(await prepare(`${INSTALL}\nconnect ECONNREFUSED 192.0.2.1:443`)).toBeNull();
+  expect(await prepare(`${INSTALL}\nERR_PNPM_OUTDATED_LOCKFILE`)).toContain('已并入最新主干');
 });
 
 const QUOTA = 'RESOURCE_EXHAUSTED: quota exceeded';
@@ -376,4 +383,79 @@ test('only orders with the same recorded cause form a fault, and none is publish
   expect(await (await post(conflict.id)).json()).toMatchObject({ resumed: ['wo_4'], blocked: [] });
   expect(await p.step(0)).toBe('wo_4');
   expect(p.store.runs.list('wo_live')).toHaveLength(2);
+});
+
+const INSTALL = '依赖安装失败（pnpm install，退出码 1）';
+const NO_TOOL = '项目验证失败（退出码 127）\nsh: vitest: command not found';
+
+test('a failed installation is the cause only when the checks miss something', () => {
+  for (const [code, check] of [
+    ['install_failed', NO_TOOL],
+    ['install_failed', '项目验证失败（退出码 1）\nerror: Cannot find package "hono" from "/w/src/app.ts"'],
+    // The repair step adds this when every failing file is outside the order's change. The main branch is not at fault here.
+    ['install_failed', "项目验证失败（退出码 2）\nsrc/a.ts(1,1): error TS2307: Cannot find module 'hono'（门禁报错仅涉及本工单未修改的文件，待主干修复后重试）"],
+    // An optional setup script can fail on every order. A defect in the order's own code must stay visible.
+    ['failed', "项目验证失败（退出码 2）\nsrc/a.ts(1,1): error TS2307: Cannot find module './cart'"],
+    ['failed', '项目验证失败（退出码 1）\n(fail) cart total [12.10ms]'],
+  ] as const) {
+    const text = explainCheckFailure(`${INSTALL}\nERR_PNPM_OUTDATED_LOCKFILE`, check);
+    expect([check, errorIssueCode(text)]).toEqual([check, code]);
+    expect(text).toContain(check);
+    expect(text).toContain(INSTALL);
+  }
+  expect(explainCheckFailure(null, NO_TOOL)).toBe(NO_TOOL);
+
+  const store = openStore();
+  let n = 0;
+  const plan = (output: string, tries = 0, step = INSTALL) => {
+    const error = `${step}\n${output}\n${NO_TOOL}`;
+    return planRecovery(store, failedRuns(store, `wo_${n++}`, [['initial', error], ...Array.from({ length: tries }, () => ['recover', error] as const)]), policy);
+  };
+  const outage = 'ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR: tcp connect error: Connection refused (os error 61)';
+  expect(plan(outage, 6)).toMatchObject({ cause: 'install_failed', action: 'resume', state: 'scheduled' });
+  // The check says "command not found" as well. That is a result of the outage and not a missing installer.
+  expect(plan('sh: pnpm: command not found', 0, '依赖安装失败（pnpm install，退出码 127）')).toMatchObject({ state: 'stopped', reason: 'environment' });
+  expect(plan('ERR_PNPM_OUTDATED_LOCKFILE')).toMatchObject({ action: 'resume' });
+  expect(plan('ERR_PNPM_OUTDATED_LOCKFILE', 1)).toMatchObject({ state: 'stopped', reason: 'attempts' });
+});
+
+test('orders whose installation fails form one fault, and retries cost nothing until it works', async () => {
+  const p = pipeline({ runnerCommand: finish });
+  const registry = path.join(p.homeDir, 'registry-up');
+  const agentRuns = path.join(p.homeDir, 'agent-runs');
+  const down = (output: string, code: number) => `test -e '${registry}' || { echo "$(basename "$PWD"): ${output}" >&2; exit ${code}; }`;
+  const commands = {
+    runnerCommand: `echo x >> '${agentRuns}'; ${finish.replace('echo done >', 'echo done >>')}`,
+    bootstrapCommand: down('connect ECONNREFUSED 192.0.2.1:443', 1), verifyCommand: down('tsc: command not found', 127),
+  };
+  p.configure(commands);
+  const paid = () => readFileSync(agentRuns, 'utf8').length / 2;
+  const ids = ['wo_a', 'wo_b'];
+  for (const id of ids) await p.run(id);
+  failedRuns(p.store, 'wo_other', [['initial', '项目验证失败（退出码 1）\n(fail) cart total']]);
+  const fault = () => p.recovery.faults().find(item => item.cause === 'install_failed')!;
+  expect(fault()).toMatchObject({ appId: 'app', state: 'waiting' });
+  expect(fault().message).toStartWith('依赖安装失败（bootstrapCommand，退出码 1）');
+  expect(fault().orders.map(order => order.id).toSorted()).toEqual(ids);
+  expect(paid()).toBe(2);
+
+  p.configure({ ...commands, autoRecover: false });
+  p.recovery.resumeFault(fault().id);
+  expect(await p.step(0)).not.toBeNull();
+  expect(await p.step(0)).toBeNull();
+  expect(fault().orders).toHaveLength(2);
+  expect(paid()).toBe(2);
+
+  writeFileSync(registry, '');
+  p.recovery.resumeFault(fault().id);
+  expect([await p.step(0), await p.step(0)].toSorted()).toEqual(ids);
+  expect(ids.map(id => p.store.getWorkOrder(id)!.status)).toEqual(['shipped', 'shipped']);
+  expect(paid()).toBe(4);
+});
+
+test('an optional setup script that always fails does not hold an order back', async () => {
+  const p = pipeline({ runnerCommand: finish, bootstrapCommand: 'echo "cannot connect to the docker daemon" >&2; exit 1', verifyCommand: 'true' });
+  await p.run('wo_docs');
+  expect(p.store.getWorkOrder('wo_docs')!.status).toBe('shipped');
+  expect(existsSync(path.join(p.repoRoot, 'wo_docs.ts'))).toBe(true);
 });

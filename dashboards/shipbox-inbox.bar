@@ -415,6 +415,7 @@ var ISSUES = {
   review_incomplete: { short: "复审未完成", tone: "warning", detail: "独立复审没有得出结论，可重试" },
   network: { short: "网络中断", tone: "warning", detail: "连不上代码仓库或模型服务，恢复后可重试" },
   main_broken: { short: "主干有问题", tone: "warning", detail: "检查失败的文件不在本单改动内，主干修复后可重试" },
+  install_failed: { short: "依赖没装上", tone: "warning", detail: "开工前安装依赖失败，检查因此无法通过" },
   deploy_unknown: { short: "上线待核实", tone: "warning", detail: "发布结果不明，请先核对线上版本" },
   reverted: { short: "改动已回退", tone: "warning", detail: "本单合入的改动已被回退，不会自动重新发布" },
   failed: { short: "执行异常", tone: "danger", detail: "" }

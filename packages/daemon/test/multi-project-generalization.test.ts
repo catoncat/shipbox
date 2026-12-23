@@ -63,4 +63,21 @@ describe('multi-project daemon generalization', () => {
     expect(calls[0]).toEqual({ cmd: 'pnpm', args: ['install', '--frozen-lockfile', '--prefer-offline'] });
     expect(calls[1]).toEqual({ cmd: 'sh', args: ['-lc', 'pnpm install --frozen-lockfile --prefer-offline'] });
   });
+
+  test('an incomplete pnpm installation is repeated until it succeeds', async () => {
+    const wt = makeTmp('shipbox-wt-partial-');
+    writeFileSync(path.join(wt, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+    let installs = 0;
+    const bootstrap = (exitCode: number) => bootstrapWorktreeDependencies(makeTmp('shipbox-wt-partial-repo-'), wt, async cmd => {
+      if (cmd !== 'pnpm') return { exitCode: 1, stdout: '', stderr: '' };
+      installs++;
+      mkdirSync(path.join(wt, 'node_modules'), { recursive: true });
+      return { exitCode, stdout: '', stderr: exitCode ? 'Connection refused' : '' };
+    });
+    expect(await bootstrap(1)).toBe('依赖安装失败（pnpm install，退出码 1）\nConnection refused');
+    expect(await bootstrap(1)).not.toBeNull();
+    expect(await bootstrap(0)).toBeNull();
+    expect(await bootstrap(1)).toBeNull();
+    expect(installs).toBe(3);
+  });
 });

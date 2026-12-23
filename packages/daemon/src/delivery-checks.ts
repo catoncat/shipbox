@@ -5,6 +5,7 @@ import type { ExecCmdFn } from './exec';
 import type { DeliveryPipelineInput } from './delivery-pipeline';
 import { classifyDeployFailure } from './deploy-classifier';
 import { QUOTA_ERR_RE } from './execution';
+import { explainCheckFailure } from './install-failure';
 import { preflightReleaseNote, type DeployGateRepairInput } from './deploy-repair';
 import {
   inspectProofDiff, resolveWorkOrderProofsDir, runHarnessProofGate,
@@ -85,10 +86,11 @@ export async function checkCandidate(
   const verify = input.verifyCommand?.trim();
   if (verify) {
     input.onPhaseChange?.('shipping', '正在运行项目验证命令');
-    const message = await verifyCandidate(worktreePath, verify, execCmd);
-    if (message) {
-      if (input.repairDeployGate && classifyDeployFailure({ message }).recovery === 'repair_deploy_gate') {
-        const gate = { message, mainBranch: null, merged: false, deployCommand: verify, outputTail: null };
+    const output = await verifyCandidate(worktreePath, verify, execCmd);
+    if (output) {
+      const message = explainCheckFailure(input.installError, output);
+      if (input.repairDeployGate && classifyDeployFailure({ message: output }).recovery === 'repair_deploy_gate') {
+        const gate = { message: output, mainBranch: null, merged: false, deployCommand: verify, outputTail: null };
         return { failure: { source: 'preflight', message, gate } };
       }
       return { failure: { source: 'check', message } };

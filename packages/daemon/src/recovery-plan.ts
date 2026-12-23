@@ -2,6 +2,7 @@ import type { WorkOrderIssueCode, WorkOrderRecovery, WorkOrderRecoveryStop } fro
 import { classifyDeployFailure } from './deploy-classifier';
 import { deploymentToReconcile } from './deployment-receipt';
 import { isHandoffRef } from './handoff-window';
+import { installOutlook } from './install-failure';
 import type { DaemonStoreApi, DispatchPolicyConfig, WorkOrderRecord, WorkOrderRun } from './types';
 import { errorIssueCode, workOrderIssue } from './work-order-eligibility';
 import { isSplitParent, splitExecutionBlocker } from './work-order-split-schedule';
@@ -18,7 +19,7 @@ export const DAILY_BUDGET_FACTOR = 5;
  * The cause is outside Shipbox and the order. One order probes, the others wait for its result.
  * Waiting is not an attempt at the work, and no repair of Shipbox helps.
  */
-export const WAITING_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted', 'network', 'main_broken']);
+export const WAITING_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted', 'network', 'main_broken', 'install_failed']);
 
 /** The runner's service or account is the cause, whichever app the order belongs to. */
 export const RUNNER_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted']);
@@ -56,6 +57,7 @@ export function stopKey(wo: WorkOrderRecord, cause: WorkOrderRecovery['cause'], 
   switch (cause) {
     case 'network':
     case 'main_broken':
+    case 'install_failed':
     case 'daemon_restarted':
     case 'deploy_unknown': return `${wo.appId}:${cause}`;
     case 'failed':
@@ -98,6 +100,11 @@ function nextStep(f: Facts): Step | WorkOrderRecoveryStop {
     // The wait grows to two hours, so 20 covers an outage of about a day.
     case 'provider': return { action: 'resume', waitMs: MINUTE, limit: 20 };
     case 'network': return refused ? 'environment' : { action: again, waitMs: MINUTE, limit: 20 };
+    case 'install_failed': {
+      const outlook = installOutlook(f.output);
+      // During an outage a retry only repeats the installation. Otherwise a worker reads the error, and a second one would know no more.
+      return outlook === 'refused' ? 'environment' : { action: 'resume', waitMs: MINUTE, limit: outlook === 'outage' ? 20 : 1 };
+    }
     case 'review_incomplete': return { action: 'resume', waitMs: 5 * MINUTE, limit: 3 };
     case 'reverted': return 'reverted';
     case 'deploy_unknown':

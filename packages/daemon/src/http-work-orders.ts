@@ -12,7 +12,8 @@ import { isAgentRunnerKind } from './policy';
 import { parseSplitProposal, SplitError } from './work-order-split';
 import { deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker } from './work-order-split-schedule';
 import { isRexHandoffRef } from './rex-live';
-import { applyReportedStatus, collectWorkOrderThreadIds, flushCloudOutbox } from './work-order-state';
+import { flushCloudOutbox } from './cloud-outbox';
+import { applyReportedStatus, collectWorkOrderThreadIds } from './work-order-state';
 import { WORK_ORDER_STATUSES, type WorkOrderRecord, type WorkOrderStatus } from './types';
 
 const LOCAL_STATUS: Record<FeedbackStatus, WorkOrderStatus> = {

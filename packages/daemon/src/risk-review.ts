@@ -1,10 +1,10 @@
 import type { ExecCmdFn } from './exec';
 import { sumCostCny } from './execution';
+import { DEFAULT_DISPATCH_POLICY } from './policy';
 import type { DaemonLogger, WorkOrderRecord } from './types';
 import { parseReviewDecision, PLACEHOLDER, REVIEW_PROTOCOL_PROMPT } from './worker-protocol';
 import { Git } from './worktree';
 
-export const DEFAULT_HIGH_RISK_REVIEW_MODEL = '';
 const MAX_DIFF = 24_000;
 const MAX_CONTEXT = 12_000;
 
@@ -268,7 +268,7 @@ export async function runHighRiskDiffReview(opts: {
 }): Promise<HighRiskReviewResult> {
   const { workOrder, worktreePath, baseRef, execCmd, logger, candidateSha = 'HEAD' } = opts;
   const git = new Git(worktreePath, execCmd);
-  const requestedModel = opts.model?.trim() || DEFAULT_HIGH_RISK_REVIEW_MODEL;
+  const requestedModel = opts.model?.trim() || DEFAULT_DISPATCH_POLICY.highRiskReviewModel;
   let usedModel = requestedModel;
   let classification: HighRiskClassification = { highRisk: false, reasons: [], matchedFiles: [] };
   const unavailable = (reason: string, costCny: number | null = null): HighRiskReviewResult => {

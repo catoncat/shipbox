@@ -1,6 +1,6 @@
 import type { GlobalShipboxConfig } from '@shipbox/core';
 import { resolveWorkerModel, WorkerAccounts, type WorkerOptions } from './acp-worker-accounts';
-import { runAcpWorker } from './acp-worker-run';
+import { launchAndWatchDetachedSidecar, runAcpWorker } from './acp-worker-run';
 import type { CliRunnerSpawnFn } from './agent-runner';
 import { errMsg, resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
@@ -22,8 +22,7 @@ import {
   type AcpWorkerRunResult, type CancelWorkOrderResult,
 } from './worker-runtime';
 import {
-  getLiveSidecarWorker, launchAndWatchDetachedSidecar, listLiveSidecarWorkers,
-  signalSidecarWorker, type DetachedWorkerConfig,
+  getLiveSidecarWorker, listLiveSidecarWorkers, signalSidecarWorker, type DetachedWorkerConfig,
 } from './worker-sidecar';
 import { WorkerSlots } from './worker-slots';
 import { capturePartialWorktreeSummary } from './worktree';

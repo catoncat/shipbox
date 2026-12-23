@@ -13,7 +13,18 @@ import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-tra
 
 export { isTerminalWorkOrderStatus, TERMINAL_WORK_ORDER_STATUSES } from './work-order-transitions';
 
-export * from './cloud-outbox';
+export function collectWorkOrderThreadIds(
+  wo: Pick<WorkOrderRecord, 'primaryThreadId' | 'threadIds'>,
+): string[] {
+  const threads = [wo.primaryThreadId, ...wo.threadIds].map(id => id?.trim() ?? '');
+  return [...new Set(threads.filter(Boolean))];
+}
+
+export function resolvePrimaryThreadId(
+  wo: Pick<WorkOrderRecord, 'primaryThreadId' | 'threadIds'>,
+): string | null {
+  return collectWorkOrderThreadIds(wo)[0] ?? null;
+}
 
 /**
  * Only pre-completion feedback work orders can safely accept newly merged threads.

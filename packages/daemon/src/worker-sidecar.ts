@@ -2,14 +2,10 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, 
 import path from 'node:path';
 import { resolveHomeDir } from './env';
 import type { WorkerOptions } from './acp-worker-accounts';
-import { defaultExecCmd, killProcessTree } from './exec';
+import { killProcessTree } from './exec';
 import { isPidAlive } from './process-lock';
 import type { DaemonStoreApi, WorkOrderRecord } from './types';
-import { persistWorkerFailure } from './worker-result';
-import { workerResult, WorkOrderHandedOffError, type AcpWorkerRunResult, type WorkerProgress } from './worker-runtime';
-import { assertExecutionOwner, ExecutionOwnershipError } from './work-order-transitions';
-
-export { createTrackedIncidentHandler, runWorkerSidecarFromSpec } from './worker-sidecar-runner';
+import type { WorkerProgress } from './worker-runtime';
 
 export interface DetachedWorkerConfig {
   readonly noRex?: boolean;
@@ -136,7 +132,15 @@ export async function signalSidecarWorker(
   return true;
 }
 
-function spawnDetachedWorkerSidecar(spec: WorkerSidecarSpec) {
+export function createSidecarSpec(wo: WorkOrderRecord, opts: WorkerOptions, config: DetachedWorkerConfig): WorkerSidecarSpec {
+  return {
+    ...config, ...Object.fromEntries(settings.map(key => [key, opts[key]])),
+    workOrderId: wo.id, executionEpoch: wo.executionEpoch, runId: wo.activeRunId!,
+    repoRoot: opts.repoRoot, runner: opts.runner, workerModel: opts.workerModel, homeDir: opts.homeDir,
+  };
+}
+
+export function spawnDetachedWorkerSidecar(spec: WorkerSidecarSpec) {
   const { workOrderId, executionEpoch, runId, homeDir, workerModel } = spec;
   const dir = resolveSidecarWorkersDir(homeDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -164,52 +168,5 @@ function spawnDetachedWorkerSidecar(spec: WorkerSidecarSpec) {
     throw error;
   } finally {
     closeSync(fd);
-  }
-}
-
-export async function launchAndWatchDetachedSidecar(input: {
-  readonly wo: WorkOrderRecord;
-  readonly opts: WorkerOptions;
-  readonly config: DetachedWorkerConfig;
-  readonly signal: AbortSignal;
-  readonly isDisposed: () => boolean;
-  readonly acquireSlot: () => Promise<void> | null;
-  readonly onSpawned: () => void;
-}): Promise<AcpWorkerRunResult> {
-  const { wo, opts, config, signal } = input;
-  const { homeDir, store, logger, workerModel } = opts;
-  const spec: WorkerSidecarSpec = {
-    ...config, ...Object.fromEntries(settings.map(key => [key, opts[key]])),
-    workOrderId: wo.id, executionEpoch: wo.executionEpoch, runId: wo.activeRunId!,
-    repoRoot: opts.repoRoot, runner: opts.runner, workerModel, homeDir,
-  };
-  try {
-    const waiting = input.acquireSlot();
-    if (waiting) await waiting;
-    signal.throwIfAborted();
-    const { pid, exited, logPath } = store.atomic(() => {
-      assertExecutionOwner(store, wo.id, wo.executionEpoch);
-      return spawnDetachedWorkerSidecar(spec);
-    });
-    input.onSpawned();
-    logger.info('Spawned detached ACP worker sidecar', { appId: wo.appId, workOrderId: wo.id, pid, model: workerModel, logPath });
-    // The spawning daemon can await the OS directly. Only a successor needs
-    // the on-disk record to discover this worker.
-    const stopWatching = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
-    await Promise.race([exited, stopWatching]);
-    if (input.isDisposed()) return workerResult(wo);
-    const current = store.getWorkOrder(wo.id) ?? wo;
-    if (!signal.aborted && current.activeRunId === wo.activeRunId) throw new Error('后台任务意外停止');
-    if (current.status === 'needs_human' && current.workerError) return workerResult(current, 'failed', null, current.workerError);
-    return workerResult(current);
-  } catch (error) {
-    if (error instanceof ExecutionOwnershipError || signal.reason instanceof WorkOrderHandedOffError) {
-      return workerResult(store.getWorkOrder(wo.id) ?? wo);
-    }
-    return persistWorkerFailure({
-      repoRoot: opts.repoRoot, logger, onIncident: signal.aborted ? undefined : opts.onIncident,
-      wo, store, worktreePath: null, execCmd: defaultExecCmd, wasCancelled: signal.aborted && !input.isDisposed(),
-      errorMsg: error instanceof Error ? error.message : String(error),
-    });
   }
 }

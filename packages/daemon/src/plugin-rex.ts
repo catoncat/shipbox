@@ -12,7 +12,7 @@ import { appendToLiveRexBlock, buildAgyTrustedWorkspaceArgs, latestRexOwnerRef, 
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
 import { resolveDaemonDbPath } from './store';
 import type { DaemonEvent, DaemonPlugin, DispatchResult, TriageDecision, WorkOrderRecord } from './types';
-import { enqueueCloudSync } from './work-order-state';
+import { enqueueCloudSync } from './cloud-outbox';
 import { claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { sanitizeWorktreeBranch } from './worktree';
 

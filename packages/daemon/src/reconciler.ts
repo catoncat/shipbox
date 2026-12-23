@@ -13,13 +13,9 @@ import { isRepoShipLockHeld } from './ship-isolated';
 import type {
   DaemonLogger, DaemonStoreApi, SelfHealIncidentHandler, WorkOrderRecord,
 } from './types';
+import { closeWorkOrderAndSyncCloud, flushCloudOutbox, type FlushOutboxResult } from './cloud-outbox';
 import {
-  applyReportedStatus, clusterResolution, closeWorkOrderAndSyncCloud, readWorkOrderCycleHistory, recordMergedOnlyDelivery, sameExecution,
-  collectWorkOrderThreadIds,
-  computeOutboxBackoffMs,
-  flushCloudOutbox, type FlushOutboxResult,
-  enqueueCloudSync,
-  type EnqueueCloudSyncOptions,
+  applyReportedStatus, clusterResolution, collectWorkOrderThreadIds, readWorkOrderCycleHistory, recordMergedOnlyDelivery, sameExecution,
 } from './work-order-state';
 import { reconcileWorkOrderTranscriptCosts, type AggregateCostsFn } from './worker-cost';
 import { getLiveSidecarWorker, signalSidecarWorker, type SidecarWorkerRecord } from './worker-sidecar';
@@ -27,8 +23,6 @@ import {
   Git, capturePartialWorktreeSummary, findBranchWorktree, findWorkOrderMergeCommit,
   resolveWorktreePath, sanitizeWorktreeBranch,
 } from './worktree';
-
-export { computeOutboxBackoffMs, enqueueCloudSync, type EnqueueCloudSyncOptions };
 
 const DEFAULT_RECONCILE_INTERVAL_MS = 15_000;
 const DEFAULT_REX_DEAD_GRACE_MS = 30_000;

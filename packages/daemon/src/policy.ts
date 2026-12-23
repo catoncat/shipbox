@@ -4,7 +4,6 @@ import { parseAppId } from '@shipbox/core';
 import { DaemonUsageError, errMsg, isPlainObject, resolveHomeDir } from './env';
 import type { ExecutionResolveContext } from './execution';
 import { loadDaemonHooks } from './hooks';
-import { DEFAULT_HIGH_RISK_REVIEW_MODEL } from './risk-review';
 import { DEFAULT_SKILLS_BY_ROUTE } from './skills';
 import {
   AGENT_RUNNERS, isAgentRunnerKind, isModelCompatibleWithRunner, isOpenAiModel, isPiModel,
@@ -76,7 +75,7 @@ export const DEFAULT_DISPATCH_POLICY: DispatchPolicyConfig = {
   verifyCommand: null,
   bootstrapCommand: null,
   highRiskReview: true,
-  highRiskReviewModel: DEFAULT_HIGH_RISK_REVIEW_MODEL,
+  highRiskReviewModel: '',
   runnerProfiles: DEFAULT_RUNNER_PROFILES,
 };
 

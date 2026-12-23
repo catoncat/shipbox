@@ -7,7 +7,7 @@ import { initStoreSchema } from '../src/store-schema';
 import type { WorkOrderRecord } from '../src/types';
 import os from 'node:os';
 import path from 'node:path';
-import { closeWorkOrderAndSyncCloud } from '../src/work-order-state';
+import { closeWorkOrderAndSyncCloud } from '../src/cloud-outbox';
 import { applySplit, normalizeScopePath, parseSplitProposal, proposeSplit, rollbackSplit, DEFAULT_SPLIT_LIMITS, SplitError } from '../src/work-order-split';
 import { attachWorkOrderRex, splitWorkOrderAction, triggerWorkOrderAcpWorker } from '../src/work-order-actions';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DaemonStore } from '../src/store';
-import { closeWorkOrderAndSyncCloud } from '../src/work-order-state';
+import { closeWorkOrderAndSyncCloud } from '../src/cloud-outbox';
 import {
   assertExecutionOwner, claimWorkOrderExecution, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata,
 } from '../src/work-order-transitions';

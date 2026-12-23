@@ -5,6 +5,7 @@ import type {
   CloudOutboxAction, CloudOutboxRecord, CloudPayload, DaemonLogger, DaemonStoreApi, ResolutionKind,
   SelfHealIncidentHandler, WorkOrderRecord, WorkOrderRun,
 } from './types';
+import { collectWorkOrderThreadIds } from './work-order-state';
 import { updateWorkOrderMetadata, transitionWorkOrder, type TransitionWorkOrderInput } from './work-order-transitions';
 
 export const DEFAULT_OUTBOX_BASE_BACKOFF_MS = 5_000;
@@ -158,19 +159,6 @@ export async function enqueueCloudSync(
     store.enqueueOutbox({ workOrderId, threadId, action, payload, maxAttempts, nextAttemptAt })));
   const { delivered } = await flushCloudOutbox(rows, opts);
   return { enqueued: rows.length, delivered };
-}
-
-export function collectWorkOrderThreadIds(
-  wo: Pick<WorkOrderRecord, 'primaryThreadId' | 'threadIds'>,
-): string[] {
-  const threads = [wo.primaryThreadId, ...wo.threadIds].map(id => id?.trim() ?? '');
-  return [...new Set(threads.filter(Boolean))];
-}
-
-export function resolvePrimaryThreadId(
-  wo: Pick<WorkOrderRecord, 'primaryThreadId' | 'threadIds'>,
-): string | null {
-  return collectWorkOrderThreadIds(wo)[0] ?? null;
 }
 
 type CloseWorkOrderAndSyncCloudOptions = CloudSyncOptions & (

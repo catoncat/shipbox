@@ -6,6 +6,7 @@ export * from './agent-runner';
 export * from './hooks';
 export * from './types';
 export * from './work-order-state';
+export * from './cloud-outbox';
 export * from './work-order-split';
 export { deliveryLabel, resolutionLabel } from './resolution';
 export * from './store';
@@ -20,7 +21,13 @@ export * from './feedback-media';
 export * from './worker-activity';
 export * from './worker-timeline';
 export * from './worker-cost';
-export * from './worker-sidecar';
+export {
+  getLiveSidecarWorker, listLiveSidecarWorkers, matchesSidecarOwner, removeSidecarWorkerRecord,
+  resolveSidecarLogPath, resolveSidecarStatePath, resolveSidecarWorkersDir, signalSidecarWorker,
+  writeSidecarWorkerRecord, type DetachedWorkerConfig, type SidecarWorkerRecord, type WorkerSidecarSpec,
+} from './worker-sidecar';
+export { createTrackedIncidentHandler, runWorkerSidecarFromSpec } from './worker-sidecar-runner';
+export { launchAndWatchDetachedSidecar } from './acp-worker-run';
 export * from './deploy-repair';
 export { captureProof } from './proof-gate';
 export * from './self-heal';

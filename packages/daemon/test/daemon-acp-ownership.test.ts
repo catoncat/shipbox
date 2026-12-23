@@ -1,6 +1,6 @@
 import { PluginBus } from '../src/plugin-bus';
 import { createInboxAdminClient } from '../src/inbox-client';
-import { flushCloudOutbox } from '../src/work-order-state';
+import { flushCloudOutbox } from '../src/cloud-outbox';
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,9 +11,8 @@ import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-
 import { isPidAlive } from '../src/process-lock';
 import { startDelivery } from '../src/delivery-attempt';
 import { finalizeWorkerRun, persistWorkerFailure } from '../src/worker-result';
-import {
-  getLiveSidecarWorker, matchesSidecarOwner, runWorkerSidecarFromSpec, writeSidecarWorkerRecord,
-} from '../src/worker-sidecar';
+import { getLiveSidecarWorker, matchesSidecarOwner, writeSidecarWorkerRecord } from '../src/worker-sidecar';
+import { runWorkerSidecarFromSpec } from '../src/worker-sidecar-runner';
 import { resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness } from './helpers';
 import { git as runGit, initGitRepo, silentLogger as logger } from './worker-fixture';

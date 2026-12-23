@@ -6,7 +6,7 @@ import { isRexHandoffRef } from './rex-live';
 import type { ShipWorkOrderOptions } from './ship';
 import { extractUserFacingResolutionNote, ShipFailure } from './ship-command';
 import type { WorkOrderRecord } from './types';
-import { closeWorkOrderAndSyncCloud } from './work-order-state';
+import { closeWorkOrderAndSyncCloud } from './cloud-outbox';
 import { ExecutionOwnershipError, updateWorkOrderMetadata } from './work-order-transitions';
 import { cleanupWorktreeIfSafe, Git, sanitizeWorktreeBranch } from './worktree';
 

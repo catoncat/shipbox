@@ -7,9 +7,10 @@ import { extractUserFacingResolutionNote } from './ship';
 import { emitSelfHealIncident } from './self-heal';
 import type { DaemonLogger, DaemonStoreApi, SelfHealIncidentHandler, SplitProposal, WorkOrderRecord } from './types';
 import { parseSplitProposal, planFingerprint, SplitError, validateSplitPlanForStore } from './work-order-split';
+import { closeWorkOrderAndSyncCloud, flushCloudOutbox } from './cloud-outbox';
 import {
-  closeWorkOrderAndSyncCloud, collectWorkOrderThreadIds, flushCloudOutbox, isTerminalWorkOrderStatus,
-  readWorkOrderCycleHistory, recordMergedOnlyDelivery, resolveCloudClosure, resolvePrimaryThreadId, sameExecution,
+  collectWorkOrderThreadIds, isTerminalWorkOrderStatus, readWorkOrderCycleHistory, recordMergedOnlyDelivery,
+  resolveCloudClosure, resolvePrimaryThreadId, sameExecution,
 } from './work-order-state';
 import {
   assertExecutionOwner, claimWorkOrderExecution, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata,

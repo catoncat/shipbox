@@ -10,7 +10,8 @@ import { cleanOneLine, formatFeedbackDiagnosticsLines, formatFeedbackSubmitterLi
 import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
 import { buildWorkOrderContext } from './work-order-context';
 import { formatResearchBriefContext } from './requirement-research';
-import { collectWorkOrderThreadIds, enqueueCloudSync } from './work-order-state';
+import { enqueueCloudSync } from './cloud-outbox';
+import { collectWorkOrderThreadIds } from './work-order-state';
 import { assertExecutionOwner } from './work-order-transitions';
 import { WORKER_PROTOCOL_PROMPT } from './worker-protocol';
 import { sanitizeWorktreeBranch } from './worktree';

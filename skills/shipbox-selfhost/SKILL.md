@@ -34,6 +34,7 @@ Whether using Nginx, Caddy, or Cloudflare Tunnel:
 1. **Disable proxy buffering on `/v1/admin/events`** (and set long read timeouts, e.g., `proxy_read_timeout 3600s;`) so `shipboxd` SSE streams do not stall or buffer.
 2. **Allow at least `10m` request body size** (`client_max_body_size 10m;`) for annotated screenshots and attachments (`MAX_ASSET_BYTES` = 5 MiB).
 3. **Subpath mounting** (e.g., `https://example.com/shipbox/`): Strip the `/shipbox` prefix before forwarding to `127.0.0.1:4190`. The widget automatically preserves the subpath when resolving `/widget.js` unless `data-endpoint` overrides it.
+4. **Run the proxy on the same host and let it append the client address to `X-Forwarded-For`.** Rate limits count the last entry and accept it only from a loopback connection. Caddy does this by default; Nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Behind a proxy on another host, all visitors share one quota.
 
 See `deploy/Caddyfile.snippet` for a complete Caddy reverse-proxy snippet (dedicated domain or subpath).
 

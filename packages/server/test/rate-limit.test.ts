@@ -1,17 +1,27 @@
 import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { SlidingWindowRateLimiter } from '../src/rate-limit';
-import { openInbox, origin } from './helpers';
+import { appId, openInbox, origin } from './helpers';
 
 test('request throttling is per client and expires without retaining idle addresses', async () => {
   using inbox = openInbox({ rateLimitMax: 2, rateLimitWindowMs: 60_000 });
-  const report = (ip: string) => inbox.submit('Page error', {}, { ...inbox.visitor, 'X-Real-IP': ip });
+  const report = (forwardedFor: string, peer = '127.0.0.1', headers = {}) => inbox.app.request('/v1/feedback', {
+    method: 'POST',
+    headers: { ...inbox.visitor, 'Content-Type': 'application/json', 'X-Forwarded-For': forwardedFor, ...headers },
+    body: JSON.stringify({ appId, message: 'Page error', route: '/orders', viewport: { width: 1280, height: 800, dpr: 1 } }),
+  }, { requestIP: () => ({ address: peer }) });
   for (let i = 0; i < 2; i++) expect((await report('203.0.113.1')).status).toBe(201);
   const blocked = await report('203.0.113.1');
   expect(blocked.status).toBe(429);
   expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
   expect(blocked.headers.get('access-control-allow-origin')).toBe(origin);
   expect((await report('203.0.113.2')).status).toBe(201);
+  // Behind the local proxy, entries and headers the client supplied do not open a new quota.
+  expect((await report('198.51.100.1, 203.0.113.1', '::ffff:127.0.0.1', { 'X-Real-IP': '198.51.100.2' })).status).toBe(429);
+  // A client that connects directly is counted by its own address, whatever it claims.
+  for (let i = 0; i < 2; i++) expect((await report(`198.51.100.${i}`, '192.0.2.7')).status).toBe(201);
+  expect((await report('198.51.100.9', '192.0.2.7')).status).toBe(429);
+  expect((await report('198.51.100.9', '192.0.2.8')).status).toBe(201);
 
   let now = 1_000_000;
   const limiter = new SlidingWindowRateLimiter({ maxRequests: 2, windowMs: 10_000, maxKeys: 16, now: () => now });

@@ -13,7 +13,7 @@ type Detail = { group: ErrorGroupDetail };
 test('JSON and text/plain beacons share a fingerprint and IP quota, only from trusted origins', async () => {
   using box = openInbox({ rateLimitMax: 2, rateLimitWindowMs: 60_000 });
   const { visitor, request, ingestKey } = box;
-  const headers = { ...visitor, 'X-Real-IP': '10.0.0.1' };
+  const headers = visitor;
   const event = {
     appId, source: 'frontend', kind: 'unhandled_error', errorName: 'TypeError',
     route: origin + '/orders/123?token=secret', message: 'Invalid phone 13812345678',
@@ -30,7 +30,7 @@ test('JSON and text/plain beacons share a fingerprint and IP quota, only from tr
   const { fingerprint } = await json<ErrorReceipt>(post(), 201);
   const beacon = request('POST', 'errors', {
     ...event, ingestKey, route: '/orders/456', message: 'Invalid phone 15999998888',
-  }, { Origin: origin, 'Content-Type': 'text/plain;charset=UTF-8', 'X-Real-IP': '10.0.0.1' });
+  }, { Origin: origin, 'Content-Type': 'text/plain;charset=UTF-8' });
   expect(await json(beacon)).toMatchObject({ fingerprint, countTotal: 2 });
   expect(box.store.getErrorGroupByKey(fingerprint)?.samples).toHaveLength(2);
   const limited = await post();

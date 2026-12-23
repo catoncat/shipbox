@@ -14,6 +14,7 @@ export const MAX_ASSET_UPLOAD_BYTES = 6 * 1024 * 1024;
 export const MAX_ADMIN_BODY_BYTES = 256 * 1024;
 export const MAX_ERROR_BODY_BYTES = 32 * 1024;
 const LOCALHOST_WILDCARD_RE = /^(https?):\/\/(localhost|127\.0\.0\.1|\[::1\]):\*$/;
+const LOOPBACK_PEER_RE = /^(::1|(::ffff:)?127\.\d+\.\d+\.\d+)$/;
 const REQUEST_ID_RE = /^[a-zA-Z0-9._:-]{1,120}$/;
 const requestIdMap = new WeakMap<Request, string>();
 
@@ -108,16 +109,16 @@ export function parseOptionalNullableString(raw: unknown, field: string, maxLen:
   return raw.trim().slice(0, maxLen);
 }
 
+/**
+ * Clients can send any forwarding header, so only a proxy on this host is believed,
+ * and only for the last X-Forwarded-For entry, which is the one the proxy added.
+ */
 export function extractClientIp(c: Context): string {
-  const realIp = c.req.header('x-real-ip')?.trim();
-  if (realIp) return realIp;
-  const forwarded = c.req.header('x-forwarded-for');
-  if (forwarded) {
-    const parts = forwarded.split(',').map((p) => p.trim()).filter(Boolean);
-    const last = parts[parts.length - 1];
-    if (last) return last;
-  }
-  return 'local';
+  const server = c.env as { requestIP?: (request: Request) => { address: string } | null } | undefined;
+  const peer = server?.requestIP?.(c.req.raw)?.address;
+  if (!peer) return 'local';
+  if (!LOOPBACK_PEER_RE.test(peer)) return peer;
+  return c.req.header('x-forwarded-for')?.split(',').pop()?.trim() || peer;
 }
 
 export function isPublicCorsPath(pathname: string): boolean {

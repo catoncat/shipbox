@@ -66,6 +66,7 @@ export function classifyDeployFailure(input: DeployFailureInput) {
   if (input.source === 'shipbox') return result('shipbox_bug');
   if (input.source === 'worker') return result('worker_crash');
   if (input.code === 'merge_conflict') return result('git_conflict', 'resolve_conflict');
+  if (input.code === 'origin_unreachable') return result('transient_env', 'retry_environment');
   if (input.code === 'already_shipping') return result('lock_contention', 'wait_for_lock');
   if (input.code === 'repo_dirty' || input.code === 'worktree_dirty') return result('git_conflict');
   if (input.code !== undefined && input.code !== 'deploy_failed') return result(null);

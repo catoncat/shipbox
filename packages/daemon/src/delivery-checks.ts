@@ -4,6 +4,7 @@ import type { RepoProofConfig } from '@shipbox/core';
 import type { ExecCmdFn } from './exec';
 import type { DeliveryPipelineInput } from './delivery-pipeline';
 import { classifyDeployFailure } from './deploy-classifier';
+import { QUOTA_ERR_RE } from './execution';
 import { preflightReleaseNote, type DeployGateRepairInput } from './deploy-repair';
 import {
   inspectProofDiff, resolveWorkOrderProofsDir, runHarnessProofGate,
@@ -16,11 +17,14 @@ import type { DeliveryCheck, WorkOrderDelivery, WorkOrderProofRecord } from './t
 import { WorkOrderCancelledError, WorkOrderHandedOffError } from './worker-runtime';
 import { ExecutionOwnershipError } from './work-order-transitions';
 
+const MAX_REVIEW_ATTEMPTS = 3;
+
 export const isDeliveryInterrupted = (error: unknown): boolean =>
   error instanceof WorkOrderCancelledError || error instanceof WorkOrderHandedOffError || error instanceof ExecutionOwnershipError;
 
 export type DeliveryFailure =
   | { readonly source: 'check'; readonly message: string }
+  | { readonly source: 'review'; readonly message: string; readonly finding: string }
   | { readonly source: 'preflight'; readonly message: string; readonly gate: DeployGateRepairInput }
   | { readonly source: 'ship'; readonly message: string; readonly ship: ShipWorkOrderResult };
 
@@ -101,13 +105,19 @@ export async function checkCandidate(
       });
   }
   if (!reviewHighRisk) return { proof };
-  const review = await runHighRiskDiffReview({
-    workOrder, worktreePath, baseRef, candidateSha: sha, execCmd, logger, runPrompt: reviewHighRisk,
-    model: input.highRiskReviewModel, reviewRisk: plan.reviewRisk, isFatalError: isDeliveryInterrupted,
-  });
-  charge(review.costCny);
+  let review: HighRiskReviewResult;
+  for (let attempt = 1; ; attempt++) {
+    review = await runHighRiskDiffReview({
+      workOrder, worktreePath, baseRef, candidateSha: sha, execCmd, logger, runPrompt: reviewHighRisk,
+      model: input.highRiskReviewModel, reviewRisk: plan.reviewRisk, isFatalError: isDeliveryInterrupted,
+    });
+    charge(review.costCny);
+    if (review.outcome !== 'incomplete' || !input.autoRecover || attempt >= MAX_REVIEW_ATTEMPTS
+      || QUOTA_ERR_RE.test(review.reason ?? '')) break;
+  }
   if (review.outcome === 'blocked') {
-    return { proof, review, failure: { source: 'check', message: `高风险语义审查拦截，待人工复核：${review.reason}` } };
+    const finding = review.reason ?? '未给出原因';
+    return { proof, review, failure: { source: 'review', finding, message: `高风险语义审查拦截，待人工复核：${finding}` } };
   }
   if (review.outcome === 'incomplete') {
     return { proof, review, failure: { source: 'check', message: `高风险语义审查未完成，已暂停自动交付：${review.reason ?? 'unknown'}` } };

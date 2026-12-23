@@ -61,9 +61,8 @@ export async function onMainline<T>(
   }
   if (!origin) throw new ShipFailure('repo_dirty', '主目录在发布前已变更，已停止合并。');
   if (!remote || fetch?.exitCode) {
-    throw new ShipFailure('merge_conflict', `拉取 origin/${main} 失败，无法创建隔离发布工作区。`, {
-      outputTail: (fetch?.stderr || fetch?.stdout)?.slice(-600), conflictSource: 'origin_sync',
-    });
+    const output = (fetch?.stderr || fetch?.stdout)?.trim().slice(-600);
+    throw new ShipFailure('origin_unreachable', `拉取 origin/${main} 失败，尚未合入。${output?.split('\n').at(-1) ?? ''}`, { outputTail: output });
   }
   return withIsolatedCheckout(repo, homeDir, main, origin, remote, assertOwner,
     git => run({ git, start: remote }), logger);

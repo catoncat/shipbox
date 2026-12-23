@@ -37,7 +37,7 @@ export interface AcpWorkerManagerOptions {
   readonly execCmd?: ExecCmdFn; readonly spawnImpl?: CliRunnerSpawnFn;
   readonly inbox?: InboxAdminClient | null;
   readonly logger?: DaemonLogger; readonly promptTimeoutMs?: number; readonly idleTimeoutMs?: number; readonly orphanedTaskSettleMs?: number; readonly killGraceMs?: number;
-  readonly allowAutoShip?: boolean; readonly autoReplyNeedsInfo?: boolean; readonly shipCommand?: string | null;
+  readonly allowAutoShip?: boolean; readonly autoRecover?: boolean; readonly autoReplyNeedsInfo?: boolean; readonly shipCommand?: string | null;
   readonly deploymentCheckCommand?: string | null;
   readonly verifyCommand?: string | null; readonly bootstrapCommand?: string | null;
   readonly highRiskReview?: boolean; readonly highRiskReviewModel?: string;

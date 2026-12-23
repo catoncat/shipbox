@@ -469,6 +469,10 @@ export interface DispatchPolicyConfig {
   readonly maxConcurrentWorkers: number;
   readonly workerTimeoutMs: number;
   readonly allowAutoShip: boolean;
+  /** Continue, redo or redeliver stopped orders without a person. See docs/auto-recovery.md. */
+  readonly autoRecover: boolean;
+  /** What automatic runs may cost per order. All orders together stop at five times this in 24 hours. */
+  readonly recoverBudgetCny: number;
   readonly shipCommand: string | null;
   readonly deploymentCheckCommand: string | null;
   readonly verifyCommand: string | null;

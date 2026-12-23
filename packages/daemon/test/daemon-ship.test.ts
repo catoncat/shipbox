@@ -578,3 +578,20 @@ test('ensureWorktree resets a clean already-merged managed worktree behind main 
   expect(ensured.baseHead).toBe(mainHead);
   expect(f.git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(mainHead);
 });
+
+test('a dropped fetch is retried, and an unreachable origin is not reported as a conflict', async () => {
+  const f = fixture('isolated');
+  let dropped = false;
+  const flaky: ExecCmdFn = async (cmd, args, opts) => {
+    if (args[0] !== 'fetch' || dropped) return f.execCmd(cmd, args, opts);
+    dropped = true;
+    return { exitCode: 128, stdout: '', stderr: 'fatal: unable to access: Connection reset by peer' };
+  };
+  f.git(f.repoRoot, 'remote', 'set-url', 'origin', path.join(f.homeDir, 'gone.git'));
+  const lost = await shipWorkOrder({ ...f.options, shipCommand: 'git push origin HEAD:main' });
+  expect(lost).toMatchObject({ ok: false, code: 'origin_unreachable', merged: false, deployed: false });
+  f.git(f.repoRoot, 'remote', 'set-url', 'origin', f.origin);
+  const workOrder = f.store.getWorkOrder(order.id)!;
+  expect(await shipWorkOrder({ ...f.options, workOrder, execCmd: flaky, shipCommand: 'git push origin HEAD:main' })).toMatchObject({ ok: true });
+  expect(dropped).toBe(true);
+});

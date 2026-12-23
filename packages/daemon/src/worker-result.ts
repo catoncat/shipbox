@@ -16,6 +16,7 @@ import {
   assertExecutionOwner, claimWorkOrderExecution, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata,
 } from './work-order-transitions';
 import { formatWorkerSummary, readWorkerDirectives } from './worker-directives';
+import { collectRequirement, requirementFrom } from './requirement-handoff';
 import { workerResult, WorkOrderCancelledError, type AcpWorkerRunResult } from './worker-runtime';
 import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, Git, readGitHead, sanitizeWorktreeBranch, type WorktreeCleanupResult,
@@ -114,6 +115,13 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
         return false;
       });
     }
+    if (!delivered && opts.autoRecover) {
+      const workOrder = await collectRequirement({
+        store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
+        workerSummary: rawSummary + '\n\n[业务追问未能送达用户，已转入需求池]',
+      }, requirementFrom({ question, defer: null })!);
+      return workerResult(workOrder, 'completed', costCny);
+    }
     const note = delivered ? '并发送给用户' : '待人工确认';
     return park(delivered ? 'needs_info' : 'needs_human', rawSummary + '\n\n[Worker 提出业务追问，已暂停发布' + note + '：' + question.body + ']');
   }
@@ -154,16 +162,9 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
   };
   if (defer && empty) {
-    const nowIso = new Date().toISOString();
-    const { workOrder } = await closeWorkOrderAndSyncCloud({
-      ...close, status: 'collected', kind: 'requirement', track: 'C', updatedAt: nowIso,
-      triageSummary: defer.brief, workerSummary: rawSummary + '\n\n[代码核查后转入需求池 · 0 提交 · 已附调查简报]',
-      updateStatusPayload: {
-        kind: 'requirement', status: 'open', aiSummary: defer.brief, digestUpdatedAt: nowIso,
-        ...(defer.topic ? { topic: defer.topic } : {}), progressNote: '已收录至需求池，可随时继续补充资料',
-      },
-      primaryReplyPayload: { body: defer.userSummary, status: 'open' },
-    });
+    const workOrder = await collectRequirement({
+      ...close, workerSummary: rawSummary + '\n\n[代码核查后转入需求池 · 0 提交 · 已附调查简报]',
+    }, defer);
     return workerResult(workOrder, 'completed', costCny);
   }
 

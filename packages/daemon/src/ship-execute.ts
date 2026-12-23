@@ -137,7 +137,7 @@ export async function executeShip(
           const hint = `（${files.slice(0, 3).join(', ')}）`;
           throw new ShipFailure('merge_conflict', `合入 ${target} 存在文件冲突${hint}，已中止合并，请点「在 Rex 接管」处理。`, {
             outputTail: files.join('\n').slice(0, 600),
-            conflictFiles: files, conflictSource: 'branch_merge', conflictTargetRef: target,
+            conflictFiles: files, conflictTargetRef: target,
           });
         }
         const merged = await git.rev();

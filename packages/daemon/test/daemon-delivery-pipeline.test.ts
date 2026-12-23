@@ -736,3 +736,65 @@ test('conflict-merge deploy repair does not falsely reject pre-existing @ts-expe
   expect(result.ok).toBe(true);
   expect(result.reason).toBeUndefined();
 });
+
+test('with recovery on, a review runs again after a dropped connection and its finding is fixed in the same session', async () => {
+  const f = fixture();
+  let fixed = '';
+  let dropped = false;
+  const { workOrder } = await f.run({
+    autoRecover: true,
+    reviewHighRisk: async ({ promptText }) => {
+      f.events.push('review');
+      if (!dropped) { dropped = true; throw new Error('ACP provider unavailable'); }
+      return { text: `RISK_REVIEW_VERDICT: ${promptText.includes('+v3') ? 'PASS' : 'BLOCK: 缺少权限校验'}`, costCny: 0.25 };
+    },
+    repairDeployGate: async ({ promptText }) => {
+      expect(promptText).toContain('缺少权限校验');
+      fixed = f.commit(ui, 'v3');
+      return { text: deliver('已补上权限校验。'), costCny: 0.4 };
+    },
+  });
+  expect(f.events).toEqual(['preflight:v2', 'proof:v2', 'review', 'review', 'preflight:v3', 'proof:v3', 'review', 'deploy:v3']);
+  expect(workOrder.status).toBe('shipped');
+  expect(f.store.deliveries.list(f.wo.id)).toMatchObject([{ status: 'blocked' }, { status: 'succeeded', candidateSha: fixed }]);
+});
+
+test('a worker may dispute a finding once, and the reviewer has the last word', async () => {
+  for (const convinced of [true, false]) {
+    const f = fixture();
+    let repairs = 0;
+    const { workOrder } = await f.run({
+      autoRecover: true,
+      reviewHighRisk: async ({ promptText }) => ({
+        text: convinced && promptText.includes('路由中间件已校验') ? 'RISK_REVIEW_VERDICT: PASS' : 'RISK_REVIEW_VERDICT: BLOCK: 缺少权限校验',
+        costCny: 0.1,
+      }),
+      repairDeployGate: async () => {
+        repairs++;
+        return { text: deliver('已调整资料页 v2。', undefined, '路由中间件已校验，见 src/router.ts'), costCny: 0.1 };
+      },
+    });
+    expect(repairs).toBe(convinced ? 1 : 2);
+    expect(workOrder.status).toBe(convinced ? 'shipped' : 'ready_review');
+    expect(f.events.some(e => e.startsWith('deploy:'))).toBe(convinced);
+  }
+});
+
+test('a product decision found during repair goes to requirements and keeps the commits', async () => {
+  const defer = ['```shipbox-worker', JSON.stringify({
+    version: 1, action: 'defer', userSummary: '需要先确认谁能看到成本价。', deferReason: '店员是否可以看到成本价：可以则保留列，不可以则隐藏。',
+  }), '```'].join('\n');
+  for (const autoRecover of [true, false]) {
+    const f = fixture();
+    const { workOrder } = await f.run({
+      autoRecover,
+      deploymentCheckCommand: null,
+      reviewHighRisk: async () => ({ text: 'RISK_REVIEW_VERDICT: BLOCK: 店员能看到成本价', costCny: 0.1 }),
+      repairDeployGate: async () => ({ text: defer, costCny: 0.1 }),
+    });
+    expect(workOrder).toMatchObject(autoRecover
+      ? { status: 'collected', kind: 'requirement', triageSummary: expect.stringContaining('店员是否可以看到成本价'), worktreePath: f.worktreePath }
+      : { status: 'ready_review' });
+    expect(f.events.some(e => e.startsWith('deploy:'))).toBe(false);
+  }
+});

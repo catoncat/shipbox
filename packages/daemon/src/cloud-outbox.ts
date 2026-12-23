@@ -161,7 +161,7 @@ export async function enqueueCloudSync(
   return { enqueued: rows.length, delivered };
 }
 
-type CloseWorkOrderAndSyncCloudOptions = CloudSyncOptions & (
+export type CloseWorkOrderAndSyncCloudOptions = CloudSyncOptions & (
   | { readonly status: 'shipped'; readonly resolutionKind: ResolutionKind }
   | { readonly status: 'dropped' | 'collected'; readonly resolutionKind?: never }
 ) & {

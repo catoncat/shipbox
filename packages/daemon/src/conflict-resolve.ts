@@ -155,9 +155,9 @@ export async function repairInWorktree(
     return fail(failure || (curBranch === ctx.branchName ? '自修未提交修复，已还原未提交改动' : '自修后分支不匹配或存在未提交改动'));
   }
   if (head === base) {
-    // Undo our own clean sync when no repair commit was produced.
+    // Undo our own clean sync when no repair commit was produced. The reply may still answer the finding.
     if (before !== base) await rollback();
-    return fail(failure || '未产生新的修复提交');
+    return { ...fail(failure || '未产生新的修复提交'), ...(failure ? {} : { text }) };
   }
   if (!await git.contains(before)) {
     await rollback();

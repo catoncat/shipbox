@@ -33,6 +33,7 @@ export type ShipWorkOrderCode =
   | 'no_commits'
   | 'nothing_to_ship'
   | 'merge_conflict'
+  | 'origin_unreachable'
   | 'deployment_unknown'
   | 'deploy_failed';
 
@@ -67,7 +68,6 @@ export interface ShipWorkOrderResult extends Pick<WorkOrderDelivery, 'merged' | 
   readonly mainBranch: string | null;
   readonly outputTail: string | null;
   readonly conflictFiles?: readonly string[];
-  readonly conflictSource?: 'branch_merge' | 'origin_sync';
   readonly conflictTargetRef?: string;
   readonly convergedWorkOrderIds?: readonly string[];
   readonly shippedHead?: string;

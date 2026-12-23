@@ -386,7 +386,7 @@ async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<numbe
       'heavy-worker-model': { type: 'string' }, 'no-heavy-worker-model': { type: 'boolean' },
       'auto-bugfix': { type: 'string' }, 'auto-reply': { type: 'string' },
       'auto-close-noise': { type: 'string' }, 'include-screenshot': { type: 'string' },
-      autonomous: { type: 'string' }, 'auto-append-rex': { type: 'string' }, 'auto-ship': { type: 'string' }, json: { type: 'boolean', default: false },
+      autonomous: { type: 'string' }, 'auto-append-rex': { type: 'string' }, 'auto-ship': { type: 'string' }, 'auto-recover': { type: 'string' }, json: { type: 'boolean', default: false },
     },
   });
   const appId = parsed.values.app ? parseAppId(parsed.values.app) : undefined;
@@ -419,6 +419,7 @@ async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<numbe
   }
   const maxConcurrentWorkers = parsePositiveInt(parsed.values['max-workers'], '--max-workers', MAX_CONCURRENT_WORKERS_LIMIT);
   const allowAutoShip = parseBoolFlag(parsed.values['auto-ship'], '--auto-ship');
+  const autoRecover = parseBoolFlag(parsed.values['auto-recover'], '--auto-recover');
   const triagePatch: { -readonly [K in keyof TriagePolicyConfig]?: TriagePolicyConfig[K] } = {
     ...(rawEngine ? { engine: rawEngine as TriageEngine } : {}),
   };
@@ -444,6 +445,7 @@ async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<numbe
     ...(Object.keys(profilePatch).length > 0 ? { runnerProfiles: { [targetRunner]: profilePatch } } : {}),
     ...(maxConcurrentWorkers !== undefined ? { maxConcurrentWorkers } : {}),
     ...(allowAutoShip !== undefined ? { allowAutoShip } : {}),
+    ...(autoRecover !== undefined ? { autoRecover } : {}),
   };
   const overridePatch: AppPolicyOverride = {
     ...(rawMode ? { mode: rawMode as DaemonMode } : {}),
@@ -471,7 +473,7 @@ async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<numbe
       `Policy (${scope}) mode=${resolved.mode} httpPort=${resolved.httpPort} engine=${resolved.triage.engine} runner=${resolved.dispatch.runner} maxWorkers=${resolved.dispatch.maxConcurrentWorkers}`,
       `  triageModel=${resolved.triage.model || '(default)'} workerModel.A=${resolved.dispatch.workerModelByTrack.A || '(default)'} workerModel.B=${resolved.dispatch.workerModelByTrack.B || '(default)'}${resolved.hooksModule ? ` hooks=${resolved.hooksModule}` : ''}`,
       `  economyWorkerModel=${resolved.dispatch.economyWorkerModel ?? '(disabled)'} heavyWorkerModel=${resolved.dispatch.heavyWorkerModel ?? '(disabled)'}`,
-      `  autonomous=${resolved.triage.autonomousDefault} autoAppendRex=${resolved.triage.autoAppendRex} autoShip=${resolved.dispatch.allowAutoShip} autoBugfix=${resolved.triage.autoRunBugfix} autoReply=${resolved.triage.autoReplyNeedsInfo} autoCloseNoise=${resolved.triage.autoCloseNoise} includeScreenshot=${resolved.triage.includeScreenshot}`,
+      `  autonomous=${resolved.triage.autonomousDefault} autoAppendRex=${resolved.triage.autoAppendRex} autoShip=${resolved.dispatch.allowAutoShip} autoRecover=${resolved.dispatch.autoRecover} autoBugfix=${resolved.triage.autoRunBugfix} autoReply=${resolved.triage.autoReplyNeedsInfo} autoCloseNoise=${resolved.triage.autoCloseNoise} includeScreenshot=${resolved.triage.includeScreenshot}`,
       '',
     ].join('\n'));
   }

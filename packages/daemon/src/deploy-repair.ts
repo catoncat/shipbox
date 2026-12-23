@@ -35,6 +35,10 @@ function findGateBypass(diffText: string): string | null {
 
 export type DeployGateRepairRunner = (input: PromptInvocation) => Promise<{ text: string; costCny: number | null }>;
 
+/** The owner decides who sees which data and how money is counted. The pipeline never settles that alone. */
+export const PRODUCT_DECISION_RULE =
+  '如果解决它必须改变谁能看到哪些数据、金额或计费规则，或在互相矛盾的需求之间取舍，不要自行决定：保留现有提交，返回 defer，在 deferReason 写清需要决定什么、各选项的影响。';
+
 const RELEASE_PREFLIGHT_CMD = ['release', 'check', '--committed-only', '--json'] as const;
 
 /** A repository opts into the release gate by keeping at least one release note. */
@@ -61,9 +65,11 @@ export function runDeployGateSelfRepair(opts: RepairContext & {
   workOrderId: string;
   shipRes: DeployGateRepairInput;
   allowedInfraFiles?: readonly string[];
+  /** An independent reviewer raised this. The worker may fix it or answer it with evidence. */
+  finding?: string;
   runRepair: DeployGateRepairRunner;
 }) {
-  const { shipRes: ship, branchName, workOrderId, allowedInfraFiles, runRepair } = opts;
+  const { shipRes: ship, branchName, workOrderId, allowedInfraFiles, finding, runRepair } = opts;
   const validateCommit = opts.validateCommit ?? (async ({ git, base, head, merge }: RepairCommitContext): Promise<string | null> => {
     if (allowedInfraFiles !== undefined) {
       const fromBase = await git.output('diff', '--name-only', '--no-renames', '-z', `${base}..${head}`, '--');
@@ -92,7 +98,14 @@ export function runDeployGateSelfRepair(opts: RepairContext & {
   });
   const fastVerify = detectFastVerifyCommand(opts.worktreePath);
   return repairInWorktree({ ...opts, validateCommit }, ship.mainBranch, ship.conflictTargetRef, false, ({ targetRef, conflictFiles }) => {
-    const promptText = [
+    const promptText = finding ? [
+      `[独立复审发现问题 · 原会话修复] ${workOrderId} (${branchName})`,
+      finding,
+      '先对照代码核实。确有缺陷就只修这一处并提交；与代码事实不符就不要改代码，在 deliver 的 reviewRisk 里写明文件和依据，复审会据此重查。',
+      fastVerify && `提交前用 \`${fastVerify}\` 验证。`,
+      PRODUCT_DECISION_RULE,
+      '保持工作区干净，勿切换分支、推送或部署。返回 shipbox-worker v1 结果和最新 userSummary。',
+    ].filter(Boolean).join('\n') : [
       `[自动部署门禁未通过 · 原会话自修] ${workOrderId} (${branchName})`,
       ship.deployCommand && `失败命令 ${ship.deployCommand}`,
       ship.message, ship.outputTail?.slice(-1200),

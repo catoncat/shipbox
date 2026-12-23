@@ -1,6 +1,7 @@
 import { existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmdirSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { parseRepoShipboxConfig } from '@shipbox/core';
+import { classifyDeployFailure } from './deploy-classifier';
 import type { ExecCmdFn } from './exec';
 import { isRexHandoffRef, rexHandoffProbe } from './rex-live';
 import type { DaemonLogger } from './types';
@@ -46,8 +47,14 @@ export class Git {
 
   origin() { return this.output('remote', 'get-url', 'origin'); }
   branch() { return this.output('rev-parse', '--abbrev-ref', 'HEAD'); }
-  fetch(branch: string) {
-    return this.run('fetch', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+  /** A dropped connection gets two more tries. Anything else fails at once. */
+  async fetch(branch: string, delaysMs: readonly number[] = [1_000, 4_000]) {
+    for (let attempt = 0; ; attempt++) {
+      const result = await this.run('fetch', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+      if (!result.exitCode || attempt >= delaysMs.length) return result;
+      if (classifyDeployFailure({ message: result.stderr }).recovery !== 'retry_environment') return result;
+      await Bun.sleep(delaysMs[attempt]!);
+    }
   }
 
   async contains(sha: string, ref = 'HEAD') {

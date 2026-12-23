@@ -31,7 +31,7 @@ export function matchesSidecarOwner(record: Owner, wo: WorkOrderRecord | null): 
 
 // Keep process-local hooks, clients and the store out of the serialized spec.
 const settings = [
-  'runnerCommand', 'operatorPrompt', 'replyOnShip', 'allowAutoShip',
+  'runnerCommand', 'operatorPrompt', 'replyOnShip', 'allowAutoShip', 'autoRecover',
   'autoReplyNeedsInfo', 'shipCommand', 'deploymentCheckCommand', 'verifyCommand', 'bootstrapCommand', 'highRiskReview',
   'highRiskReviewModel', 'promptTimeoutMs', 'idleTimeoutMs', 'orphanedTaskSettleMs', 'killGraceMs', 'agyBin',
 ] as const;

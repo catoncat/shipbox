@@ -1,6 +1,7 @@
 import { repairTimeouts, runWorktreeConflictResolution, type ConflictResolvePromptRunner, type PromptInvocation } from './conflict-resolve';
 import { startDelivery } from './delivery-attempt';
 import { checkCandidate, isDeliveryInterrupted, planChecks, type CheckResults, type DeliveryFailure } from './delivery-checks';
+import { deliveryResult, validateDeliveryText, type DeliveryUpdate } from './delivery-update';
 import { classifyDeployFailure } from './deploy-classifier';
 import {
   runDeployGateSelfRepair, type DeployGateRepairRunner,
@@ -9,6 +10,7 @@ import type { ExecCmdFn } from './exec';
 import type { InboxAdminClient } from './inbox-client';
 import { formatLiveNotes, type OperatorNote } from './operator-notes';
 import { parseProofTarget, resolveProofConfig } from './proof-gate';
+import { collectRequirement } from './requirement-handoff';
 import { isUnrelatedGateFailure, readBranchChangedFiles } from './repair-scope';
 import { formatRiskReviewNote, type RiskReviewPromptRunner } from './risk-review';
 import { shipWorkOrder } from './ship';
@@ -20,7 +22,7 @@ import type {
 } from './types';
 import { assertExecutionOwner, transitionWorkOrder } from './work-order-transitions';
 import { formatWorkerSummary, legacyWorkerResult, readWorkerDirectives } from './worker-directives';
-import { parseWorkerProtocol, type WorkerProtocolParseResult } from './worker-protocol';
+import { parseWorkerProtocol } from './worker-protocol';
 import { workerResult, WorkOrderCancelledError, type AcpWorkerRunResult } from './worker-runtime';
 import { Git, resolveLatestMainTarget } from './worktree';
 
@@ -38,6 +40,8 @@ export interface DeliveryPipelineInput {
   readonly costCny: number | null;
   readonly costsPosted?: boolean;
   readonly allowAutoShip: boolean;
+  /** Rerun an unfinished review, return findings to the worker and hand product decisions to the owner. */
+  readonly autoRecover?: boolean;
   readonly autoReplyNeedsInfo?: boolean;
   readonly replyOnShip?: boolean;
   readonly shipCommand: string | null | undefined;
@@ -95,11 +99,21 @@ async function repair(
   const { wo, worktreePath, branchName, baseMainHead, execCmd, logger, onPhaseChange, repairDeployGate, resolveConflict } = input;
   const shared = { worktreePath, branchName, execCmd, logger, isFatalError: isDeliveryInterrupted };
   if (failure.source === 'check') return null;
+  if (failure.source === 'review') {
+    if (!input.autoRecover || !repairDeployGate) return null;
+    onPhaseChange?.('running', `独立复审发现问题，原会话处理（第 ${round} 轮）`);
+    const result = await runDeployGateSelfRepair({
+      ...shared, workOrderId: wo.id, finding: failure.finding, allowedInfraFiles: originalBranchFiles ?? undefined,
+      shipRes: { message: failure.finding, mainBranch: null, merged: false, deployCommand: null, outputTail: null },
+      runRepair: repairDeployGate,
+    });
+    return { ...result, note: '[独立复审发现的问题已由原会话处理]' };
+  }
   if (failure.source === 'ship') {
     const { ship } = failure;
     // A human-readable deploy message can quote the whole command, including successful gates.
     const { recovery } = classifyDeployFailure({ code: ship.code, message: ship.outputTail ?? '' });
-    if (recovery === 'resolve_conflict' && resolveConflict && ship.conflictSource === 'branch_merge' && ship.mainBranch) {
+    if (recovery === 'resolve_conflict' && resolveConflict && ship.mainBranch) {
       onPhaseChange?.('resolving_conflict', `原会话解冲突（第 ${round} 轮）`);
       const result = await runWorktreeConflictResolution({
         ...shared, workOrder: wo, mainBranch: ship.mainBranch, targetRef: ship.conflictTargetRef,
@@ -139,22 +153,6 @@ async function repair(
     runRepair: repairDeployGate,
   });
   return { ...result, note: preflight ? '[原会话已修复合入前检查问题]' : `[部署门禁未通过，已由原会话自动修复 ${round} 轮并重试部署]` };
-}
-
-function deliveryResult(_text: string, parsed: WorkerProtocolParseResult): { userSummary?: string; reviewRisk?: string; error?: string } {
-  if (parsed.kind === 'invalid') return { error: parsed.reason };
-  if (parsed.kind === 'absent') return { error: 'Worker 未返回 shipbox-worker 结果协议，已暂停自动交付。' };
-  return parsed.result.action === 'deliver'
-    ? parsed.result
-    : { error: `当前分支有待合入提交，不能执行 ${parsed.result.action}` };
-}
-
-function validateDeliveryText(text: string) {
-  const { protocol: parsed, question, defer, noCode } = readWorkerDirectives(text);
-  if (question) return { parsed, error: `提出业务追问，已暂停交付：${question.body}` };
-  if (defer) return { parsed, error: `建议转入需求池，已暂停交付：${defer.brief.slice(0, 160)}` };
-  if (noCode && parsed.kind === 'absent') return { parsed, error: '当前分支有待合入提交，不能按无需改代码直接交付' };
-  return { parsed, ...deliveryResult(text, parsed) };
 }
 
 export async function runDeliveryPipeline(
@@ -207,10 +205,19 @@ export async function runDeliveryPipeline(
     }, { expectedEpoch, eventKind: shipFailed ? 'ship_failed' : undefined });
   };
   const park = (message: string, shipFailed = false) => complete(persist(message, shipFailed));
+  // The branch keeps its commits. The owner decides, then development continues from there.
+  const parkUpdate = async (update: DeliveryUpdate) => {
+    if (!input.autoRecover || !update.need || wo.parentId || priorShip?.merged) return park(update.error!);
+    const { inbox, logger } = input;
+    return complete(await collectRequirement({
+      store, workOrder: persist(), worktreePath, inbox, flushNow: Boolean(inbox), logger,
+      workerSummary: [rawSummary, ...repairs, '[需要产品决定，已转入需求池 · 分支上的提交已保留]'].join('\n\n'),
+    }, update.need));
+  };
   owner();
   if (!input.allowAutoShip || !input.canAutoShipNow) return park('自动交付已暂停');
   if (!baseMainHead) return park('缺少基线提交，无法确认变更范围');
-  const initial = deliveryResult(input.modelText, protocol);
+  const initial = deliveryResult(protocol);
   if (initial.error) return park(initial.error);
   let { userSummary, reviewRisk } = initial;
   const config = resolveProofConfig(repoRoot, worktreePath);
@@ -224,6 +231,7 @@ export async function runDeliveryPipeline(
   let checking: WorkOrderDelivery | null = null;
   let priorShip: PriorShipReceipt | null = null;
   let noteRounds = 0;
+  let disputed: string | null = null;
 
   async function consumeNotes(pending: readonly OperatorNote[]): Promise<'continue' | { readonly park: string } | { readonly shipped: WorkOrderRecord }> {
     noteRounds += 1;
@@ -392,13 +400,24 @@ export async function runDeliveryPipeline(
       const shipFailure = failure.source === 'ship' ? failure.ship : null;
       const detail = shipFailure?.code === 'deploy_failed' ? shipFailure.outputTail?.slice(-300) : null;
       const stop = (suffix = '') => park([failure.message + suffix, detail].filter(Boolean).join('\n'), !!shipFailure);
-      if (round >= maxRounds) return stop(round ? `（已自动重试 ${round} 轮仍未收敛，需人工接管）` : '');
+      if (round >= maxRounds) return stop(round ? `（已自动重试 ${round} 轮仍未收敛${input.autoRecover ? '' : '，需人工接管'}）` : '');
       const result = await repair(checkedInput, failure, round + 1, candidate, originalBranchFiles);
       owner();
       if (!result) return stop();
       charge(result.costCny);
       const next = await cleanHead();
       if (next !== candidate) checks = {};
+      if (failure.source === 'review' && next === candidate && result.text) {
+        // No new commit: the worker either needs a decision or disputes the finding. Each commit gets one second opinion.
+        const answer = validateDeliveryText(result.text);
+        if (answer.need) return await parkUpdate(answer);
+        if (!answer.error && answer.reviewRisk && disputed !== candidate) {
+          disputed = candidate;
+          reviewRisk = answer.reviewRisk;
+          repairs.push('[开发对复审意见提出依据，已重新复审]');
+          continue;
+        }
+      }
       if (!result.ok) {
         const suffix = !next ? '；工作区仍有未提交改动' : '';
         return stop(`（${result.reason ?? '自修未通过'}${suffix}）`);
@@ -409,7 +428,7 @@ export async function runDeliveryPipeline(
       if (next === candidate) return stop('（未产生新的修复提交）');
       if (text) {
         const update = validateDeliveryText(text);
-        if (update.error) return park(update.error);
+        if (update.error) return await parkUpdate(update);
         userSummary = update.userSummary;
         reviewRisk = update.reviewRisk ?? reviewRisk;
         rawSummary = formatWorkerSummary(text, update.parsed);

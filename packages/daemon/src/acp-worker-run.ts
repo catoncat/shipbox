@@ -178,7 +178,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     return await finalizeWorkerRun({
       wo: check(), repoRoot, homeDir, worktreePath, branchName, baseMainHead, costsPosted,
       acpSessionId: session.sid, activeAccountSlot: session.account.slot, activeModel: session.model, modelText, costCny: runCostCny,
-      allowAutoShip, autoReplyNeedsInfo: opts.autoReplyNeedsInfo ?? false, replyOnShip: opts.replyOnShip,
+      allowAutoShip, autoRecover: opts.autoRecover, autoReplyNeedsInfo: opts.autoReplyNeedsInfo ?? false, replyOnShip: opts.replyOnShip,
       shipCommand: opts.shipCommand, deploymentCheckCommand: opts.deploymentCheckCommand, verifyCommand: opts.verifyCommand, canAutoShipNow: !signal.aborted,
       primaryThreadId, store, inbox, execCmd, logger, feedbackRoute, isAborted: () => signal.aborted,
       ...deliveryTurns(session),

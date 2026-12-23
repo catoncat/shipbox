@@ -82,7 +82,7 @@ One stopped order is enough to start self-heal. With `selfHeal.autoRepair` it ma
 
 ## Progress
 
-- [ ] Fetch retries, review reruns and review repair
+- [x] Fetch retries, review reruns, review repair and product decisions found during repair
 - [ ] Recovery plan and scheduler
 - [ ] Rebuild from the latest main branch
 - [ ] Redeploy after a verified miss

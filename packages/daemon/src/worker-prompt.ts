@@ -1,3 +1,4 @@
+import { reporterNote } from '@shipbox/core';
 import type { AcpContentBlock } from './acp-client';
 import {
   fetchThreadImageBlocks, formatFeedbackAttachmentsLines, formatFeedbackConversationLines, formatSecondaryThreadLines,
@@ -51,7 +52,7 @@ export async function prepareWorkerPromptContext(opts: {
     const rework = trigger === 'rework';
     await enqueueCloudSync({
       store, inbox, workOrderId: currentWo.id, threadIds: linkedThreads,
-      action: 'update_status', payload: { status: 'in_progress', ...(rework ? { reopen: true } : {}), progressNote: '正在核查你反馈的问题，有进展会在这里更新。' },
+      action: 'update_status', payload: { status: 'in_progress', ...(rework ? { reopen: true } : {}), progressNote: reporterNote('investigating') },
       flushNow: Boolean(inbox), logger,
     }).catch(() => {});
   }

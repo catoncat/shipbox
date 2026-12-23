@@ -1,3 +1,4 @@
+import { reporterNote } from '@shipbox/core';
 import { closeWorkOrderAndSyncCloud, type CloseWorkOrderAndSyncCloudOptions } from './cloud-outbox';
 import type { WorkOrderRecord } from './types';
 import type { readWorkerDirectives } from './worker-directives';
@@ -27,7 +28,7 @@ export async function collectRequirement(
     ...opts, status: 'collected', kind: 'requirement', track: 'C', updatedAt: nowIso, triageSummary: need.brief,
     updateStatusPayload: {
       kind: 'requirement', status: 'open', aiSummary: need.brief, digestUpdatedAt: nowIso,
-      ...(need.topic ? { topic: need.topic } : {}), progressNote: '已收录至需求池，可随时继续补充资料',
+      ...(need.topic ? { topic: need.topic } : {}), progressNote: reporterNote('requirementSaved'),
     },
     ...(need.userSummary ? { primaryReplyPayload: { body: need.userSummary, status: 'open' as const } } : {}),
   });

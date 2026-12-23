@@ -64,6 +64,52 @@ test('polling emits once per change, reading clears the badge and resolution nev
   expect(timers.size).toBe(0);
 });
 
+test('built-in thread text follows the widget language and leaves written text alone', async () => {
+  using fx = browser();
+  const working = row('fb_working', {
+    status: 'in_progress', source: 'delegated', unread: true,
+    progressNote: '已收到你的回复，继续处理中', excerpt: '已收到你的回复，继续处理中',
+  });
+  const offered = row('fb_offered', {
+    status: 'needs_info', isMine: true,
+    excerpt: '「Export」的修改已上线。 公共部分已处理。需要「Sales (daily)」的话，可在下方创建或调整个人方案。',
+  });
+  const message = detail(working).messages[0]!;
+  fx.state.threads = [working, offered];
+  fx.state.details[working.id] = detail(working, { messages: [
+    { ...message, body: '已收到你的回复，继续处理中' },
+    { ...message, id: 'msg_2', role: 'agent', author: '研发助手', body: '导出按钮已找到。' },
+    { ...message, id: 'msg_3', role: 'system', author: '系统', body: '已转为需求资料收录，可随时在此继续补充文字或附件。' },
+  ] });
+  fx.state.details[offered.id] = detail(offered, {
+    messages: [{
+      ...message, role: 'agent', author: '工作台', replyAction: 'request_public',
+      body: 'Export fixed.\n\n公共部分已处理。需要「Sales (daily)」的话，可在下方创建或调整个人方案。',
+    }],
+  });
+  const bodies = () => [...fx.shadow().querySelectorAll('.sb-entry-body, .sb-sys-body')].map(el => el.textContent);
+
+  let handle = await fx.mount({ locale: 'en' });
+  await handle.open('history');
+  const list = fx.role('hist-list').textContent;
+  expect(list).toContain('Your reply was received. Work continues.');
+  expect(list).toContain('Reported by assistant');
+  expect(list).toContain('The change for "Export" is live. The shared part is done. If you need "Sales (daily)", create or adjust a personal app below.');
+  await handle.openThread(working.id);
+  expect(bodies()).toEqual([
+    '已收到你的回复，继续处理中', '导出按钮已找到。',
+    'Converted to requirement. You can keep adding notes or files here.', 'Your reply was received. Work continues.',
+  ]);
+  expect(fx.get('.sb-pane.active').textContent).toContain('Support');
+  await handle.openThread(offered.id);
+  expect(fx.get('.sb-pane.active').textContent).not.toMatch(/\p{Script=Han}/u);
+
+  handle = await fx.mount({ locale: 'zh' });
+  await handle.openThread(working.id);
+  expect(bodies().slice(2)).toEqual(['已转为需求资料收录，可随时在此继续补充文字或附件。', '已收到你的回复，继续处理中']);
+  expect(fx.get('.sb-pane.active').textContent).toContain('研发助手');
+});
+
 test('team scope filters legacy shops and groups without counting another reporter’s pending reply as mine', async () => {
   using fx = browser();
   fx.state.viewScope = 'group';

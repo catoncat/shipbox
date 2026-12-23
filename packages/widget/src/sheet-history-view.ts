@@ -1,5 +1,4 @@
 import { LOCK_ICON_SVG } from './audience-toggle.ts';
-import { sourceLabels } from '../../core/src/delivery';
 import type { FeedbackKind, FeedbackStatus, ReporterThreadSummary } from '../../core/src/types.ts';
 import type { WidgetApiClient } from './api-client.ts';
 import { DEFAULT_WIDGET_I18N, escapeHtml, type WidgetI18n } from './i18n.ts';
@@ -171,7 +170,7 @@ function createHistoryRow(
 
   const pageEl = document.createElement('span');
   pageEl.className = 'sb-hist-page';
-  pageEl.textContent = [sourceLabels[item.source ?? ''], item.pageTitle || item.route].filter(Boolean).join(' · ');
+  pageEl.textContent = [i18n.formatSource(item.source), item.pageTitle || item.route].filter(Boolean).join(' · ');
 
   const sep2 = document.createElement('span');
   sep2.className = 'sb-meta-sep';

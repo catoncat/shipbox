@@ -1,4 +1,4 @@
-import type { GlobalShipboxConfig } from '@shipbox/core';
+import { reporterNote, type GlobalShipboxConfig } from '@shipbox/core';
 import { intakeInstruction } from './intake-step';
 import { inspectTriage } from './triage-investigation';
 import { runTriageModel, type TriageModelInput, type TriageModelResult } from './triage-model';
@@ -123,7 +123,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     && feedback?.messages?.some(m => m.role === 'reporter' && m.evidences?.some(e => /^(xlsx?|csv|ods)$/i.test(e.asset?.ext ?? '')))) {
     verdict = { route:'needs_human',track:'B',title:verdict.title,reason:'需核实表格字段、公式和可见范围。' + verdict.reason,
       nextStep:{kind:'verify',issue:'表格数据来源、公式和可见范围尚未确认，请复核。'},
-      replyDraft:{body:'你发来的表格需要先核对数据来源、计算方式和查看范围。确认前会保留现有做法。'} };
+      replyDraft:{body:reporterNote('spreadsheetCheck')} };
   }
   if (verdict.route === 'auto_acp' && (verdict.track === 'C' || !verdict.acceptance)) {
     const gateReason = verdict.track === 'C'

@@ -1,4 +1,5 @@
 export * from './delivery';
+export * from './reporter-notes';
 export * from './types';
 export * from './validation';
 export * from './reporter-auth';

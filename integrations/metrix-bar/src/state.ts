@@ -211,6 +211,14 @@ export const getReplyDrafts = (id: string): ReplyDrafts => replyDrafts.get(id) ?
 export const updateReplyDrafts = (id: string, patch: Partial<ReplyDrafts>): void => {
   replyDrafts.set(id, { ...getReplyDrafts(id), ...patch });
 };
+const sendKeys = new WeakMap<object, string>();
+/** Retrying an unchanged draft reuses its key, so a reply that arrived before a timeout is not posted twice. */
+export function replySendKey(draft: ReplyDrafts['user']): string {
+  const key = sendKeys.get(draft) ?? `bar-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  sendKeys.set(draft, key);
+  return key;
+}
+
 export function clearSentDraft(id: string, target: ReplyTarget, sent: { readonly body: string }): void {
   // Reference equality preserves edits typed while the send request was in flight.
   if (getReplyDrafts(id)[target] === sent) updateReplyDrafts(id, { [target]: target === 'ai' ? emptyAi : emptyUser });

@@ -86,14 +86,6 @@ export const LIVE_PHASE_LABELS: Readonly<Record<string, string>> = {
   shipping: '队列合入部署',
 };
 
-export const QUOTA_ERROR_RE = /third[- ]party\s+quota|quota\s+reached|insufficient[_ ]?quota|rate[_ ]?limit/i;
-export const TIMEOUT_ERROR_RE = /timed?\s*out(?:\s+after\s+\d+\s*ms)?|prompt\s+stalled/i;
-export const SHUTDOWN_ERROR_RE = /Interrupted by previous daemon shutdown/i;
-export const REX_CLOSED_RE = /Rex 接管窗口已关闭/;
-export const REVIEW_BLOCK_RE = /高风险语义审查拦截|待人工复核/;
-export const MERGE_CONFLICT_RE = /合并冲突|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i;
-export const DEPLOY_FAILED_RE = /自动部署失败|部署命令.*执行失败|部署门禁拦截|推送被远端拒绝|deploy_failed/i;
-
 export const CLOUD_STATUS_LABELS: Readonly<Record<string, string>> = {
   open: '云端：已收到',
   needs_info: '云端：待补充',

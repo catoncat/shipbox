@@ -5,8 +5,8 @@ import { Card, Hairline, NoticeBar, SectionTitle, StateView, TonePill, chip, h, 
 import { nav, policy, store, ui } from './state';
 import { ModelField, ModelPickerModal, type ModelSlotBinding } from './views-settings-models';
 import { PricingEditorCard } from './views-settings-pricing';
-import { isAgentRunnerKind, isModelCompatibleWithRunner } from '../../../packages/daemon/src/runner-models';
-import type { AgentRunnerKind } from '../../../packages/daemon/src/types';
+import { isAgentRunnerKind, isModelCompatibleWithRunner } from '@shipbox/daemon/client';
+import type { AgentRunnerKind } from '@shipbox/daemon/client';
 import type { VNode } from './types';
 
 function isCompatibleModel(runner: string | undefined, model: string): boolean {

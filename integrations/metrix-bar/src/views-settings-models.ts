@@ -1,6 +1,6 @@
 import { Hairline, chip, h, icon, tx } from './primitives';
 import { policy } from './state';
-import { isAgentRunnerKind, isModelCompatibleWithRunner } from '../../../packages/daemon/src/runner-models';
+import { isAgentRunnerKind, isModelCompatibleWithRunner } from '@shipbox/daemon/client';
 import type { VNode } from './types';
 
 export interface EffortVariant {

@@ -3,14 +3,11 @@ import {
   formatAccountSlot,
   formatCost,
   formatDiagEntry,
-  formatWorkerError,
+  formatIssue,
   getCloudStatusLabel,
   getSelfHealSessionForUi,
-  hasQuotaSummaryWarning,
-  interruptedRequest,
   isRequirementOrder,
   parseWorkerSummary,
-  providerSummaryFailure,
   shortId,
   truncateOneLine,
 } from './formatters';
@@ -21,8 +18,8 @@ import type { CloudThread, ParsedWorkerSummary, VNode, WorkOrderFields } from '.
 export function AlertBanners(wo: WorkOrderFields, woId: string): VNode | null {
   const isClosed = wo.status === 'shipped' || wo.status === 'dropped';
   if (isClosed) return null;
-  if (interruptedRequest(wo)) return NoticeBar('warning', '本轮没有交付结果', '可从原会话继续，先核对已完成的改动。');
-  const errInfo = formatWorkerError(wo.workerError);
+  if (wo.issue?.code === 'interrupted') return NoticeBar('warning', '本轮没有交付结果', '可从原会话继续，先核对已完成的改动。');
+  const errInfo = formatIssue(wo);
   const shUi = getSelfHealSessionForUi(store.health?.selfHeal?.activeSession);
   const isHealingThis = Boolean(
     shUi &&
@@ -38,8 +35,6 @@ export function AlertBanners(wo: WorkOrderFields, woId: string): VNode | null {
       shUi.unresolvedIds.includes(woId),
   );
   const canManualSelfHeal = Boolean(errInfo && woId && !isHealingThis);
-  const quotaSummaryWarn = (!errInfo || errInfo.short !== '额度不足') && hasQuotaSummaryWarning(wo);
-  const providerSummaryWarn = !errInfo && !quotaSummaryWarn && Boolean(providerSummaryFailure(wo));
 
   const nodes: Array<VNode | null> = [
     wo.status === 'deferred'
@@ -55,11 +50,6 @@ export function AlertBanners(wo: WorkOrderFields, woId: string): VNode | null {
           }),
         )
       : null,
-    quotaSummaryWarn
-      ? NoticeBar('warning', '检测到模型额度耗尽提示', '建议点击右上角「无头 ACP 修复」切换账号重试')
-      : providerSummaryWarn
-        ? NoticeBar('warning', '检测到模型或账号异常', '建议点击右上角「无头 ACP 修复」切换可用账号重试')
-        : null,
     isHealingThis
       ? h(
           'Row',

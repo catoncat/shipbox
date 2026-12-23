@@ -1,6 +1,6 @@
 import { runWorkOrderAction } from './actions';
 import { REPLY_STATUS_OPTIONS } from './constants';
-import { isRequirementOrder, isRexOwned } from './formatters';
+import { can, isRequirementOrder, isRexOwned } from './formatters';
 import { chip, h, tx } from './primitives';
 import { getReplyDrafts, ui, updateReplyDrafts } from './state';
 import { ImageTile } from './views-images';
@@ -133,7 +133,9 @@ export function ReplyComposer(woId: string, wo: WorkOrderFields | null | undefin
   if (focus) ui.focusReply = false;
   const defaultTarget = isReq || wo?.status === 'needs_info' ? 'user' : 'ai';
   const drafts = getReplyDrafts(woId);
-  const target = drafts.target ?? defaultTarget;
+  // Split children have no reporter to answer.
+  const canReply = !wo || can(wo, 'reply');
+  const target = canReply ? drafts.target ?? defaultTarget : 'ai';
   const draft = drafts[target];
   const toAi = target === 'ai';
   const defaultStatus = defaultReplyStatusFor(wo);
@@ -193,7 +195,7 @@ export function ReplyComposer(woId: string, wo: WorkOrderFields | null | undefin
         value: target,
         items: [
           { label: '告诉 AI', value: 'ai' },
-          { label: userLabel, value: 'user' },
+          ...(canReply ? [{ label: userLabel, value: 'user' }] : []),
         ],
         onChange: (val: unknown) => {
           if (!stillSelected()) return;

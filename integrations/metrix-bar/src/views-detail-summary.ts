@@ -2,7 +2,7 @@
  * Top of the work-order detail page: the three facts people open a work order for
  * (cost, time, rounds), the delivery conclusion, and the triage verdict.
  */
-import { resolutionLabel } from '../../../packages/daemon/src/resolution';
+import { resolutionLabel } from '@shipbox/daemon/client';
 import {
   describeState,
   computeLeadSec,

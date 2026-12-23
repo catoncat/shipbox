@@ -1,15 +1,13 @@
-import type { SelfHealStatusSnapshot } from '../../../packages/daemon/src/self-heal-status';
-import type { WorkOrderActivityTimeline } from '../../../packages/daemon/src/worker-timeline';
-export type { WorkOrderActivityTimeline };
 import type {
+  IntakeStep, SelfHealStatusSnapshot, WorkOrderAction, WorkOrderIssue, WorkOrderTakeover,
   ResolutionKind, WorkerLiveProgress, WorkOrderMetrics, WorkOrderRound, InboxOverviewStats,
-  WorkOrderProofRecord, WorkOrderStatus, ResolvedDaemonPolicy, DaemonLocalConfig, TriageRoute,
-} from '../../../packages/daemon/src/types';
+  WorkOrderProofRecord, WorkOrderStatus, ResolvedDaemonPolicy, DaemonLocalConfig, TriageRoute, WorkOrderActivityTimeline,
+} from '@shipbox/daemon/client';
 export type {
   WorkerLivePhase, WorkerLiveProgress, WorkOrderMetrics, WorkOrderRound, WorkOrderRoundTrigger, WorkOrderRoundOutcome,
   InboxLeadBucket, InboxOverviewHighlight, InboxOverviewStats, WorkOrderProofScreenshot, WorkOrderProofRecord,
-  WorkOrderStatus, DaemonMode, TriageRoute,
-} from '../../../packages/daemon/src/types';
+  WorkOrderStatus, DaemonMode, TriageRoute, WorkOrderActivityTimeline, WorkOrderAction, WorkOrderIssue, WorkOrderIssueCode,
+} from '@shipbox/daemon/client';
 
 export interface MetrixPanelApi {
   open?(): Promise<void> | void;
@@ -61,7 +59,7 @@ export type RequirementPriority = 'high' | 'medium' | 'low';
 export type ViewKey = 'inbox' | 'observations' | 'errors' | 'overview' | 'policy';
 export type WidgetFamily = 'small' | 'medium' | 'large';
 export type ReplyStatus = '' | 'needs_info' | 'in_progress' | 'resolved';
-export type { SelfHealSessionState } from '../../../packages/daemon/src/self-heal-status';
+export type { SelfHealSessionState } from '@shipbox/daemon/client';
 type SelfHealHealthSummary = Pick<SelfHealStatusSnapshot, 'enabled' | 'activeSession' | 'recentIncidentCount'>;
 export type SelfHealActiveSession = NonNullable<SelfHealHealthSummary['activeSession']>;
 
@@ -85,8 +83,11 @@ export interface DaemonCounts {
 }
 
 export interface WorkOrderFields {
-  readonly canCheck?: boolean;
-  readonly nextStep?: import('../../../packages/daemon/src/types').IntakeStep | null;
+  /** Actions the daemon accepts for this order now. */
+  readonly availableActions?: readonly WorkOrderAction[];
+  readonly issue?: WorkOrderIssue | null;
+  readonly takeover?: WorkOrderTakeover | null;
+  readonly nextStep?: IntakeStep | null;
   readonly resolutionKind?: ResolutionKind | null;
   readonly id?: string;
   readonly workOrderId?: string;

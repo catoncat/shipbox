@@ -1,4 +1,4 @@
-import type { CloudFeedbackSummaryLite } from '../../../packages/daemon/src/http-api';
+import type { CloudFeedbackSummaryLite } from '@shipbox/daemon/client';
 import { FETCH_TIMEOUT_MS } from './constants';
 import { describeState, isDetailDataFreshFor, isOpenOrder, isRequirementOrder, parseWorkerSummary } from './formatters';
 import {
@@ -30,6 +30,7 @@ import type {
 export interface ApiRequestOptions {
   readonly method?: string;
   readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 export interface ActionResponse {
@@ -92,6 +93,7 @@ export async function apiJson<T = ActionResponse>(
       headers: {
         Accept: 'application/json',
         ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...options.headers,
       },
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
       ...(controller ? { signal: controller.signal } : {}),

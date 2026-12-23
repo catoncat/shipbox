@@ -35,11 +35,11 @@ export function followUpBlocker(wo: WorkOrderRecord) {
   return wo.activeRunId && !isRexHandoffRef(wo.sessionRef) ? block('worker_active', '该工单正在后台执行中，暂不能在 Rex 重复跟进。') : null;
 }
 
-export function shipBlocker(wo: WorkOrderRecord) {
+export function shipBlocker(store: DaemonStoreApi, wo: WorkOrderRecord) {
   if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '工单已结束，不能再次合入部署。');
   const takenOver = wo.status === 'in_progress' && (wo.manualControl || isRexHandoffRef(wo.sessionRef));
   return ['in_progress', 'queued', 'verifying'].includes(wo.status) && !takenOver
-    ? block('work_order_active', `工单 ${wo.id} 当前处于 ${wo.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`) : null;
+    ? block('work_order_active', `工单 ${wo.id} 当前处于 ${wo.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`) : splitExecutionBlocker(store, wo);
 }
 
 const statusAfter = (wo: WorkOrderRecord, action: 'close' | 'drop' | 'defer' | 'wake') =>
@@ -63,7 +63,7 @@ export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: W
         : block('not_taken_over', '工单未由人工接管，无需交还。');
     case 'takeover': return splitExecutionBlocker(store, wo);
     case 'follow_up': return followUpBlocker(wo);
-    case 'ship': return shipBlocker(wo) ?? splitExecutionBlocker(store, wo);
+    case 'ship': return shipBlocker(store, wo);
     case 'reply':
       if (wo.parentId) return block('child_order', '子工单不直接回复提报人，请在母工单处理');
       return resolvePrimaryThreadId(wo) ? null : block('no_linked_thread', 'WorkOrder has no linked feedback thread');
@@ -155,7 +155,7 @@ export function workOrderTakeover(wo: WorkOrderRecord): WorkOrderTakeover | null
 }
 
 const ERROR_CODES: ReadonlyArray<readonly [WorkOrderIssueCode, RegExp]> = [
-  ['quota', /quota\s+reached|insufficient[_ ]?quota|rate[_ ]?limit/i],
+  ['quota', new RegExp(QUOTA_ERR_RE.source + '|insufficient[_ ]?quota|rate[_ ]?limit', 'i')],
   ['takeover_closed', TAKEOVER_CLOSED],
   ['merge_conflict', /合并冲突|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i],
   ['timeout', /timed?\s*out(?:\s+after\s+\d+\s*ms)?|prompt\s+stalled/i],

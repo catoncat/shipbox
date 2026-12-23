@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { buildBarDashboardSource } from '../../../integrations/metrix-bar/build';
+import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from '../../daemon/src/work-order-eligibility';
+import type { WorkOrderRecord } from '../../daemon/src/types';
 
 const bar = readFileSync(new URL('../../../dashboards/shipbox-inbox.bar', import.meta.url), 'utf8');
 const script = /<script\b[^>]*><!\[CDATA\[([\s\S]*?)\]\]><\/script>/.exec(bar)![1]!;
@@ -38,9 +40,25 @@ function order(workOrderId: string, status: string, fields = {}) {
   return { workOrderId, status, appId: 'demo', title: workOrderId, track: 'A', updatedAt: '2026-12-07T04:00:00Z', ...fields };
 }
 
+// The daemon derives these fields, so scenarios that edit an order always see the actions it would really accept.
+function serialize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(serialize);
+  if (!value || typeof value !== 'object') return value;
+  const row = Object.fromEntries(Object.entries(value).map(([key, field]) => [key, serialize(field)]));
+  if (typeof row.status !== 'string' || !(row.workOrderId || 'track' in row)) return row;
+  const wo = { id: row.workOrderId, threadIds: ['fb_' + row.workOrderId], ...row } as unknown as WorkOrderRecord;
+  const store = { listChildWorkOrders: () => [], getWorkOrder: () => null, deliveries: { list: () => [] } } as unknown as ActionContext['store'];
+  const takeover = workOrderTakeover(wo);
+  const actions = workOrderActions({
+    store, draining: false, checkEnabled: () => true,
+    workerActive: () => ['in_progress', 'queued', 'verifying'].includes(wo.status) && !takeover && !wo.manualControl,
+  }, wo);
+  return { ...row, availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue: workOrderIssue(wo), takeover };
+}
+
 type Row = { workOrderId: string; status: string };
 type MenuItem = { id: string; label: string; onClick: () => Promise<void> };
-const reply = (data: object, status = 200) => Response.json(data, { status });
+const reply = (data: object, status = 200) => Response.json(serialize(data), { status });
 
 // Run the committed dashboard with the host APIs and daemon responses supplied by each scenario.
 async function dashboard(items: Row[], options: {
@@ -873,12 +891,14 @@ test('reply drafts bind to order and recipient across status flips, errors and i
   const a = order('a', 'in_progress');
   const b = order('b', 'needs_info');
   let attempt = 0;
+  const keys: (string | null)[] = [];
   let releaseInFlight!: (res: Response) => void;
   const inFlight = new Promise<Response>(r => { releaseInFlight = r; });
   const { node, click, change, draft, type, refresh, posts } = await dashboard([a, b], {
     handle(_url, init) {
       if (init?.method !== 'POST') return;
       attempt++;
+      keys.push(new Headers(init.headers).get('Idempotency-Key'));
       if (attempt === 1) return reply({ ok: false, error: 'try again' }, 500);
       if (attempt === 2) return inFlight;
       return reply({ ok: true });
@@ -906,6 +926,10 @@ test('reply drafts bind to order and recipient across status flips, errors and i
   await sending;
   await click('wo-a');
   expect(draft('a')?.props.value).toBe('Edited while sending');
+  await click('send-reply');
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]!);
+  expect(keys[2]).not.toBe(keys[0]!);
   change('compose-target', 'ai');
   expect(draft('a')?.props.value).toBe('AI draft');
   await click('send-reply');
@@ -913,6 +937,7 @@ test('reply drafts bind to order and recipient across status flips, errors and i
   expect(posts).toEqual([
     ['/api/work-orders/a/reply', { body: 'First user draft', quickReplies: [] }],
     ['/api/work-orders/a/reply', { body: 'First user draft', quickReplies: [] }],
+    ['/api/work-orders/a/reply', { body: 'Edited while sending', quickReplies: [] }],
     ['/api/work-orders/a/notes', { body: 'AI draft' }],
   ]);
 });
@@ -982,7 +1007,7 @@ test('coordinating parents stay visible across active surfaces without direct wo
   await click('wo-parent');
   expect(node('act-acp')).toBeUndefined();
   expect(node('act-orb')).toBeUndefined();
-  expect(node('act-rex')).toBeDefined();
+  expect(node('act-rex')).toBeUndefined();
   expect(menu('act-to-req')).toBeUndefined();
   await click('bk-tab-all');
   await refresh();

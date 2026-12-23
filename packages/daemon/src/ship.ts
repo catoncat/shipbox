@@ -100,7 +100,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     if (!current || current.executionEpoch !== epoch || isTerminalWorkOrderStatus(current.status)) {
       throw new ExecutionOwnershipError(id, epoch);
     }
-    const blocker = shipBlocker(current);
+    const blocker = shipBlocker(store, current);
     if (blocker) throw new ShipFailure('work_order_active', blocker.message);
     return current;
   };

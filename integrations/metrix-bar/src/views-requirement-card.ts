@@ -14,6 +14,7 @@ import {
   isOpenOrder,
   isRequirementOrder,
   isRexOwned,
+  offer,
   truncateOneLine,
 } from './formatters';
 import { Hairline, MetricTile, TonePill, chip, h, icon, tx } from './primitives';
@@ -33,34 +34,33 @@ export function buildRequirementRowContextMenu(item: WorkOrderSummary): MenuItem
       });
     },
   };
-  const topAction: MenuItemSpec = rexLive
-    ? { label: '切到 Rex', onClick: () => analyzeRequirementsRex({ appId: item.appId, workOrderId: woId }) }
-    : reqInProgress
-      ? resolveReplyItem
-      : { label: '在 Rex 跟进', onClick: () => analyzeRequirementsRex({ appId: item.appId, workOrderId: woId }) };
+  const replyFirst = !rexLive && reqInProgress;
+  const followUp = offer(item, 'follow_up', {
+    label: replyFirst ? '在 Rex 新开跟进' : rexLive ? '切到 Rex' : '在 Rex 跟进',
+    onClick: () => analyzeRequirementsRex({ appId: item.appId, workOrderId: woId, ...(replyFirst ? { forceNew: true } : {}) }),
+  });
+  const reply = offer(item, 'reply', resolveReplyItem);
   return [
-    topAction,
-    { label: '转为开发', onClick: () => convertWorkOrderKind(woId, 'feedback', true) },
-    { label: '只读预研方案', onClick: () => triggerRequirementResearch(woId) },
-    { label: '重新整理摘要', onClick: () => triggerRequirementDigest(woId) },
-    { label: '标记搁置', onClick: () => deferWorkOrder(woId) },
-    ...(!rexLive && reqInProgress
-      ? [{ label: '在 Rex 新开跟进', onClick: () => analyzeRequirementsRex({ appId: item.appId, workOrderId: woId, forceNew: true }) }]
-      : []),
+    ...(replyFirst ? reply : followUp),
+    ...offer(item, 'develop', { label: '转为开发', onClick: () => convertWorkOrderKind(woId, 'feedback', true) }),
+    ...offer(item, 'research', { label: '只读预研方案', onClick: () => triggerRequirementResearch(woId) }),
+    ...offer(item, 'digest', { label: '重新整理摘要', onClick: () => triggerRequirementDigest(woId) }),
+    ...offer(item, 'defer', { label: '标记搁置', onClick: () => deferWorkOrder(woId) }),
+    ...(replyFirst ? followUp : []),
     { label: '复制工单 ID', onClick: () => copyText(woId, '已复制工单 ID') },
     { separator: true },
-    ...(!rexLive && reqInProgress ? [] : [resolveReplyItem]),
-    {
+    ...(replyFirst ? [] : reply),
+    ...offer(item, 'close', {
       label: '人工结单（不发回复）',
       onClick: () =>
         runWorkOrderAction(woId, 'status', `/api/work-orders/${enc}/status`, { status: 'shipped', syncCloudStatus: 'resolved' }, '已人工结单，未执行部署'),
-    },
-    {
+    }),
+    ...offer(item, 'drop', {
       label: '暂缓 / 不采纳',
       danger: true,
       onClick: () =>
         runWorkOrderAction(woId, 'status', `/api/work-orders/${enc}/status`, { status: 'dropped', syncCloudStatus: 'wontfix' }, '已暂缓并归档'),
-    },
+    }),
   ];
 }
 

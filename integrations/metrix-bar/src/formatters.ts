@@ -1,17 +1,9 @@
-import { detectAcpSoftFailure, terminalAcpError } from '../../../packages/daemon/src/execution';
-import { resolutionLabel } from '../../../packages/daemon/src/resolution';
+import { resolutionLabel } from '@shipbox/daemon/client';
 import {
   CLOUD_STATUS_LABELS,
-  DEPLOY_FAILED_RE,
   EXPECTED_CLOUD_BY_LOCAL,
   LIVE_PHASE_LABELS,
-  MERGE_CONFLICT_RE,
-  QUOTA_ERROR_RE,
   REQUIREMENT_CLOUD_STATUS_LABELS,
-  REX_CLOSED_RE,
-  SHUTDOWN_ERROR_RE,
-  REVIEW_BLOCK_RE,
-  TIMEOUT_ERROR_RE,
 } from './constants';
 import type {
   DetailCacheEntry,
@@ -25,8 +17,10 @@ import type {
   StateDescriptor,
   WorkerErrorInfo,
   WorkerLiveProgress,
+  WorkOrderAction,
   WorkOrderDetailResponse,
   WorkOrderFields,
+  WorkOrderIssueCode,
   WorkOrderMetrics,
   WorkOrderSummary,
 } from './types';
@@ -169,15 +163,15 @@ export function getSelfHealSessionForUi(session: SelfHealActiveSession | null | 
   return null;
 }
 
-export function isRexClosed(wo: WorkOrderFields | null | undefined): boolean {
-  return Boolean(wo?.workerError && REX_CLOSED_RE.test(String(wo.workerError)));
-}
+export const isRexClosed = (wo: WorkOrderFields | null | undefined): boolean => wo?.takeover === 'closed';
+export const isRexOwned = (wo: WorkOrderFields | null | undefined): boolean => wo?.takeover === 'open';
 
-export function isRexOwned(wo: WorkOrderFields | null | undefined): boolean {
-  return Boolean(
-    wo?.sessionRef && /^(?:block|rex-window):/.test(String(wo.sessionRef)) && wo.status !== 'shipped' && wo.status !== 'dropped' && !isRexClosed(wo),
-  );
-}
+/** The daemon decides which actions an order accepts. Views choose only how to present them. */
+export const can = (wo: WorkOrderFields | null | undefined, action: WorkOrderAction): boolean =>
+  Boolean(wo?.availableActions?.includes(action));
+
+/** Spread into a menu or button list so an item appears only while the daemon accepts its action. */
+export const offer = <T>(wo: WorkOrderFields, action: WorkOrderAction, item: T): T[] => can(wo, action) ? [item] : [];
 
 export function isOpenOrder(wo: WorkOrderFields | null | undefined): boolean {
   return Boolean(wo && wo.status !== 'shipped' && wo.status !== 'dropped');
@@ -198,35 +192,6 @@ export function isInProgressRequirement(
 
 export function hasSplitPending(wo: WorkOrderFields | null | undefined): boolean {
   return Boolean(wo && wo.splitPlan && !wo.splitPlan.appliedKey && wo.status !== 'shipped' && wo.status !== 'dropped');
-}
-
-export function interruptedRequest(wo: WorkOrderFields) {
-  if (wo.status !== 'ready_review' && wo.status !== 'needs_human') return;
-  const reply = wo.workerError || wo.workerSummary?.split('\n\ngit status:\n', 1)[0];
-  return reply && terminalAcpError(reply)?.[2];
-}
-
-export function providerSummaryFailure(wo: WorkOrderFields | null | undefined): string | null {
-  if (!wo?.workerSummary) return null;
-  const clean = String(wo.workerSummary)
-    .split('\n\ngit status:\n', 1)[0]
-    .replace(/\n*\[(?:worktree 已自动清理|已合入主分支[^\]]*)\]\s*$/, '')
-    .trim();
-  return detectAcpSoftFailure(clean);
-}
-
-export function hasQuotaSummaryWarning(wo: WorkOrderFields | null | undefined): boolean {
-  return Boolean(wo?.workerSummary && QUOTA_ERROR_RE.test(String(wo.workerSummary)));
-}
-
-export function hasMergeConflictBlocker(wo: WorkOrderFields | null | undefined): boolean {
-  if (!wo || wo.status === 'shipped' || wo.status === 'dropped') return false;
-  return Boolean(wo.workerError && MERGE_CONFLICT_RE.test(String(wo.workerError)));
-}
-
-export function hasDeployFailureBlocker(wo: WorkOrderFields | null | undefined): boolean {
-  if (!wo || wo.status === 'shipped' || wo.status === 'dropped') return false;
-  return Boolean(wo.workerError && DEPLOY_FAILED_RE.test(String(wo.workerError)));
 }
 
 export function truncateOneLine(raw: unknown, maxLen = 110): string {
@@ -318,66 +283,24 @@ export function parseTriageSections(wo: WorkOrderFields): ParsedTriageSections {
   return { reason: reason || (!acceptanceItems.length ? rest : ''), acceptanceItems, extraNotes: reason ? rest : '' };
 }
 
-export function formatWorkerError(raw: unknown): WorkerErrorInfo | null {
-  const s = String(raw || '').trim();
-  if (!s) return null;
-  if (QUOTA_ERROR_RE.test(s)) {
-    return {
-      short: '额度不足',
-      tone: 'danger',
-      message: '模型额度已用尽（请切换有额度账号或改用 Gemini 重试）',
-      detail: truncateOneLine(s, 110),
-    };
-  }
-  if (REX_CLOSED_RE.test(s)) {
-    return {
-      short: '接管已停',
-      tone: 'warning',
-      message: 'Rex 接管窗口已关闭，可重新打开接管或交还自动开发',
-      detail: '',
-    };
-  }
-  if (MERGE_CONFLICT_RE.test(s)) {
-    return {
-      short: '合并冲突',
-      tone: 'warning',
-      message: truncateOneLine(s, 220),
-      detail: '后台自动合入已暂停，不会继续重试；点「在 Rex 恢复会话」手动处理后上线',
-    };
-  }
-  if (TIMEOUT_ERROR_RE.test(s)) {
-    return {
-      short: '超时',
-      tone: 'danger',
-      message: '无头执行超时（worktree 现场已保留，可在 Rex 恢复会话继续）',
-      detail: truncateOneLine(s, 110),
-    };
-  }
-  if (DEPLOY_FAILED_RE.test(s)) {
-    return {
-      short: '部署失败',
-      tone: 'danger',
-      message: truncateOneLine(s, 220),
-      detail: '后台自动部署已暂停，不会继续重试；请点「在 Rex 恢复会话」或修复后点部署',
-    };
-  }
-  if (SHUTDOWN_ERROR_RE.test(s)) {
-    return {
-      short: '已中断',
-      tone: 'warning',
-      message: '守护进程重启中断（可重试或转入 Rex）',
-      detail: '',
-    };
-  }
-  if (REVIEW_BLOCK_RE.test(s)) {
-    return {
-      short: '待复核',
-      tone: 'warning',
-      message: truncateOneLine(s, 220),
-      detail: '高风险改动发布前审查未通过，需人工复核或修复后重跑',
-    };
-  }
-  return { short: '执行异常', tone: 'danger', message: truncateOneLine(s, 220), detail: '' };
+const ISSUES: Readonly<Record<Exclude<WorkOrderIssueCode, 'interrupted'>, Omit<WorkerErrorInfo, 'message'> & { readonly message?: string }>> = {
+  quota: { short: '额度不足', tone: 'danger', message: '模型额度已用尽（请切换有额度账号或改用 Gemini 重试）', detail: '' },
+  provider: { short: '模型异常', tone: 'warning', message: '检测到模型或账号异常，可点「无头 ACP 修复」切换可用账号重试', detail: '' },
+  takeover_closed: { short: '接管已停', tone: 'warning', message: 'Rex 接管窗口已关闭，可重新打开接管或交还自动开发', detail: '' },
+  merge_conflict: { short: '合并冲突', tone: 'warning', detail: '后台自动合入已暂停，不会继续重试；点「在 Rex 恢复会话」手动处理后上线' },
+  timeout: { short: '超时', tone: 'danger', message: '无头执行超时（worktree 现场已保留，可在 Rex 恢复会话继续）', detail: '' },
+  deploy_failed: { short: '部署失败', tone: 'danger', detail: '后台自动部署已暂停，不会继续重试；请点「在 Rex 恢复会话」或修复后点部署' },
+  daemon_restarted: { short: '已中断', tone: 'warning', message: '守护进程重启中断（可重试或转入 Rex）', detail: '' },
+  review_blocked: { short: '待复核', tone: 'warning', detail: '高风险改动发布前审查未通过，需人工复核或修复后重跑' },
+  failed: { short: '执行异常', tone: 'danger', detail: '' },
+};
+
+export function formatIssue(wo: WorkOrderFields): WorkerErrorInfo | null {
+  const { issue } = wo;
+  if (!issue || issue.code === 'interrupted') return null;
+  const view = ISSUES[issue.code];
+  const showsRaw = issue.code === 'quota' || issue.code === 'provider' || issue.code === 'timeout';
+  return { ...view, message: view.message ?? truncateOneLine(issue.message, 220), detail: showsRaw ? truncateOneLine(issue.message, 110) : view.detail };
 }
 
 export function formatAccountSlot(wo: WorkOrderFields | null | undefined): string {
@@ -584,14 +507,14 @@ export function describeState(wo: WorkOrderFields | null | undefined, cloudStatu
     if (step.kind === 'answer') return { label: '等提交人确认结果', short: '等确认', dot: 'accent' };
     return { label: '等提交人补充', short: '等补充', dot: 'accent' };
   }
-  const interrupted = interruptedRequest(wo);
-  if (interrupted) return { label: `开发中断 · 模型服务返回 ${interrupted}`, short: '开发中断', dot: 'warning' };
+  const code = wo.issue?.code;
+  if (code === 'interrupted') return { label: `开发中断 · 模型服务返回 ${wo.issue?.providerStatus}`, short: '开发中断', dot: 'warning' };
   if (wo.status === 'ready_review') {
-    if (hasQuotaSummaryWarning(wo)) return { label: '待验收 · 检测到额度提示', short: '待重跑', dot: 'warning' };
-    if (providerSummaryFailure(wo)) return { label: '待重跑 · 模型账号异常', short: '待重跑', dot: 'warning' };
-    if (hasMergeConflictBlocker(wo)) return { label: '合入冲突 · 自动已暂停（需人工）', short: '合并冲突', dot: 'warning' };
-    if (hasDeployFailureBlocker(wo)) return { label: '部署失败 · 自动已暂停（需人工）', short: '部署失败', dot: 'danger' };
-    const errInfo = formatWorkerError(wo.workerError);
+    if (code === 'quota') return { label: '待验收 · 检测到额度提示', short: '待重跑', dot: 'warning' };
+    if (code === 'provider') return { label: '待重跑 · 模型账号异常', short: '待重跑', dot: 'warning' };
+    if (code === 'merge_conflict') return { label: '合入冲突 · 自动已暂停（需人工）', short: '合并冲突', dot: 'warning' };
+    if (code === 'deploy_failed') return { label: '部署失败 · 自动已暂停（需人工）', short: '部署失败', dot: 'danger' };
+    const errInfo = formatIssue(wo);
     if (errInfo) return { label: `合入受阻 · ${errInfo.short}`, short: errInfo.short, dot: errInfo.tone };
     if (!wo.worktreePath) return { label: '无代码改动 · 待回复结单', short: '待回复', dot: 'accent' };
     return { label: '待验收', short: '待验收', dot: 'accent' };
@@ -617,7 +540,7 @@ export function describeState(wo: WorkOrderFields | null | undefined, cloudStatu
   if (wo.status === 'triaging') return { label: '分诊中', short: '分诊中', dot: 'accent' };
   if (wo.status === 'needs_info') return { label: '等用户补充', short: '等补充', dot: 'accent' };
   if (wo.status === 'needs_human') {
-    const errInfo = formatWorkerError(wo.workerError);
+    const errInfo = formatIssue(wo);
     if (errInfo) return { label: `处理异常 · ${errInfo.short}`, short: '处理异常', dot: errInfo.tone };
     if (wo.triageRoute === 'auto_acp') return { label: '需人工处理 · 推荐自动修', short: '推荐自动修', dot: 'warning' };
     if (wo.triageRoute === 'append_rex') return { label: '需人工处理 · 可追加会话', short: '追加会话', dot: 'warning' };

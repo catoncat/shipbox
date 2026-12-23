@@ -110,13 +110,6 @@ var LIVE_PHASE_LABELS = {
   resolving_conflict: "自动解冲突",
   shipping: "队列合入部署"
 };
-var QUOTA_ERROR_RE = /third[- ]party\s+quota|quota\s+reached|insufficient[_ ]?quota|rate[_ ]?limit/i;
-var TIMEOUT_ERROR_RE = /timed?\s*out(?:\s+after\s+\d+\s*ms)?|prompt\s+stalled/i;
-var SHUTDOWN_ERROR_RE = /Interrupted by previous daemon shutdown/i;
-var REX_CLOSED_RE = /Rex 接管窗口已关闭/;
-var REVIEW_BLOCK_RE = /高风险语义审查拦截|待人工复核/;
-var MERGE_CONFLICT_RE = /合并冲突|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i;
-var DEPLOY_FAILED_RE = /自动部署失败|部署命令.*执行失败|部署门禁拦截|推送被远端拒绝|deploy_failed/i;
 var CLOUD_STATUS_LABELS = {
   open: "云端：已收到",
   needs_info: "云端：待补充",
@@ -160,33 +153,31 @@ var RUNNING_STATUSES = new Set(["in_progress", "verifying", "triaging"]);
 var RUNNING_ACTIVITY_TTL_MS = 2 * 60 * 60 * 1000;
 var RUNNING_ACTIVITY_RENEW_MS = 15 * 60 * 1000;
 
-// packages/daemon/src/execution.ts
-var EXPLICIT_ERROR_PREFIX_RE = /^(?:⚠\uFE0F?\s*|(?:error|warning|fatal|failed|notice|request failed)[:,-]\s*)/i;
-var UI_FIX_PROSE_RE = /\b(?:toast|banner|modal|dialog|component|handler|button|page|check|tests?|redirects?|displays?|renders?|fixed|patched|updated|added|verified|inverted)\b/i;
-var LEADING_WARNING_RE = /^(?:⚠\uFE0F?|❌|🚫)\s*([^\n]*(?:quota|rate[- ]?limit|limit (?:reached|exceeded)|subscription|authentication|session expired|unauthorized|credits? exhausted|service has been disabled|account (?:has been )?(?:disabled|suspended|banned|terminated|locked)|violation of terms of service|submit an appeal|permission[_ ]denied|access denied|forbidden|user location is not supported)[^\n]*)/i;
-var LEADING_PROVIDER_ALERT_RE = /^(?:(?:⚠\uFE0F?\s*)?(?:(?:error|warning|notice|fatal|failed|request failed)[:,-]?\s*)?)((?:third[- ]party quota reached|please switch to gemini models|upgrade your subscription to continue|this service has been disabled in this account|user location is not supported for the api use)[^\n]*)/i;
-var LEADING_SHORT_FAILURE_RE = /^(?:(?:error|warning|fatal|failed|notice|sorry|unable to[^.!?\n]*|request failed)[:,-]?\s*)?(?:your\s+|account\s+|api\s+|model\s+|third[- ]party\s+)?((?:quota (?:reached|exceeded|exhausted|limit)|insufficient quota|rate[- ]?limit exceeded|too many requests|authentication required|session expired|please switch to gemini models|upgrade your subscription|you(?:'ve| have) (?:reached|exceeded) your (?:[\w-]+\s+){0,3}(?:quota|rate[- ]?limit|limit)|this service has been disabled in this account|violation of terms of service|user location is not supported for the api use)[^\n]*)/i;
-function terminalAcpError(text) {
-  return /(?:^|\n)(⚠\uFE0F? [A-Z_]+ \(code (\d{3})\): [^\n]+)$/.exec(text.trimEnd());
+// packages/daemon/src/runner-models.ts
+var AGENT_RUNNERS = ["claude", "codex", "agy-acp", "command", "amp-orb", "pi"];
+var OPENAI_MODEL_RE = /^(?:gpt-|o1(?:[-.\s]|$)|o3(?:[-.\s]|$)|o4(?:[-.\s]|$)|codex\b)/i;
+var isAgentRunnerKind = (v) => AGENT_RUNNERS.includes(v);
+function isPiModel(model) {
+  return Boolean(model?.trim().includes("/"));
 }
-function detectAcpSoftFailure(text) {
-  const body = text.trim();
-  const lines = body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  for (const line of lines.slice(-3).reverse()) {
-    const alert = LEADING_PROVIDER_ALERT_RE.exec(line) ?? (!UI_FIX_PROSE_RE.test(line) && LEADING_WARNING_RE.exec(line));
-    if (alert)
-      return alert[1].trim().slice(0, 240);
-  }
-  if (body.length > 420)
-    return null;
-  const warning = !UI_FIX_PROSE_RE.test(body) && LEADING_WARNING_RE.exec(body) || LEADING_PROVIDER_ALERT_RE.exec(body);
-  if (warning)
-    return warning[1].trim().slice(0, 240);
-  if (body.length > 360 || !EXPLICIT_ERROR_PREFIX_RE.test(body) && UI_FIX_PROSE_RE.test(body))
-    return null;
-  return LEADING_SHORT_FAILURE_RE.exec(body)?.[1].trim().slice(0, 240) ?? null;
+function isModelCompatibleWithRunner(runner, model) {
+  const chosen = model?.trim() ?? "";
+  if (!chosen || isAgentRunnerKind(chosen))
+    return false;
+  if (runner === "pi" || runner === "amp-orb")
+    return chosen.includes("/");
+  if (runner === "command")
+    return true;
+  if (chosen.includes("/"))
+    return false;
+  if (runner === "agy-acp")
+    return !OPENAI_MODEL_RE.test(chosen);
+  if (runner === "claude")
+    return !/^gemini-/i.test(chosen) && !OPENAI_MODEL_RE.test(chosen);
+  if (runner === "codex")
+    return !/^(?:gemini-|claude-)/i.test(chosen);
+  return true;
 }
-
 // packages/daemon/src/resolution.ts
 var labels = {
   deployed: "已上线",
@@ -198,7 +189,6 @@ var labels = {
 function resolutionLabel(kind) {
   return kind && labels[kind] || "已结单";
 }
-
 // integrations/metrix-bar/src/formatters.ts
 function shortId(id, len = 10) {
   const s = String(id || "");
@@ -310,12 +300,10 @@ function getSelfHealSessionForUi(session) {
   }
   return null;
 }
-function isRexClosed(wo) {
-  return Boolean(wo?.workerError && REX_CLOSED_RE.test(String(wo.workerError)));
-}
-function isRexOwned(wo) {
-  return Boolean(wo?.sessionRef && /^(?:block|rex-window):/.test(String(wo.sessionRef)) && wo.status !== "shipped" && wo.status !== "dropped" && !isRexClosed(wo));
-}
+var isRexClosed = (wo) => wo?.takeover === "closed";
+var isRexOwned = (wo) => wo?.takeover === "open";
+var can = (wo, action) => Boolean(wo?.availableActions?.includes(action));
+var offer = (wo, action, item) => can(wo, action) ? [item] : [];
 function isOpenOrder(wo) {
   return Boolean(wo && wo.status !== "shipped" && wo.status !== "dropped");
 }
@@ -330,37 +318,6 @@ function isInProgressRequirement(wo, cloudStatus) {
 }
 function hasSplitPending(wo) {
   return Boolean(wo && wo.splitPlan && !wo.splitPlan.appliedKey && wo.status !== "shipped" && wo.status !== "dropped");
-}
-function interruptedRequest(wo) {
-  if (wo.status !== "ready_review" && wo.status !== "needs_human")
-    return;
-  const reply = wo.workerError || wo.workerSummary?.split(`
-
-git status:
-`, 1)[0];
-  return reply && terminalAcpError(reply)?.[2];
-}
-function providerSummaryFailure(wo) {
-  if (!wo?.workerSummary)
-    return null;
-  const clean = String(wo.workerSummary).split(`
-
-git status:
-`, 1)[0].replace(/\n*\[(?:worktree 已自动清理|已合入主分支[^\]]*)\]\s*$/, "").trim();
-  return detectAcpSoftFailure(clean);
-}
-function hasQuotaSummaryWarning(wo) {
-  return Boolean(wo?.workerSummary && QUOTA_ERROR_RE.test(String(wo.workerSummary)));
-}
-function hasMergeConflictBlocker(wo) {
-  if (!wo || wo.status === "shipped" || wo.status === "dropped")
-    return false;
-  return Boolean(wo.workerError && MERGE_CONFLICT_RE.test(String(wo.workerError)));
-}
-function hasDeployFailureBlocker(wo) {
-  if (!wo || wo.status === "shipped" || wo.status === "dropped")
-    return false;
-  return Boolean(wo.workerError && DEPLOY_FAILED_RE.test(String(wo.workerError)));
 }
 function truncateOneLine(raw, maxLen = 110) {
   const s = String(raw || "").replace(/\s+/g, " ").trim();
@@ -446,67 +403,24 @@ function parseTriageSections(wo) {
   }
   return { reason: reason || (!acceptanceItems.length ? rest : ""), acceptanceItems, extraNotes: reason ? rest : "" };
 }
-function formatWorkerError(raw) {
-  const s = String(raw || "").trim();
-  if (!s)
+var ISSUES = {
+  quota: { short: "额度不足", tone: "danger", message: "模型额度已用尽（请切换有额度账号或改用 Gemini 重试）", detail: "" },
+  provider: { short: "模型异常", tone: "warning", message: "检测到模型或账号异常，可点「无头 ACP 修复」切换可用账号重试", detail: "" },
+  takeover_closed: { short: "接管已停", tone: "warning", message: "Rex 接管窗口已关闭，可重新打开接管或交还自动开发", detail: "" },
+  merge_conflict: { short: "合并冲突", tone: "warning", detail: "后台自动合入已暂停，不会继续重试；点「在 Rex 恢复会话」手动处理后上线" },
+  timeout: { short: "超时", tone: "danger", message: "无头执行超时（worktree 现场已保留，可在 Rex 恢复会话继续）", detail: "" },
+  deploy_failed: { short: "部署失败", tone: "danger", detail: "后台自动部署已暂停，不会继续重试；请点「在 Rex 恢复会话」或修复后点部署" },
+  daemon_restarted: { short: "已中断", tone: "warning", message: "守护进程重启中断（可重试或转入 Rex）", detail: "" },
+  review_blocked: { short: "待复核", tone: "warning", detail: "高风险改动发布前审查未通过，需人工复核或修复后重跑" },
+  failed: { short: "执行异常", tone: "danger", detail: "" }
+};
+function formatIssue(wo) {
+  const { issue } = wo;
+  if (!issue || issue.code === "interrupted")
     return null;
-  if (QUOTA_ERROR_RE.test(s)) {
-    return {
-      short: "额度不足",
-      tone: "danger",
-      message: "模型额度已用尽（请切换有额度账号或改用 Gemini 重试）",
-      detail: truncateOneLine(s, 110)
-    };
-  }
-  if (REX_CLOSED_RE.test(s)) {
-    return {
-      short: "接管已停",
-      tone: "warning",
-      message: "Rex 接管窗口已关闭，可重新打开接管或交还自动开发",
-      detail: ""
-    };
-  }
-  if (MERGE_CONFLICT_RE.test(s)) {
-    return {
-      short: "合并冲突",
-      tone: "warning",
-      message: truncateOneLine(s, 220),
-      detail: "后台自动合入已暂停，不会继续重试；点「在 Rex 恢复会话」手动处理后上线"
-    };
-  }
-  if (TIMEOUT_ERROR_RE.test(s)) {
-    return {
-      short: "超时",
-      tone: "danger",
-      message: "无头执行超时（worktree 现场已保留，可在 Rex 恢复会话继续）",
-      detail: truncateOneLine(s, 110)
-    };
-  }
-  if (DEPLOY_FAILED_RE.test(s)) {
-    return {
-      short: "部署失败",
-      tone: "danger",
-      message: truncateOneLine(s, 220),
-      detail: "后台自动部署已暂停，不会继续重试；请点「在 Rex 恢复会话」或修复后点部署"
-    };
-  }
-  if (SHUTDOWN_ERROR_RE.test(s)) {
-    return {
-      short: "已中断",
-      tone: "warning",
-      message: "守护进程重启中断（可重试或转入 Rex）",
-      detail: ""
-    };
-  }
-  if (REVIEW_BLOCK_RE.test(s)) {
-    return {
-      short: "待复核",
-      tone: "warning",
-      message: truncateOneLine(s, 220),
-      detail: "高风险改动发布前审查未通过，需人工复核或修复后重跑"
-    };
-  }
-  return { short: "执行异常", tone: "danger", message: truncateOneLine(s, 220), detail: "" };
+  const view = ISSUES[issue.code];
+  const showsRaw = issue.code === "quota" || issue.code === "provider" || issue.code === "timeout";
+  return { ...view, message: view.message ?? truncateOneLine(issue.message, 220), detail: showsRaw ? truncateOneLine(issue.message, 110) : view.detail };
 }
 function formatAccountSlot(wo) {
   return typeof wo?.accountSlot === "number" && Number.isInteger(wo.accountSlot) && wo.accountSlot >= 0 ? `Slot #${wo.accountSlot}` : "";
@@ -689,19 +603,19 @@ function describeState(wo, cloudStatus) {
       return { label: "等提交人确认结果", short: "等确认", dot: "accent" };
     return { label: "等提交人补充", short: "等补充", dot: "accent" };
   }
-  const interrupted = interruptedRequest(wo);
-  if (interrupted)
-    return { label: `开发中断 · 模型服务返回 ${interrupted}`, short: "开发中断", dot: "warning" };
+  const code = wo.issue?.code;
+  if (code === "interrupted")
+    return { label: `开发中断 · 模型服务返回 ${wo.issue?.providerStatus}`, short: "开发中断", dot: "warning" };
   if (wo.status === "ready_review") {
-    if (hasQuotaSummaryWarning(wo))
+    if (code === "quota")
       return { label: "待验收 · 检测到额度提示", short: "待重跑", dot: "warning" };
-    if (providerSummaryFailure(wo))
+    if (code === "provider")
       return { label: "待重跑 · 模型账号异常", short: "待重跑", dot: "warning" };
-    if (hasMergeConflictBlocker(wo))
+    if (code === "merge_conflict")
       return { label: "合入冲突 · 自动已暂停（需人工）", short: "合并冲突", dot: "warning" };
-    if (hasDeployFailureBlocker(wo))
+    if (code === "deploy_failed")
       return { label: "部署失败 · 自动已暂停（需人工）", short: "部署失败", dot: "danger" };
-    const errInfo = formatWorkerError(wo.workerError);
+    const errInfo = formatIssue(wo);
     if (errInfo)
       return { label: `合入受阻 · ${errInfo.short}`, short: errInfo.short, dot: errInfo.tone };
     if (!wo.worktreePath)
@@ -737,7 +651,7 @@ function describeState(wo, cloudStatus) {
   if (wo.status === "needs_info")
     return { label: "等用户补充", short: "等补充", dot: "accent" };
   if (wo.status === "needs_human") {
-    const errInfo = formatWorkerError(wo.workerError);
+    const errInfo = formatIssue(wo);
     if (errInfo)
       return { label: `处理异常 · ${errInfo.short}`, short: "处理异常", dot: errInfo.tone };
     if (wo.triageRoute === "auto_acp")
@@ -902,6 +816,12 @@ var getReplyDrafts = (id) => replyDrafts.get(id) ?? emptyDrafts;
 var updateReplyDrafts = (id, patch) => {
   replyDrafts.set(id, { ...getReplyDrafts(id), ...patch });
 };
+var sendKeys = new WeakMap;
+function replySendKey(draft) {
+  const key = sendKeys.get(draft) ?? `bar-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  sendKeys.set(draft, key);
+  return key;
+}
 function clearSentDraft(id, target, sent) {
   if (getReplyDrafts(id)[target] === sent)
     updateReplyDrafts(id, { [target]: target === "ai" ? emptyAi : emptyUser });
@@ -1174,7 +1094,8 @@ async function apiJson(path, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
       method: options.method || "GET",
       headers: {
         Accept: "application/json",
-        ...options.body !== undefined ? { "Content-Type": "application/json" } : {}
+        ...options.body !== undefined ? { "Content-Type": "application/json" } : {},
+        ...options.headers
       },
       ...options.body !== undefined ? { body: JSON.stringify(options.body) } : {},
       ...controller ? { signal: controller.signal } : {}
@@ -1813,10 +1734,11 @@ async function runWorkOrderAction(id, action, path, body, okMsg, timeoutMs = FET
     return;
   const target = action === "reply" ? "user" : action === "note" ? "ai" : null;
   const sent = target ? getReplyDrafts(id)[target] : null;
+  const headers = target === "user" ? { "Idempotency-Key": replySendKey(getReplyDrafts(id).user) } : undefined;
   ui.busy = action;
   $metrix.invalidate();
   try {
-    const res = await apiJson(path, { method: "POST", body }, timeoutMs);
+    const res = await apiJson(path, { method: "POST", body, headers }, timeoutMs);
     showToast(typeof okMsg === "function" ? okMsg(res) : okMsg, "success");
     if (target && sent)
       clearSentDraft(id, target, sent);
@@ -2250,59 +2172,31 @@ function ProofCard(wo, shots, isSplit) {
   }) : null);
 }
 
-// packages/daemon/src/runner-models.ts
-var AGENT_RUNNERS = ["claude", "codex", "agy-acp", "command", "amp-orb", "pi"];
-var OPENAI_MODEL_RE = /^(?:gpt-|o1(?:[-.\s]|$)|o3(?:[-.\s]|$)|o4(?:[-.\s]|$)|codex\b)/i;
-var isAgentRunnerKind = (v) => AGENT_RUNNERS.includes(v);
-function isPiModel(model) {
-  return Boolean(model?.trim().includes("/"));
-}
-function isModelCompatibleWithRunner(runner, model) {
-  const chosen = model?.trim() ?? "";
-  if (!chosen || isAgentRunnerKind(chosen))
-    return false;
-  if (runner === "pi" || runner === "amp-orb")
-    return chosen.includes("/");
-  if (runner === "command")
-    return true;
-  if (chosen.includes("/"))
-    return false;
-  if (runner === "agy-acp")
-    return !OPENAI_MODEL_RE.test(chosen);
-  if (runner === "claude")
-    return !/^gemini-/i.test(chosen) && !OPENAI_MODEL_RE.test(chosen);
-  if (runner === "codex")
-    return !/^(?:gemini-|claude-)/i.test(chosen);
-  return true;
-}
-
 // integrations/metrix-bar/src/views-detail-actions.ts
 function DetailHeaderActions(wo, woId, isSplit, cloudStatus) {
-  const running = wo.status === "in_progress" || wo.status === "queued" || wo.status === "verifying";
   const isClosed = wo.status === "shipped" || wo.status === "dropped";
-  const splitParent = wo.status === "coordinating" || Boolean(wo.splitPlan?.appliedKey);
   const isReq = isRequirementOrder(wo);
   const reqInProgress = isInProgressRequirement(wo, cloudStatus);
   const hasAcp = Boolean(wo.acpSessionId && (wo.workerRunner === "agy-acp" || wo.workerRunner === "pi" || !wo.workerRunner && (!wo.workerModel || isModelCompatibleWithRunner("agy-acp", wo.workerModel) || isPiModel(wo.workerModel))));
   const rexClosed = isRexClosed(wo);
   const rexLive = isRexOwned(wo);
   const manual = wo.manualControl === true;
-  const headlessRunning = running && !rexLive && !manual;
+  const headlessRunning = can(wo, "cancel");
   const hasWorktree = Boolean(wo.worktreePath);
-  const splitPending = hasSplitPending(wo);
-  const providerWarn = hasQuotaSummaryWarning(wo) || Boolean(providerSummaryFailure(wo));
-  const conflictBlocked = hasMergeConflictBlocker(wo);
-  const interrupted = Boolean(interruptedRequest(wo));
-  const canRealDeploy = hasWorktree && !isClosed && !headlessRunning && !interrupted;
-  const showDeployButton = canRealDeploy && (wo.status === "ready_review" || wo.status === "in_progress" && manual) && !splitPending && !rexClosed;
-  const preferDeploy = showDeployButton && wo.status === "ready_review" && !providerWarn && !conflictBlocked;
-  const noWorktreeRetry = !manual && !hasWorktree && !rexLive && wo.status === "needs_human";
-  const preferAcp = !manual && (providerWarn && !interrupted || noWorktreeRetry) && !headlessRunning && isOpenOrder(wo);
+  const issue = wo.issue?.code;
+  const interrupted = issue === "interrupted";
+  const modelIssue = issue === "quota" || issue === "provider";
+  const canDeploy = can(wo, "ship") && !interrupted;
+  const canRun = can(wo, manual ? "handback" : "run");
+  const showDeployButton = canDeploy && (wo.status === "ready_review" || wo.status === "in_progress" && manual) && !hasSplitPending(wo) && !rexClosed;
+  const preferDeploy = showDeployButton && wo.status === "ready_review" && !modelIssue && issue !== "merge_conflict";
+  const noWorktreeRetry = !hasWorktree && !rexLive && wo.status === "needs_human";
+  const preferAcp = !manual && canRun && (modelIssue || noWorktreeRetry);
   const preferRex = !preferDeploy && !preferAcp && (manual || hasAcp || rexLive || rexClosed && hasWorktree || wo.status === "ready_review");
   const enc = encodeURIComponent(woId);
   const doTriage = () => runWorkOrderAction(woId, "triage", `/api/work-orders/${enc}/triage`, {}, (res) => `重新分诊完成${typeof res.costCny === "number" ? " · " + formatCost(res.costCny) : ""}`, 60000);
   const doClose = () => runWorkOrderAction(woId, "status", `/api/work-orders/${enc}/status`, { status: "shipped", syncCloudStatus: "resolved" }, "已人工结单，未执行部署");
-  const doDrop = () => runWorkOrderAction(woId, "status", `/api/work-orders/${enc}/status`, { status: "dropped", syncCloudStatus: "wontfix" }, "已忽略并归档");
+  const doDrop = (dropped = "已忽略并归档") => runWorkOrderAction(woId, "status", `/api/work-orders/${enc}/status`, { status: "dropped", syncCloudStatus: "wontfix" }, dropped);
   const doDeploy = () => runWorkOrderAction(woId, "deploy", `/api/work-orders/${enc}/ship`, {}, (res) => res.workOrder?.status === "shipped" ? resolutionLabel(res.workOrder.resolutionKind) : res.message || "请查看工单状态", 300000);
   const doRex = () => runWorkOrderAction(woId, "attach-rex", `/api/work-orders/${enc}/attach-rex`, {}, (res) => res?.outcome === "woke_existing" ? "已切到当前 Rex 会话" : res?.outcome === "resumed_acp" ? "已在 Rex 恢复并继续会话" : "已在 Rex 打开接管窗口");
   const startDevelopment = (runner) => {
@@ -2338,36 +2232,57 @@ function DetailHeaderActions(wo, woId, isSplit, cloudStatus) {
   const rexLabel = ui.busy === "attach-rex" ? "打开中…" : rexLive ? "切到 Rex" : hasAcp ? "在 Rex 恢复" : rexClosed ? "重新接管" : manual ? "在 Rex 打开" : "Rex 接管";
   const acpLabel = ui.busy === "run-acp" ? "启动中…" : "无头 ACP 修复";
   const orbButton = () => h("Button", { key: "act-orb", text: ui.busy === "run-orb" ? "派单中…" : "派给 Orb", disabled: Boolean(ui.busy), onClick: doOrb });
-  const runItems = [
+  const acpButton = (type) => h(type, { key: "act-acp", text: acpLabel, disabled: Boolean(ui.busy), onClick: doAcp });
+  const rexButton = (type) => offer(wo, "takeover", h(type, { key: "act-rex", text: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }));
+  const rexItem = (label = rexLabel) => offer(wo, "takeover", { id: "act-rex", label, disabled: Boolean(ui.busy), onClick: doRex });
+  const deployButton = (type) => h(type, { key: "act-deploy", text: ui.busy === "deploy" ? "部署中…" : "合入并部署", disabled: Boolean(ui.busy), onClick: doDeploy });
+  const deployItem = { id: "act-deploy", label: "合入并部署", disabled: Boolean(ui.busy), onClick: doDeploy };
+  const runItems = canRun ? [
     { id: "act-acp", label: manual ? "交还自动开发（ACP）…" : isClosed ? "发起无头返工重跑" : "无头 ACP 修复", disabled: Boolean(ui.busy), onClick: doAcp },
     { id: "act-orb", label: manual ? "交还自动开发（Amp Orb）…" : isClosed ? "派给 Amp Orb 返工" : "派给 Amp Orb 修复", disabled: Boolean(ui.busy), onClick: doOrb }
-  ];
+  ] : [];
+  const promoteItem = offer(wo, "develop", {
+    id: "act-promote-dev",
+    label: "转为开发（自动派单）",
+    disabled: Boolean(ui.busy),
+    onClick: () => convertWorkOrderKind(woId, "feedback", true)
+  });
   const visibleButtons = [];
   const overflowItems = [];
-  const commonTail = (allowToReq = true) => [
-    ...!manual && !running && !splitParent ? [{ id: "act-research", label: ui.busy === "research" ? "预研中…" : "只读预研方案", disabled: Boolean(ui.busy), onClick: () => triggerRequirementResearch(woId) }] : [],
-    ...allowToReq && !manual && !splitParent ? [{ id: "act-to-req", label: "转入需求池", disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, "requirement") }] : [],
-    ...!manual && !running && !splitParent && wo.status !== "deferred" ? [{ id: "act-defer", label: "标记搁置", disabled: Boolean(ui.busy), onClick: () => deferWorkOrder(woId) }] : [],
-    ...!manual && !running ? [{ id: "act-triage", label: "重新分诊", disabled: Boolean(ui.busy), onClick: doTriage }] : [],
-    { id: "act-ship", label: "人工结单（不部署）", disabled: Boolean(ui.busy), onClick: doClose },
+  const closeItems = (closeLabel, dropLabel, dropped) => [
+    ...offer(wo, "close", { id: "act-ship", label: closeLabel, disabled: Boolean(ui.busy), onClick: doClose }),
     { separator: true },
-    { id: "act-drop", label: "忽略并归档", danger: true, disabled: Boolean(ui.busy), onClick: doDrop }
+    ...offer(wo, "drop", { id: "act-drop", label: dropLabel, danger: true, disabled: Boolean(ui.busy), onClick: () => doDrop(dropped) })
+  ];
+  const researchItem = offer(wo, "research", {
+    id: "act-research",
+    label: ui.busy === "research" ? "预研中…" : "只读预研方案",
+    disabled: Boolean(ui.busy),
+    onClick: () => triggerRequirementResearch(woId)
+  });
+  const deferItem = offer(wo, "defer", { id: "act-defer", label: "标记搁置", disabled: Boolean(ui.busy), onClick: () => deferWorkOrder(woId) });
+  const commonTail = () => [
+    ...manual ? [] : researchItem,
+    ...offer(wo, "to_requirement", { id: "act-to-req", label: "转入需求池", disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, "requirement") }),
+    ...manual ? [] : deferItem,
+    ...offer(wo, "triage", { id: "act-triage", label: "重新分诊", disabled: Boolean(ui.busy), onClick: doTriage }),
+    ...closeItems("人工结单（不部署）", "忽略并归档")
   ];
   if (isClosed) {
-    overflowItems.push({ id: "act-rex", label: hasAcp ? "在 Rex 恢复会话" : "在 Rex 打开新会话", disabled: Boolean(ui.busy), onClick: doRex }, ...runItems);
+    overflowItems.push(...rexItem(hasAcp ? "在 Rex 恢复会话" : "在 Rex 打开新会话"), ...runItems);
   } else if (wo.status === "deferred") {
-    visibleButtons.push(h("Button", {
+    visibleButtons.push(...offer(wo, "research", h("Button", {
       key: "act-research",
       text: ui.busy === "research" ? "预研中…" : "预研方案",
       disabled: Boolean(ui.busy),
       onClick: () => triggerRequirementResearch(woId)
-    }), h("PrimaryButton", {
+    })), ...offer(wo, "wake", h("PrimaryButton", {
       key: "act-wake",
       text: ui.busy === "status" ? "唤醒中…" : "唤醒",
       disabled: Boolean(ui.busy),
       onClick: () => wakeWorkOrder(woId, isReq)
-    }));
-    overflowItems.push({ id: "act-promote-dev", label: "转为开发（自动派单）", disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, "feedback", true) }, { id: "act-ship", label: "人工结单（不部署）", disabled: Boolean(ui.busy), onClick: doClose }, { separator: true }, { id: "act-drop", label: "忽略并归档", danger: true, disabled: Boolean(ui.busy), onClick: doDrop });
+    })));
+    overflowItems.push(...promoteItem, ...closeItems("人工结单（不部署）", "忽略并归档"));
   } else if (headlessRunning) {
     visibleButtons.push(h("ButtonBase", {
       key: "act-cancel",
@@ -2390,124 +2305,93 @@ function DetailHeaderActions(wo, woId, isSplit, cloudStatus) {
       }
     }, tx(ui.busy === "cancel" ? "中止中…" : "中止运行", { fontSize: 12, fontWeight: 500, textColor: "danger" })));
     if (isSplit)
-      visibleButtons.push(h("Button", { key: "act-rex", text: "转交 Rex", disabled: Boolean(ui.busy), onClick: doRex }));
+      visibleButtons.push(...offer(wo, "takeover", h("Button", { key: "act-rex", text: "转交 Rex", disabled: Boolean(ui.busy), onClick: doRex })));
     else
-      overflowItems.push({ id: "act-rex", label: "无缝转交 Rex 接管", disabled: Boolean(ui.busy), onClick: doRex });
-    overflowItems.push(...commonTail(false));
+      overflowItems.push(...rexItem("无缝转交 Rex 接管"));
+    overflowItems.push(...commonTail());
   } else if (isReq) {
     const openResolveReply = () => {
       if (focusWorkOrderReply(woId, "resolved"))
         showToast("发送回复后将自动结单");
     };
     const reqTail = [
-      ...!manual && !rexLive && wo.status === "collected" && wo.canCheck ? [{
+      ...offer(wo, "check", {
         id: "act-check-requirement",
         label: "核查并答复",
         disabled: Boolean(ui.busy),
         onClick: () => runWorkOrderAction(woId, "triage", `/api/work-orders/${enc}/triage`, { check: true }, "已核查，请查看处理进度", 180000)
-      }] : [],
-      { id: "act-research", label: ui.busy === "research" ? "预研中…" : "只读预研方案", disabled: Boolean(ui.busy), onClick: () => triggerRequirementResearch(woId) },
-      { id: "act-digest", label: "重新整理摘要", disabled: Boolean(ui.busy), onClick: () => triggerRequirementDigest(woId) },
-      { id: "act-defer", label: "标记搁置", disabled: Boolean(ui.busy), onClick: () => deferWorkOrder(woId) },
-      { id: "act-to-feedback", label: "仅转为工单（不派单）", disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, "feedback", false) },
-      {
-        id: "act-ship",
-        label: "人工结单（不发回复）",
-        disabled: Boolean(ui.busy),
-        onClick: doClose
-      },
-      { separator: true },
-      {
-        id: "act-drop",
-        label: "暂缓 / 不采纳",
-        danger: true,
-        disabled: Boolean(ui.busy),
-        onClick: () => runWorkOrderAction(woId, "status", `/api/work-orders/${enc}/status`, { status: "dropped", syncCloudStatus: "wontfix" }, "已暂缓并归档")
-      }
+      }),
+      ...researchItem,
+      ...offer(wo, "digest", { id: "act-digest", label: "重新整理摘要", disabled: Boolean(ui.busy), onClick: () => triggerRequirementDigest(woId) }),
+      ...deferItem,
+      ...offer(wo, "to_feedback", { id: "act-to-feedback", label: "仅转为工单（不派单）", disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, "feedback", false) }),
+      ...closeItems("人工结单（不发回复）", "暂缓 / 不采纳", "已暂缓并归档")
     ];
     const reqRexText = ui.busy === "req-rex-item" ? rexLive ? "切换中…" : "打开中…" : rexLive ? "切到 Rex" : "在 Rex 跟进";
     const openReqRex = (forceNew = false) => analyzeRequirementsRex({ appId: wo.appId, workOrderId: woId, ...forceNew ? { forceNew: true } : {} });
-    if (rexLive && reqInProgress) {
-      visibleButtons.push(h("Button", { key: "act-req-rex", text: reqRexText, disabled: Boolean(ui.busy), onClick: () => openReqRex() }), h("PrimaryButton", { key: "act-req-resolve-reply", text: "回复并结单", disabled: Boolean(ui.busy), onClick: openResolveReply }));
-      overflowItems.push({ id: "act-promote-dev", label: "转为开发（自动派单）", disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, "feedback", true) }, ...reqTail);
-    } else if (rexLive) {
-      visibleButtons.push(h("Button", { key: "act-req-resolve-reply", text: "回复并结单", disabled: Boolean(ui.busy), onClick: openResolveReply }), h("PrimaryButton", { key: "act-req-rex", text: reqRexText, disabled: Boolean(ui.busy), onClick: () => openReqRex() }));
-      overflowItems.push({ id: "act-promote-dev", label: "转为开发（自动派单）", disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, "feedback", true) }, ...reqTail);
+    const resolveButton = (type) => offer(wo, "reply", h(type, { key: "act-req-resolve-reply", text: "回复并结单", disabled: Boolean(ui.busy), onClick: openResolveReply }));
+    const reqRexButton = (type) => offer(wo, "follow_up", h(type, { key: "act-req-rex", text: reqRexText, disabled: Boolean(ui.busy), onClick: () => openReqRex() }));
+    if (rexLive) {
+      visibleButtons.push(...reqInProgress ? [...reqRexButton("Button"), ...resolveButton("PrimaryButton")] : [...resolveButton("Button"), ...reqRexButton("PrimaryButton")]);
+      overflowItems.push(...promoteItem, ...reqTail);
     } else if (reqInProgress) {
-      visibleButtons.push(h("PrimaryButton", { key: "act-req-resolve-reply", text: "回复并结单", disabled: Boolean(ui.busy), onClick: openResolveReply }));
-      overflowItems.push({ id: "act-req-rex", label: "在 Rex 新开跟进", disabled: Boolean(ui.busy), onClick: () => openReqRex(true) }, { id: "act-promote-dev", label: "转为开发（自动派单）", disabled: Boolean(ui.busy), onClick: () => convertWorkOrderKind(woId, "feedback", true) }, ...reqTail);
+      visibleButtons.push(...resolveButton("PrimaryButton"));
+      overflowItems.push(...offer(wo, "follow_up", { id: "act-req-rex", label: "在 Rex 新开跟进", disabled: Boolean(ui.busy), onClick: () => openReqRex(true) }), ...promoteItem, ...reqTail);
     } else {
-      visibleButtons.push(h("Button", {
+      visibleButtons.push(...offer(wo, "develop", h("Button", {
         key: "act-promote-dev",
         text: ui.busy === "kind" ? "转换中…" : "转为开发",
         disabled: Boolean(ui.busy),
         onClick: () => convertWorkOrderKind(woId, "feedback", true)
-      }), h("PrimaryButton", { key: "act-req-rex", text: reqRexText, disabled: Boolean(ui.busy), onClick: () => openReqRex() }));
-      overflowItems.push({ id: "act-req-resolve-reply", label: "回复并结单", disabled: Boolean(ui.busy), onClick: openResolveReply }, ...reqTail);
+      })), ...reqRexButton("PrimaryButton"));
+      overflowItems.push(...offer(wo, "reply", { id: "act-req-resolve-reply", label: "回复并结单", disabled: Boolean(ui.busy), onClick: openResolveReply }), ...reqTail);
     }
   } else if (wo.status === "coordinating") {
-    visibleButtons.push(h("PrimaryButton", { key: "act-rex", text: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }));
     overflowItems.push(...commonTail());
   } else if (preferDeploy) {
     if (isSplit)
-      visibleButtons.push(h("Button", { key: "act-rex", text: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }));
+      visibleButtons.push(...rexButton("Button"));
     else
-      overflowItems.push({ id: "act-rex", label: rexLabel, disabled: Boolean(ui.busy), onClick: doRex });
-    visibleButtons.push(h("PrimaryButton", {
-      key: "act-deploy",
-      text: ui.busy === "deploy" ? "部署中…" : "合入并部署",
-      disabled: Boolean(ui.busy),
-      onClick: doDeploy
-    }));
+      overflowItems.push(...rexItem());
+    visibleButtons.push(deployButton("PrimaryButton"));
     if (manual)
       overflowItems.push(...runItems);
     overflowItems.push(...commonTail());
   } else if (preferAcp) {
-    if (showDeployButton) {
-      visibleButtons.push(h("Button", {
-        key: "act-deploy",
-        text: ui.busy === "deploy" ? "部署中…" : "合入并部署",
-        disabled: Boolean(ui.busy),
-        onClick: doDeploy
-      }));
-    } else if (canRealDeploy) {
-      overflowItems.push({ id: "act-deploy", label: "合入并部署", disabled: Boolean(ui.busy), onClick: doDeploy });
-    }
-    visibleButtons.push(orbButton(), h("PrimaryButton", { key: "act-acp", text: acpLabel, disabled: Boolean(ui.busy), onClick: doAcp }));
-    overflowItems.push({ id: "act-rex", label: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }, ...commonTail());
+    if (showDeployButton)
+      visibleButtons.push(deployButton("Button"));
+    else if (canDeploy)
+      overflowItems.push(deployItem);
+    visibleButtons.push(orbButton(), acpButton("PrimaryButton"));
+    overflowItems.push(...rexItem(), ...commonTail());
   } else if (wo.status === "needs_info") {
-    visibleButtons.push(h("PrimaryButton", {
+    visibleButtons.push(...offer(wo, "reply", h("PrimaryButton", {
       key: "act-reply-jump",
       text: "回复用户",
       onClick: () => {
         if (focusWorkOrderReply(woId))
           $metrix.invalidate();
       }
-    }));
-    overflowItems.push(...runItems, { id: "act-rex", label: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }, ...commonTail());
+    })));
+    overflowItems.push(...runItems, ...rexItem(), ...commonTail());
   } else if (preferRex) {
-    if (showDeployButton && isSplit) {
-      visibleButtons.push(h("Button", {
-        key: "act-deploy",
-        text: ui.busy === "deploy" ? "部署中…" : "合入并部署",
-        disabled: Boolean(ui.busy),
-        onClick: doDeploy
-      }));
-    } else if (canRealDeploy) {
-      overflowItems.push({ id: "act-deploy", label: "合入并部署", disabled: Boolean(ui.busy), onClick: doDeploy });
-    } else if (!manual && (interrupted || wo.status === "needs_human")) {
-      visibleButtons.push(h("Button", { key: "act-acp", text: acpLabel, disabled: Boolean(ui.busy), onClick: doAcp }));
-    }
-    visibleButtons.push(h("PrimaryButton", { key: "act-rex", text: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }));
-    const extraRunItems = visibleButtons.some((b) => b.key === "act-acp") ? runItems.filter((i) => i.id !== "act-acp") : runItems;
-    overflowItems.push(...extraRunItems, ...commonTail());
+    const showAcp = !canDeploy && canRun && !manual && (interrupted || wo.status === "needs_human");
+    if (showDeployButton && isSplit)
+      visibleButtons.push(deployButton("Button"));
+    else if (canDeploy)
+      overflowItems.push(deployItem);
+    else if (showAcp)
+      visibleButtons.push(acpButton("Button"));
+    visibleButtons.push(...rexButton("PrimaryButton"));
+    overflowItems.push(...showAcp ? runItems.filter((i) => i.id !== "act-acp") : runItems, ...commonTail());
   } else {
     if (isSplit)
-      visibleButtons.push(h("Button", { key: "act-rex", text: rexLabel, disabled: Boolean(ui.busy), onClick: doRex }));
+      visibleButtons.push(...rexButton("Button"));
     else
-      overflowItems.push({ id: "act-rex", label: rexLabel, disabled: Boolean(ui.busy), onClick: doRex });
-    visibleButtons.push(orbButton(), h("PrimaryButton", { key: "act-acp", text: acpLabel, disabled: Boolean(ui.busy), onClick: doAcp }));
-    overflowItems.push(...canRealDeploy ? [{ id: "act-deploy", label: "合入并部署", disabled: Boolean(ui.busy), onClick: doDeploy }] : [], ...commonTail());
+      overflowItems.push(...rexItem());
+    if (canRun)
+      visibleButtons.push(orbButton(), acpButton("PrimaryButton"));
+    overflowItems.push(...canDeploy ? [deployItem] : [], ...commonTail());
   }
   overflowItems.push({ separator: true }, { id: "copy-wo", label: "复制工单 ID", onClick: () => copyText(woId, "已复制工单 ID") }, ...wo.acpSessionId ? [{ id: "copy-acp", label: "复制 ACP 会话 ID", onClick: () => copyText(wo.acpSessionId, "已复制 ACP Session ID") }] : [], ...wo.worktreePath ? [{ id: "copy-wt", label: "复制 worktree 路径", onClick: () => copyText(wo.worktreePath, "已复制 worktree 路径") }] : []);
   return h("Row", { key: "detail-actions", gap: 6, alignItems: "center", shrink: 0 }, ...visibleButtons, h("PopoverMenuButton", {
@@ -2630,7 +2514,8 @@ function ReplyComposer(woId, wo, isRunning) {
     ui.focusReply = false;
   const defaultTarget = isReq || wo?.status === "needs_info" ? "user" : "ai";
   const drafts = getReplyDrafts(woId);
-  const target = drafts.target ?? defaultTarget;
+  const canReply = !wo || can(wo, "reply");
+  const target = canReply ? drafts.target ?? defaultTarget : "ai";
   const draft = drafts[target];
   const toAi = target === "ai";
   const defaultStatus = defaultReplyStatusFor(wo);
@@ -2668,7 +2553,7 @@ function ReplyComposer(woId, wo, isRunning) {
     value: target,
     items: [
       { label: "告诉 AI", value: "ai" },
-      { label: userLabel, value: "user" }
+      ...canReply ? [{ label: userLabel, value: "user" }] : []
     ],
     onChange: (val) => {
       if (!stillSelected())
@@ -2721,15 +2606,13 @@ function AlertBanners(wo, woId) {
   const isClosed = wo.status === "shipped" || wo.status === "dropped";
   if (isClosed)
     return null;
-  if (interruptedRequest(wo))
+  if (wo.issue?.code === "interrupted")
     return NoticeBar("warning", "本轮没有交付结果", "可从原会话继续，先核对已完成的改动。");
-  const errInfo = formatWorkerError(wo.workerError);
+  const errInfo = formatIssue(wo);
   const shUi = getSelfHealSessionForUi(store.health?.selfHeal?.activeSession);
   const isHealingThis = Boolean(shUi && shUi.state === "running" && woId && Array.isArray(shUi.session.workOrderIds) && shUi.session.workOrderIds.includes(woId));
   const isHealIdleThis = Boolean(shUi && shUi.state === "idle" && woId && shUi.unresolvedIds.includes(woId));
   const canManualSelfHeal = Boolean(errInfo && woId && !isHealingThis);
-  const quotaSummaryWarn = (!errInfo || errInfo.short !== "额度不足") && hasQuotaSummaryWarning(wo);
-  const providerSummaryWarn = !errInfo && !quotaSummaryWarn && Boolean(providerSummaryFailure(wo));
   const nodes = [
     wo.status === "deferred" ? NoticeBar("neutral", "已搁置", wo.deferReason || "等待外部条件满足后再推进", h("Button", {
       key: "btn-wo-wake",
@@ -2737,7 +2620,6 @@ function AlertBanners(wo, woId) {
       disabled: Boolean(ui.busy),
       onClick: () => wakeWorkOrder(woId, isRequirementOrder(wo))
     })) : null,
-    quotaSummaryWarn ? NoticeBar("warning", "检测到模型额度耗尽提示", "建议点击右上角「无头 ACP 修复」切换账号重试") : providerSummaryWarn ? NoticeBar("warning", "检测到模型或账号异常", "建议点击右上角「无头 ACP 修复」切换可用账号重试") : null,
     isHealingThis ? h("Row", {
       key: "wo-self-heal-banner",
       gap: 8,
@@ -3201,26 +3083,31 @@ function buildRequirementRowContextMenu(item) {
       });
     }
   };
-  const topAction = rexLive ? { label: "切到 Rex", onClick: () => analyzeRequirementsRex({ appId: item.appId, workOrderId: woId }) } : reqInProgress ? resolveReplyItem : { label: "在 Rex 跟进", onClick: () => analyzeRequirementsRex({ appId: item.appId, workOrderId: woId }) };
+  const replyFirst = !rexLive && reqInProgress;
+  const followUp = offer(item, "follow_up", {
+    label: replyFirst ? "在 Rex 新开跟进" : rexLive ? "切到 Rex" : "在 Rex 跟进",
+    onClick: () => analyzeRequirementsRex({ appId: item.appId, workOrderId: woId, ...replyFirst ? { forceNew: true } : {} })
+  });
+  const reply = offer(item, "reply", resolveReplyItem);
   return [
-    topAction,
-    { label: "转为开发", onClick: () => convertWorkOrderKind(woId, "feedback", true) },
-    { label: "只读预研方案", onClick: () => triggerRequirementResearch(woId) },
-    { label: "重新整理摘要", onClick: () => triggerRequirementDigest(woId) },
-    { label: "标记搁置", onClick: () => deferWorkOrder(woId) },
-    ...!rexLive && reqInProgress ? [{ label: "在 Rex 新开跟进", onClick: () => analyzeRequirementsRex({ appId: item.appId, workOrderId: woId, forceNew: true }) }] : [],
+    ...replyFirst ? reply : followUp,
+    ...offer(item, "develop", { label: "转为开发", onClick: () => convertWorkOrderKind(woId, "feedback", true) }),
+    ...offer(item, "research", { label: "只读预研方案", onClick: () => triggerRequirementResearch(woId) }),
+    ...offer(item, "digest", { label: "重新整理摘要", onClick: () => triggerRequirementDigest(woId) }),
+    ...offer(item, "defer", { label: "标记搁置", onClick: () => deferWorkOrder(woId) }),
+    ...replyFirst ? followUp : [],
     { label: "复制工单 ID", onClick: () => copyText(woId, "已复制工单 ID") },
     { separator: true },
-    ...!rexLive && reqInProgress ? [] : [resolveReplyItem],
-    {
+    ...replyFirst ? [] : reply,
+    ...offer(item, "close", {
       label: "人工结单（不发回复）",
       onClick: () => runWorkOrderAction(woId, "status", `/api/work-orders/${enc}/status`, { status: "shipped", syncCloudStatus: "resolved" }, "已人工结单，未执行部署")
-    },
-    {
+    }),
+    ...offer(item, "drop", {
       label: "暂缓 / 不采纳",
       danger: true,
       onClick: () => runWorkOrderAction(woId, "status", `/api/work-orders/${enc}/status`, { status: "dropped", syncCloudStatus: "wontfix" }, "已暂缓并归档")
-    }
+    })
   ];
 }
 function getDistinctContributors(wo, thread) {
@@ -3582,29 +3469,25 @@ function rowContextMenu(item) {
   const open = isOpenOrder(item);
   if (isRequirementOrder(item) && open)
     return buildRequirementRowContextMenu(item);
-  const running = item.status === "in_progress" || item.status === "queued" || item.status === "verifying";
-  const splitParent = item.status === "coordinating" || Boolean(item.splitPlan?.appliedKey);
   const rexLive = isRexOwned(item);
   const rexClosed = isRexClosed(item);
   const rexLabel = rexLive ? "切到 Rex" : item.acpSessionId ? "在 Rex 恢复会话" : rexClosed ? "重新接管" : "在 Rex 接管";
   const menu = [
-    {
+    ...offer(item, "takeover", {
       label: rexLabel,
       onClick: () => runWorkOrderAction(woId, "attach-rex", `/api/work-orders/${enc}/attach-rex`, {}, (res) => res?.outcome === "woke_existing" ? "已切到当前 Rex 会话" : res?.outcome === "resumed_acp" ? "已在 Rex 恢复并继续会话" : "已在 Rex 打开接管窗口")
-    },
+    }),
     { label: "查看时间线", onClick: () => openWorkOrder(woId, false) },
     { label: "复制工单 ID", onClick: () => copyText(woId, "已复制工单 ID") }
   ];
   if (open) {
     menu.push({ separator: true });
-    if (!item.manualControl && !splitParent && !(running && !isRexOwned(item))) {
-      menu.push({ label: "转入需求池", onClick: () => convertWorkOrderKind(woId, "requirement") });
-    }
-    menu.push({
+    menu.push(...offer(item, "to_requirement", { label: "转入需求池", onClick: () => convertWorkOrderKind(woId, "requirement") }));
+    menu.push(...offer(item, "drop", {
       label: "忽略并归档",
       danger: true,
       onClick: () => runWorkOrderAction(woId, "status", `/api/work-orders/${enc}/status`, { status: "dropped", syncCloudStatus: "wontfix" }, "已忽略并归档")
-    });
+    }));
   }
   return menu;
 }
@@ -3614,8 +3497,8 @@ function WorkOrderRow(item, idx, total, nowMs = Date.now()) {
   const st = describeState(item);
   const open = isOpenOrder(item);
   const isReq = isRequirementOrder(item);
-  const errInfo = open && !isReq ? formatWorkerError(item.workerError) : null;
-  const errorHint = errInfo ? errInfo.short : open && !isReq && hasQuotaSummaryWarning(item) ? "额度不足" : "";
+  const errInfo = open && !isReq ? formatIssue(item) : null;
+  const errorHint = errInfo?.short ?? "";
   const statusText = errorHint && errorHint !== st.short ? [st.short, errorHint].join(" · ") : st.short;
   const m = item.metrics;
   const reworkCount = Number(m?.reworkCount) || 0;

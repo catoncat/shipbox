@@ -19,13 +19,13 @@ import {
   formatDuration,
   formatLiveProgress,
   formatRowCost,
-  formatWorkerError,
+  formatIssue,
   getSelfHealSessionForUi,
-  hasQuotaSummaryWarning,
   isOpenOrder,
   isRequirementOrder,
   isRexClosed,
   isRexOwned,
+  offer,
 } from './formatters';
 import { Hairline, NavTab, StateView, TonePill, VHairline, chip, h, icon, statusDot, toolbarBtn, tx } from './primitives';
 import { actionableCount, appBucketUrgency, bucketCount, copyText, nav, store, ui } from './state';
@@ -347,8 +347,6 @@ function rowContextMenu(item: WorkOrderSummary): MenuItemSpec[] {
   const enc = encodeURIComponent(woId);
   const open = isOpenOrder(item);
   if (isRequirementOrder(item) && open) return buildRequirementRowContextMenu(item);
-  const running = item.status === 'in_progress' || item.status === 'queued' || item.status === 'verifying';
-  const splitParent = item.status === 'coordinating' || Boolean(item.splitPlan?.appliedKey);
   const rexLive = isRexOwned(item);
   const rexClosed = isRexClosed(item);
   const rexLabel = rexLive
@@ -359,7 +357,7 @@ function rowContextMenu(item: WorkOrderSummary): MenuItemSpec[] {
         ? '重新接管'
         : '在 Rex 接管';
   const menu: MenuItemSpec[] = [
-    {
+    ...offer(item, 'takeover', {
       label: rexLabel,
       onClick: () =>
         runWorkOrderAction(woId, 'attach-rex', `/api/work-orders/${enc}/attach-rex`, {}, res =>
@@ -369,21 +367,19 @@ function rowContextMenu(item: WorkOrderSummary): MenuItemSpec[] {
               ? '已在 Rex 恢复并继续会话'
               : '已在 Rex 打开接管窗口',
         ),
-    },
+    }),
     { label: '查看时间线', onClick: () => openWorkOrder(woId, false) },
     { label: '复制工单 ID', onClick: () => copyText(woId, '已复制工单 ID') },
   ];
   if (open) {
     menu.push({ separator: true });
-    if (!item.manualControl && !splitParent && !(running && !isRexOwned(item))) {
-      menu.push({ label: '转入需求池', onClick: () => convertWorkOrderKind(woId, 'requirement') });
-    }
-    menu.push({
+    menu.push(...offer(item, 'to_requirement', { label: '转入需求池', onClick: () => convertWorkOrderKind(woId, 'requirement') }));
+    menu.push(...offer(item, 'drop', {
       label: '忽略并归档',
       danger: true,
       onClick: () =>
         runWorkOrderAction(woId, 'status', `/api/work-orders/${enc}/status`, { status: 'dropped', syncCloudStatus: 'wontfix' }, '已忽略并归档'),
-    });
+    }));
   }
   return menu;
 }
@@ -394,8 +390,8 @@ export function WorkOrderRow(item: WorkOrderSummary, idx: number, total: number,
   const st = describeState(item);
   const open = isOpenOrder(item);
   const isReq = isRequirementOrder(item);
-  const errInfo = open && !isReq ? formatWorkerError(item.workerError) : null;
-  const errorHint = errInfo ? errInfo.short : open && !isReq && hasQuotaSummaryWarning(item) ? '额度不足' : '';
+  const errInfo = open && !isReq ? formatIssue(item) : null;
+  const errorHint = errInfo?.short ?? '';
   const statusText = errorHint && errorHint !== st.short ? [st.short, errorHint].join(' · ') : st.short;
 
   const m = item.metrics;

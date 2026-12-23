@@ -33,6 +33,17 @@
       }
     },
     {
+      "files": ["integrations/*/src/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", {
+          "patterns": [{
+            "regex": "packages/(?:daemon|server|cli)/|^@shipbox/(?:daemon|server|cli)$",
+            "message": "Consoles use the public contract in @shipbox/daemon/client, so any other console can do the same."
+          }]
+        }]
+      }
+    },
+    {
       "files": ["packages/daemon/src/**/*.ts"],
       "rules": {
         "import/no-cycle": "error",

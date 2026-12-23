@@ -11,7 +11,7 @@ import {
   loopbackMutationGuard, filterAndSortByBucket, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
   readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
-import { workOrderActions, type ActionContext } from './work-order-eligibility';
+import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from './work-order-eligibility';
 import { resolveWorkOrderProofsDir } from './proof-gate';
 import type { InboxAdminClient } from './inbox-client';
 import { listErrorFamilies, resolveErrorFamily } from './error-families';
@@ -359,13 +359,15 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const baseUrl = localBaseUrl();
     const feedbackShots = buildDetailShots(baseUrl, primaryThread, threads[0] ?? null);
     const proofShots = buildProofShots(baseUrl, wo);
+    const withState = (o: WorkOrderRecord) => ({ ...o, issue: workOrderIssue(o), takeover: workOrderTakeover(o) });
+    const parent = wo.parentId ? deps.store.getWorkOrder(wo.parentId) : null;
     return c.json({
       ok: true, workOrder: serializeWorkOrder(wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), available),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
       primaryThread, linkedThreads,
-      splitChildren: deps.store.listChildWorkOrders(wo.id),
-      parentWorkOrder: wo.parentId ? deps.store.getWorkOrder(wo.parentId) : null,
+      splitChildren: deps.store.listChildWorkOrders(wo.id).map(withState),
+      parentWorkOrder: parent && withState(parent),
       screenshotUrls: [...feedbackShots, ...proofShots],
       proofScreenshots: proofShots,
     });

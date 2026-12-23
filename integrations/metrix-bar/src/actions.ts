@@ -1,7 +1,7 @@
 import { apiJson, fetchDetail, refreshAll, type ActionResponse } from './api';
 import { FETCH_TIMEOUT_MS } from './constants';
 import { formatCost } from './formatters';
-import { clearSentDraft, getReplyDrafts, nav, policy, setSelectedWorkOrderId, showToast, store, ui } from './state';
+import { clearSentDraft, getReplyDrafts, nav, policy, replySendKey, setSelectedWorkOrderId, showToast, store, ui } from './state';
 import type { ModelPriceRuleView, PolicyResponse, PricingConfigView, WorkOrderKind } from './types';
 
 export async function syncInbox(): Promise<void> {
@@ -217,10 +217,11 @@ export async function runWorkOrderAction(
   if (!id || ui.busy) return;
   const target = action === 'reply' ? 'user' : action === 'note' ? 'ai' : null;
   const sent = target ? getReplyDrafts(id)[target] : null;
+  const headers = target === 'user' ? { 'Idempotency-Key': replySendKey(getReplyDrafts(id).user) } : undefined;
   ui.busy = action;
   $metrix.invalidate();
   try {
-    const res = await apiJson<ActionResponse>(path, { method: 'POST', body }, timeoutMs);
+    const res = await apiJson<ActionResponse>(path, { method: 'POST', body, headers }, timeoutMs);
     showToast(typeof okMsg === 'function' ? okMsg(res) : okMsg, 'success');
     if (target && sent) clearSentDraft(id, target, sent);
     if (action === 'note' && (res?.dispatched || res?.delivery === 'rex') && nav.bucket !== 'active' && nav.bucket !== 'all') {

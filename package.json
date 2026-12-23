@@ -21,6 +21,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "docs:check": "bun scripts/check-docs.ts",
+    "verify:state": "bun .agents/skills/verify-daemon-state/verify.ts",
     "verify:e2e": "bun scripts/verify-e2e.ts",
     "demo": "bun run scripts/demo.ts",
     "build:widget": "bun run packages/widget/build.ts",
@@ -38,6 +39,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.2.15",
+    "fast-check": "3.23.2",
     "oxlint": "1.89.0",
     "typescript": "^5.8.3"
   }

@@ -18,6 +18,7 @@
     "packages/widget/build.ts",
     "integrations/*/src/**/*.ts",
     "integrations/metrix-bar/build.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    ".agents/skills/verify-daemon-state/verify.ts"
   ]
 }

@@ -2,6 +2,8 @@
 
 Thank you for your interest in contributing to Shipbox!
 
+See the [architecture roadmap](docs/architecture-roadmap.md) for current goals and acceptance criteria.
+
 ## Principles
 
 Shipbox follows a strict KISS + Unix-layered philosophy:
@@ -24,6 +26,7 @@ bun run lint
 bun run build
 bun run docs:check
 bun test
+bun run verify:state
 ```
 
 Try the 30-second local demo:

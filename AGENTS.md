@@ -1,10 +1,10 @@
 # Shipbox Repository Guide for Coding Agents
 
-Read [the engineering principles](docs/engineering-principles.md) before changing behavior.
+Read [the engineering principles](docs/engineering-principles.md) before changing behavior. Track cross-client changes in the [architecture roadmap](docs/architecture-roadmap.md).
 
 Identify the user action and the concrete loss a rule prevents. Check the callers and try removing duplication before introducing another policy, fallback or switch. If a product choice changes access, automatic work or recurring cost, use a real example to explain the recommendation, cost and trade-offs to the owner.
 
-Keep one writer for each fact. Use [work-order transitions](packages/daemon/src/work-order-transitions.ts) for state changes. Link evidence and charges to the execution or commit that produced them. Prefer tests of real failure paths and calculations. When removing tests, compare coverage on unchanged production code.
+Keep one writer for each fact. Use [work-order transitions](packages/daemon/src/work-order-transitions.ts) for state changes. Link evidence and charges to the execution or commit that produced them. Limit new tests to complex core logic and external interfaces. Prefer existing workflows and generated state checks. When removing tests, compare coverage on unchanged production code.
 
 ## Architecture Overview
 
@@ -53,6 +53,7 @@ bun run typecheck   # tsc --noEmit
 bun run build       # builds widget.iife.js, dashboards/shipbox-inbox.bar, and runs typecheck
 bun run docs:check  # links, skills and public interfaces
 bun test            # full Bun test suite
+bun run verify:state
 ```
 
 Additional targeted checks:

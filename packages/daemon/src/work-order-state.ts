@@ -146,7 +146,8 @@ export interface WorkOrderCycleHistory {
 export function readWorkOrderCycleHistory(store: DaemonStoreApi, workOrderId: string): WorkOrderCycleHistory {
   const events = store.listWorkOrderEvents(workOrderId);
   const deliveries = store.deliveries.list(workOrderId);
-  const lastReopen = events.findLast(e => e.kind === 'reopened') ?? null;
+  // Clocks can move backwards. Event ids keep the order in which reopenings happened.
+  const lastReopen = events.filter(e => e.kind === 'reopened').sort((a, b) => a.id - b.id).at(-1) ?? null;
   if (!lastReopen) {
     return { lastReopenedAt: null, currentCycleDeliveries: deliveries, priorShippedShas: new Set() };
   }

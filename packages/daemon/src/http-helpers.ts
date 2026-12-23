@@ -8,6 +8,8 @@ import {
 } from './types';
 import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServerDeps, WorkerLiveProgress } from './http-api';
 import { buildWorkOrderHistory } from './work-order-history';
+import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
+import type { WorkOrderActionInfo } from './client';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 
 const MAX_JSON_BODY_BYTES = 256 * 1024;
@@ -38,6 +40,10 @@ export class HttpApiError extends Error {
     super(message);
     this.name = 'HttpApiError';
   }
+}
+
+export function assertUnblocked(blocker: { code: string; message: string } | null) {
+  if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
 }
 
 const nonEmpty = (s?: string | null) => s?.trim() || null;
@@ -128,7 +134,7 @@ export function computeOwnCostCny(wo: WorkOrderRecord, runs?: readonly WorkOrder
 
 export function serializeWorkOrder(
   wo: WorkOrderRecord, cloud: CloudFeedbackSummaryLite | null, liveProgress: WorkerLiveProgress | null, metrics: WorkOrderMetrics,
-  runs?: readonly WorkOrderRun[],
+  runs: readonly WorkOrderRun[] | undefined, actions: readonly WorkOrderActionInfo[],
 ) {
   const kind: FeedbackKind = wo.status === 'collected' ? 'requirement' : wo.kind ?? cloud?.kind ?? 'feedback';
   const digestUpdatedAt = nonEmpty(cloud?.digestUpdatedAt);
@@ -136,7 +142,9 @@ export function serializeWorkOrder(
   const updatedAt = nonEmpty(cloud?.updatedAt) ?? wo.updatedAt;
   const source = nonEmpty(cloud?.source);
   return {
-    ...wo, kind, liveProgress, metrics, ownCostCny: computeOwnCostCny(wo, runs),
+    ...wo, kind, liveProgress, metrics,
+    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue: workOrderIssue(wo), takeover: workOrderTakeover(wo),
+    ownCostCny: computeOwnCostCny(wo, runs),
     accountSlot: wo.accountSlot !== null && Number.isInteger(wo.accountSlot) && wo.accountSlot >= 0 ? wo.accountSlot : null,
     workerModel: nonEmpty(wo.workerModel),
     cloudStatus: nonEmpty(cloud?.status), cloudProgressNote: nonEmpty(cloud?.progressNote), source: source ?? undefined,
@@ -158,8 +166,15 @@ interface ListEntry {
   cloud: CloudFeedbackSummaryLite | null;
 }
 
-export function filterAndSortByBucket(orders: ListEntry[], bucket = '') {
-  const key = bucket.trim().toLowerCase();
+const BUCKETS = [...Object.keys(BUCKET_STATUSES), 'requirements', 'all'];
+
+export function parseBucket(raw = '') {
+  const bucket = raw.trim().toLowerCase() || 'all';
+  if (!BUCKETS.includes(bucket)) throw new HttpApiError(400, 'invalid_bucket', `bucket must be one of: ${BUCKETS.join(', ')}`);
+  return bucket;
+}
+
+export function filterAndSortByBucket(orders: ListEntry[], key: string) {
   const requirements = key === 'requirements';
   if (requirements) orders = orders.filter(({ workOrder: wo }) => wo.kind === 'requirement' && wo.status !== 'deferred' && !BUCKET_STATUSES.archived.has(wo.status));
   else if (Object.hasOwn(BUCKET_STATUSES, key)) {

@@ -8,9 +8,10 @@ import { Hono } from 'hono';
 import { DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath, resolveHomeDir } from './env';
 import {
   HttpApiError, buildDetailShots, buildProofShots, countOrders, computeMetricsFromBatch, computeSingleWorkOrderHistory,
-  loopbackMutationGuard, filterAndSortByBucket, loadBatchHistorySources, optBool, optString, proxyBinary,
+  loopbackMutationGuard, filterAndSortByBucket, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
   readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
+import { workOrderActions, type ActionContext } from './work-order-eligibility';
 import { resolveWorkOrderProofsDir } from './proof-gate';
 import type { InboxAdminClient } from './inbox-client';
 import { listErrorFamilies, resolveErrorFamily } from './error-families';
@@ -155,6 +156,15 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return wo;
   };
 
+  const actionContext = (): ActionContext => {
+    const { draining = false, activeWorkers } = deps.getRuntimeState();
+    return {
+      store: deps.store, draining,
+      workerActive: deps.isWorkerActive ?? (id => activeWorkers?.includes(id) ?? false),
+      checkEnabled: appId => intakeEnabled(resolvePolicyForApp(deps.loadConfig(), appId)),
+    };
+  };
+
   type FeedbackIndexEntry = { feedback: Map<string, CloudFeedbackSummaryLite>; people?: DeliveryPeople; fetchedAt: number };
   const feedbackIndexCache = new Map<string, FeedbackIndexEntry>();
   const feedbackIndexInFlight = new Map<string, Promise<FeedbackIndexEntry>>();
@@ -202,14 +212,15 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
 
   // Read orders, activity and costs together after the network request completes.
   function orderList(
-    orders: WorkOrderRecord[], feedback: Map<string, CloudFeedbackSummaryLite>, bucket?: string, progress = deps.listWorkerProgress?.(),
+    orders: WorkOrderRecord[], feedback: Map<string, CloudFeedbackSummaryLite>, bucket: string, progress = deps.listWorkerProgress?.(),
   ) {
     const history = loadBatchHistorySources(deps.store);
+    const actions = actionContext();
     const entries = orders.map(wo => {
       const cloud = collectWorkOrderThreadIds(wo).map(id => feedback.get(id)).find(Boolean) ?? null;
       const metrics = computeMetricsFromBatch(wo, cloud, history);
       const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
-      const workOrder = serializeWorkOrder(wo, cloud, live ?? null, metrics, history.runs.get(wo.id));
+      const workOrder = serializeWorkOrder(wo, cloud, live ?? null, metrics, history.runs.get(wo.id), workOrderActions(actions, wo));
       return { workOrder, cloud, metrics };
     });
     return { entries, page: filterAndSortByBucket(entries, bucket) };
@@ -301,7 +312,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const progress = deps.listWorkerProgress?.();
     const counts = countOrders(orders.filter(wo => !pending.has(wo.id)), Object.keys(deps.loadConfig().repoPaths ?? {}), appId, progress);
     const scoped = appId ? orders.filter(w => w.appId === appId) : orders;
-    const bucket = c.req.query('bucket')?.trim().toLowerCase();
+    const bucket = parseBucket(c.req.query('bucket'));
     const { entries, page } = orderList(scoped, feedback, bucket, progress);
     const overview = { ...computeInboxOverviewStats(entries), deliveryPeople };
     const baseUrl = localBaseUrl();
@@ -327,9 +338,11 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const appId = c.req.query('app')?.trim() || undefined;
     const raw = c.req.query('status')?.trim();
     const status = WORK_ORDER_STATUSES.find(s => s === raw);
+    if (raw && !status) throw new HttpApiError(400, 'invalid_status', `status must be one of: ${WORK_ORDER_STATUSES.join(', ')}`);
+    const bucket = parseBucket(c.req.query('bucket'));
     const feedback = await feedbackIndex(appId);
     const orders = deps.store.listWorkOrders({ appId, status });
-    const { page } = orderList(orders, feedback, c.req.query('bucket'));
+    const { page } = orderList(orders, feedback, bucket);
     const items = page.map(entry => entry.workOrder);
     return c.json({ ok: true, items, cursor: deps.store.getCursor(deps.appId) });
   });
@@ -342,15 +355,13 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const matchedCloud = primaryThread ?? linkedThreads[0] ?? null;
     const liveProgress = deps.getWorkerProgress ? deps.getWorkerProgress(wo.id) : deps.listWorkerProgress?.()[wo.id] ?? null;
     const { metrics, rounds } = computeSingleWorkOrderHistory(deps.store, wo, matchedCloud);
+    const available = workOrderActions(actionContext(), wo);
     const baseUrl = localBaseUrl();
     const feedbackShots = buildDetailShots(baseUrl, primaryThread, threads[0] ?? null);
     const proofShots = buildProofShots(baseUrl, wo);
     return c.json({
-      ok: true, workOrder: {
-        ...serializeWorkOrder(wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id)),
-        canCheck: wo.status === 'collected' && wo.kind === 'requirement' && !wo.manualControl && !wo.activeRunId
-          && !wo.nextStep && wo.threadIds.length === 1 && intakeEnabled(resolvePolicyForApp(deps.loadConfig(),wo.appId)),
-      }, liveProgress,
+      ok: true, workOrder: serializeWorkOrder(wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), available),
+      actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
       primaryThread, linkedThreads,
       splitChildren: deps.store.listChildWorkOrders(wo.id),
@@ -460,7 +471,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({ ok: true, ...timeline });
   });
 
-  registerWorkOrderActions(app, deps, requireWorkOrder);
+  registerWorkOrderActions(app, deps, requireWorkOrder, actionContext);
 
   const loadPricing = () => (deps.loadPricing ?? (() => loadDaemonGlobalConfig(false, deps.homeDir)))();
   const savePricing = (cfg: GlobalShipboxConfig) => {

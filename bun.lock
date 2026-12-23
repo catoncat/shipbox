@@ -18,6 +18,9 @@
     "integrations/metrix-bar": {
       "name": "@shipbox/metrix-bar",
       "version": "0.5.0",
+      "dependencies": {
+        "@shipbox/daemon": "workspace:*",
+      },
     },
     "packages/cli": {
       "name": "@shipbox/cli",

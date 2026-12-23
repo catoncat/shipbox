@@ -16,7 +16,7 @@ import {
 } from './types';
 import { clipHistoryText, extractConciseResolution } from './work-order-overview';
 import {
-  evaluateSplitSchedule, isSplitParent, openSplitChildren, splitClosureBlocker, splitExecutionBlocker,
+  closedParentBlocker, evaluateSplitSchedule, isSplitParent, openSplitChildren, splitClosureBlocker, splitExecutionBlocker,
 } from './work-order-split-schedule';
 
 export { isTerminalWorkOrderStatus, TERMINAL_WORK_ORDER_STATUSES } from './types';
@@ -303,12 +303,8 @@ function transitionWorkOrderAtomic(
     const current = store.getWorkOrder(input.id);
     checkEpoch(current, input.id, options.expectedEpoch);
     if ('executionEpoch' in input || 'activeRunId' in input) throw new Error('Execution ownership can only be claimed');
-    if (current?.parentId) {
-      const parent = store.getWorkOrder(current.parentId);
-      if (parent && isTerminalWorkOrderStatus(parent.status)) {
-        throw new Error('母工单已结单，不能重新打开或变更子单');
-      }
-    }
+    const frozen = current && closedParentBlocker(store, current);
+    if (frozen) throw new Error(frozen.message);
     if (current && input.appId !== current.appId) throw new Error('Cannot change work order appId');
     if (current && input.kind === 'requirement' && current.kind !== 'requirement' && isSplitParent(store, current)) {
       throw new Error('拆分工单不能转入需求池，请先回滚拆分');

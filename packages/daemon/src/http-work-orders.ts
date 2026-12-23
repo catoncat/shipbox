@@ -5,12 +5,14 @@ import { FEEDBACK_STATUSES, type FeedbackStatus } from '@shipbox/core';
 import type { Context, Hono } from 'hono';
 import { errMsg } from './env';
 import {
-  HttpApiError, optBool, optString, optStringList, readJsonObject,
+  assertUnblocked, HttpApiError, optBool, optString, optStringList, readJsonObject,
 } from './http-helpers';
 import { FeedbackChangedError, type InboxAdminClient, type InboxStatusUpdateInput } from './inbox-client';
 import { isAgentRunnerKind } from './policy';
 import { parseSplitProposal, SplitError } from './work-order-split';
-import { deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker } from './work-order-split-schedule';
+import { actionBlocker, drainBlocker, type ActionContext } from './work-order-eligibility';
+import type { WorkOrderAction } from './client';
+import { isSplitParent } from './work-order-split-schedule';
 import { isRexHandoffRef } from './rex-live';
 import { flushCloudOutbox } from './cloud-outbox';
 import { applyReportedStatus, collectWorkOrderThreadIds, resolvePrimaryThreadId, sameExecution } from './work-order-state';
@@ -25,10 +27,6 @@ function replyStatus(raw?: string) {
   return cloud && { cloud, local: LOCAL_STATUS[cloud] };
 }
 
-function assertUnblocked(blocker: { code: string; message: string } | null) {
-  if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
-}
-
 function requiredBody(raw: unknown, code: string, max: number) {
   const text = typeof raw === 'string' ? raw.trim() : '';
   if (!text || text.length > max) throw new HttpApiError(400, code, `body must be 1..${max} chars`);
@@ -37,16 +35,16 @@ function requiredBody(raw: unknown, code: string, max: number) {
 
 export function registerWorkOrderActions(
   app: Hono, deps: DaemonHttpServerDeps, requireWorkOrder: (id: string) => WorkOrderRecord,
+  actionContext: () => ActionContext,
 ): void {
   const { store } = deps;
   const request = async (c: Context, allowEmpty = true) => {
     const body = await readJsonObject(c, allowEmpty);
     return { body, wo: requireWorkOrder(c.req.param('id')!) };
   };
-  const checkDispatch = () => {
-    if (deps.getRuntimeState().draining) throw new HttpApiError(409, 'daemon_draining', '守护进程正在等待进行中任务完成后自动重启，暂不接受新 ACP 任务');
-  };
-  const isWorkOrderWorkerActive = deps.isWorkerActive ?? (id => deps.getRuntimeState().activeWorkers?.includes(id) ?? false);
+  const blocker = (wo: WorkOrderRecord, action: WorkOrderAction) => actionBlocker(actionContext(), wo, action);
+  const assertAllowed = (wo: WorkOrderRecord, action: WorkOrderAction) => assertUnblocked(blocker(wo, action));
+  const checkDispatch = () => assertUnblocked(drainBlocker(actionContext().draining));
   const patchInbox = deps.updateCloudFeedbackStatus
     ? { updateFeedbackStatus: deps.updateCloudFeedbackStatus } as InboxAdminClient : null;
 
@@ -72,12 +70,11 @@ export function registerWorkOrderActions(
 
   app.post('/api/work-orders/:id/triage', async c => {
     const { wo, body } = await request(c);
-    if (wo.manualControl) throw new HttpApiError(409, 'manual_control', '工单已由人工接管，无需重新分诊。');
     const model = optString(body.model, 'model'), force = optBool(body.force, 'force');
     const check = optBool(body.check,'check');
     const dispatch = optBool(body.dispatch, 'dispatch');
-    if (check && (dispatch || wo.kind !== 'requirement' || wo.status !== 'collected'))
-      throw new HttpApiError(409,'check_unavailable','仅可核查已收录需求，不能同时派单。');
+    if (check && dispatch) throw new HttpApiError(400, 'invalid_dispatch', '核查需求时不能同时派单。');
+    assertAllowed(wo, check ? 'check' : 'triage');
     if (dispatch) checkDispatch();
     const res = await deps.onTriageWorkOrder(wo.id, { model, force, dispatch, check });
     let dispatched = false;
@@ -89,13 +86,13 @@ export function registerWorkOrderActions(
 
   app.post('/api/work-orders/:id/run-acp', async c => {
     const { wo, body } = await request(c);
-    checkDispatch();
     const model = optString(body.model, 'model'), skills = optStringList(body.skills, 'skills');
     const handback = optBool(body.handback, 'handback');
     const prompt = optString(body.prompt, 'prompt'), replyOnShip = optBool(body.replyOnShip, 'replyOnShip');
     const rawRunner = optString(body.runner, 'runner');
     const runner = rawRunner && isAgentRunnerKind(rawRunner) ? rawRunner : undefined;
     if (rawRunner && !runner) throw new HttpApiError(400, 'invalid_runner', `Unknown runner '${rawRunner}'`);
+    assertAllowed(wo, handback ? 'handback' : 'run');
     const { started, workOrder } = await deps.onRunAcpWorker(wo.id, { handback, model, runner, skills, prompt, replyOnShip });
     return c.json({ ok: true, started, workOrder });
   });
@@ -107,7 +104,7 @@ export function registerWorkOrderActions(
     const dispatch = optBool(payload.dispatch, 'dispatch');
     const note = store.operatorNotes.add(wo.id, body);
     const queued = { ok: true, note, running: false, dispatched: false, delivery: 'queued', workOrder: wo };
-    if (isWorkOrderWorkerActive(wo.id)) return c.json({ ...queued, running: true });
+    if (actionContext().workerActive(wo.id)) return c.json({ ...queued, running: true });
     if (wo.sessionRef?.startsWith('block:') && deps.onForwardOperatorNoteToRex) {
       const forwarded = await deps.onForwardOperatorNoteToRex(wo.id, body).catch(err => {
         deps.logger?.warn('Failed forwarding operator note to live Rex block', { workOrderId: wo.id, error: errMsg(err) });
@@ -124,9 +121,9 @@ export function registerWorkOrderActions(
     }
     const isReq = wo.kind === 'requirement' || wo.status === 'collected' || wo.status === 'deferred';
     if (wo.manualControl || isReq || dispatch === false) return c.json(queued);
-    if (deps.getRuntimeState().draining) {
-      return c.json({ ...queued, message: '守护进程正在排空重启，已记下要求，重启后可立即重跑' });
-    }
+    // The note is already saved. An error here would invite a duplicate.
+    const waiting = blocker(wo, 'run');
+    if (waiting) return c.json({ ...queued, message: '已记下，暂未派发：' + waiting.message });
     const { started, workOrder } = await deps.onRunAcpWorker(wo.id);
     return c.json({ ok: true, note, running: !started, dispatched: started, delivery: started ? 'dispatched' : 'queued', workOrder });
   });
@@ -140,6 +137,7 @@ export function registerWorkOrderActions(
   app.post('/api/work-orders/:id/attach-rex', async c => {
     const { wo, body } = await request(c);
     const forceNew = optBool(body.forceNew, 'forceNew'), prompt = optString(body.prompt, 'prompt'), autoContinue = optBool(body.autoContinue, 'autoContinue');
+    assertAllowed(wo, 'takeover');
     return c.json({ ok: true, ...await deps.onAttachRex(wo.id, { forceNew, prompt, autoContinue }) });
   });
 
@@ -211,6 +209,7 @@ export function registerWorkOrderActions(
     const wo = requireWorkOrder(c.req.param('id'));
     const commitDirty = optBool(body.commitDirty, 'commitDirty'), dryRun = optBool(body.dryRun, 'dryRun');
     const waitForLock = optBool(body.waitForLock, 'waitForLock'), resolutionNote = optString(body.resolutionNote, 'resolutionNote');
+    assertAllowed(wo, 'ship');
     const res = await deps.onShipWorkOrder(wo.id, { commitDirty, dryRun, waitForLock, resolutionNote });
     if (res.ok) return c.json(res);
     const { message, code, workOrder, deployCommand, outputTail } = res;
@@ -219,15 +218,14 @@ export function registerWorkOrderActions(
 
   app.post('/api/work-orders/:id/reply', async c => {
     const { wo, body: payload } = await request(c, false);
-    if (wo.parentId) throw new HttpApiError(409, 'child_order', '子工单不直接回复提报人，请在母工单处理');
+    assertAllowed(wo, 'reply');
     const replyBody = requiredBody(payload.body, 'invalid_reply_body', 4000);
-    const threadId = resolvePrimaryThreadId(wo);
-    if (!threadId) throw new HttpApiError(400, 'no_linked_thread', 'WorkOrder has no linked feedback thread');
+    const threadId = resolvePrimaryThreadId(wo)!;
     const rawStatus = optString(payload.status, 'status'), mapped = replyStatus(rawStatus);
     if (rawStatus && !mapped) throw new HttpApiError(400, 'invalid_status', `Unsupported reply status '${rawStatus}'`);
     const quickReplies = optStringList(payload.quickReplies, 'quickReplies');
     if (!deps.replyCloudFeedback) throw new HttpApiError(503, 'cloud_unavailable', 'Cloud feedback reply is not configured');
-    if (mapped && isTerminalWorkOrderStatus(mapped.local)) assertUnblocked(splitClosureBlocker(store, wo));
+    if (mapped && isTerminalWorkOrderStatus(mapped.local)) assertAllowed(wo, 'close');
     const reopen = mapped && isTerminalWorkOrderStatus(wo.status) && mapped.local !== wo.status || undefined;
     const resolutionNote = mapped && isTerminalWorkOrderStatus(mapped.local) ? replyBody.slice(0, 2000) : undefined;
     const idempotencyKey = c.req.header('Idempotency-Key');
@@ -246,7 +244,7 @@ export function registerWorkOrderActions(
     if (receipt.replayed || !mapped || !sameExecution(wo, freshWo)) {
       return c.json({ ok: true, ...receipt, workOrder: freshWo });
     }
-    const workerActive = isWorkOrderWorkerActive(wo.id);
+    const workerActive = actionContext().workerActive(wo.id);
     const isReqOrder = freshWo.kind === 'requirement' || freshWo.status === 'collected';
     const nextLocalStatus: WorkOrderStatus = mapped.local === 'in_progress'
       && (isReqOrder || (!workerActive && !freshWo.manualControl && !isRexHandoffRef(freshWo.sessionRef)))
@@ -266,23 +264,13 @@ export function registerWorkOrderActions(
     const kind = body.kind === 'feedback' || body.kind === 'requirement' ? body.kind : null;
     if (!kind) throw new HttpApiError(400, 'invalid_kind', 'kind must be feedback or requirement');
     const dispatch = optBool(body.dispatch, 'dispatch');
-    if (wo.manualControl && (dispatch || kind === 'requirement')) throw new HttpApiError(409, 'manual_control', '工单已由人工接管，请先交还自动开发。');
     const requirement = kind === 'requirement';
     const start = !requirement && dispatch;
-    const splitParent = !start && isSplitParent(store, wo);
-    if (requirement && splitParent) {
-      throw new HttpApiError(409, 'split_parent', '拆分工单不能转入需求池，请先回滚拆分');
-    }
-    if (start) {
-      assertUnblocked(splitExecutionBlocker(store, wo));
-      checkDispatch();
-    }
-    if (requirement && isWorkOrderWorkerActive(wo.id)) {
-      throw new HttpApiError(409, 'worker_active', '该工单正在后台执行，请先中止运行后再转入需求池');
-    }
+    assertAllowed(wo, requirement ? 'to_requirement' : start ? 'develop' : 'to_feedback');
+    const keepStatus = !start && !isTerminalWorkOrderStatus(wo.status) && isSplitParent(store, wo);
     let workOrder = await changeAndSync(() => transitionWorkOrder(store, {
       id: wo.id, appId: wo.appId, title: wo.title, kind, workerError: null, deferReason: null,
-      status: requirement ? 'collected' : start ? 'queued' : splitParent ? wo.status : 'needs_human',
+      status: requirement ? 'collected' : start ? 'queued' : keepStatus ? wo.status : 'needs_human',
       track: requirement ? 'C' : wo.track === 'C' ? 'B' : wo.track,
     }, { expectedEpoch: wo.executionEpoch, reopen: isTerminalWorkOrderStatus(wo.status) }),
     requirement ? { kind, status: 'open' } : { kind });
@@ -310,7 +298,7 @@ export function registerWorkOrderActions(
   app.post('/api/work-orders/:id/research', async c => {
     const { wo, body } = await request(c, false);
     if (!deps.onResearchWorkOrder) throw new HttpApiError(503, 'research_unavailable', 'Requirement research is not configured');
-    if (isWorkOrderWorkerActive(wo.id)) throw new HttpApiError(409, 'worker_active', '该工单正在后台执行，不能同时发起预研');
+    assertAllowed(wo, 'research');
     const model = optString(body.model, 'model');
     const prompt = optString(body.prompt, 'prompt');
     const { workOrder, researchPath, summary, costCny, error } = await deps.onResearchWorkOrder(wo.id, { model, prompt });
@@ -328,7 +316,6 @@ export function registerWorkOrderActions(
     if (status === 'collected' && status !== wo.status && wo.kind !== 'requirement') {
       throw new HttpApiError(409, 'kind_required', '请通过工单类型转换转入需求池。');
     }
-    if (status === 'deferred') assertUnblocked(deferBlocker(store, wo, isWorkOrderWorkerActive(wo.id)));
     const raw = optString(payload.syncCloudStatus, 'syncCloudStatus');
     const syncCloudStatus = FEEDBACK_STATUSES.find(s => s === raw);
     if (raw && !syncCloudStatus) throw new HttpApiError(400, 'invalid_cloud_status', `Unsupported syncCloudStatus '${raw}'`);
@@ -338,7 +325,9 @@ export function registerWorkOrderActions(
       || (terminalCloud && (!mapped || mapped.cloud !== syncCloudStatus)))) {
       throw new HttpApiError(400, 'invalid_cloud_status', '本地和云端的处理结果不一致。');
     }
-    if (isTerminalWorkOrderStatus(status)) assertUnblocked(splitClosureBlocker(store, wo));
+    if (status !== wo.status) {
+      assertAllowed(wo, status === 'shipped' ? 'close' : status === 'dropped' ? 'drop' : status === 'deferred' ? 'defer' : 'wake');
+    }
     const resolutionNote = optString(payload.resolutionNote, 'resolutionNote');
     const deferReason = optString(payload.reason, 'reason') ?? optString(payload.deferReason, 'deferReason');
     const cloudPatch = syncCloudStatus

@@ -1,0 +1,180 @@
+import type {
+  WorkOrderAction, WorkOrderActionInfo, WorkOrderIssue, WorkOrderIssueCode, WorkOrderTakeover,
+} from './client';
+import { detectAcpSoftFailure, QUOTA_ERR_RE, terminalAcpError } from './execution';
+import { isRexHandoffRef } from './rex-live';
+import { resolvePrimaryThreadId } from './work-order-state';
+import {
+  closedParentBlocker, deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker, type Blocker,
+} from './work-order-split-schedule';
+import { isTerminalWorkOrderStatus, type DaemonStoreApi, type WorkOrderRecord } from './types';
+
+export interface ActionContext {
+  readonly store: DaemonStoreApi;
+  readonly draining: boolean;
+  readonly workerActive: (id: string) => boolean;
+  readonly checkEnabled: (appId: string) => boolean;
+}
+
+const block = (code: string, message: string): Blocker<string> => ({ code, message });
+const manualControl = (wo: WorkOrderRecord) => wo.manualControl ? block('manual_control', '工单已由人工接管，请先交还自动开发。') : null;
+
+export const drainBlocker = (draining: boolean) => draining
+  ? block('daemon_draining', '守护进程正在等待进行中任务完成后自动重启，暂不接受新 ACP 任务') : null;
+
+export function triageBlocker(wo: WorkOrderRecord) {
+  if (wo.manualControl) return manualControl(wo);
+  if (wo.activeRunId || ['in_progress', 'verifying', 'queued'].includes(wo.status)) {
+    return block('work_order_active', '工单正在处理中，不能重新分诊。可以补充要求或先中止运行。');
+  }
+  return isTerminalWorkOrderStatus(wo.status) ? block('work_order_closed', '工单已结束，如需继续处理请发起返工。') : null;
+}
+
+export function followUpBlocker(wo: WorkOrderRecord) {
+  if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '该工单已结束，无需再发起 Rex 跟进。');
+  return wo.activeRunId && !isRexHandoffRef(wo.sessionRef) ? block('worker_active', '该工单正在后台执行中，暂不能在 Rex 重复跟进。') : null;
+}
+
+export function shipBlocker(wo: WorkOrderRecord) {
+  if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '工单已结束，不能再次合入部署。');
+  const takenOver = wo.status === 'in_progress' && (wo.manualControl || isRexHandoffRef(wo.sessionRef));
+  return ['in_progress', 'queued', 'verifying'].includes(wo.status) && !takenOver
+    ? block('work_order_active', `工单 ${wo.id} 当前处于 ${wo.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`) : null;
+}
+
+const statusAfter = (wo: WorkOrderRecord, action: 'close' | 'drop' | 'defer' | 'wake') =>
+  ({ close: 'shipped', drop: 'dropped', defer: 'deferred', wake: wo.kind === 'requirement' ? 'collected' : 'needs_human' } as const)[action];
+const repeats = (wo: WorkOrderRecord, action: 'close' | 'drop' | 'defer' | 'wake') => wo.status === statusAfter(wo, action);
+
+/** Why the daemon would refuse this action now. Request handlers and the published action list share these rules. */
+export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrderAction): Blocker<string> | null {
+  const { store } = ctx;
+  switch (action) {
+    case 'triage': return triageBlocker(wo);
+    case 'check':
+      return wo.kind === 'requirement' && wo.status === 'collected' && !wo.manualControl && !wo.activeRunId && !wo.nextStep
+        && wo.threadIds.length === 1 && ctx.checkEnabled(wo.appId)
+        ? null : block('check_unavailable', '仅可核查已收录、尚未处理且已启用核查的需求。');
+    case 'run':
+    case 'develop':
+      return manualControl(wo) ?? splitExecutionBlocker(store, wo) ?? drainBlocker(ctx.draining);
+    case 'handback':
+      return wo.manualControl ? splitExecutionBlocker(store, wo) ?? drainBlocker(ctx.draining)
+        : block('not_taken_over', '工单未由人工接管，无需交还。');
+    case 'takeover': return splitExecutionBlocker(store, wo);
+    case 'follow_up': return followUpBlocker(wo);
+    case 'ship': return shipBlocker(wo) ?? splitExecutionBlocker(store, wo);
+    case 'reply':
+      if (wo.parentId) return block('child_order', '子工单不直接回复提报人，请在母工单处理');
+      return resolvePrimaryThreadId(wo) ? null : block('no_linked_thread', 'WorkOrder has no linked feedback thread');
+    case 'close':
+    case 'drop':
+      return repeats(wo, action) ? null : closedParentBlocker(store, wo) ?? splitClosureBlocker(store, wo);
+    case 'defer': return repeats(wo, action) ? null : closedParentBlocker(store, wo) ?? deferBlocker(store, wo, ctx.workerActive(wo.id));
+    case 'to_requirement':
+      if (isSplitParent(store, wo)) return block('split_parent', '拆分工单不能转入需求池，请先回滚拆分');
+      return closedParentBlocker(store, wo) ?? manualControl(wo) ?? (ctx.workerActive(wo.id)
+        ? block('worker_active', '该工单正在后台执行，请先中止运行后再转入需求池') : null);
+    case 'research':
+      return ctx.workerActive(wo.id) ? block('worker_active', '该工单正在后台执行，不能同时发起预研') : null;
+    case 'wake': return repeats(wo, action) ? null : closedParentBlocker(store, wo);
+    case 'to_feedback': return closedParentBlocker(store, wo);
+    case 'cancel':
+    case 'note':
+    case 'digest': return null;
+  }
+}
+
+const isRequirement = (wo: WorkOrderRecord) => wo.kind === 'requirement' || wo.status === 'collected';
+
+// Repeating one of these stays harmless, so handlers accept a retry. Clients need not offer it.
+function notApplicable(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrderAction): boolean {
+  switch (action) {
+    case 'run': return Boolean(wo.activeRunId) || ctx.workerActive(wo.id);
+    case 'cancel': return wo.manualControl || !ctx.workerActive(wo.id);
+    case 'close':
+    case 'drop': return repeats(wo, action);
+    case 'defer': return repeats(wo, action) || isTerminalWorkOrderStatus(wo.status);
+    case 'wake': return wo.status !== 'deferred';
+    case 'to_requirement': return isRequirement(wo);
+    case 'ship': return !wo.worktreePath && !ctx.store.deliveries.list(wo.id).length;
+    case 'check':
+    case 'develop':
+    case 'digest':
+    case 'follow_up':
+    case 'to_feedback': return !isRequirement(wo);
+    default: return false;
+  }
+}
+
+function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderActionInfo, 'path' | 'body' | 'input'> {
+  const at = (route: string, body: Record<string, unknown> = {}, input?: readonly string[]) =>
+    ({ path: `/api/work-orders/${encodeURIComponent(wo.id)}/${route}`, body, ...(input ? { input } : {}) });
+  switch (action) {
+    case 'check': return at('triage', { check: true });
+    case 'run': return at('run-acp');
+    case 'handback': return at('run-acp', { handback: true });
+    case 'takeover': return at('attach-rex');
+    case 'follow_up': return { path: '/api/requirements/analyze-rex', body: { appId: wo.appId, workOrderId: wo.id } };
+    case 'reply': return at('reply', {}, ['body']);
+    case 'note': return at('notes', {}, ['body']);
+    case 'close': return at('status', { status: statusAfter(wo, action), syncCloudStatus: 'resolved' });
+    case 'drop': return at('status', { status: statusAfter(wo, action), syncCloudStatus: 'wontfix' });
+    case 'defer':
+    case 'wake': return at('status', { status: statusAfter(wo, action) });
+    case 'to_requirement': return at('kind', { kind: 'requirement' });
+    case 'to_feedback': return at('kind', { kind: 'feedback', dispatch: false });
+    case 'develop': return at('kind', { kind: 'feedback', dispatch: true });
+    case 'triage':
+    case 'cancel':
+    case 'ship':
+    case 'digest':
+    case 'research': return at(action);
+  }
+}
+
+const ACTIONS = Object.keys({
+  triage: 1, check: 1, run: 1, handback: 1, cancel: 1, takeover: 1, follow_up: 1, ship: 1, reply: 1, note: 1, close: 1, drop: 1,
+  defer: 1, wake: 1, to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1,
+} satisfies Record<WorkOrderAction, 1>) as WorkOrderAction[];
+
+export function workOrderActions(ctx: ActionContext, wo: WorkOrderRecord): WorkOrderActionInfo[] {
+  return ACTIONS.map(action => {
+    const blocked = actionBlocker(ctx, wo, action)
+      ?? (notApplicable(ctx, wo, action) ? block('not_applicable', '当前状态无需执行此操作。') : null);
+    return { action, ...request(wo, action), blocked };
+  });
+}
+
+const TAKEOVER_CLOSED = /Rex 接管窗口已关闭/;
+
+export function workOrderTakeover(wo: WorkOrderRecord): WorkOrderTakeover | null {
+  if (isTerminalWorkOrderStatus(wo.status)) return null;
+  if (TAKEOVER_CLOSED.test(wo.workerError ?? '')) return 'closed';
+  return isRexHandoffRef(wo.sessionRef) ? 'open' : null;
+}
+
+const ERROR_CODES: ReadonlyArray<readonly [WorkOrderIssueCode, RegExp]> = [
+  ['quota', /quota\s+reached|insufficient[_ ]?quota|rate[_ ]?limit/i],
+  ['takeover_closed', TAKEOVER_CLOSED],
+  ['merge_conflict', /合并冲突|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i],
+  ['timeout', /timed?\s*out(?:\s+after\s+\d+\s*ms)?|prompt\s+stalled/i],
+  ['deploy_failed', /自动部署失败|部署命令.*执行失败|部署门禁拦截|推送被远端拒绝|deploy_failed/i],
+  ['daemon_restarted', /Interrupted by previous daemon shutdown/i],
+  ['review_blocked', /高风险语义审查拦截|待人工复核/],
+];
+
+/** Classify provider and worker text once so clients never have to read it. */
+export function workOrderIssue(wo: WorkOrderRecord): WorkOrderIssue | null {
+  if (isTerminalWorkOrderStatus(wo.status)) return null;
+  const error = wo.workerError?.trim();
+  const summary = (wo.workerSummary ?? '').split('\n\ngit status:\n', 1)[0]!
+    .replace(/\n*\[(?:worktree 已自动清理|已合入主分支[^\]]*)\]\s*$/, '').trim();
+  if (wo.status === 'ready_review' || wo.status === 'needs_human') {
+    const interrupted = terminalAcpError(error || summary);
+    if (interrupted) return { code: 'interrupted', message: interrupted[1]!, providerStatus: Number(interrupted[2]) };
+  }
+  if (error) return { code: ERROR_CODES.find(([, pattern]) => pattern.test(error))?.[0] ?? 'failed', message: error };
+  const failure = detectAcpSoftFailure(summary);
+  return failure ? { code: QUOTA_ERR_RE.test(failure) ? 'quota' : 'provider', message: failure } : null;
+}

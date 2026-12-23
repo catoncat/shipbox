@@ -5,7 +5,8 @@ import { AcpTriageSessionPool } from './acp-client';
 import type { ExecCmdFn } from './exec';
 import type { ExecutionResolveContext } from './execution';
 import type { CloudFeedbackSummaryLite } from './http-api';
-import { HttpApiError } from './http-helpers';
+import { assertUnblocked, HttpApiError } from './http-helpers';
+import { followUpBlocker, triageBlocker } from './work-order-eligibility';
 import { resolvePrimaryThreadId, syncUntrackedFeedback } from './work-order-state';
 import { runSingleFeedbackTriage } from './plugin-acp-triage';
 import { createInboxAdminClient, type InboxAdminClient } from './inbox-client';
@@ -106,12 +107,7 @@ export async function triageWorkOrderOrFeedback(opts: TriageWorkOrderOrFeedbackO
   const id = opts.id.trim();
   const wo = store.getWorkOrder(id) ?? store.findWorkOrderForThread(undefined, id);
   if (!dryRun && wo) {
-    if (wo.activeRunId || wo.manualControl || ['in_progress', 'verifying', 'queued'].includes(wo.status)) {
-      throw new HttpApiError(409, 'work_order_active', '工单正在处理中，不能重新分诊。可以补充要求或先中止运行。');
-    }
-    if (isTerminalWorkOrderStatus(wo.status)) {
-      throw new HttpApiError(409, 'work_order_closed', '工单已结束，如需继续处理请发起返工。');
-    }
+    assertUnblocked(triageBlocker(wo));
   }
   await using ctx = triageContext(opts, opts.model?.trim());
   const threadId = wo ? resolvePrimaryThreadId(wo) ?? id : id;
@@ -245,12 +241,7 @@ async function analyzeSingleRequirementInRex(
 ): Promise<AnalyzeRequirementsRexResult> {
   const focusWorkOrder = opts.store.getWorkOrder(workOrderId);
   if (!focusWorkOrder) throw new HttpApiError(404, 'not_found', `WorkOrder '${workOrderId}' not found`);
-  if (isTerminalWorkOrderStatus(focusWorkOrder.status)) {
-    throw new HttpApiError(409, 'work_order_closed', '该工单已结束，无需再发起 Rex 跟进。');
-  }
-  if (focusWorkOrder.activeRunId && !isRexHandoffRef(focusWorkOrder.sessionRef)) {
-    throw new HttpApiError(409, 'worker_active', '该工单正在后台执行中，暂不能在 Rex 重复跟进。');
-  }
+  assertUnblocked(followUpBlocker(focusWorkOrder));
   const scopedAppId = opts.appId?.trim() || focusWorkOrder.appId || undefined;
   const localRequirements = opts.store.listWorkOrders({ appId: scopedAppId })
     .filter(w => !isTerminalWorkOrderStatus(w.status) && (w.kind === 'requirement' || w.status === 'collected'));

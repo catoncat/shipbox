@@ -24,7 +24,7 @@ export interface SplitSchedule {
   readonly evaluations: ReadonlyMap<string, SplitChildEvaluation>;
 }
 
-type Blocker<Code extends string> = { code: Code; message: string };
+export type Blocker<Code extends string> = { code: Code; message: string };
 
 export function isSplitParent(store: DaemonStoreApi, wo: WorkOrderRecord, children?: readonly WorkOrderRecord[]): boolean {
   return wo.status === 'coordinating' || !!wo.splitPlan?.appliedKey || (children ?? store.listChildWorkOrders(wo.id)).length > 0;
@@ -46,6 +46,12 @@ export function openSplitChildren(store: DaemonStoreApi, wo: WorkOrderRecord) {
 export function splitClosureBlocker(store: DaemonStoreApi, wo: WorkOrderRecord): Blocker<'open_children'> | null {
   const open = openSplitChildren(store, wo);
   return open.length ? { code: 'open_children', message: `母工单仍有未结束子单，不能直接结单：${open.map(child => child.id).join(', ')}` } : null;
+}
+
+export function closedParentBlocker(store: DaemonStoreApi, wo: WorkOrderRecord): Blocker<'parent_closed'> | null {
+  const parent = wo.parentId ? store.getWorkOrder(wo.parentId) : null;
+  return parent && isTerminalWorkOrderStatus(parent.status)
+    ? { code: 'parent_closed', message: '母工单已结单，不能重新打开或变更子单' } : null;
 }
 
 const isRunningChild = (child: WorkOrderRecord): boolean =>

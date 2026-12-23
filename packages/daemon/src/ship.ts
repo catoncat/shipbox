@@ -5,13 +5,13 @@ import { deploymentToReconcile } from './deployment-receipt';
 import { resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import type { InboxAdminClient } from './inbox-client';
-import { isRexHandoffRef } from './rex-live';
 import { resolveShipCommand, ShipFailure } from './ship-command';
 import { executeShip, pendingCommits } from './ship-execute';
 import { acquireCrossProcessRepoShipLock } from './ship-isolated';
 import { finishShipment, type DeployRecoveryTimingOptions } from './ship-recovery';
-import type { DaemonLogger, DaemonStoreApi, WorkOrderDelivery, WorkOrderRecord, WorkOrderStatus } from './types';
+import type { DaemonLogger, DaemonStoreApi, WorkOrderDelivery, WorkOrderRecord } from './types';
 import { changedBranch, prepareCheckout } from './ship-main';
+import { shipBlocker } from './work-order-eligibility';
 import { readWorkOrderCycleHistory } from './work-order-state';
 import {
   assertExecutionOwner, claimWorkOrderExecution, ExecutionOwnershipError, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata,
@@ -75,10 +75,6 @@ export interface ShipWorkOrderResult extends Pick<WorkOrderDelivery, 'merged' | 
   readonly shippedBranchSha?: string;
 }
 
-const ACTIVE_SHIP_BLOCKED_STATUSES = new Set<WorkOrderStatus>(['in_progress', 'queued', 'verifying']);
-const isActiveBlockedForShip = (wo: WorkOrderRecord): boolean =>
-  ACTIVE_SHIP_BLOCKED_STATUSES.has(wo.status) && !(wo.status === 'in_progress' && (wo.manualControl || isRexHandoffRef(wo.sessionRef)));
-
 export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWorkOrderResult> {
   const { repoRoot, store, workOrder: initial } = opts;
   const { id } = initial;
@@ -104,9 +100,8 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     if (!current || current.executionEpoch !== epoch || isTerminalWorkOrderStatus(current.status)) {
       throw new ExecutionOwnershipError(id, epoch);
     }
-    if (isActiveBlockedForShip(current)) {
-      throw new ShipFailure('work_order_active', `工单 ${id} 当前处于 ${current.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`);
-    }
+    const blocker = shipBlocker(current);
+    if (blocker) throw new ShipFailure('work_order_active', blocker.message);
     return current;
   };
 

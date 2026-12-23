@@ -3,7 +3,7 @@ import { REQUIREMENT_PRIORITIES, type FeedbackKind } from '@shipbox/core';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
-  type DaemonLogger, type DaemonStoreApi,
+  type DaemonLocalConfig, type DaemonLogger, type DaemonStoreApi,
   type WorkOrderDelivery, type WorkOrderMetrics, type WorkOrderRecord, type WorkOrderRun, type WorkOrderStatus,
 } from './types';
 import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServerDeps, WorkerLiveProgress } from './http-api';
@@ -63,15 +63,38 @@ function requireJson(c: Context) {
   }
 }
 
-export const loopbackMutationGuard: MiddlewareHandler = async (c, next) => {
+/** Anything that did not come straight from this computer. Tailscale sets these headers itself and drops copies sent by the visitor. */
+export function isRemoteRequest(c: Context) {
+  return !ALLOWED_LOOPBACK_HOSTS.has(new URL(c.req.url).hostname)
+    || ['tailscale-user-login', 'x-forwarded-for', 'x-forwarded-host'].some(name => c.req.header(name) !== undefined);
+}
+
+/** Paths and commands decide what runs on this computer, so only this computer may change them. */
+export function assertRemotePolicyPatch(patch: DaemonLocalConfig) {
+  JSON.stringify(patch, (key, value: unknown) => {
+    if (/Command$|^(hooksModule|repoPaths|shipboxRepoPath|httpPort|remoteUsers)$/.test(key)) {
+      throw new HttpApiError(403, 'local_only_setting', '命令和路径只能在运行 Shipbox 的电脑上改。');
+    }
+    return value;
+  });
+}
+
+export const accessGuard = (remoteUsers: () => readonly string[] | undefined): MiddlewareHandler => async (c, next) => {
+  const remote = isRemoteRequest(c);
+  if (remote) {
+    const login = c.req.header('tailscale-user-login')?.trim().toLowerCase();
+    if (!login || !remoteUsers()?.some(user => user.toLowerCase() === login)) {
+      throw new HttpApiError(403, 'forbidden_user', '这个账号不能打开这里的 Shipbox。');
+    }
+  }
   if (SAFE_HTTP_METHODS.has(c.req.method)) return next();
   const site = c.req.header('sec-fetch-site')?.trim().toLowerCase();
   if (site !== undefined && site !== 'same-origin' && site !== 'none') {
     throw new HttpApiError(403, 'forbidden_origin', `Cross-site mutation rejected (Sec-Fetch-Site: ${site || 'empty'})`);
   }
   const origin = c.req.header('origin');
-  if (origin !== undefined && !isAllowedLoopbackOrigin(origin)) {
-    throw new HttpApiError(403, 'forbidden_origin', 'Forbidden Origin for loopback mutation');
+  if (remote ? origin !== `https://${c.req.header('host')}` : origin !== undefined && !isAllowedLoopbackOrigin(origin)) {
+    throw new HttpApiError(403, 'forbidden_origin', 'Forbidden Origin for mutation');
   }
   if (Number(c.req.header('content-length')) > 0) requireJson(c);
   return next();

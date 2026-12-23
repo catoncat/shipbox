@@ -12,7 +12,15 @@ Chrome and Edge offer **装成应用** in the connection menu at the bottom of t
 
 The page opens even while Shipbox is stopped and shows how to start it. Only the files of the page are kept in the browser. Orders and feedback are never stored there.
 
-A phone cannot open this address, because the daemon accepts connections from its own computer only. The daemon also refuses changes that come through a proxy under another name.
+## Open it on your phone
+
+The daemon accepts connections from its own computer only. [Tailscale Serve](https://tailscale.com/kb/1312/serve) can pass it requests from your other devices, with HTTPS and the login of the visitor.
+
+1. Add your Tailscale login to `~/.config/shipbox/daemon.json`: `"remoteUsers": ["you@example.com"]`. Until then the daemon refuses every request from another device.
+2. Run `tailscale serve --bg --https=8447 http://127.0.0.1:4195`.
+3. Open `https://<computer>.<tailnet>.ts.net:8447/console/` on the phone. In Safari, choose Share › Add to Home Screen.
+
+A listed login can do everything on the page except change commands and paths, which stay with the computer that runs Shipbox. It can still start AI work and ship, so list only yourself. Devices with a tag have no login and are refused.
 
 ## Develop
 

@@ -583,6 +583,8 @@ export interface DaemonPolicyHooks {
 export interface DaemonLocalConfig extends AppPolicyOverride {
   readonly splitLimits?: SplitLimitsPatch;
   readonly httpPort?: number;
+  /** Tailscale logins that may use the console from their own devices through `tailscale serve`. */
+  readonly remoteUsers?: readonly string[];
   readonly repoPaths?: Readonly<Record<string, string>>;
   readonly perApp?: Readonly<Record<string, AppPolicyOverride>>;
   readonly selfHeal?: SelfHealPolicyPatch;

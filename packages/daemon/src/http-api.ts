@@ -8,7 +8,7 @@ import { Hono } from 'hono';
 import { DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath, resolveHomeDir } from './env';
 import {
   HttpApiError, buildDetailShots, buildProofShots, countOrders, computeMetricsFromBatch, computeSingleWorkOrderHistory,
-  loopbackMutationGuard, filterAndSortByBucket, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
+  accessGuard, assertRemotePolicyPatch, filterAndSortByBucket, isRemoteRequest, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
   readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
 import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery } from './client';
@@ -251,7 +251,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({ ok: false, code: 'internal_error', error: errMsg(err) || 'Internal server error' }, 500);
   });
   app.notFound(c => c.json({ ok: false, code: 'not_found', error: 'Not found' }, 404));
-  app.use('*', loopbackMutationGuard);
+  app.use('*', accessGuard(() => deps.loadConfig().remoteUsers));
   registerWebConsole(app);
 
   app.get('/api/health', async c => {
@@ -559,7 +559,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
 
   app.patch('/api/policy', async c => {
     const appId = c.req.query('app')?.trim() || undefined;
-    const merged = mergeDaemonConfig(deps.loadConfig(), sanitizeDaemonConfigPatch(await readJsonObject(c, false)));
+    const patch = sanitizeDaemonConfigPatch(await readJsonObject(c, false));
+    if (isRemoteRequest(c)) assertRemotePolicyPatch(patch);
+    const merged = mergeDaemonConfig(deps.loadConfig(), patch);
     deps.saveConfig(merged);
     return c.json({ ok: true, config: merged, resolved: resolvePolicyForApp(merged, appId) });
   });

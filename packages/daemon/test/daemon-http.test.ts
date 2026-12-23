@@ -50,6 +50,46 @@ test('loopback rejects foreign mutations, invalid bodies and command overrides b
   expect(calls).toEqual([{ id: order.id, options }]);
 });
 
+test('only a listed Tailscale login may use the console from another device, and never to change commands', async () => {
+  using store = new TestStore();
+  store.seed('wo', 'needs_human');
+  let config: DaemonLocalConfig = {};
+  using api = controlApi(store, { homeDir: harness.makeTempDir('remote'), loadConfig: () => config, saveConfig: next => { config = next; } });
+  const Host = 'mac.example.ts.net:8447';
+  const owner = { Host, 'Tailscale-User-Login': 'owner@example.com', 'X-Forwarded-For': '100.64.0.1' };
+  const here = { ...owner, Origin: `https://${Host}`, 'Sec-Fetch-Site': 'same-origin' };
+  const read = async (headers: Record<string, string>, path = '/api/inbox') => (await fetch(api.url + path, { headers })).status;
+  expect(await read(owner)).toBe(403);
+
+  config = { remoteUsers: ['Owner@example.com'], dispatch: { shipCommand: 'release' } };
+  for (const path of ['/api/inbox', '/console/']) {
+    expect(await read(owner, path)).toBe(200);
+    expect(await read({ ...owner, 'Tailscale-User-Login': 'other@example.com' }, path)).toBe(403);
+    // Tagged devices and public visitors arrive without a login.
+    expect(await read({ Host }, path)).toBe(403);
+    expect(await read({ 'X-Forwarded-For': '100.64.0.2' }, path)).toBe(403);
+  }
+
+  const patch = (body: object, headers: Record<string, string> = here) => api.request('policy', 'PATCH', body, headers);
+  const workers = { dispatch: { maxConcurrentWorkers: 2 } };
+  expect((await patch(workers, owner)).status).toBe(403);
+  expect((await patch(workers, { ...here, Origin: 'https://evil.example' })).status).toBe(403);
+  expect((await patch(workers, { ...here, 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+  expect((await patch(workers)).status).toBe(200);
+  const saved = config;
+  expect(saved).toMatchObject({ remoteUsers: ['Owner@example.com'], dispatch: { shipCommand: 'release', maxConcurrentWorkers: 2 } });
+  for (const body of [
+    ...['shipCommand', 'verifyCommand', 'bootstrapCommand', 'deploymentCheckCommand', 'runnerCommand'].flatMap(name => [
+      { dispatch: { [name]: 'id' } }, { perApp: { shop: { dispatch: { [name]: null } } } },
+    ]),
+    { hooksModule: '/tmp/x.ts' }, { policyModule: '/tmp/x.ts' }, { perApp: { shop: { hooksModule: '/tmp/x.ts' } } },
+    { repoPaths: { shop: '/tmp' } }, { selfHeal: { shipboxRepoPath: '/tmp' } }, { httpPort: 5000 }, { remoteUsers: ['other@example.com'] },
+  ]) {
+    expect([body, await patch(body)]).toMatchObject([body, { status: 403, data: { code: 'local_only_setting' } }]);
+  }
+  expect(config).toBe(saved);
+});
+
 test('policy updates preserve per-app overrides and clamp worker limits', async () => {
   using store = new TestStore();
   let config: DaemonLocalConfig = {

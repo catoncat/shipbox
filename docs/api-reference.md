@@ -92,7 +92,7 @@ Runs over stdio supporting both newline-delimited JSON-RPC and LSP-style `Conten
 
 ## 3. Daemon Loopback Control API (`http://127.0.0.1:4195`)
 
-Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce same-origin CSRF protection and `Content-Type: application/json`.
+Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are refused with `403 forbidden_user` unless `remoteUsers` in `daemon.json` lists the login, and with `403 local_only_setting` when they change commands or paths. Mutating routes (`POST` / `PATCH`) enforce same-origin CSRF protection and `Content-Type: application/json`.
 
 | Method | Path | Description |
 | :--- | :--- | :--- |

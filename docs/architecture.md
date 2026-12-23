@@ -62,4 +62,4 @@ Failures that the current session can fix return there for bounded repair. With 
 
 - **Browser → Server**: Public `ingestKey` (`sbk_...`) + strict `Origin` allowlist + rate limits + optional HMAC-SHA256 `X-Shipbox-Assertion` (`sba1.`) signed by the host app's backend.
 - **Server → Local Machine**: Single `SHIPBOX_ADMIN_TOKEN` stored locally in `~/.config/shipbox/config.json` (`0600`), never committed to `.shipbox.json`.
-- **Local Daemon Control API**: Bound strictly to `127.0.0.1` (default port `4195`) with same-origin CSRF checks on every mutating route.
+- **Local Daemon Control API**: Bound strictly to `127.0.0.1` (default port `4195`) with same-origin CSRF checks on every mutating route. Requests passed on by Tailscale Serve need a login listed in `remoteUsers` and cannot change commands or paths.

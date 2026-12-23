@@ -33,7 +33,8 @@ async function pushedToOrigin({ repo, origin, main }: ShipPlan, git: Git, head: 
   return (fetched.exitCode ? git : repo).contains(head, ref);
 }
 
-async function liveRevisionMatch(
+/** Whether a later revision still carries the change that `head` merged. */
+export async function liveRevisionMatch(
   repo: Git, head: string, observedSha: string,
 ): Promise<'exact' | 'descendant' | 'reverted' | 'overwritten' | false> {
   if (observedSha === head) return 'exact';
@@ -91,19 +92,37 @@ export async function executeShip(
     return { head: receipt.head, observedSha: observedSha!, match, isolated, outputTail: receipt.outputTail };
   };
 
+  /** The previous command did not finish, an older commit on the same line is live, and nobody took the change back. */
+  const neverTookEffect = async (receipt: DeploymentReceipt, landed: boolean) => {
+    if (!opts.republish || !probe || receipt.republished || receipt.exitCode === 0) return false;
+    const live = await observeDeployment(repo.exec, probe, homeDir);
+    if (!live || live === receipt.head || !await repo.contains(live, receipt.head)) return false;
+    if (origin && (await repo.fetch(main)).exitCode) return false;
+    const refs = [`refs/heads/${main}`, ...(origin ? [`refs/remotes/origin/${main}`] : [])];
+    if (!landed) return !(await Promise.all(refs.map(ref => repo.contains(receipt.head, ref)))).some(Boolean);
+    const tip = await repo.rev(plan.isolated ? refs.at(-1)! : refs[0]!);
+    const match = tip && await liveRevisionMatch(repo, receipt.head, tip);
+    return match === 'exact' || match === 'descendant';
+  };
+
   // A lost deploy response or daemon crash must probe the target instead of re-running the deploy command.
+  let republished = false;
   if (reconcile) {
     const { delivery: previous, receipt, probe: reconcileProbe } = reconcile;
     const pushed = previous.pushed || await pushedToOrigin(plan, repo, receipt.head);
     const landed = pushed || (!plan.isolated && await repo.contains(receipt.head, `refs/heads/${main}`));
-    if (!landed) throw unknown(receipt.head, '此前合入提交未确认落到主分支，请先核对。');
-    await checkCandidate();
-    attempt.save({
-      status: 'deploying', merged: true, pushed, deployCommand: previous.deployCommand,
-      receipt: JSON.stringify(receipt),
-    });
-    const result = await confirmDeployment(reconcileProbe, receipt, landed, plan.isolated);
-    return { ...result, reconciled: true as const };
+    republished = await neverTookEffect(receipt, landed);
+    if (!republished) {
+      if (!landed) throw unknown(receipt.head, '此前合入提交未确认落到主分支，请先核对。');
+      await checkCandidate();
+      attempt.save({
+        status: 'deploying', merged: true, pushed, deployCommand: previous.deployCommand,
+        receipt: JSON.stringify(receipt),
+      });
+      const result = await confirmDeployment(reconcileProbe, receipt, landed, plan.isolated);
+      return { ...result, reconciled: true as const };
+    }
+    opts.logger?.warn('Publishing again: the interrupted publish never took effect', { workOrderId: id, head: receipt.head });
   }
 
   const publish = async ({ git, start }: Checkout) => {
@@ -168,7 +187,7 @@ export async function executeShip(
       };
 
       if (probe) {
-        const receipt = newDeploymentReceipt(head);
+        const receipt = { ...newDeploymentReceipt(head), ...(republished ? { republished } : {}) };
         const { res, outputTail, pushed } = await run(receipt);
         const landed = pushed || (!isolated && await git.contains(head, `refs/heads/${main}`));
         const withExit = { ...receipt, exitCode: res.exitCode, outputTail };

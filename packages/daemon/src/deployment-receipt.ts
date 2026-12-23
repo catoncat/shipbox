@@ -10,6 +10,8 @@ export interface DeploymentReceipt {
   readonly observedSha: string | null;
   readonly exitCode: number | null;
   readonly outputTail: string | null;
+  /** This publish repeated one that never took effect. It is not repeated again. */
+  readonly republished?: boolean;
 }
 
 export function newDeploymentReceipt(head: string): DeploymentReceipt {

@@ -26,12 +26,28 @@ export interface WorkOrderActionInfo {
 
 export type WorkOrderIssueCode =
   | 'interrupted' | 'quota' | 'provider' | 'takeover_closed' | 'merge_conflict' | 'timeout' | 'deploy_failed'
-  | 'daemon_restarted' | 'review_blocked' | 'failed';
+  | 'daemon_restarted' | 'review_blocked' | 'review_incomplete' | 'network' | 'main_broken' | 'deploy_unknown' | 'reverted' | 'failed';
 
 export interface WorkOrderIssue {
   readonly code: WorkOrderIssueCode;
   readonly message: string;
   readonly providerStatus?: number;
+}
+
+/** Why automatic recovery gave up. */
+export type WorkOrderRecoveryStop = 'attempts' | 'budget' | 'stale' | 'environment' | 'unverifiable' | 'edited' | 'reverted';
+
+/** What the daemon will do next with a stopped order. Null when automatic recovery is off or does not apply. */
+export interface WorkOrderRecovery {
+  readonly state: 'scheduled' | 'waiting_main' | 'stopped';
+  readonly cause: WorkOrderIssueCode | 'new_note' | 'split_plan';
+  /** Null once recovery has stopped. */
+  readonly action: 'resume' | 'rebuild' | 'ship' | 'split' | null;
+  /** Automatic runs since a person last acted. */
+  readonly attempt: number;
+  /** The earliest time of the next step. A shared outage or a busy queue can delay it. */
+  readonly nextAt: string | null;
+  readonly reason?: WorkOrderRecoveryStop;
 }
 
 /** Whether the interactive session that took over this order is still attached. */

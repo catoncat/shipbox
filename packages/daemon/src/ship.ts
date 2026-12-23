@@ -48,6 +48,9 @@ export interface ShipWorkOrderOptions {
   readonly commitDirty?: boolean;
   readonly dryRun?: boolean;
   readonly waitForLock?: boolean;
+  readonly trigger?: 'manual' | 'recover';
+  /** Publish again when the check command proves that an interrupted publish never took effect. */
+  readonly republish?: boolean;
   readonly delivery?: WorkOrderDelivery;
   readonly isAborted?: () => boolean;
   readonly replyPrimaryThread?: boolean;
@@ -159,7 +162,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     }
 
     if (!attempt) {
-      epoch = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: 'manual', expectedEpoch: epoch }).executionEpoch;
+      epoch = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: opts.trigger ?? 'manual', expectedEpoch: epoch }).executionEpoch;
       ownsRun = true;
       if (changes && worker) {
         for (const args of [['add', '-A'], ['commit', '-m', `chore(shipbox): commit worktree edits for ${id}`]]) {

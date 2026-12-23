@@ -4,6 +4,7 @@ import { WorkerSession, type WorkerRun } from './acp-worker-session';
 import { classifyModelFamily, QuotaExhaustedError, sumCostCny, type ResolvedExecution } from './execution';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { DEFAULT_DISPATCH_POLICY, DEFAULT_WORKER_IDLE_TIMEOUT_MS, DEFAULT_WORKER_TIMEOUT_MS } from './policy';
+import { prepareRecovery } from './recovery-rebuild';
 import type { RiskReviewPromptInvocation } from './risk-review';
 import { formatLiveNotes } from './operator-notes';
 import { discoverInstalledSkills } from './skills';
@@ -109,7 +110,11 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     progress.update({ phase: 'worktree', lastActivity: '正在准备工作区 worktree' });
     worktreePath = resolveWorktreePath(homeDir, appId, id);
     const branchName = sanitizeWorktreeBranch(id);
-    const ensured = await ensureWorktree(repoRoot, worktreePath, branchName, guardedExec, logger, { bootstrapCommand: opts.bootstrapCommand });
+    const prepare = () => ensureWorktree(repoRoot, worktreePath!, branchName, guardedExec, logger, { bootstrapCommand: opts.bootstrapCommand });
+    let ensured = await prepare();
+    const recoveryNote = await prepareRecovery(store, wo, { repoRoot, worktreePath, branchName, workOrderId: id, execCmd: guardedExec });
+    if (recoveryNote) ensured = await prepare();
+    const operatorPrompt = [recoveryNote, opts.operatorPrompt].filter(Boolean).join('\n\n') || undefined;
     const baseMainHead = ensured.baseHead ?? await readGitHead(repoRoot, guardedExec);
     const { title, track } = check();
     const started = transitionWorkOrder(store, {
@@ -117,7 +122,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     }, { expectedEpoch });
     const { primaryThreadId, promptBlocks, feedbackRoute, noteIds } = await prepareWorkerPromptContext({
       wo: started, worktreePath, repoRoot, branchName, allowAutoShip,
-      operatorPrompt: opts.operatorPrompt, homeDir, catalog: opts.skillsCatalog ?? discoverInstalledSkills(homeDir), store, inbox, logger,
+      operatorPrompt, homeDir, catalog: opts.skillsCatalog ?? discoverInstalledSkills(homeDir), store, inbox, logger,
     });
     const blocks: readonly AcpContentBlock[] = runner === 'amp-orb'
       ? [...promptBlocks, { type: 'text', text: buildAmpOrbDeliveryNote(branchName, baseMainHead) }]

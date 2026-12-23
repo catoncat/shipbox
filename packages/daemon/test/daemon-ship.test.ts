@@ -460,6 +460,58 @@ test('a transport error after activation closes from readback, with a single dep
   expect(receipt).toMatchObject({ head: live, observedSha: live, exitCode: 1 });
 });
 
+test('an interrupted publish is repeated once, and only while the live version proves it never took effect', async () => {
+  const f = fixture('origin');
+  let publishes = 0;
+  let live = f.base;
+  let exitCode = 1;
+  const execCmd: ExecCmdFn = async (cmd, args, opts) => {
+    if (cmd === fakeDeploymentProbe) return { exitCode: 0, stdout: live, stderr: '' };
+    if (cmd !== 'sh') return f.execCmd(cmd, args, opts);
+    publishes++;
+    await f.execCmd(cmd, args, opts);
+    return { exitCode, stdout: '', stderr: exitCode ? 'connection reset' : '' };
+  };
+  const opts = { ...f.options, execCmd, shipCommand: 'git push origin main', deploymentCheckCommand: fakeDeploymentProbe };
+  let current = (await shipWorkOrder(opts)).workOrder;
+  const check = async (republish: boolean) => {
+    const result = await shipWorkOrder({ ...opts, workOrder: current, trigger: 'recover', republish });
+    current = result.workOrder;
+    return result.code;
+  };
+  expect(publishes).toBe(1);
+  expect(await check(false)).toBe('deployment_unknown');
+  // Another line of history is live: somebody published something else.
+  live = f.git(f.repoRoot, 'commit-tree', '-m', 'elsewhere', `${f.base}^{tree}`);
+  expect(await check(true)).toBe('deployment_unknown');
+  // The change was taken back on main.
+  live = f.base;
+  const merged = f.git(f.repoRoot, 'rev-parse', 'HEAD');
+  f.git(f.repoRoot, 'revert', '--no-edit', '-m', '1', merged);
+  f.git(f.repoRoot, 'push', 'origin', 'main');
+  expect(await check(true)).toBe('deployment_unknown');
+  f.git(f.repoRoot, 'reset', '--hard', merged);
+  f.git(f.repoRoot, 'push', '-f', 'origin', 'main');
+  expect(publishes).toBe(1);
+
+  expect(await check(true)).toBe('deployment_unknown');
+  expect(publishes).toBe(2);
+  expect(await check(true)).toBe('deployment_unknown');
+  expect(publishes).toBe(2);
+  live = merged;
+  expect(await check(true)).toBe('shipped');
+  expect(publishes).toBe(2);
+
+  const g = fixture('origin');
+  exitCode = 0;
+  live = g.base;
+  const accepted = { ...g.options, execCmd, shipCommand: 'git push origin main', deploymentCheckCommand: fakeDeploymentProbe };
+  const first = await shipWorkOrder(accepted);
+  publishes = 0;
+  await shipWorkOrder({ ...accepted, workOrder: first.workOrder, trigger: 'recover', republish: true });
+  expect(publishes).toBe(0);
+});
+
 test('an uncertain interrupted publish cannot be replayed by removing the configured probe', async () => {
   const f = fixture('origin');
   const actions: string[] = [];

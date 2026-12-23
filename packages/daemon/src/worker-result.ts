@@ -129,6 +129,13 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const head = await readGitHead(worktreePath, execCmd);
   const base = baseMainHead ?? await readGitHead(repoRoot, execCmd);
   const zeroCommits = Boolean(head && base && (head === base || await new Git(worktreePath, execCmd).contains(head, base)));
+  if (defer && protocol.kind === 'valid' && !zeroCommits && opts.autoRecover && !wo.parentId) {
+    const workOrder = await collectRequirement({
+      store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
+      workerSummary: rawSummary + '\n\n[需要产品决定，已转入需求池 · 分支上的提交已保留]',
+    }, defer);
+    return workerResult(workOrder, 'completed', costCny);
+  }
   const requiresEmpty = protocol.kind === 'valid' && (defer || noCode);
   if (requiresEmpty && !zeroCommits) return invalid('声明无需提交，但无法确认工作区与起点一致。');
   if (protocol.kind === 'valid' && protocol.result.action === 'split_proposal') {

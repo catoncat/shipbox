@@ -45,8 +45,10 @@ export async function prepareWorkerPromptContext(opts: {
     : store.getWorkOrder(wo.id) ?? wo;
   const linkedThreads = collectWorkOrderThreadIds(currentWo);
   const primaryThreadId = linkedThreads[0] ?? null;
-  if (primaryThreadId) {
-    const rework = currentWo.activeRunId && store.runs.get(currentWo.activeRunId)?.trigger === 'rework';
+  const trigger = currentWo.activeRunId ? store.runs.get(currentWo.activeRunId)?.trigger : undefined;
+  // The reporter already knows the order is in progress. Automatic runs stay silent until there is a result.
+  if (primaryThreadId && trigger !== 'recover' && trigger !== 'rebuild') {
+    const rework = trigger === 'rework';
     await enqueueCloudSync({
       store, inbox, workOrderId: currentWo.id, threadIds: linkedThreads,
       action: 'update_status', payload: { status: 'in_progress', ...(rework ? { reopen: true } : {}), progressNote: '正在核查你反馈的问题，有进展会在这里更新。' },

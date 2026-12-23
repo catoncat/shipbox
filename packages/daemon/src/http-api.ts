@@ -11,6 +11,7 @@ import {
   loopbackMutationGuard, filterAndSortByBucket, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
   readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
+import type { WorkOrderRecovery } from './client';
 import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from './work-order-eligibility';
 import { resolveWorkOrderProofsDir } from './proof-gate';
 import type { InboxAdminClient } from './inbox-client';
@@ -111,6 +112,7 @@ export interface DaemonHttpServerDeps {
   readonly listAvailableModels?: () => readonly string[];
   readonly loadAvailableModels?: (opts?: { refresh?: boolean; wait?: boolean }) => Promise<AvailableModelsSnapshot>;
   readonly isWorkerActive?: (workOrderId: string) => boolean;
+  readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
   readonly getWorkerProgress?: (workOrderId: string) => WorkerLiveProgress | null;
   readonly listWorkerProgress?: () => Readonly<Record<string, WorkerLiveProgress>>;
   readonly listCloudFeedback?: (filter?: CloudFeedbackFilter) => Promise<CloudFeedbackSummaryLite[]>;
@@ -155,6 +157,8 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     if (!wo) throw new HttpApiError(404, 'not_found', `WorkOrder '${id}' not found`);
     return wo;
   };
+
+  const recoveryOf = (wo: WorkOrderRecord) => deps.getRecovery?.(wo) ?? null;
 
   const actionContext = (): ActionContext => {
     const { draining = false, activeWorkers } = deps.getRuntimeState();
@@ -220,7 +224,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       const cloud = collectWorkOrderThreadIds(wo).map(id => feedback.get(id)).find(Boolean) ?? null;
       const metrics = computeMetricsFromBatch(wo, cloud, history);
       const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
-      const workOrder = serializeWorkOrder(wo, cloud, live ?? null, metrics, history.runs.get(wo.id), workOrderActions(actions, wo));
+      const workOrder = serializeWorkOrder(wo, cloud, live ?? null, metrics, history.runs.get(wo.id), workOrderActions(actions, wo), recoveryOf(wo));
       return { workOrder, cloud, metrics };
     });
     return { entries, page: filterAndSortByBucket(entries, bucket) };
@@ -359,10 +363,10 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const baseUrl = localBaseUrl();
     const feedbackShots = buildDetailShots(baseUrl, primaryThread, threads[0] ?? null);
     const proofShots = buildProofShots(baseUrl, wo);
-    const withState = (o: WorkOrderRecord) => ({ ...o, issue: workOrderIssue(o), takeover: workOrderTakeover(o) });
+    const withState = (o: WorkOrderRecord) => ({ ...o, issue: workOrderIssue(o), takeover: workOrderTakeover(o), recovery: recoveryOf(o) });
     const parent = wo.parentId ? deps.store.getWorkOrder(wo.parentId) : null;
     return c.json({
-      ok: true, workOrder: serializeWorkOrder(wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), available),
+      ok: true, workOrder: serializeWorkOrder(wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), available, recoveryOf(wo)),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
       primaryThread, linkedThreads,

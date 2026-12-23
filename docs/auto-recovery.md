@@ -16,10 +16,11 @@ Only requirements need the owner's decision. A change that affects who can see w
 | Independent review did not finish | Run the review again on the same commit | 3 per run, then later runs |
 | Independent review found a defect | The finding goes back to the original session. The worker fixes it, or answers it with evidence and the review runs again | The existing repair rounds |
 | Merge conflict or a failed check after the repair rounds | Start again from the latest main branch with the heavy model | 1 rebuild per chain |
-| The main branch itself is broken | Wait until the main branch moves, then let one order try before the others | Cost limit |
+| The main branch itself is broken | Wait until the main branch moves, or six hours. Bring the new main branch into the order's branch and let one order try before the others | Cost limit |
 | Model quota used up | Wait, then let one order per runner try before the others | Cost limit |
-| Daemon stopped, worker interrupted, provider error | Continue the same session | 8 |
+| Daemon stopped, worker interrupted, provider error | Continue in the same worktree. A new session reads what is already there | 8 |
 | Any other worker failure | Continue twice, then one rebuild | 3 |
+| The deployment command failed | A network error or a held lock is retried. An unknown failure is retried once, then a worker reads the output | 8, or 1 |
 | Deployment interrupted or its result unknown | Run `deploymentCheckCommand`. Record the delivery if the new version is live. Otherwise see [publishing twice](#side-effects-and-guards) | 4 checks, 1 publish |
 | Deployment unknown and no `deploymentCheckCommand` | Stop. Nothing can prove which version is live | 0 |
 | The environment refuses (permission, disk) | Stop | 0 |
@@ -34,16 +35,16 @@ Each row is something recovery could make worse, and the rule that prevents it.
 
 | Side effect | Guard |
 | --- | --- |
-| **Publishing twice, or over someone's rollback** | Publish again only when the previous command did not exit successfully, the check command reports a version, and that version is an older commit on the same line of history. If the commit was reverted, overwritten, or another version is live, stop. One extra publish per chain |
+| **Publishing twice, or over someone's rollback** | Publish again only when the previous command did not exit successfully, the check command reports a version, and that version is an older commit on the same line of history. If the commit was reverted, overwritten, or another version is live, stop. One extra publish, after two checks. A command that reported a failure is retried without this proof, but no recovery step starts once the merged change was reverted on the main branch |
 | **Spending without end** | `dispatch.recoverBudgetCny` limits what automatic runs may cost per chain, default 20. All automatic runs together stop at five times that amount in 24 hours. The count limits still apply when a runner reports no cost |
 | **A wave of old orders when the switch is first turned on** | An order whose last run ended more than three days ago is not picked up. Ten days for quota and a broken main branch |
 | **Every order failing for the same reason at once** | Quota, provider, network and main branch failures share one wait. One order tries first. At most one recovery starts per reconcile cycle |
 | **Delaying new work** | Recovery starts only when a worker slot is free and no order is queued |
 | **Losing earlier changes in a rebuild** | Uncommitted files are committed first and the old tip is kept as a Git ref in the same repository. If that fails, there is no rebuild |
-| **Overwriting a person's edits** | If the worktree or its branch changed after the last run ended, recovery leaves the order alone |
+| **Overwriting a person's edits** | If the worktree or its branch changed more than a minute after the last run ended, recovery leaves the order alone until a person acts |
 | **Settling a business rule without the owner** | Repair and rebuild prompts forbid it and ask for `defer`, which moves the order to requirements. The independent review still runs on every candidate |
 | **Arguing a real finding away** | The worker may dispute a finding once per commit. The reviewer decides again from the code. An unfinished review never counts as a pass |
-| **Repeating work outside the repository** | A continued session first checks what it already did. A rebuild prompt lists the earlier runs and asks for the same check |
+| **Repeating work outside the repository** | Every automatic run is told to check what earlier runs already did. A rebuild also lists how they ended |
 | **Disturbing the reporter** | Automatic runs do not touch the feedback status or post messages when they start. Results are sent as before |
 | **Fighting the operator** | Cancel, defer, close, take over and move to requirements all end the chain. Nothing starts while the daemon drains or stops |
 | **Hiding a weak pipeline behind retries** | Automatic runs appear in the order history with their cause and cost |
@@ -59,7 +60,7 @@ Self-heal changes the program that runs everything else, so it has its own switc
 ### What the guards do not cover
 
 - A person who rolls back on the hosting platform, without Git, after an interrupted publish looks the same as a publish that never finished. That version may be published again once.
-- `shipCommand` can run twice for the same commit. If that is not safe, leave `deploymentCheckCommand` unset and Shipbox will stop instead.
+- `shipCommand` can run twice for the same commit. After an interrupted publish you can prevent that by leaving `deploymentCheckCommand` unset, and Shipbox will stop instead. A command that fails is retried either way, so it must be safe to repeat.
 - The cost limit is checked between runs. One run can exceed it. `workerTimeoutMs` bounds a single run.
 - Rules for the agent in a prompt are instructions, not enforcement. This applies to business rules and to the self-heal restrictions.
 - A change can pass every check and still be wrong. More orders will now reach that point without anyone looking.
@@ -83,10 +84,10 @@ One stopped order is enough to start self-heal. With `selfHeal.autoRepair` it ma
 ## Progress
 
 - [x] Fetch retries, review reruns, review repair and product decisions found during repair
-- [ ] Recovery plan and scheduler
-- [ ] Rebuild from the latest main branch
-- [ ] Redeploy after a verified miss
+- [x] Recovery plan and scheduler
+- [x] Rebuild from the latest main branch
+- [x] Redeploy after a verified miss
+- [x] Recovery state in the daemon API
 - [ ] Self-heal for a single order
-- [ ] Recovery state in the daemon API
 
-Not covered yet: findings and reported errors still need a person to turn them into orders. A broken main branch is only waited for, never repaired.
+Not covered yet: findings and reported errors still need a person to turn them into orders. An order that triage parks for a person before any worker ran stays parked. A broken main branch is only waited for, never repaired.

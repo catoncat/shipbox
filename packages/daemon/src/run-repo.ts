@@ -42,6 +42,12 @@ export class RunRepo {
       : this.db.query<WorkOrderRun, [string]>(`${selectRun} WHERE work_order_id = ? ORDER BY started_at, rowid`).all(workOrderId);
   }
 
+  automaticCostSince(startedAt: string): number {
+    return this.db.query<{ total: number }, [string]>(
+      `SELECT COALESCE(SUM(cost_cny), 0) AS total FROM work_order_runs WHERE trigger IN ('recover', 'rebuild') AND started_at >= ?`,
+    ).get(startedAt)!.total;
+  }
+
   save(run: WorkOrderRun): void {
     upsertRow(this.db, 'work_order_runs', 'run_id', {
       run_id: run.runId, work_order_id: run.workOrderId, epoch: run.epoch, started_at: run.startedAt,

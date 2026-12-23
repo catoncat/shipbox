@@ -18,9 +18,9 @@ import {
 import { resolveRepoRootForApp } from './repo';
 import { shipWorkOrder, type ShipWorkOrderOptions } from './ship';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
-import type { AgentRunnerKind, DispatchPolicyConfig, DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
+import type { AgentRunnerKind, DispatchPolicyConfig, DaemonLogger, DaemonStoreApi, WorkOrderRecord, WorkOrderRoundTrigger } from './types';
 
-interface OrderAction {
+export interface OrderAction {
   readonly workOrderId: string; readonly store: DaemonStoreApi; readonly logger: DaemonLogger;
   readonly homeDir?: string; readonly inbox?: InboxAdminClient | null; readonly execCmd?: ExecCmdFn;
 }
@@ -29,6 +29,8 @@ export interface TriggerWorkOrderAcpWorkerOptions extends OrderAction {
   readonly workerManager: AcpWorkerManager; readonly background?: boolean; readonly handback?: boolean;
   readonly runner?: AgentRunnerKind; readonly model?: string; readonly skills?: readonly string[];
   readonly prompt?: string; readonly replyOnShip?: boolean;
+  /** Set by automatic recovery. */
+  readonly trigger?: WorkOrderRoundTrigger;
 }
 
 export interface AttachWorkOrderRexOptions extends OrderAction {
@@ -37,7 +39,7 @@ export interface AttachWorkOrderRexOptions extends OrderAction {
 }
 
 export type ShipWorkOrderActionOptions = OrderAction &
-  Pick<ShipWorkOrderOptions, 'commitDirty' | 'dryRun' | 'waitForLock' | 'resolutionNote' | 'shipCommand'>;
+  Pick<ShipWorkOrderOptions, 'commitDirty' | 'dryRun' | 'waitForLock' | 'resolutionNote' | 'shipCommand' | 'trigger' | 'republish'>;
 
 function orderContext(opts: OrderAction, wo: WorkOrderRecord) {
   const homeDir = resolveHomeDir(opts.homeDir);
@@ -119,7 +121,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
     ...(opts.handback || isRexHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
   }, { expectedEpoch: wo.executionEpoch, reopen });
   const job = opts.workerManager.runWorkOrder(targetWo, {
-    trigger: reopen ? 'rework' : wo.status === 'needs_info' ? 'followup' : wo.workerError ? 'retry' : 'manual',
+    trigger: opts.trigger ?? (reopen ? 'rework' : wo.status === 'needs_info' ? 'followup' : wo.workerError ? 'retry' : 'manual'),
     ...dispatch, repoRoot, homeDir, store: opts.store, logger: opts.logger, inbox: opts.inbox ?? null,
     runner: effectiveRunner, workerModel: opts.model?.trim() || selectWorkerModel(dispatch, targetWo, effectiveRunner),
     promptTimeoutMs: dispatch.workerTimeoutMs, autoReplyNeedsInfo: triage.autoReplyNeedsInfo,
@@ -286,7 +288,7 @@ export async function shipWorkOrderAction(opts: ShipWorkOrderActionOptions) {
     shipCommand: opts.shipCommand ?? policy.dispatch.shipCommand, verifyCommand: policy.dispatch.verifyCommand,
     deploymentCheckCommand: policy.dispatch.deploymentCheckCommand,
     commitDirty: opts.commitDirty, dryRun: opts.dryRun, waitForLock: opts.waitForLock, resolutionNote: opts.resolutionNote,
-    inbox: opts.inbox ?? null, execCmd: opts.execCmd,
+    inbox: opts.inbox ?? null, execCmd: opts.execCmd, trigger: opts.trigger, republish: opts.republish,
   });
 }
 

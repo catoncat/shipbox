@@ -9,7 +9,7 @@ import {
 import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServerDeps, WorkerLiveProgress } from './http-api';
 import { buildWorkOrderHistory } from './work-order-history';
 import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
-import type { WorkOrderActionInfo } from './client';
+import type { WorkOrderActionInfo, WorkOrderRecovery } from './client';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 
 const MAX_JSON_BODY_BYTES = 256 * 1024;
@@ -134,7 +134,7 @@ export function computeOwnCostCny(wo: WorkOrderRecord, runs?: readonly WorkOrder
 
 export function serializeWorkOrder(
   wo: WorkOrderRecord, cloud: CloudFeedbackSummaryLite | null, liveProgress: WorkerLiveProgress | null, metrics: WorkOrderMetrics,
-  runs: readonly WorkOrderRun[] | undefined, actions: readonly WorkOrderActionInfo[],
+  runs: readonly WorkOrderRun[] | undefined, actions: readonly WorkOrderActionInfo[], recovery: WorkOrderRecovery | null = null,
 ) {
   const kind: FeedbackKind = wo.status === 'collected' ? 'requirement' : wo.kind ?? cloud?.kind ?? 'feedback';
   const digestUpdatedAt = nonEmpty(cloud?.digestUpdatedAt);
@@ -143,7 +143,7 @@ export function serializeWorkOrder(
   const source = nonEmpty(cloud?.source);
   return {
     ...wo, kind, liveProgress, metrics,
-    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue: workOrderIssue(wo), takeover: workOrderTakeover(wo),
+    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue: workOrderIssue(wo), takeover: workOrderTakeover(wo), recovery,
     ownCostCny: computeOwnCostCny(wo, runs),
     accountSlot: wo.accountSlot !== null && Number.isInteger(wo.accountSlot) && wo.accountSlot >= 0 ? wo.accountSlot : null,
     workerModel: nonEmpty(wo.workerModel),

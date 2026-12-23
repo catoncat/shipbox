@@ -135,6 +135,10 @@ export class AcpWorkerManager {
     return out;
   }
 
+  canStart(appId: string, store: DaemonStoreApi): boolean {
+    return !this.disposed && this.slots.hasRoom(appId, store);
+  }
+
   setMaxConcurrentWorkers(next: number, perApp?: DaemonLocalConfig['perApp']): void {
     this.slots.configure(next, perApp);
   }

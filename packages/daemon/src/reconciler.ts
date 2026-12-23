@@ -8,6 +8,7 @@ import type { CloudFeedbackDetailLite, CloudFeedbackFilter, CloudFeedbackSummary
 import type { FeedbackDetail } from './triage-prompt';
 import type { InboxAdminClient } from './inbox-client';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
+import { dropSupersededRefs } from './recovery-rebuild';
 import { isRexHandoffRef, latestRexOwnerRef, rexHandoffProbe } from './rex-live';
 import { isRepoShipLockHeld } from './ship-isolated';
 import type {
@@ -96,6 +97,8 @@ export async function listCloudFeedbackSummaries(
 
 export interface DaemonReconcilerOptions {
   readonly followIntake?: () => Promise<void>;
+  /** Starts the next automatic recovery step, if one is due. */
+  readonly recover?: () => Promise<unknown>;
   readonly allowIntake?: (appId: string) => boolean;
   readonly store: DaemonStoreApi; readonly inbox: InboxAdminClient | null; readonly homeDir: string;
   readonly appId?: string; readonly resolveRepoRoot?: (appId: string) => string | null;
@@ -204,7 +207,10 @@ export class DaemonReconciler {
       const repoRoot = resolveRepoRoot(wo.appId);
       if (!repoRoot || isRepoShipLockHeld(repoRoot, homeDir)) continue;
       const { cleanup } = await cleanupWorkOrderWorktreeIfSafe(wo, { homeDir, repoRoot, store, execCmd, logger });
-      if (cleanup?.cleaned) cleaned++;
+      if (cleanup?.cleaned) {
+        cleaned++;
+        await dropSupersededRefs(new Git(repoRoot, execCmd), wo.id);
+      }
     }
     return cleaned;
   }
@@ -422,6 +428,7 @@ export class DaemonReconciler {
       const worktreesCleaned = await this.reconcileClosedWorktrees();
       const costsSynced = await this.reconcileWorkerCosts();
       await this.opts.followIntake?.();
+      await this.opts.recover?.();
       return { outbox, cloudConverged, rexConverged, orphanedWorkersDemoted, worktreesCleaned, costsSynced };
     } finally {
       this.running = false;

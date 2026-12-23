@@ -50,6 +50,13 @@ export class WorkerSlots {
     this.pump();
   }
 
+  /** A slot is free and no other order waits for one. */
+  hasRoom(appId: string, store: DaemonStoreApi) {
+    if (this.waiting.size) return false;
+    const apps = this.occupied(store);
+    return apps.length < this.total && apps.filter(id => id === appId).length < (this.perAppLimits.get(appId) ?? Infinity);
+  }
+
   acquire(owner: WorkOrderRecord, store: DaemonStoreApi, signal: AbortSignal) {
     signal.throwIfAborted();
     const { appId, activeRunId } = owner;

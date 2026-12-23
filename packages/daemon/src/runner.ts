@@ -19,6 +19,7 @@ import {
 } from './policy';
 import { plistHasAbandonProcessGroup, readCurrentMacosGuiSessionId } from './launchd';
 import { DaemonReconciler, listCloudFeedbackSummaries, toCloudFeedbackDetailLite } from './reconciler';
+import { WorkRecovery } from './recovery';
 import { resolveRepoRootForApp } from './repo';
 import { transitionWorkOrder } from './work-order-transitions';
 import { evaluateSplitSchedule } from './work-order-split-schedule';
@@ -166,7 +167,12 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     });
     return true;
   };
+  const recovery = new WorkRecovery({
+    ...local, inbox, appId, workerManager, resolvePolicy, resolveRepoRoot,
+    paused: () => stopping || !!restart,
+  });
   const reconciler = new DaemonReconciler({
+    recover: () => recovery.runOnce(),
     followIntake: () => followIntake({ ...shared, store, logger, appId, triagePool, resumeQueuedWorkOrder, onIncident }),
     allowIntake: app => {
       const p = resolvePolicy(app);
@@ -311,6 +317,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
         return result;
       },
       onRequestRestart: requestRestart,
+      getRecovery: wo => recovery.view(wo),
     });
   }
 

@@ -412,6 +412,11 @@ var ISSUES = {
   deploy_failed: { short: "部署失败", tone: "danger", detail: "后台自动部署已暂停，不会继续重试；请点「在 Rex 恢复会话」或修复后点部署" },
   daemon_restarted: { short: "已中断", tone: "warning", message: "守护进程重启中断（可重试或转入 Rex）", detail: "" },
   review_blocked: { short: "待复核", tone: "warning", detail: "高风险改动发布前审查未通过，需人工复核或修复后重跑" },
+  review_incomplete: { short: "复审未完成", tone: "warning", detail: "独立复审没有得出结论，可重试" },
+  network: { short: "拉取失败", tone: "warning", detail: "无法连接代码仓库，恢复后可重试" },
+  main_broken: { short: "主干有问题", tone: "warning", detail: "检查失败的文件不在本单改动内，主干修复后可重试" },
+  deploy_unknown: { short: "上线待核实", tone: "warning", detail: "发布结果不明，请先核对线上版本" },
+  reverted: { short: "改动已回退", tone: "warning", detail: "本单合入的改动已被回退，不会自动重新发布" },
   failed: { short: "执行异常", tone: "danger", detail: "" }
 };
 function formatIssue(wo) {

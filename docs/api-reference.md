@@ -144,6 +144,7 @@ Import the types from `@shipbox/daemon/client`. The [example console](../integra
 - Every listed order carries `availableActions`, the names of its unblocked actions. The daemon checks again on execution and refuses with `409` if the order changed.
 - `not_applicable` marks an action with nothing to do now. The daemon may still accept a harmless repeat.
 - `issue` classifies the current problem as `{ code, message, providerStatus? }`. `takeover` is `open`, `closed` or null. Do not parse `workerError` or `workerSummary`.
+- `recovery` is the daemon's next automatic step, or null when [automatic recovery](auto-recovery.md) is off or does not apply. `state` is `scheduled`, `waiting_main` or `stopped`. `action` is `resume`, `rebuild`, `ship` or `split`, and null once stopped. `cause` is an `issue` code, `new_note` or `split_plan`. `attempt` counts automatic runs since a person last acted. `nextAt` is the earliest time. `reason` says why it stopped: `attempts`, `budget`, `stale`, `environment`, `unverifiable`, `edited` or `reverted`.
 - Poll these routes for updates. The daemon has no event stream of its own.
 
 Queued workers report `liveProgress.queueReason` (`project_limit` | `global_limit`) when waiting on a concurrency cap; `counts.inProgress` includes workers already admitted to a slot.

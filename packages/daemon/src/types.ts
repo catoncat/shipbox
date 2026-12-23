@@ -300,7 +300,7 @@ export type InsertWorkOrderEventInput = Omit<WorkOrderEventRecord, 'id' | 'creat
   readonly createdAt?: string;
 };
 
-export type WorkOrderRoundTrigger = 'initial' | 'rework' | 'followup' | 'retry' | 'rex' | 'manual' | 'research';
+export type WorkOrderRoundTrigger = 'initial' | 'rework' | 'followup' | 'retry' | 'rex' | 'manual' | 'research' | 'recover' | 'rebuild';
 export type WorkOrderRoundOutcome =
   | 'running' | 'queued' | 'shipped' | 'needs_info' | 'ready_review' | 'failed' | 'cancelled' | 'dropped' | 'open' | 'researched' | 'deferred';
 

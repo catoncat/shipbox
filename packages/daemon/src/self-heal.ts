@@ -170,7 +170,7 @@ function healPrompt(brief: string, repo: string, port: number, id?: string | nul
   const follow = id
     ? `先查 GET http://127.0.0.1:${port}/api/work-orders/${id} 核对负责人、工作区和交付回执。故障已解除且可续跑时只恢复这张单，勿重派已接管、进行中或已结单的工单。`
     : '没有指定工单，勿批量重试。';
-  return `[Shipbox 自愈] 读 ${brief}，核对日志和会话。仅当确认是 Shipbox 缺陷才在 ${repo} 按仓库规则修复、验证和交付，必要时用 shipbox daemon restart。${follow}汇报根因和恢复结果。`;
+  return `[Shipbox 自愈] 读 ${brief}，核对日志和会话。仅当确认是 Shipbox 缺陷才在 ${repo} 按仓库规则修复和验证，只提交到本机。不要推送到任何远程仓库，也不要开 PR，推送由负责人看过以后决定。必要时用 shipbox daemon restart。${follow}汇报根因、恢复结果和还没推送的提交。`;
 }
 
 function repairPrompt(brief: string, repo: string, id: string, { branch, worktreePath }: Pick<SelfRepair, 'branch' | 'worktreePath'>) {

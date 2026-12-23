@@ -101,7 +101,7 @@ Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |
 | `GET` | `/api/observations/:id` | Read a pending finding before taking action |
 | `POST` | `/api/observations/:id/review` | Forward the same `decision` as the admin review route |
-| `GET` | `/api/errors?app=<id>` | Open runtime errors, merged by cause across request ids, builds and pages. Excludes slow-interaction samples. `partial` marks incomplete counts |
+| `GET` | `/api/errors?app=<id>` | Open runtime errors, merged by cause across request ids, builds and pages. Excludes slow-interaction samples. `id` stays the same when new fingerprints join. `partial` marks incomplete counts |
 | `GET` | `/api/errors/:fingerprint` | Latest original message and stack |
 | `POST` | `/api/errors/:fingerprint/resolve` | Close every open group with the same cause |
 | `GET` | `/api/work-orders?app=<id>&status=<status>&bucket=<bucket>` | List local work orders. An unknown status or bucket returns `400` |
@@ -144,7 +144,7 @@ Import the types from `@shipbox/daemon/client`. The [example console](../integra
 - Every listed order carries `availableActions`, the names of its unblocked actions. The daemon checks again on execution and refuses with `409` if the order changed.
 - `not_applicable` marks an action with nothing to do now. The daemon may still accept a harmless repeat.
 - `issue` classifies the current problem as `{ code, message, providerStatus? }`. `takeover` is `open`, `closed` or null. Do not parse `workerError` or `workerSummary`.
-- `recovery` is the daemon's next automatic step, or null when [automatic recovery](auto-recovery.md) is off or does not apply. `state` is `scheduled`, `waiting_main` or `stopped`. `action` is `resume`, `rebuild`, `ship` or `split`, and null once stopped. `cause` is an `issue` code, `new_note` or `split_plan`. `attempt` counts automatic runs since a person last acted. `nextAt` is the earliest time. `reason` says why it stopped: `attempts`, `budget`, `stale`, `environment`, `unverifiable`, `edited` or `reverted`.
+- `recovery` is the daemon's next automatic step, or null when [automatic recovery](auto-recovery.md) and [automatic checks](auto-check.md) are off or do not apply. `state` is `scheduled`, `checking`, `waiting_main` or `stopped`. `action` is `check` or `start` before a worker ran, then `resume`, `rebuild`, `ship` or `split`, and null once stopped. `cause` is an `issue` code, `unchecked`, `confirmed`, `new_note` or `split_plan`. `attempt` counts automatic runs since a person last acted. `nextAt` is the earliest time. `reason` says why it stopped: `attempts`, `budget`, `stale`, `environment`, `unverifiable`, `edited` or `reverted`.
 - `selfHeal.lastRepair` on `/api/health` and `lastRepair` on `/api/self-heal` describe the latest self-heal for a stopped order: `workOrderId`, `outcome` (`investigating`, `running`, `adopted` or `rolled_back`), `commit`, `note`, `startedAt` and `endedAt`.
 - Poll these routes for updates. The daemon has no event stream of its own.
 

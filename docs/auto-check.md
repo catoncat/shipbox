@@ -10,7 +10,7 @@
 
 Only requirements wait for the owner. A change that affects who can see which data, or how money is counted, always becomes a requirement.
 
-`triage.autoCheck` turns this on, per app, and is off by default. It needs `mode: acp-triage` and `triage.enabled`. With it off, everything waits where it waited before. The existing switches keep their meaning: `autoRunBugfix` (track A) and `autonomousDefault` (track B) decide whether a confirmed order may start a worker, and `allowAutoShip` decides whether the result is delivered. A confirmed order stays parked when its switch is off, and it is not checked again.
+`triage.autoCheck` turns this on, per app, and is off by default. It needs `mode: acp-triage` and `triage.enabled`. With it off, everything waits where it waited before. The existing switches keep their meaning: `autoRunBugfix` (track A) and `autonomousDefault` (track B) decide whether a confirmed order may start a worker, and `allowAutoShip` decides whether the result is delivered. A confirmed order stays parked when its switch is off, and it is not checked again. Once a worker has run, `dispatch.autoRecover` takes over. Without it, a failed worker leaves the order waiting for a person.
 
 ## Where an input waits for a person today
 
@@ -44,7 +44,7 @@ A check is one read-only agent run in a separate copy of the latest main branch.
 | --- | --- |
 | Confirmed | The order gets a title, a summary, an acceptance condition and a track. A finding is confirmed in the inbox. A worker starts |
 | Cannot tell | The same. The worker is told to reproduce the problem first, and may finish without a change |
-| Rejected | A second check runs without seeing the first answer. If it also rejects, the order closes with the evidence. Otherwise the order starts |
+| Rejected | A second check runs without seeing the first answer. If it also rejects, the order closes with the evidence. Otherwise the second answer counts |
 | Needs a decision, or the change would affect data access or money | It becomes a requirement with the question, the options and a recommendation |
 | Same problem as an open order | The report is linked to that order |
 
@@ -60,7 +60,7 @@ An error is checked after it happened three times. When its order ends, the erro
 
 | Side effect | Guard |
 | --- | --- |
-| **Closing a real report by mistake** | Closing takes two independent checks. Each must quote code, and Shipbox looks up every quote in the commit that was checked. A quote that is not there turns the verdict into "cannot tell", which starts a worker. A check closes the same order only once: if it comes back, a worker looks at it. A finding that a person confirmed is never closed this way. The reporter can still reply, which reopens the order |
+| **Closing a real report by mistake** | Closing takes two independent checks. Each must quote code, and Shipbox looks up every quote in the commit that was checked. A quote that is not there turns the verdict into "cannot tell", which starts a worker. An order that was closed before and came back is not closed by a check again: a worker looks at it. An error that returns gets a new order, which may be rejected again after the wait below. A finding that a person confirmed is never closed this way. The reporter can still reply, which reopens the order |
 | **Several orders for one error** | The order id is derived from the error group, so a second scan, a restart or a second fingerprint finds the same order. The same holds for findings, which use the id that a normal confirmation would use. The check also compares with the open orders |
 | **Many error events becoming many paid runs** | Events are never checked one by one. Per app at most 20 checks start in 24 hours and at most 10 of them for errors. One check runs at a time |
 | **Spending without end** | Checks count toward the daily limit of [automatic recovery](auto-recovery.md#side-effects-and-guards). So do the first runs of the orders they start. New checks stop at half of that limit, so that unfinished work keeps the rest. The numbers above still apply when a runner reports no cost |
@@ -68,9 +68,10 @@ An error is checked after it happened three times. When its order ends, the erro
 | **A wave of old items when the switch is first turned on** | An order or a finding that has waited for more than three days is not picked up. An error must have happened in the last three days. The limits above hold from the first cycle |
 | **Delaying new work** | A check starts only when a worker slot is free and no order is queued. Reports from people go first, then findings, then errors. Recovery goes before all of them |
 | **Overruling a person** | The check compares the order and the conversation before and after. If anything changed, its answer is dropped and it runs again on the new state. Defer, take over, close and move to requirements all end it |
-| **Settling a business rule without the owner** | The check must say whether the change affects access or money. If it points at code for sign-in, permissions or billing, a second check answers the same question. If either says yes, it becomes a requirement. The worker has the same rule |
+| **Settling a business rule without the owner** | The check must say whether the change affects access or money. If it points at code for sign-in, permissions or billing, a second check answers the same question. If either says yes, it becomes a requirement, also when the two disagree on everything else. The worker has the same rule |
 | **Repeating a failed check forever** | Quota, provider and network failures wait, doubling up to two hours, and hold back every check on that runner. Any other failure counts, and the third one stops the order and goes to self-heal, as in recovery |
 | **An error that returns after every fix** | See the doubling wait above. A failed fix stays visible, because only a rejected error is marked as resolved for the current release |
+| **A question that nobody answers** | Triage and workers send no question to an agent, a monitor or the error collector. A worker's question becomes a requirement instead. This applies only with `autoCheck` on or to an order that a check started |
 | **Disturbing the reporter** | Nothing is sent when a check starts. The reporter hears about the result only |
 
 ### What the guards do not cover
@@ -80,6 +81,8 @@ An error is checked after it happened three times. When its order ends, the erro
 - A quote proves that the code exists, not that the conclusion is right.
 - Text from a report can still influence what the check writes, and a worker with write access reads that. Anyone who can report an error can reach this point.
 - Whether a change affects access or money is the agent's judgement. The file names catch only code that is named for it.
+- Triage may start a worker directly, without a check. Then only the worker and the independent review look for changes to access or money.
+- An order whose worker already ran, and which triage then parks because the reporter wrote again, is picked up by neither checks nor recovery.
 - If you close an order for an error yourself, the error is resolved with it.
 - An error group is only as good as its message. Two causes with the same message share one order.
 
@@ -89,7 +92,8 @@ An error is checked after it happened three times. When its order ends, the erro
 | --- | --- |
 | Checks per app in 24 hours | 20, of which 10 for errors |
 | Occurrences before an error is checked | 3 |
-| Age | 3 days |
+| Age before the first check | 3 days |
+| Waiting for quota, a provider or the network | 10 days |
 | Failed checks per order, not counting outages | 3 |
 | Wait before a returning error gets a new order | 1 day, doubling |
 | Time for one check | 8 minutes |
@@ -100,13 +104,14 @@ An error is checked after it happened three times. When its order ends, the erro
 - Each check leaves `check_started` and then `check_completed` or `check_failed` in the order history, with model, cost and verdict. Attempts and daily limits are counted from there. No counter is stored.
 - An order started by a check has the trigger `check` on its first run.
 - `intake-check-plan.ts` reads an order and its history and returns the next step. It writes nothing. The scheduler and the consoles read the same answer.
+- `intake-check-protocol.ts` writes the question for the agent, reads its answer and compares two answers.
 - `intake-check.ts` runs one check and applies the verdict through the same operations as a console.
 - `intake-sources.ts` finds new findings and errors, and resolves errors whose order ended.
 
 ## Progress
 
 - [x] Paths, rules and guards
-- [ ] Plan, limits and switch
-- [ ] Check run, verdict and evidence
-- [ ] Findings and errors
-- [ ] Next step in the daemon API
+- [x] Plan, limits and switch
+- [x] Check run, verdict and evidence
+- [x] Findings and errors
+- [x] Next step in the daemon API

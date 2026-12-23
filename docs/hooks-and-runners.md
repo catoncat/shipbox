@@ -19,7 +19,7 @@ shipbox daemon policy --app demo-web --json
 
 Use `--triage-model` and `--worker-model` with model IDs available to the selected runner. `--economy-worker-model` and `--heavy-worker-model` override the track model when triage selects a tier. An explicit `run-acp --model` takes precedence. Check a single authorized run before enabling automation. [Delivery receipts](architecture.md#what-a-result-means) distinguish a merge from a deployment.
 
-`--auto-recover true` lets stopped orders continue, rebuild and ship again without a person. It starts paid runs on its own, so read [the rules, limits and side effects](auto-recovery.md) first. `dispatch.recoverBudgetCny` in the daemon configuration limits the cost per order. `selfHeal.enabled` with `selfHeal.autoRepair` also lets it repair and restart Shipbox itself. All of them are off by default.
+`--auto-recover true` lets stopped orders continue, rebuild and ship again without a person. It starts paid runs on its own, so read [the rules, limits and side effects](auto-recovery.md) first. `--auto-check true` does the same for the stage before a worker runs: an agent checks findings, captured errors and parked orders against the code, then starts, closes or turns them into requirements. See [automatic checks](auto-check.md). `dispatch.recoverBudgetCny` in the daemon configuration limits the cost per order. `selfHeal.enabled` with `selfHeal.autoRepair` also lets it repair and restart Shipbox itself. All of them are off by default.
 
 ## Built-in Agent Runners
 

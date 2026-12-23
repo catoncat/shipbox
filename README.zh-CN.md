@@ -10,7 +10,7 @@
 
 ## 本地试一条反馈
 
-安装 [Bun](https://bun.sh) 和 Git 后运行
+安装 [Bun](https://bun.sh) 1.4 或更新版本和 Git 后运行
 
 ```sh
 git clone https://github.com/catoncat/shipbox.git

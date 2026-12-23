@@ -9,7 +9,7 @@ Use this skill when deploying `@shipbox/server` to a Linux VPS or private networ
 
 ## Deploy with systemd
 
-1. Provision the `shipbox` system user and group, Bun at `/usr/local/bin/bun` and a writable release directory under `/opt/shipbox-inbox`. Confirm the SSH target and deployment scope before switching a running service.
+1. Provision the `shipbox` system user and group, Bun 1.4 or newer at `/usr/local/bin/bun` and a writable release directory under `/opt/shipbox-inbox`. Confirm the SSH target and deployment scope before switching a running service.
 2. Copy `deploy/systemd/shipbox-inbox.service` to `/etc/systemd/system/shipbox-inbox.service` and create `/etc/shipbox-inbox/env` (`chmod 600`) containing:
 
 ```env

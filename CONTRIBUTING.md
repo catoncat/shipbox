@@ -15,7 +15,7 @@ Shipbox follows a strict KISS + Unix-layered philosophy:
 ## Local Development Setup
 
 Requirements:
-- [Bun](https://bun.sh) `>= 1.2`
+- [Bun](https://bun.sh) `1.5.0`, the version CI uses. Shipbox runs on `1.4` or newer, but on `1.4` two tests fail and the build changes `dashboards/shipbox-inbox.bar`.
 - Git
 
 ```bash

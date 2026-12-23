@@ -10,7 +10,7 @@ The web app, inbox and editor are enough to collect and answer feedback. The dae
 
 ## Try a report locally
 
-Install [Bun](https://bun.sh) and Git, then run
+Install [Bun](https://bun.sh) 1.4 or newer and Git, then run
 
 ```sh
 git clone https://github.com/catoncat/shipbox.git

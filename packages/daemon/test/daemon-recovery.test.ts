@@ -63,6 +63,8 @@ test('the next step follows from the recorded cause, and every chain ends', () =
   const waits = Array.from({ length: 9 }, () => ['recover', QUOTA] as const);
   expect(plan([['initial', QUOTA], ...waits])).toMatchObject({ action: 'resume', cause: 'quota' });
   expect(plan([['initial', QUOTA], ['recover', QUOTA, 21]])).toMatchObject({ reason: 'budget' });
+  // Money comes first: 'attempts' would hand the order to self-heal for one more paid run.
+  expect(plan([['initial', 'boom'], ['recover', 'boom', 21], ['recover', 'boom'], ['rebuild', 'boom']])).toMatchObject({ reason: 'budget' });
   expect(plan([['initial', QUOTA]], {}, 4 * DAY)).toMatchObject({ action: 'resume' });
   expect(plan([['initial', QUOTA]], {}, 11 * DAY)).toMatchObject({ reason: 'stale' });
   expect(plan([['initial', RESTART]], {}, 4 * DAY)).toMatchObject({ reason: 'stale' });

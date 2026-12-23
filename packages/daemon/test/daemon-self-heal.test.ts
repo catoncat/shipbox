@@ -47,7 +47,7 @@ test('a hot session does not adopt a previous prompt’s children or unclosed ta
   expect((await probe())?.activity).toContain('new-agen');
 
   const nested = writeTranscript(slotHome, 'grandchild', '{}\n', now + 1);
-  writeFileSync(current, JSON.stringify({ content: nested }));
+  writeTranscript(slotHome, 'new-agent', JSON.stringify({ content: nested }), now);
   expect((await probe())?.activity).toContain('grandchi');
   expect(await probe('../escape')).toBeNull();
 });

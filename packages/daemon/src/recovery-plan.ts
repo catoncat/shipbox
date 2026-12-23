@@ -130,8 +130,12 @@ function nextStep(f: Facts): Step | WorkOrderRecoveryStop {
 function recoveryCause(store: DaemonStoreApi, wo: WorkOrderRecord, last: WorkOrderRun, unknownPublish: boolean): WorkOrderRecovery['cause'] | null {
   if (wo.status === 'needs_human' && last.status === 'open' && wo.splitPlan && !wo.splitPlan.appliedKey) return 'split_plan';
   if (unknownPublish) return last.error && errorIssueCode(last.error) === 'reverted' ? 'reverted' : 'deploy_unknown';
-  if (store.operatorNotes.pending(wo.id).some(note => note.createdAt <= last.endedAt!)) return 'new_note';
   const code: WorkOrderIssueCode | undefined = workOrderIssue(wo)?.code;
+  // A run that failed before it read an older note failed for its own reason, and the next run takes the note along.
+  // Counting the note as the cause would skip the wait and repeat the run every few seconds. A run that only ships reads no notes.
+  const unread = store.operatorNotes.pending(wo.id).some(note => note.createdAt <= last.endedAt!
+    && (!last.error || last.ownerKind === 'manual' || note.createdAt > last.startedAt));
+  if (unread && !(code && WAITING_CAUSES.has(code))) return 'new_note';
   return !code || code === 'takeover_closed' ? null : code;
 }
 

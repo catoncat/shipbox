@@ -124,6 +124,35 @@ test('orders that a person controls or that publish without proof are left alone
   expect(planRecovery(store, store.getWorkOrder(wo.id)!, policy)).toBeNull();
 });
 
+test('a note that no run has read never replaces the wait for an empty quota', () => {
+  const store = openStore();
+  const QUOTA = 'RESOURCE_EXHAUSTED: quota exceeded';
+  const note = (id: string, seconds: number) => store.operatorNotes.add(id, 'keep the total', new Date(Date.now() + seconds * 1000).toISOString());
+  const plan = (id: string) => planRecovery(store, store.getWorkOrder(id)!, policy, Date.now() + 5000);
+
+  // An answered requirement: the note is older than the run, and the run ended before an agent read it.
+  note('wo_answered', -60);
+  failedRuns(store, 'wo_answered', [['initial', QUOTA], ['recover', QUOTA], ['recover', QUOTA]]);
+  expect(plan('wo_answered')).toMatchObject({ cause: 'quota', attempt: 2 });
+  expect(Date.parse(plan('wo_answered')!.nextAt!) - Date.now()).toBeGreaterThan(50 * 60_000);
+  note('wo_crashed', -60);
+  failedRuns(store, 'wo_crashed', [['initial', 'boom'], ['recover', 'boom'], ['recover', 'boom'], ['rebuild', 'boom']]);
+  expect(plan('wo_crashed')).toMatchObject({ state: 'stopped', reason: 'attempts' });
+
+  // Written while the run was going: the next run should read it at once, unless the service is what is missing.
+  const during = (id: string, error: string | undefined) => {
+    failedRuns(store, id, []);
+    const { executionEpoch } = claimWorkOrderExecution(store, id, { ownerKind: 'acp', trigger: 'initial', expectedEpoch: store.getWorkOrder(id)!.executionEpoch });
+    Bun.sleepSync(3);
+    store.operatorNotes.add(id, 'keep the total');
+    transitionWorkOrder(store, { id, appId: 'app', title: id, track: 'A', status: 'needs_human', workerError: error }, { expectedEpoch: executionEpoch });
+    return plan(id);
+  };
+  expect(during('wo_held', undefined)).toMatchObject({ cause: 'new_note', action: 'resume' });
+  expect(during('wo_late', 'boom')).toMatchObject({ cause: 'new_note', action: 'resume' });
+  expect(during('wo_empty', QUOTA)).toMatchObject({ cause: 'quota' });
+});
+
 const deliver = '```shipbox-worker\n{"version":1,"action":"deliver","userSummary":"已更新列表。"}\n```';
 const reply = `printf '%s\\n' '${JSON.stringify({ text: deliver, sessionId: 's', costUsd: 0.1 }).replaceAll("'", "'\\''")}'`;
 

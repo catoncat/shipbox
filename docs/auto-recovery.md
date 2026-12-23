@@ -52,6 +52,7 @@ Each row is something recovery could make worse, and the rule that prevents it.
 | **Blaming an optional setup script for a real defect** | The check output has to name a missing package or tool. Otherwise the failed check stays the cause, and its last line mentions the installation |
 | **Continuing on a half-finished installation** | A failed `pnpm install` is repeated before the next run, even if it left a `node_modules` folder |
 | **Delaying new work** | Recovery starts only when a worker slot is free and no order is queued |
+| **Repeating a run every few seconds because a person's note is still unread** | The note asks for another run only if it arrived during the last one, and never while a service is missing. Otherwise the failure keeps its own wait and limit, and the next run reads the note |
 | **Losing earlier changes in a rebuild** | Uncommitted files are committed first and the old tip is kept as a Git ref in the same repository. If that fails, there is no rebuild |
 | **Overwriting a person's edits** | If the worktree or its branch changed more than a minute after the last run ended, recovery leaves the order alone until a person acts |
 | **Settling a business rule without the owner** | Repair and rebuild prompts forbid it and ask for `defer`, which moves the order to requirements. The independent review still runs on every candidate |

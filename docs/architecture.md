@@ -38,7 +38,7 @@ flowchart LR
 
 ### Layer 3 — Autonomous Local Daemon (`packages/daemon`) & Optional Console (`integrations/metrix-bar`)
 
-The inbox accepts signed employee submissions and keeps unsolicited assistant observations separately until review. The daemon consumes the event stream and commits its cursor behind pending work. It can replay interrupted reads and retry unsent replies. The [control API](api-reference.md) also powers the optional Metrix.Bar console.
+The inbox accepts signed employee submissions and keeps unsolicited assistant observations separately until review. The daemon consumes the event stream and commits its cursor behind pending work. It can replay interrupted reads and retry unsent replies. The [control API](api-reference.md) also powers the optional Metrix.Bar console and a small [example console](../integrations/example-console/src/index.ts). Both reach the daemon only through the public contract in `@shipbox/daemon/client`.
 
 ### What a result means
 

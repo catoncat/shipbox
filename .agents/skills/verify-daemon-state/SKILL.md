@@ -26,10 +26,10 @@ Compare the covered modules with the base revision of your change. For a source 
 ## Run the check
 
 ```bash
-bun run .agents/skills/verify-daemon-state/verify.ts
+bun run verify:state
 ```
 
-The script installs `fast-check@3.23.2` into `${TMPDIR:-/tmp}/shipbox-fc-3.23.2` on first run and leaves the repository `package.json` and `bun.lock` untouched.
+CI runs the same command. The properties live in `packages/daemon/test/properties/`. `daemon-action-contract.test.ts` separately checks that published actions get the answer the order advertised.
 
 Flags:
 
@@ -37,10 +37,11 @@ Flags:
 - `--only <suite1,suite2>` runs selected suites.
 - `--runs <n>` sets the trial count per property (default `250`).
 - `--seed <int>` replays a seed (default `20261219`).
-- `FAST_CHECK_PATH=/path/to/fast-check.js` overrides automatic package bootstrap.
+- `--list` prints the suite names.
 
 ## Suites and invariants
 
+- `transition-boundaries`: Every failure event and target status either parks the order correctly or leaves its record and events unchanged.
 - `single-order-ownership-and-ledger`: An open `activeRunId` matches `executionEpoch` on a single open `WorkOrderRun`. Retired epochs fail with `ExecutionOwnershipError` without mutating state. `workerCostCny` equals the sum of run costs. `readWorkOrderCycleHistory` isolates prior-cycle deliveries across `reopen` even at identical timestamps. `reconcileCloudClosedStatus` is idempotent and honors pending `cloud_outbox` rows and `canCloudStatusOverwriteLocal`.
 - `worker-slots-and-manager-caps`: Global and per-app worker caps hold across `acquire`, double `release`, `abort`, and policy `configure` (`1..10`). A queued waiter whose execution is closed in SQLite never spawns and never starves later waiters in `AcpWorkerManager`. Draining leaves zero leaked slots.
 - `split-dispatch-order-and-deps`: Forward-dependent children remain `queued` while an upstream child awaits review or clarification. Sequential splits stop dispatching later children when an earlier child pauses or fails.

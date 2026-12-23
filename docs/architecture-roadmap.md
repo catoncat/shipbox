@@ -33,5 +33,9 @@ Use an isolated checkout, temporary home, synthetic threads and disposable stora
 
 Update this section as work lands. Keep open acceptance criteria visible.
 
-- Baseline review complete. P0–P4 are planned. The checks above are targets until a change and its evidence are recorded.
-
+- P0 done. Replies accept an `Idempotency-Key` through the CLI, MCP and daemon. A standalone order cannot become `coordinating`. Unknown buckets return `400`.
+- P1 done for splits, reopening and [action eligibility](../packages/daemon/src/work-order-eligibility.ts). `bun run verify:state` checks bounded generated sequences in CI. It does not cover races between processes.
+- P2 done for daemon HTTP, the CLI commands that call it, and shipping. Automatic split scheduling keeps one stricter rule: it also waits for earlier reviews and questions. Without a running daemon, the CLI calls the same operations in-process.
+- P3 done for actions, blocking reasons and issues. A [contract test](../packages/daemon/test/daemon-action-contract.test.ts) sends each published action and compares the answer. It stubs the worker, terminal and delivery operations behind the handlers and skips `follow_up`. Lint rejects private daemon imports from consoles. Progress is available by polling only.
+- P4 done for daemon import cycles, which lint now rejects, and the [example console](../integrations/example-console/src/index.ts). It ran against a disposable inbox and daemon, including a retried reply, status changes and readback.
+- Open: Docker deployment is untested. The dashboard changes were tested through its script and have not been viewed in Metrix.Bar.

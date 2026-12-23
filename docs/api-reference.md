@@ -97,20 +97,20 @@ Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status |
-| `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|done\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics |
+| `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|deferred\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket` |
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |
 | `GET` | `/api/observations/:id` | Read a pending finding before taking action |
 | `POST` | `/api/observations/:id/review` | Forward the same `decision` as the admin review route |
 | `GET` | `/api/errors?app=<id>` | Open runtime errors, merged by cause across request ids, builds and pages. Excludes slow-interaction samples. `partial` marks incomplete counts |
 | `GET` | `/api/errors/:fingerprint` | Latest original message and stack |
 | `POST` | `/api/errors/:fingerprint/resolve` | Close every open group with the same cause |
-| `GET` | `/api/work-orders` | List all local work orders |
-| `GET` | `/api/work-orders/:id` | Detailed work order, screenshot URLs, rounds ledger, live progress, and cloud thread |
+| `GET` | `/api/work-orders?app=<id>&status=<status>&bucket=<bucket>` | List local work orders. An unknown status or bucket returns `400` |
+| `GET` | `/api/work-orders/:id` | Detailed work order, its `actions`, screenshot URLs, rounds ledger, live progress, and cloud thread |
 | `GET` | `/api/work-orders/:id/activity` | Structured worker timeline (steps, milestones, subagents, changed files) |
 | `GET` | `/api/assets/:assetId` | Proxy/cache asset image for local UI clients |
 | `GET` / `PATCH` | `/api/policy?app=<id>` | Inspect or update `~/.config/shipbox/daemon.json` policy (deep-merged & clamped) |
 | `POST` | `/api/sync-inbox` | Pull open cloud feedback into local daemon store (optional `{ autoTriage: true }`) |
-| `POST` | `/api/work-orders/:id/triage` | Trigger manual triage (`{ model?, dispatch? }`) |
+| `POST` | `/api/work-orders/:id/triage` | Trigger manual triage (`{ model?, dispatch? }`), or check a collected requirement (`{ check: true }`) |
 | `POST` | `/api/work-orders/:id/run-acp` | Start a worker. For `manualControl: true`, close the interactive session first and pass `{ "handback": true }` (CLI: `shipbox daemon run-acp <id> --handback`). Returns `409` if the takeover session is still open or unverifiable. |
 | `POST` | `/api/work-orders/:id/cancel` | Cancel a queued/in-progress worker |
 | `POST` | `/api/work-orders/:id/ship` | Check the chosen revision, merge it and run the configured delivery command. See `resolutionKind` for the outcome |
@@ -119,7 +119,7 @@ Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce
 | `POST` | `/api/work-orders/:id/attach-rex` | Stop the worker and take manual control until explicit handback or closure. Reading the activity timeline does not take control. |
 | `GET` | `/api/work-orders/:id/proof/:file` | Inspect internal capture evidence |
 | `GET` | `/api/feedback/:threadId/screenshot` | Retrieve a thread screenshot |
-| `POST` | `/api/work-orders/:id/notes` | Append an operator note |
+| `POST` | `/api/work-orders/:id/notes` | Save an operator note and start or steer the worker when the order can run. Otherwise it stays `queued` and `message` says why |
 | `POST` | `/api/work-orders/:id/kind` | Change work order type |
 | `POST` | `/api/work-orders/:id/digest` | Edit the requirement digest |
 | `POST` | `/api/work-orders/:id/research` | Start requirement research |
@@ -135,6 +135,16 @@ Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce
 | `GET` | `/api/self-heal` | Read recent incidents and active investigation |
 | `POST` | `/api/work-orders/:id/self-heal` | Explicitly request diagnosis and repair for one order |
 | `POST` | `/api/daemon/restart` | Pass `{"drain":true}` to wait for active workers, or `{"cancel":true}` to abort a pending drain |
+
+### Build a console
+
+Import the types from `@shipbox/daemon/client`. The [example console](../integrations/example-console/src/index.ts) lists orders, runs actions and retries replies with nothing else.
+
+- `GET /api/work-orders/:id` returns `actions`. Each entry has `action`, `path`, `body`, optional `input` and `blocked`. When `blocked` is null, POST `body` plus the `input` fields to `path`. Otherwise show `blocked.message`.
+- Every listed order carries `availableActions`, the names of its unblocked actions. The daemon checks again on execution and refuses with `409` if the order changed.
+- `not_applicable` marks an action with nothing to do now. The daemon may still accept a harmless repeat.
+- `issue` classifies the current problem as `{ code, message, providerStatus? }`. `takeover` is `open`, `closed` or null. Do not parse `workerError` or `workerSummary`.
+- Poll these routes for updates. The daemon has no event stream of its own.
 
 Queued workers report `liveProgress.queueReason` (`project_limit` | `global_limit`) when waiting on a concurrency cap; `counts.inProgress` includes workers already admitted to a slot.
 

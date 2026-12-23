@@ -18,6 +18,7 @@ Shipbox is a Bun + TypeScript monorepo organized into three composable Unix laye
 - **L3 — Autonomous Daemon & Optional Integrations**:
   - `packages/daemon/` (**AGPL-3.0**): `shipboxd` SSE consumer, triage engine (`heuristic` / `runner` / `agy-acp`), isolated git-worktree worker runner, single-file lifecycle hooks (`~/.config/shipbox/hooks.ts`), and loopback HTTP control API (`127.0.0.1:4195`).
   - `integrations/metrix-bar/` (**AGPL-3.0**): Optional macOS Metrix.Bar console compiled to `dashboards/shipbox-inbox.bar`.
+  - `integrations/example-console/` (**AGPL-3.0**): Small terminal console on the public daemon API. Consoles import daemon code only from `@shipbox/daemon/client`. Action rules live in `packages/daemon/src/work-order-eligibility.ts`.
   - `skills/`: Built-in `SKILL.md` playbooks for agents integrating, self-hosting, or customizing Shipbox.
 
 ## Key Constraints

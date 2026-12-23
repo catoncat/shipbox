@@ -1,4 +1,4 @@
-import { isClosedFeedbackStatus } from '@shipbox/core';
+import { isClosedFeedbackStatus, reporterNote } from '@shipbox/core';
 import type { AcpTriageVerdict, DaemonStoreApi, IntakeStep, ResolvedDaemonPolicy, WorkOrderRecord } from './types';
 import type { FeedbackDetail } from './triage-prompt';
 
@@ -56,8 +56,8 @@ export function enqueueStep(store: DaemonStoreApi, order: WorkOrderRecord, threa
   const body = step.kind === 'review' || step.kind === 'retry' || draft?.plan ? undefined
     : safeText(draft?.body, order.triageReason);
   const intake = { since: step.since, messageId: step.messageId, epoch: order.executionEpoch };
-  const progressNote = step.kind === 'retry' ? '反馈已保存，处理暂时中断，恢复后继续。'
-    : step.kind === 'owner' ? '正在等待业务负责人确认。' : '反馈已保存，等待进一步核对。';
+  const progressNote = step.kind === 'retry' ? reporterNote('intakeRetry')
+    : step.kind === 'owner' ? reporterNote('intakeOwner') : reporterNote('intakeReview');
   return store.enqueueOutbox({workOrderId:order.id, threadId, action:body ? 'reply' : 'update_status',
     payload:body ? {body, expectedMessageId, intake, status:ask?'needs_info':'open', progressNote:null,
       ...(ask && {quickReplies:draft?.quickReplies, confirmResolution:draft?.confirmResolution})}

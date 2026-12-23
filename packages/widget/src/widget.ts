@@ -83,6 +83,7 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     appId: options.appId,
     ingestKey: options.ingestKey,
     getAssertion: () => assertionOverride ?? options.getReporterAssertion?.(),
+    i18n,
   });
   const diagnostics = installDiagnosticsCollector();
   const errorReportingEnabled = options.errorReporting !== false;

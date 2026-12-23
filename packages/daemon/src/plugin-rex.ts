@@ -1,3 +1,4 @@
+import { reporterNote } from '@shipbox/core';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { errMsg, resolveHomeDir } from './env';
@@ -135,8 +136,8 @@ export function createRexAgyCodexPlugin(options: RexPluginOptions): DaemonPlugin
           appId, repoRoot, rexWindowId, rexBlockId, lastDispatchedAt: new Date(options.nowFn?.() ?? Date.now()).toISOString(),
         });
       }
-      const progressNote = outcome !== 'appended_rex' ? '已收到反馈，正在安排处理…'
-        : ev.eventType === 'feedback.replied' ? '已收到补充回复，已通知开发会话继续跟进…' : '已关联进行中的开发会话跟进处理…';
+      const progressNote = outcome !== 'appended_rex' ? reporterNote('arranging')
+        : ev.eventType === 'feedback.replied' ? reporterNote('sessionNotified') : reporterNote('sessionLinked');
       await enqueueCloudSync({
         store, inbox: options.inbox ?? null, workOrderId, threadIds: [...new Set([threadId, ...order.threadIds])],
         action: 'update_status', payload: { status: 'in_progress', progressNote }, flushNow: Boolean(options.inbox), logger,

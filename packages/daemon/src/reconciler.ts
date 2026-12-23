@@ -3,7 +3,7 @@ import { isSplitParent } from './work-order-split-schedule';
 import { ExecutionOwnershipError, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
 import { cleanupWorkOrderWorktreeIfSafe, settleInterruptedRun } from './worker-result';
 import { existsSync } from 'node:fs';
-import { isClosedFeedbackStatus, type FeedbackSummaryItem } from '@shipbox/core';
+import { isClosedFeedbackStatus, type FeedbackSummaryItem, reporterNote } from '@shipbox/core';
 import type { CloudFeedbackDetailLite, CloudFeedbackFilter, CloudFeedbackSummaryLite } from './http-api';
 import type { FeedbackDetail } from './triage-prompt';
 import type { InboxAdminClient } from './inbox-client';
@@ -267,7 +267,7 @@ export class DaemonReconciler {
             ...this.opts, workOrder: current, status: 'shipped', resolutionKind: 'merged_only', worktreePath: effectiveWt,
             beforeClose: () => recordMergedOnlyDelivery(store, current, branchSha, mainBranch),
             workerSummary: appendNoteOnce(current.workerSummary, '[检测到分支已合入主分支，自动收敛结单]'),
-            updateStatusPayload: { status: 'resolved', resolutionNote: `已合入主分支，尚未确认上线：${current.title}` },
+            updateStatusPayload: { status: 'resolved', resolutionNote: reporterNote('mergedUnconfirmed', { title: current.title }) },
           });
           await cleanupWorkOrderWorktreeIfSafe(workOrder, { homeDir, repoRoot, store, execCmd, logger });
           converged++;

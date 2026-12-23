@@ -1,3 +1,4 @@
+import { defaultAuthors } from './reporter-notes';
 import { parseAppPlan } from './delivery';
 import { BoundaryValidationError, parseAppId } from './boundary-error';
 import { isPlaceholderFeedbackText } from './placeholder';
@@ -441,7 +442,7 @@ export function parseAdminReplyInput(rawBody: unknown): ParsedAdminReplyInput {
   const text = clampString(body.body ?? body.message, MAX_MESSAGE_LEN);
   if (!text) throw new BoundaryValidationError('empty_message', 'reply body is required');
   const role: Exclude<MessageRole, 'reporter'> = body.role === 'system' ? 'system' : 'agent';
-  const author = clampString(body.author, 80) || (role === 'system' ? '系统通知' : '研发助手');
+  const author = clampString(body.author, 80) || (role === 'system' ? defaultAuthors.notice : defaultAuthors.agent);
   const status = body.status !== undefined ? parseFeedbackStatus(body.status) : undefined;
   const progressNote = parseOptionalNullableText(body.progressNote, 300);
   const quickReplies = parseQuickReplies(body.quickReplies);

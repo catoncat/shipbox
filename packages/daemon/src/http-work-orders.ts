@@ -1,7 +1,7 @@
 import type { DaemonHttpServerDeps } from './http-api';
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { MAX_OPERATOR_NOTE_LEN } from './operator-notes';
-import { FEEDBACK_STATUSES, type FeedbackStatus } from '@shipbox/core';
+import { FEEDBACK_STATUSES, type FeedbackStatus, reporterNote } from '@shipbox/core';
 import type { Context, Hono } from 'hono';
 import { errMsg } from './env';
 import {
@@ -336,7 +336,7 @@ export function registerWorkOrderActions(
           ...(isTerminalWorkOrderStatus(wo.status) && status !== wo.status ? { reopen: true } : {}),
         }
       : status === 'deferred' && deferReason
-        ? { progressNote: `已搁置：${deferReason}` }
+        ? { progressNote: reporterNote('shelved', { reason: deferReason }) }
         : undefined;
     const workOrder = await changeAndSync(
       () => applyReportedStatus(store, wo, status, 'manual_closed', resolutionNote, deferReason),

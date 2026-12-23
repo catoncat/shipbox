@@ -1,3 +1,4 @@
+import { reporterNote } from '@shipbox/core';
 import { claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { evaluateSplitSchedule, splitExecutionBlocker, type SplitSchedule } from './work-order-split-schedule';
 import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
@@ -170,7 +171,7 @@ async function reopenInRex(
   const updated = takeRexControl(opts.store, wo, sessionRef, true, ownerRef, meta);
   await enqueueCloudSync({
     store: opts.store, inbox: opts.inbox ?? null, workOrderId: wo.id, threadIds: collectWorkOrderThreadIds(updated),
-    action: 'update_status', payload: { status: 'in_progress', reopen: true, progressNote: '负责人已接管继续处理…' },
+    action: 'update_status', payload: { status: 'in_progress', reopen: true, progressNote: reporterNote('takenOver') },
     flushNow: Boolean(opts.inbox), logger: opts.logger,
   });
   return updated;

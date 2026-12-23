@@ -1,4 +1,3 @@
-import { sourceLabels } from '../../core/src/delivery';
 import type { ReporterThreadDetail } from '../../core/src/types.ts';
 import type { WidgetApiClient } from './api-client.ts';
 import { DEFAULT_WIDGET_I18N, type WidgetI18n } from './i18n.ts';
@@ -101,9 +100,8 @@ export function renderThreadDetailView(
   jump.textContent = `${thread.pageTitle || thread.route} ↗`;
   jump.addEventListener('click', () => handlers.onNavigateRoute(thread.route));
   els.subEl.append(dot, stSpan);
-  if (thread.source && sourceLabels[thread.source]) {
-    els.subEl.append(document.createTextNode(' · ' + sourceLabels[thread.source]));
-  }
+  const source = i18n.formatSource(thread.source);
+  if (source) els.subEl.append(document.createTextNode(' · ' + source));
   if (isReq) {
     const reqBadge = document.createElement('span');
     reqBadge.className = 'sb-kind-badge sb-kind-badge-detail';
@@ -270,15 +268,15 @@ export function renderThreadDetailView(
     label.textContent = plan.title;
     const audienceHint = ({
       self: '',
-      shop: ' · 建议后续共享给本店同事',
-      managers: ' · 建议后续共享给本店管理层',
-      brand: ' · 建议后续全公司共享',
-      brand_managers: ' · 建议后续共享给全公司管理层',
+      shop: s.deliveryAudienceShop,
+      managers: s.deliveryAudienceManagers,
+      brand: s.deliveryAudienceBrand,
+      brand_managers: s.deliveryAudienceBrandManagers,
     } as Record<string, string>)[plan.audience] ?? '';
     const detail = document.createElement('div');
     detail.textContent = plan.state === 'offered'
-      ? '沿用你的数据权限 · 先仅自己可见' + audienceHint + (plan.pin ? ' · 建议固定到个人侧栏' : '')
-      : ({running:'正在创建', created:'已创建', failed:'未完成，已返回核查'})[plan.state];
+      ? [s.deliveryOffered, audienceHint, plan.pin && s.deliveryPin].filter(Boolean).join(' · ')
+      : ({ running: s.deliveryRunning, created: s.deliveryCreated, failed: s.deliveryFailed })[plan.state];
     card.append(label, detail);
     const action = (name: string, mode: string) => {
       const button = document.createElement(mode === 'create' ? 'button' : 'a');
@@ -300,9 +298,9 @@ export function renderThreadDetailView(
       card.append(button);
     };
     if (plan.state === 'offered') {
-      action('帮我创建', 'create');
-      action('调整方案', 'edit');
-    } else if (plan.conversation) action('打开工作台', 'open');
+      action(s.deliveryCreate, 'create');
+      action(s.deliveryEdit, 'edit');
+    } else if (plan.conversation) action(s.deliveryOpen, 'open');
     els.timelineEl.append(card);
   }
 

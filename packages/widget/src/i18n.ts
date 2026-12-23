@@ -1,3 +1,4 @@
+import { sourceLabels } from '../../core/src/delivery.ts';
 export type WidgetLocale = 'en' | 'zh';
 export type WidgetLocaleOption = 'auto' | WidgetLocale;
 
@@ -173,6 +174,18 @@ export interface WidgetStrings {
   readonly detailReleaseNoteFallback: string;
   readonly authorSelf: string;
   readonly authorTeammate: string;
+  readonly deliveryAudienceShop: string;
+  readonly deliveryAudienceManagers: string;
+  readonly deliveryAudienceBrand: string;
+  readonly deliveryAudienceBrandManagers: string;
+  readonly deliveryOffered: string;
+  readonly deliveryPin: string;
+  readonly deliveryRunning: string;
+  readonly deliveryCreated: string;
+  readonly deliveryFailed: string;
+  readonly deliveryCreate: string;
+  readonly deliveryEdit: string;
+  readonly deliveryOpen: string;
 
   // Notifications
   readonly notifBadgeNeedsInfo: string;
@@ -393,6 +406,18 @@ export const EN_STRINGS: Readonly<WidgetStrings> = {
   detailReleaseNoteFallback: 'View corresponding release note',
   authorSelf: 'Me',
   authorTeammate: 'Teammate',
+  deliveryAudienceShop: 'Suggested later for your store',
+  deliveryAudienceManagers: 'Suggested later for your store managers',
+  deliveryAudienceBrand: 'Suggested later for the whole company',
+  deliveryAudienceBrandManagers: 'Suggested later for all company managers',
+  deliveryOffered: 'Uses your data access · Only you can see it at first',
+  deliveryPin: 'Suggested for your sidebar',
+  deliveryRunning: 'Creating…',
+  deliveryCreated: 'Created',
+  deliveryFailed: 'Not finished, sent back for checking',
+  deliveryCreate: 'Create it for me',
+  deliveryEdit: 'Adjust the plan',
+  deliveryOpen: 'Open workspace',
 
   notifBadgeNeedsInfo: 'Needs your reply',
   notifBadgeResolved: 'Feedback resolved',
@@ -609,6 +634,18 @@ export const ZH_STRINGS: Readonly<WidgetStrings> = {
   detailReleaseNoteFallback: '查看本次更新说明',
   authorSelf: '我',
   authorTeammate: '团队成员',
+  deliveryAudienceShop: '建议后续共享给本店同事',
+  deliveryAudienceManagers: '建议后续共享给本店管理层',
+  deliveryAudienceBrand: '建议后续全公司共享',
+  deliveryAudienceBrandManagers: '建议后续共享给全公司管理层',
+  deliveryOffered: '沿用你的数据权限 · 先仅自己可见',
+  deliveryPin: '建议固定到个人侧栏',
+  deliveryRunning: '正在创建',
+  deliveryCreated: '已创建',
+  deliveryFailed: '未完成，已返回核查',
+  deliveryCreate: '帮我创建',
+  deliveryEdit: '调整方案',
+  deliveryOpen: '打开工作台',
 
   notifBadgeNeedsInfo: '待你回复',
   notifBadgeResolved: '反馈已解决',
@@ -697,9 +734,20 @@ export function resolveWidgetLocale(opt?: WidgetLocaleOption): WidgetLocale {
   return raw.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
+const EN_SOURCE_LABELS: typeof sourceLabels = {
+  user: 'User feedback',
+  delegated: 'Reported by assistant',
+  agent: 'Found by assistant',
+  external: 'External assistant',
+  audit: 'Automated audit',
+  error: 'System error',
+};
+
 export interface WidgetI18n {
   readonly locale: WidgetLocale;
   readonly strings: Readonly<WidgetStrings>;
+  /** Undefined for a source without a label. */
+  formatSource(source: string | null | undefined): string | undefined;
   formatRelativeTime(iso: string): string;
   formatRelativeActionTime(iso: string, action: 'updated' | 'created'): string;
   formatCartSend(count: number): string;
@@ -776,6 +824,7 @@ export function createWidgetI18n(
   return {
     locale,
     strings,
+    formatSource: source => (locale === 'zh' ? sourceLabels : EN_SOURCE_LABELS)[source ?? ''],
     formatRelativeTime,
     formatRelativeActionTime,
     formatCartSend: (count: number) => `${strings.cartSendAll} (${count})`,

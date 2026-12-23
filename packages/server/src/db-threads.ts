@@ -1,4 +1,5 @@
 import { isUnconfirmedObservation } from '../../core/src/delivery';
+import { defaultAuthors, reporterNote } from '../../core/src/reporter-notes';
 import { findOpenObservation, OBSERVATION_SQL } from './db-observations';
 import { cancelFollowUp, finishPlatform, stageFollowUp } from './mixed-demand';
 import type { Database } from 'bun:sqlite';
@@ -65,11 +66,9 @@ const generateFeedbackId = (): string => `fb_${Date.now().toString(36)}_${random
 const generateMessageId = (): string => `msg_${Date.now().toString(36)}_${randomBytes(5).toString('hex')}`;
 const generateEvidenceId = (): string => `ev_${Date.now().toString(36)}_${randomBytes(5).toString('hex')}`;
 
-const REQUIREMENT_PROGRESS_NOTE = '已收录至需求池，可随时继续补充资料';
-const REQUIREMENT_APPENDED_NOTE = '已补充新资料，待整理';
 const KIND_CHANGE_MESSAGES: Readonly<Record<FeedbackKind, string>> = {
-  requirement: '已转为需求资料收录，可随时在此继续补充文字或附件。',
-  feedback: '已转为问题/功能工单跟进处理。',
+  requirement: reporterNote('toRequirement'),
+  feedback: reporterNote('toFeedback'),
 };
 
 function collectFeedbackRequestIds(detail: FeedbackDetailRecord): string[] {
@@ -231,7 +230,7 @@ export class ThreadRepo {
             submission.context ? JSON.stringify(submission.context) : null,
             JSON.stringify(submission.diagnostics ?? { consoleErrors: [], failedRequests: [] }),
             screenshot?.ext ?? null, reporterKey, normalizedReporterName,
-            kind === 'requirement' ? REQUIREMENT_PROGRESS_NOTE : null,
+            kind === 'requirement' ? reporterNote('requirementSaved') : null,
             primaryAssetId, submission.clientMessageId ?? null,
             kind, audienceGroups ? JSON.stringify(audienceGroups) : null, now, now,
           ],
@@ -470,7 +469,7 @@ export class ThreadRepo {
       const ctx = parseJson<FeedbackContext | null>(existing.context_json, null);
       const author = isOwner
         ? (input.reporterName || deriveAuthor(ctx, existing.reporter_name, existing.reporter_key))
-        : (input.reporterName || '团队成员');
+        : (input.reporterName || defaultAuthors.teammate);
       const msgId = generateMessageId();
       this.db.run(
         `INSERT INTO feedback_messages (id, thread_id, role, author, body, quick_replies_json, client_message_id, created_at)
@@ -495,14 +494,14 @@ export class ThreadRepo {
       let nextProgress: string | null;
       if (kind === 'requirement') {
         nextStatus = curStatus === 'in_progress' ? 'in_progress' : 'open';
-        nextProgress = nextStatus === 'open' ? REQUIREMENT_APPENDED_NOTE : existing.progress_note;
+        nextProgress = nextStatus === 'open' ? reporterNote('requirementAppended') : existing.progress_note;
       } else {
         nextStatus = curStatus === 'needs_info'
           ? 'in_progress'
           : isClosedFeedbackStatus(curStatus) ? 'open' : curStatus;
         nextProgress = curStatus === 'needs_info'
-          ? (isOwner ? '已收到你的回复，继续处理中' : '已收到补充回复，继续处理中')
-          : isClosedFeedbackStatus(curStatus) ? '已重新补充跟进，等待复核' : existing.progress_note;
+          ? reporterNote(isOwner ? 'replyReceived' : 'teamReplyReceived')
+          : isClosedFeedbackStatus(curStatus) ? reporterNote('reopened') : existing.progress_note;
       }
       const newPrimary =
         existing.primary_asset_id
@@ -612,7 +611,7 @@ export class ThreadRepo {
       const updatedAt = new Date().toISOString();
       if (offer && currentStatus !== 'needs_info') {
         this.db.run(`INSERT INTO feedback_messages (id,thread_id,role,author,body,reply_action,created_at)
-          VALUES (?,?,'agent','工作台',?,?,?)`,[generateMessageId(),id,[patch.resolutionNote,offer].filter(Boolean).join('\n\n'),'request_public',updatedAt]);
+          VALUES (?,?,'agent',?,?,?,?)`,[generateMessageId(),id,defaultAuthors.workspace,[patch.resolutionNote,offer].filter(Boolean).join('\n\n'),'request_public',updatedAt]);
       }
       const previousKind = rowKind(existing);
       const nextKind = patch.kind ?? previousKind;
@@ -623,7 +622,7 @@ export class ThreadRepo {
         offer ?? (patch.progressNote !== undefined
           ? patch.progressNote
           : kindChanged && nextKind === 'requirement'
-            ? REQUIREMENT_PROGRESS_NOTE
+            ? reporterNote('requirementSaved')
             : (isClosedFeedbackStatus(nextStatus) ? null : existing.progress_note));
       const nextReleaseNoteId = patch.releaseNoteId !== undefined ? patch.releaseNoteId : existing.release_note_id;
       // Curation fields are admin-only metadata: they refresh digest_updated_at, not reporter-facing activity.
@@ -650,8 +649,8 @@ export class ThreadRepo {
       if (kindChanged) {
         this.db.run(
           `INSERT INTO feedback_messages (id, thread_id, role, author, body, quick_replies_json, client_message_id, created_at)
-           VALUES (?, ?, 'system', '系统', ?, NULL, NULL, ?)`,
-          [generateMessageId(), existing.id, KIND_CHANGE_MESSAGES[nextKind], updatedAt],
+           VALUES (?, ?, 'system', ?, ?, NULL, NULL, ?)`,
+          [generateMessageId(), existing.id, defaultAuthors.system, KIND_CHANGE_MESSAGES[nextKind], updatedAt],
         );
       }
       this.db.run(

@@ -1,5 +1,5 @@
 import { isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata, type TransitionWorkOrderInput } from './work-order-transitions';
-import { isClosedFeedbackStatus, sourceLabels, type GlobalShipboxConfig } from '@shipbox/core';
+import { isClosedFeedbackStatus, sourceLabels, type GlobalShipboxConfig, reporterNote } from '@shipbox/core';
 import { resolveHomeDir } from './env';
 import type { AcpTriageSessionPool } from './acp-client';
 import type { CliRunnerSpawnFn } from './agent-runner';
@@ -291,7 +291,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
       if (linked.status === 'in_progress') {
         await enqueueCloudSync({
           store, inbox, workOrderId: linked.id, threadIds: [threadId], action: 'update_status', flushNow: !!inbox, logger,
-          payload: { status: 'in_progress', progressNote: '已关联至进行中的修复工单，正在处理中…' },
+          payload: { status: 'in_progress', progressNote: reporterNote('orderLinked') },
         });
       }
       return finish(linked, { action: 'link_existing', route: 'merge' });
@@ -319,7 +319,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   if (followUp) {
     // The cloud offers a staged plan to the reporter as soon as shared work resolves.
     canRun = triage.autoReplyNeedsInfo && (!!dryRun || !!await inbox?.updateFeedbackStatus(threadId, {
-      expectedMessageId, followUp, progressNote: '先核查公共功能，处理后再提供「' + followUp.title + '」个人方案。',
+      expectedMessageId, followUp, progressNote: reporterNote('followUpAfterPlatform', { title: followUp.title }),
     }).catch(() => false));
     if (!canRun) {
       route = 'needs_human';
@@ -385,7 +385,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
       else if (waiting && !live) store.enqueueOutbox({
         workOrderId: saved.id, threadId, action: 'update_status',
         payload: { expectedMessageId, status: 'open', progressNote: nextStep?.kind === 'retry'
-          ? '反馈已保存，处理暂时中断，恢复后继续。' : '正在等待负责人确认。有补充可以继续发在这里。' },
+          ? reporterNote('intakeRetry') : reporterNote('waitingOwner') },
       });
     }
     return saved;

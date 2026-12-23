@@ -608,7 +608,7 @@ function describeState(wo, cloudStatus) {
     return { label: `开发中断 · 模型服务返回 ${wo.issue?.providerStatus}`, short: "开发中断", dot: "warning" };
   if (wo.status === "ready_review") {
     if (code === "quota")
-      return { label: "待验收 · 检测到额度提示", short: "待重跑", dot: "warning" };
+      return { label: "待重跑 · 额度不足", short: "待重跑", dot: "warning" };
     if (code === "provider")
       return { label: "待重跑 · 模型账号异常", short: "待重跑", dot: "warning" };
     if (code === "merge_conflict")

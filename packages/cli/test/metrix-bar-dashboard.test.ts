@@ -319,6 +319,7 @@ test('stale detail and quota warnings cannot promote deployment, receipts reflec
   Object.assign(items[0]!, { status: 'ready_review', cloudProgressNote: '正在修复', workerSummary: 'Third-party quota reached for model.' });
   Object.assign(counts, { inProgress: 0, readyReview: 1 });
   await refresh();
+  expect(texts(view().panel)).toContain('待重跑 · 额度不足');
   expect(node('act-acp')?.type).toBe('PrimaryButton');
   expect(node('act-deploy')?.type).toBe('Button');
   expect(node('live-progress')).toBeUndefined();

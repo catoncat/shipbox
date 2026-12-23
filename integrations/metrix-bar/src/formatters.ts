@@ -510,7 +510,7 @@ export function describeState(wo: WorkOrderFields | null | undefined, cloudStatu
   const code = wo.issue?.code;
   if (code === 'interrupted') return { label: `开发中断 · 模型服务返回 ${wo.issue?.providerStatus}`, short: '开发中断', dot: 'warning' };
   if (wo.status === 'ready_review') {
-    if (code === 'quota') return { label: '待验收 · 检测到额度提示', short: '待重跑', dot: 'warning' };
+    if (code === 'quota') return { label: '待重跑 · 额度不足', short: '待重跑', dot: 'warning' };
     if (code === 'provider') return { label: '待重跑 · 模型账号异常', short: '待重跑', dot: 'warning' };
     if (code === 'merge_conflict') return { label: '合入冲突 · 自动已暂停（需人工）', short: '合并冲突', dot: 'warning' };
     if (code === 'deploy_failed') return { label: '部署失败 · 自动已暂停（需人工）', short: '部署失败', dot: 'danger' };

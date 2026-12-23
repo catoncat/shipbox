@@ -1,0 +1,37 @@
+# Shipbox architecture roadmap
+
+A developer should be able to build a second local console from public interfaces alone. The same action should have the same preconditions, effects, retry behavior and error codes in every client that offers it. A client can support a smaller action set. Keep the Bun workspace, local SQLite storage, opt-in automation and existing MIT and AGPL package boundaries.
+
+## Starting point
+
+The review used public revision `74bf01f`. These observations describe that revision. See the delivery record below for subsequent changes.
+
+- Feedback has five conversation states. A local work order has twelve execution states. Both have a purpose. A closed work order can mean a reply, manual closure, a merge, or a verified deployment. Use the recorded resolution and delivery evidence to distinguish these outcomes.
+- Keep the [atomic transition writer](../packages/daemon/src/work-order-transitions.ts), execution ownership, per-run charges, event history and the outbox. Eligibility rules also appear in HTTP handlers, scheduling, recovery and UI code. Changing one of those copies can leave another entry point behind.
+- CLI and MCP share an inbox client. Daemon commands can run through HTTP or in-process. A retried reply with the same action key produced one message at the inbox. The CLI and MCP lacked the key and the manual daemon route dropped it. Two submissions through each produced two messages in an isolated inbox.
+- A normal work order with no plan or children accepted `coordinating` via the status API. The worker then refused to claim it and the operator could no longer defer it. The documented `bucket=done` returned all three sample orders. Only `archived` returned the closed one.
+- The server, CLI and daemon do not require Metrix.Bar at runtime. The example console (26 TypeScript files, about 8,450 lines) imports daemon internals and interprets worker text to choose actions. A read-only list is easy to build. A second full console would have to reconstruct these decisions.
+- In the daemon, 30 of 98 source files formed one mutually reachable group of runtime imports and re-exports after removing type-only imports. One path from configuration to review, worktrees and terminal sessions led back to configuration through a single default constant.
+
+## Work and acceptance criteria
+
+| Stage | Outcome | How to check it |
+| --- | --- | --- |
+| P0 · Repair observed failures | A retry can identify the same reply across supported entry points. A standalone order cannot become a coordinating parent. Inbox filters agree with the reference. | Replay one action twice and two distinct actions with identical text. Try the invalid transition against real SQLite. Compare returned order IDs for documented and unknown buckets. |
+| P1 · Centralize decisions | Split prerequisites, execution ownership and action eligibility have one owner. Operations produce lifecycle states. | Exercise valid splits, dependency waits, recovery and stale workers. A rejected operation leaves its order and history intact. |
+| P2 · Align entry points | CLI, MCP, daemon HTTP and automatic work reuse the relevant operations and wire semantics. | Drive the same operation from more than one entry point. Compare results, refusals and retry effects. Keep intentional differences in exposed capabilities explicit. |
+| P3 · Publish the client contract | Document typed queries, actions, blocking reasons and event or progress updates. The official console uses the same public interface as third parties. | Build the console without private daemon imports. Compare its actions with the server's decision. Recheck permissions and live state when executing. |
+| P4 · Simplify and demonstrate | Break dependency cycles, update guides and Skills, and provide a small independent console. | Repeat the import analysis. Run a second client against a disposable instance using public interfaces only, including a state change and readback. |
+
+## Working practice
+
+Start with a concrete loss or an actual caller. Remove duplicate decisions before adding checks. Keep new tests sparse and focused on complex domain behavior or external interfaces. Reuse the [generated daemon checks](../.agents/skills/verify-daemon-state/SKILL.md) for sequences such as takeover, delayed completion and split recovery. Enumerating a finite model establishes a claim only within that model. Record the inputs and limits of each check.
+
+Use an isolated checkout, temporary home, synthetic threads and disposable storage. A successful source build does not establish that a running installation was upgraded. Record published changes, runtime rollout and operator acceptance separately. Keep private installations and credentials out of examples and test traffic.
+
+## Delivery record
+
+Update this section as work lands. Keep open acceptance criteria visible.
+
+- Baseline review complete. P0–P4 are planned. The checks above are targets until a change and its evidence are recorded.
+

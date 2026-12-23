@@ -89,8 +89,9 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
         if (!res.ok) throw new Error('Read error failed with HTTP ' + res.status);
         return (await res.json() as { group: ErrorGroupDetail }).group;
       },
-      resolveError: async fingerprint => {
-        if (!await write(errorUrl(fingerprint), 'PATCH', { status: 'resolved' })) throw new Error('Could not resolve error ' + fingerprint);
+      resolveError: async (fingerprint, resolvedInRelease) => {
+        const patch = { status: 'resolved', ...(resolvedInRelease ? { resolvedInRelease } : {}) };
+        if (!await write(errorUrl(fingerprint), 'PATCH', patch)) throw new Error('Could not resolve error ' + fingerprint);
       },
     },
     reviewObservation: async (id, decision) => {

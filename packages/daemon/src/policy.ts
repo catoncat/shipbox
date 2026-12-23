@@ -45,7 +45,7 @@ export const DEFAULT_RUNNER_PROFILES: Readonly<Partial<Record<AgentRunnerKind, R
 export const DEFAULT_TRIAGE_POLICY: TriagePolicyConfig = {
   enabled: true, engine: 'heuristic', model: DEFAULT_TRIAGE_MODEL, maxSessionTurns: 25, maxAttempts: 3,
   includeScreenshot: true, autoCloseNoise: false, autoReplyNeedsInfo: false,
-  autoRunBugfix: false, autoAppendRex: false, autonomousDefault: false, promptAppend: '', injectSkills: [],
+  autoRunBugfix: false, autoAppendRex: false, autonomousDefault: false, autoCheck: false, promptAppend: '', injectSkills: [],
 };
 
 export const DEFAULT_SELF_HEAL_REUSE_WINDOW_MS = 2_700_000;
@@ -172,7 +172,7 @@ function appPatch(raw: unknown): AppPolicyOverride | undefined {
     maxSessionTurns: integer(t.maxSessionTurns, 1, 200), maxAttempts: integer(t.maxAttempts, 1, 5),
     includeScreenshot: bool(t.includeScreenshot), autoCloseNoise: bool(t.autoCloseNoise),
     autoReplyNeedsInfo: bool(t.autoReplyNeedsInfo), autoRunBugfix: bool(t.autoRunBugfix),
-    autoAppendRex: bool(t.autoAppendRex), autonomousDefault: bool(t.autonomousDefault),
+    autoAppendRex: bool(t.autoAppendRex), autonomousDefault: bool(t.autonomousDefault), autoCheck: bool(t.autoCheck),
     intakeMode: oneOf(t.intakeMode, ['legacy', 'shadow', 'live']),
     projectEvidence: bool(t.projectEvidence), promptAppend: text(t.promptAppend), injectSkills: strings(t.injectSkills),
   }) : undefined;

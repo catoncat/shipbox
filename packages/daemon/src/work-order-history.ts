@@ -40,7 +40,7 @@ export type RoundFacts = Omit<WorkOrderRound,
 const triggers: Record<WorkOrderRoundTrigger, string> = {
   initial: '首次反馈', rework: '结单后返工', followup: '用户补充',
   retry: '失败重试', rex: 'Rex 接管', manual: '手动执行', research: '需求预研',
-  recover: '自动恢复', rebuild: '自动重做',
+  recover: '自动恢复', rebuild: '自动重做', check: '核查后开工',
 };
 
 const outcomes: Record<Exclude<WorkOrderRoundOutcome, 'shipped'>, string> = {

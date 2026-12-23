@@ -1,0 +1,395 @@
+import path from 'node:path';
+import { isClosedFeedbackStatus, isUnconfirmedObservation } from '@shipbox/core';
+import type { WorkOrderRecovery } from './client';
+import { closeWorkOrderAndSyncCloud } from './cloud-outbox';
+import { PRODUCT_DECISION_RULE } from './deploy-repair';
+import { errMsg } from './env';
+import { listErrorFamilies } from './error-families';
+import { defaultExecCmd } from './exec';
+import { AgentResponseFailureError, sumCostCny, type ExecutionResolverFn } from './execution';
+import { fetchThreadImageBlocks } from './feedback-media';
+import type { InboxAdminClient } from './inbox-client';
+import {
+  CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isOutage, planCheck, waitAfter,
+} from './intake-check-plan';
+import {
+  buildCheckPrompt, CHECK_INSTRUCTIONS, combineVerdicts, evidenceHolds, formatEvidence, needsSecondCheck, readCheckVerdict,
+  type CheckSubject, type CheckVerdict,
+} from './intake-check-protocol';
+import { claimInput, errorFamilyId, errorOrders, isErrorOrder, scanInputs, type IntakeSourcesOptions, type NewInput } from './intake-sources';
+import { safeText } from './intake-step';
+import type { AcpWorkerManager } from './plugin-acp-worker';
+import { selectWorkerModel } from './policy';
+import { runReadOnlyAgent } from './readonly-agent';
+import { DAILY_BUDGET_FACTOR, faultKey } from './recovery-plan';
+import { collectRequirement, isPersonReport } from './requirement-handoff';
+import type { ResolvedDaemonPolicy, SelfHealIncident, WorkOrderEventKind, WorkOrderRecord } from './types';
+import { triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
+import { collectWorkOrderThreadIds, isMergeableWorkOrder, resolvePrimaryThreadId, sameExecution } from './work-order-state';
+import { transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
+import { Git, resolveLatestMainTarget, sanitizeWorktreeSeg } from './worktree';
+
+const MINUTE = 60_000;
+const SCAN_MS = 5 * MINUTE;
+const TIMEOUT_MS = 8 * MINUTE;
+const IDLE_MS = 3 * MINUTE;
+const MAX_OPEN_ORDERS = 40;
+const REPRODUCE = '先复现问题。能复现就修复并验证，不能复现就说明依据，不改代码。';
+const FALLBACK_REPLY = '已对照当前版本核查，没有发现需要修改的地方。如果仍然遇到，请在这里补充具体情况，会重新处理。';
+
+export interface IntakeCheckOptions extends Omit<OrderAction, 'workOrderId' | 'inbox'>, Omit<IntakeSourcesOptions, 'store' | 'logger'> {
+  readonly homeDir: string;
+  readonly inbox: InboxAdminClient;
+  readonly listApps: () => readonly string[];
+  readonly workerManager: AcpWorkerManager;
+  readonly executionResolver?: ExecutionResolverFn | null;
+  readonly resolvePolicy: (appId: string) => ResolvedDaemonPolicy;
+  readonly resolveRepoRoot: (appId: string) => string | null;
+  /** True while the daemon stops or drains. */
+  readonly paused: () => boolean;
+  readonly nowFn?: () => number;
+  /** Self-heal. Resolves to false if it wants to hear about the order again later. */
+  readonly onExhausted?: (incident: SelfHealIncident) => Promise<boolean>;
+  /** When Shipbox was last repaired for this fault. */
+  readonly repairedAt?: (fault: string) => number | null;
+}
+
+type Due = { readonly rank: number; readonly at: number; readonly appId: string }
+  & ({ readonly order: WorkOrderRecord; readonly action: 'check' | 'start' } | { readonly input: NewInput });
+type Reply = { readonly model: string; readonly accountSlot: number | null; readonly sessionId: string | null; readonly costCny: number | null };
+
+/** The order or its conversation moved on while the agent was reading. The answer belongs to the old state. */
+class InputChangedError extends Error {}
+
+export class IntakeCheck {
+  private job: { readonly id: string; readonly done: Promise<void> } | null = null;
+  private readonly abort = new AbortController();
+  private readonly inputs = new Map<string, readonly NewInput[]>();
+  private scannedAt = -Infinity;
+  private readonly heldUntil = new Map<string, number>();
+  private readonly outages = new Map<string, { until: number; failures: number }>();
+  private readonly reported = new Set<string>();
+
+  constructor(private readonly opts: IntakeCheckOptions) {}
+
+  private now() { return (this.opts.nowFn ?? Date.now)(); }
+  private iso() { return new Date(this.now()).toISOString(); }
+
+  /** The next step as a console should show it. */
+  view(wo: WorkOrderRecord): WorkOrderRecovery | null {
+    if (wo.status !== 'needs_human') return null;
+    const step = this.plan(wo, this.opts.resolvePolicy(wo.appId));
+    return step?.action === 'check' && this.job?.id === wo.id ? { ...step, state: 'checking', nextAt: null } : step;
+  }
+
+  /** A repair of Shipbox gives each order that gave up with that fault one more check. */
+  private plan(wo: WorkOrderRecord, policy: ResolvedDaemonPolicy): WorkOrderRecovery | null {
+    const { store, repairedAt } = this.opts;
+    const step = planCheck(store, wo, policy, this.now());
+    if (step?.reason !== 'attempts' || !repairedAt) return step;
+    const last = store.listWorkOrderEvents(wo.id).at(-1)!;
+    const at = repairedAt(faultKey(wo.appId, step, last.error));
+    const { reason: _reason, ...rest } = step;
+    return at && at > Date.parse(last.createdAt) ? { ...rest, state: 'scheduled', action: 'check', nextAt: new Date(at).toISOString() } : step;
+  }
+
+  /** Start at most one check or one confirmed order. It continues in the background, so the reconcile cycle never waits for it. */
+  async runOnce(): Promise<string | null> {
+    const { store, workerManager, paused, resolvePolicy, resolveRepoRoot } = this.opts;
+    if (paused() || this.job) return null;
+    const apps = this.opts.listApps().filter(app => checksEnabled(resolvePolicy(app)) && resolveRepoRoot(app));
+    if (!apps.length) return null;
+    if (this.now() - this.scannedAt >= SCAN_MS) {
+      this.scannedAt = this.now();
+      this.inputs.clear();
+      for (const app of apps) this.inputs.set(app, await scanInputs(this.opts, app, this.now()));
+    }
+    const since = new Date(this.now() - DAY).toISOString();
+    let spent: number | undefined;
+    for (const item of this.due(apps)) {
+      const { appId } = item;
+      const { dispatch } = resolvePolicy(appId);
+      const starts = 'order' in item && item.action === 'start';
+      if (!workerManager.canStart(appId, store)) continue;
+      spent ??= store.runs.automaticCostSince(since);
+      if (spent >= dispatch.recoverBudgetCny * DAILY_BUDGET_FACTOR * CHECK_BUDGET_SHARE) continue;
+      if (!starts) {
+        if ((this.outages.get(dispatch.runner)?.until ?? 0) > this.now()) continue;
+        const checks = store.runs.checksSince(appId, since);
+        const error = 'order' in item ? isErrorOrder(item.order) : item.input.kind === 'error';
+        if (checks.length >= DAILY_CHECKS || (error && checks.filter(id => isErrorOrder({ id })).length >= DAILY_ERROR_CHECKS)) continue;
+      }
+      const order = 'order' in item ? item.order : await this.claim(item.input);
+      // The claim took time. Someone may have acted on the order since.
+      if (!order || paused() || this.job || !sameExecution(order, store.getWorkOrder(order.id))) continue;
+      const work = starts ? this.start(order) : this.check(order);
+      const done = work.catch(error => {
+        this.heldUntil.set(order.id, this.now() + 10 * MINUTE);
+        this.opts.logger.warn('Automatic check could not finish', { workOrderId: order.id, error: errMsg(error) });
+      }).finally(() => { this.job = null; });
+      this.job = { id: order.id, done };
+      return order.id;
+    }
+    return null;
+  }
+
+  async settle() { await this.job?.done; }
+
+  async dispose() {
+    this.abort.abort(new Error('Interrupted by previous daemon shutdown'));
+    await this.settle();
+  }
+
+  private due(apps: readonly string[]): Due[] {
+    const { store, resolvePolicy } = this.opts;
+    const now = this.now();
+    const found: Due[] = [];
+    for (const appId of apps) {
+      const policy = resolvePolicy(appId);
+      for (const order of store.listOpenWorkOrders(appId)) {
+        const step = this.plan(order, policy);
+        if (step?.reason === 'attempts') this.escalate(order, step);
+        if ((step?.action !== 'check' && step?.action !== 'start') || (this.heldUntil.get(order.id) ?? 0) > now) continue;
+        const at = Date.parse(step.nextAt!);
+        if (at <= now) found.push({ order, action: step.action, appId, at, rank: step.action === 'start' ? 0 : isErrorOrder(order) ? 3 : 1 });
+      }
+      for (const input of this.inputs.get(appId) ?? []) found.push({ input, appId, at: input.at, rank: input.kind === 'finding' ? 2 : 3 });
+    }
+    return found.sort((a, b) => a.rank - b.rank || a.at - b.at);
+  }
+
+  private async claim(input: NewInput) {
+    this.inputs.set(input.appId, (this.inputs.get(input.appId) ?? []).filter(item => item !== input));
+    return claimInput(this.opts, input).catch(error => {
+      this.opts.logger.warn('Could not open an order for a new input', { appId: input.appId, error: errMsg(error) });
+      return null;
+    });
+  }
+
+  private escalate(wo: WorkOrderRecord, step: WorkOrderRecovery) {
+    const { onExhausted, store, resolveRepoRoot, logger } = this.opts;
+    const last = store.listWorkOrderEvents(wo.id).at(-1);
+    const key = `${wo.id}:${last?.id}`;
+    if (!onExhausted || this.reported.has(key) || (this.heldUntil.get(wo.id) ?? 0) > this.now()) return;
+    this.reported.add(key);
+    void onExhausted({
+      kind: 'recovery_exhausted', appId: wo.appId, workOrderId: wo.id, threadId: wo.primaryThreadId, title: wo.title,
+      targetRepoRoot: resolveRepoRoot(wo.appId), error: last?.error ?? '自动核查未成功', fault: faultKey(wo.appId, step, last?.error ?? null),
+    }).catch(error => {
+      logger.warn('Self-heal could not take over a check', { workOrderId: wo.id, error: errMsg(error) });
+      return false;
+    }).then(accepted => {
+      if (accepted) return;
+      this.reported.delete(key);
+      this.heldUntil.set(wo.id, this.now() + 30 * MINUTE);
+    });
+  }
+
+  private async start(order: WorkOrderRecord) {
+    const { started } = await triggerWorkOrderAcpWorker({
+      ...this.opts, workOrderId: order.id, trigger: 'check', background: true, prompt: PRODUCT_DECISION_RULE,
+    });
+    if (!started) throw new Error('The worker did not start');
+  }
+
+  private record(order: WorkOrderRecord, kind: WorkOrderEventKind, reply: Reply | null, fields: { summary?: string; error?: string } = {}) {
+    this.opts.store.recordWorkOrderEvent({
+      workOrderId: order.id, kind, fromStatus: order.status, toStatus: order.status, model: reply?.model ?? null,
+      accountSlot: reply?.accountSlot ?? null, acpSessionId: reply?.sessionId ?? null, costCny: reply?.costCny ?? null,
+      summary: fields.summary?.slice(0, 600) ?? null, error: fields.error?.slice(0, 600) ?? null, createdAt: this.iso(),
+    });
+  }
+
+  private async check(order: WorkOrderRecord) {
+    const { resolvePolicy, resolveRepoRoot, logger } = this.opts;
+    const { dispatch } = resolvePolicy(order.appId);
+    const repoRoot = resolveRepoRoot(order.appId);
+    if (!repoRoot) throw new Error('No repository is bound to this app');
+    const subject = await this.subject(order);
+    // Closed in the inbox. The reconciler ends the order.
+    if (!subject) return void this.heldUntil.set(order.id, this.now() + 10 * MINUTE);
+    let reply: Reply | null = null;
+    this.record(order, 'check_started', null);
+    logger.info('Automatic check started', { workOrderId: order.id, appId: order.appId });
+    try {
+      const verdict = await this.withCheckout(order, repoRoot, async (checkout, sha) => {
+        const ask = async () => {
+          const answer = await this.ask(subject, checkout.cwd);
+          reply = { ...answer, costCny: sumCostCny(reply?.costCny, answer.costCny) };
+          if (await checkout.status() !== '' || await checkout.rev() !== sha) throw new Error('核查时改动了代码副本，结论作废');
+          const found = readCheckVerdict(answer.text);
+          const held = found.verdict !== 'rejected'
+            || await evidenceHolds(found.evidence, file => checkout.output('cat-file', 'blob', `${sha}:${file}`));
+          return held ? found : { ...found, verdict: 'unclear' as const };
+        };
+        const first = await ask();
+        return needsSecondCheck(first) ? combineVerdicts(first, await ask()) : first;
+      });
+      await this.assertUnchanged(order, subject);
+      await this.apply(order, subject, verdict, reply!);
+      this.outages.delete(dispatch.runner);
+    } catch (error) {
+      const message = this.abort.signal.aborted ? errMsg(this.abort.signal.reason) : errMsg(error);
+      if (error instanceof AgentResponseFailureError) {
+        const { model, accountSlot, sessionId, costCny } = error;
+        reply = { model, accountSlot, sessionId, costCny: sumCostCny((reply as Reply | null)?.costCny, costCny) };
+      }
+      this.record(order, 'check_failed', reply, { error: message });
+      if (isOutage(message)) {
+        const failures = (this.outages.get(dispatch.runner)?.failures ?? 0) + 1;
+        this.outages.set(dispatch.runner, { failures, until: this.now() + waitAfter(message, failures) });
+      }
+      logger.warn('Automatic check failed', { workOrderId: order.id, error: message });
+    }
+  }
+
+  /** What the agent gets to see, or null if the input is already settled in the inbox. */
+  private async subject(order: WorkOrderRecord): Promise<CheckSubject | null> {
+    const { store, inbox } = this.opts;
+    const threadId = resolvePrimaryThreadId(order);
+    const shared = {
+      order, notes: store.operatorNotes.list(order.id).slice(-5).map(note => note.body),
+      // An order that nobody has checked yet may turn out to be wrong, and would take this one with it.
+      openOrders: store.listOpenWorkOrders(order.appId).filter(o => o.id !== order.id && isMergeableWorkOrder(o)
+        && (o.triageRoute === 'auto_acp' || store.runs.list(o.id).length > 0)).slice(0, MAX_OPEN_ORDERS),
+    };
+    if (isErrorOrder(order)) {
+      const familyId = errorFamilyId(order);
+      const { items, partial } = await listErrorFamilies(inbox.errors!, [order.appId]);
+      const family = items.find(item => item.id === familyId);
+      if (!family) {
+        if (partial) throw new Error('The error list is incomplete');
+        transitionWorkOrder(store, { ...head(order), status: 'dropped', triageReason: '错误已在收件箱关闭' }, { expectedEpoch: order.executionEpoch });
+        return null;
+      }
+      const previous = errorOrders(store, familyId).filter(o => o.id !== order.id).slice(-3);
+      return {
+        ...shared, feedback: null, error: { family, detail: await inbox.errors!.getError(family.fingerprint) },
+        earlier: previous.map(o => [o.status, o.triageSummary, o.workerSummary?.slice(0, 200)].filter(Boolean).join(' · ')),
+      };
+    }
+    const feedback = threadId ? await inbox.getFeedback(threadId) : null;
+    if (threadId && !feedback) throw new Error('The report is not in the inbox');
+    if (isClosedFeedbackStatus(feedback?.status)) return null;
+    return {
+      ...shared, feedback,
+      earlier: store.listWorkOrderEvents(order.id).filter(e => e.kind === 'check_completed' || e.kind === 'shipped').slice(-3).flatMap(e => e.summary ?? []),
+    };
+  }
+
+  private async ask({ order, ...rest }: CheckSubject, cwd: string) {
+    const { homeDir, inbox, logger, executionResolver } = this.opts;
+    const { dispatch, triage } = this.opts.resolvePolicy(order.appId);
+    const media = triage.includeScreenshot && rest.feedback
+      ? await fetchThreadImageBlocks(inbox, rest.feedback.id, rest.feedback, logger, { maxImages: 4 }).catch(() => null) : null;
+    return runReadOnlyAgent({
+      runner: dispatch.runner, runnerCommand: dispatch.runnerCommand, appId: order.appId, cwd, homeDir, executionResolver,
+      model: selectWorkerModel(dispatch, { track: 'B', workerTier: 'standard' }), systemPrompt: CHECK_INSTRUCTIONS,
+      blocks: [{ type: 'text', text: buildCheckPrompt({ order, ...rest }) }, ...(media?.imageBlocks ?? [])],
+      timeoutMs: TIMEOUT_MS, idleTimeoutMs: IDLE_MS, signal: this.abort.signal, logger,
+    });
+  }
+
+  /** A copy of the latest main branch, without `.env` files, dependencies or the repository's own hooks. */
+  private async withCheckout<T>(order: WorkOrderRecord, repoRoot: string, run: (checkout: Git, sha: string) => Promise<T>): Promise<T> {
+    const repo = new Git(repoRoot, this.opts.execCmd ?? defaultExecCmd);
+    const target = await resolveLatestMainTarget(repo, await repo.main(await repo.branch() ?? ''));
+    if (!target) throw new Error('Cannot find the main branch');
+    const dir = path.join(this.opts.homeDir, '.local/state/shipbox/checks', sanitizeWorktreeSeg(order.id));
+    const remove = () => repo.run('worktree', 'remove', '--force', dir);
+    await remove();
+    try {
+      const added = await repo.run('-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--force', '--detach', dir, target.sha);
+      if (added.exitCode) throw new Error('无法创建核查用的代码副本：' + added.stderr.trim().slice(-300));
+      return await run(new Git(dir, repo.exec), target.sha);
+    } finally {
+      await remove();
+    }
+  }
+
+  private async assertUnchanged(before: WorkOrderRecord, { feedback }: CheckSubject) {
+    const { store, inbox } = this.opts;
+    const fresh = feedback && await inbox.getFeedback(feedback.id);
+    const latest = store.getWorkOrder(before.id);
+    const lastMessage = (thread: typeof feedback | undefined) => thread?.messages?.findLast(message => message.role !== 'system')?.id;
+    if (!sameExecution(before, latest) || latest.updatedAt !== before.updatedAt
+      || (feedback && (fresh?.status !== feedback.status || fresh.confirmedAt !== feedback.confirmedAt || lastMessage(fresh) !== lastMessage(feedback)))) {
+      throw new InputChangedError('核查期间工单或对话有更新，结论作废');
+    }
+  }
+
+  private async apply(order: WorkOrderRecord, { feedback, openOrders }: CheckSubject, found: CheckVerdict, reply: Reply) {
+    const { store, inbox, logger } = this.opts;
+    const evidence = formatEvidence(found.evidence);
+    const facts = {
+      nextStep: null, workerError: null, triageModel: reply.model,
+      triageCostCny: sumCostCny(order.triageCostCny, reply.costCny), updatedAt: this.iso(),
+    };
+    /** The verdict, its cost and its evidence are stored together with the change it causes. */
+    const conclude = (label: string, patch: Parameters<typeof updateWorkOrderMetadata>[2]) => {
+      const triageReason = `[核查] ${label}：${found.summary}`;
+      const saved = updateWorkOrderMetadata(store, order.id, { ...facts, triageReason, ...patch }, order.executionEpoch);
+      this.record(order, 'check_completed', reply, { summary: [triageReason, evidence].filter(Boolean).join('\n') });
+      return saved;
+    };
+    const close = { store, inbox, flushNow: true, logger, nowFn: this.opts.nowFn };
+    const accept = async () => {
+      // If this fails, the next scan repeats it.
+      if (feedback && isUnconfirmedObservation(feedback)) await inbox.reviewObservation?.(feedback.id, 'confirm').catch(() => false);
+    };
+
+    // A person vouched for it, or it was closed before and came back. A worker looks at it.
+    const vouched = Boolean(feedback?.confirmedAt) || store.listWorkOrderEvents(order.id).some(event => event.kind === 'reopened');
+    if (found.verdict === 'rejected' && !vouched) {
+      const note = feedback && isPersonReport(feedback) ? safeText(found.reply ?? undefined) ?? FALLBACK_REPLY : `${found.summary}\n${evidence}`.slice(0, 2000);
+      await closeWorkOrderAndSyncCloud({
+        ...close, workOrder: order, status: 'dropped', triageSummary: `${found.summary}\n${evidence}`,
+        beforeClose: () => { conclude('不属实', { triageRoute: 'ignore' }); },
+        updateStatusPayload: { status: 'wontfix', resolutionNote: note },
+      });
+      return;
+    }
+    if (found.verdict === 'decision') {
+      const brief = [
+        `需要决定：${found.question}`, ...found.options.map((option, i) => `${i + 1}. ${option}`),
+        found.recommendation && `建议：${found.recommendation}`, `背景：${found.summary}`, evidence,
+      ].filter(Boolean).join('\n').slice(0, 2000);
+      await collectRequirement({
+        ...close, workOrder: { ...order, title: found.title }, beforeClose: () => { conclude('需要决定', {}); },
+      }, { brief });
+      return accept();
+    }
+    const target = found.verdict === 'duplicate' && openOrders.find(o => o.id === found.duplicateOf);
+    if (target && this.link(order, target, () => conclude(`与 ${target.id} 重复`, { triageRoute: 'merge' }))) return accept();
+    conclude(found.verdict === 'confirmed' ? '属实' : '未能证实，先复现', {
+      title: found.title, track: found.track, triageRoute: 'auto_acp', workerTier: 'standard',
+      triageSummary: [found.summary, evidence].filter(Boolean).join('\n'),
+      acceptance: found.acceptance ?? REPRODUCE,
+    });
+    await accept();
+  }
+
+  /** Move the report to the order that already covers it. False if that order moved on meanwhile. */
+  private link(order: WorkOrderRecord, target: WorkOrderRecord, conclude: () => WorkOrderRecord) {
+    const { store } = this.opts;
+    try {
+      store.atomic(() => {
+        const note = `[已聚合 ${order.id}] ${conclude().triageReason}`;
+        transitionWorkOrder(store, { ...head(order), status: 'dropped', triageSummary: `已并入 ${target.id}` }, { expectedEpoch: order.executionEpoch });
+        for (const threadId of collectWorkOrderThreadIds(order)) {
+          const linked = store.tryLinkThreadToWorkOrder(target.id, threadId, {
+            appendTriageSummary: note, messageId: store.lastThreadMessageId(order.id, threadId) ?? undefined,
+          });
+          if (!linked) throw new InputChangedError('The target order moved on');
+          if (linked.activeRunId) store.operatorNotes.add(linked.id, note, this.iso(), threadId);
+        }
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof InputChangedError) return false;
+      throw error;
+    }
+  }
+}
+
+const head = ({ id, appId, title, track }: WorkOrderRecord) => ({ id, appId, title, track });

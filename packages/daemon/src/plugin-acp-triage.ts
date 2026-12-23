@@ -8,6 +8,8 @@ import { eligibleIntake, enqueueStep, intakeEnabled, intakeEngine, makeIntakeSte
 import { enqueueCloudSync, flushCloudOutbox } from './cloud-outbox';
 import { classify } from './triage-classification';
 import { routeSplitParentReply } from './triage-split-reply';
+import { checksEnabled } from './intake-check-plan';
+import { isPersonReport } from './requirement-handoff';
 import { isSplitParent } from './work-order-split-schedule';
 import { formatFeedbackAttachmentsLines, formatReporterNoteBody } from './feedback-media';
 import type { loadDaemonHooks } from './hooks';
@@ -305,7 +307,9 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   }
 
   const followUp = canRun && !splitParent ? verdict.followUp : null;
-  const draft = route === 'reply_user' && triage.autoReplyNeedsInfo && !splitParent ? verdict.replyDraft : null;
+  // An agent or a monitor will not answer. The order parks, and an automatic check takes it from there.
+  const answerable = !checksEnabled(policy) || !feedback || isPersonReport(feedback);
+  const draft = route === 'reply_user' && triage.autoReplyNeedsInfo && !splitParent && answerable ? verdict.replyDraft : null;
   const timeout = triageTimedOut(modelResult?.failure?.message);
   const live = triage.intakeMode === 'live';
   const trackFailure = !!modelResult?.failure && (timeout || timeoutRetry) && intakeEnabled(policy,true);

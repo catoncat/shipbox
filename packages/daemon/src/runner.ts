@@ -2,6 +2,7 @@ import { createDaemonLogger, errMsg, loadDaemonGlobalConfig, resolveHomeDir } fr
 import { AcpTriageSessionPool } from './acp-client';
 import type { ExecCmdFn } from './exec';
 import type { ExecutionResolveContext } from './execution';
+import { IntakeCheck } from './intake-check';
 import { createDaemonHooksPlugin } from './hooks';
 import { DEFAULT_AVAILABLE_MODELS, startDaemonHttpServer, type DaemonRestartResponse, type CloudFeedbackFilter } from './http-api';
 import { configureSplitLimits } from './work-order-split';
@@ -169,7 +170,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     });
     return true;
   };
-  const recovery = new WorkRecovery({
+  const automatic: ConstructorParameters<typeof WorkRecovery>[0] & { inbox: typeof inbox } = {
     ...local, inbox, appId, workerManager, resolvePolicy, resolveRepoRoot,
     paused: () => stopping || !!restart,
     repairedAt: fault => repairedAt(homeDir, fault),
@@ -177,9 +178,18 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       const { outcome } = await healer.reportIncident(incident);
       return !['failed', 'skipped_busy', 'skipped_rate_limit', 'skipped_quota_exhausted'].includes(outcome);
     } : undefined,
+  };
+  const recovery = new WorkRecovery(automatic);
+  const checks = new IntakeCheck({
+    ...automatic, executionResolver, listCloudFeedback,
+    listApps: () => {
+      const { repoPaths, perApp } = readConfig();
+      return appId ? [appId] : [...new Set([...Object.keys(repoPaths ?? {}), ...Object.keys(perApp ?? {})])];
+    },
   });
   const reconciler = new DaemonReconciler({
-    recover: () => recovery.runOnce(),
+    // Work that already started goes first.
+    recover: async () => { await recovery.runOnce(); await checks.runOnce(); },
     followIntake: () => followIntake({ ...shared, store, logger, appId, triagePool, resumeQueuedWorkOrder, onIncident }),
     allowIntake: app => {
       const p = resolvePolicy(app);
@@ -324,7 +334,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
         return result;
       },
       onRequestRestart: requestRestart,
-      getRecovery: wo => recovery.view(wo),
+      getRecovery: wo => recovery.view(wo) ?? checks.view(wo),
     });
   }
 
@@ -373,6 +383,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     reconciler.stop();
     // Preserve the restart acknowledgement while stopping new requests.
     await http?.close(!restart);
+    await checks.dispose();
     await workerManager.dispose();
     await triagePool.close();
     store.close();

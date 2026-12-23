@@ -375,6 +375,7 @@ async function runDaemonAnalyzeSubcommand(argv: readonly string[]): Promise<numb
 const TRIAGE_BOOL_FLAGS = [
   ['auto-bugfix', 'autoRunBugfix'], ['auto-reply', 'autoReplyNeedsInfo'], ['auto-close-noise', 'autoCloseNoise'],
   ['include-screenshot', 'includeScreenshot'], ['autonomous', 'autonomousDefault'], ['auto-append-rex', 'autoAppendRex'],
+  ['auto-check', 'autoCheck'],
 ] as const;
 
 async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<number> {
@@ -388,7 +389,7 @@ async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<numbe
       'heavy-worker-model': { type: 'string' }, 'no-heavy-worker-model': { type: 'boolean' },
       'auto-bugfix': { type: 'string' }, 'auto-reply': { type: 'string' },
       'auto-close-noise': { type: 'string' }, 'include-screenshot': { type: 'string' },
-      autonomous: { type: 'string' }, 'auto-append-rex': { type: 'string' }, 'auto-ship': { type: 'string' }, 'auto-recover': { type: 'string' }, json: { type: 'boolean', default: false },
+      autonomous: { type: 'string' }, 'auto-append-rex': { type: 'string' }, 'auto-ship': { type: 'string' }, 'auto-recover': { type: 'string' }, 'auto-check': { type: 'string' }, json: { type: 'boolean', default: false },
     },
   });
   const appId = parsed.values.app ? parseAppId(parsed.values.app) : undefined;
@@ -475,7 +476,7 @@ async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<numbe
       `Policy (${scope}) mode=${resolved.mode} httpPort=${resolved.httpPort} engine=${resolved.triage.engine} runner=${resolved.dispatch.runner} maxWorkers=${resolved.dispatch.maxConcurrentWorkers}`,
       `  triageModel=${resolved.triage.model || '(default)'} workerModel.A=${resolved.dispatch.workerModelByTrack.A || '(default)'} workerModel.B=${resolved.dispatch.workerModelByTrack.B || '(default)'}${resolved.hooksModule ? ` hooks=${resolved.hooksModule}` : ''}`,
       `  economyWorkerModel=${resolved.dispatch.economyWorkerModel ?? '(disabled)'} heavyWorkerModel=${resolved.dispatch.heavyWorkerModel ?? '(disabled)'}`,
-      `  autonomous=${resolved.triage.autonomousDefault} autoAppendRex=${resolved.triage.autoAppendRex} autoShip=${resolved.dispatch.allowAutoShip} autoRecover=${resolved.dispatch.autoRecover} autoBugfix=${resolved.triage.autoRunBugfix} autoReply=${resolved.triage.autoReplyNeedsInfo} autoCloseNoise=${resolved.triage.autoCloseNoise} includeScreenshot=${resolved.triage.includeScreenshot}`,
+      `  autonomous=${resolved.triage.autonomousDefault} autoAppendRex=${resolved.triage.autoAppendRex} autoShip=${resolved.dispatch.allowAutoShip} autoRecover=${resolved.dispatch.autoRecover} autoCheck=${resolved.triage.autoCheck} autoBugfix=${resolved.triage.autoRunBugfix} autoReply=${resolved.triage.autoReplyNeedsInfo} autoCloseNoise=${resolved.triage.autoCloseNoise} includeScreenshot=${resolved.triage.includeScreenshot}`,
       '',
     ].join('\n'));
   }

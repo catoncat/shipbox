@@ -1,0 +1,123 @@
+import { isClosedFeedbackStatus, isUnconfirmedObservation, sourceLabels } from '@shipbox/core';
+import { errMsg } from './env';
+import { listErrorFamilies, resolveErrorFamily, type ErrorFamily } from './error-families';
+import type { CloudFeedbackFilter } from './http-api';
+import type { InboxAdminClient } from './inbox-client';
+import { DAY, ERROR_ORDER_PREFIX, MAX_AGE_MS } from './intake-check-plan';
+import { cleanOneLine } from './triage-prompt';
+import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
+import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
+
+/** One occurrence can be a dropped connection or a browser extension. */
+const MIN_OCCURRENCES = 3;
+const PAGE_SIZE = 100;
+
+interface Observation {
+  readonly id: string; readonly appId: string; readonly title?: string | null; readonly messagePreview?: string;
+  readonly status: string; readonly source?: string | null; readonly confirmedAt?: string; readonly createdAt: string;
+}
+
+export interface IntakeSourcesOptions {
+  readonly store: DaemonStoreApi;
+  readonly inbox: InboxAdminClient;
+  readonly listCloudFeedback: (filter: CloudFeedbackFilter) => Promise<readonly Observation[]>;
+  readonly logger: DaemonLogger;
+}
+
+/** A finding or an error that no order covers yet. */
+export type NewInput =
+  | { readonly kind: 'finding'; readonly appId: string; readonly at: number; readonly observation: Observation }
+  | { readonly kind: 'error'; readonly appId: string; readonly at: number; readonly family: ErrorFamily; readonly orderId: string };
+
+export const isErrorOrder = (wo: Pick<WorkOrderRecord, 'id'>) => wo.id.startsWith(ERROR_ORDER_PREFIX);
+export const errorFamilyId = (wo: Pick<WorkOrderRecord, 'id'>) => wo.id.slice(ERROR_ORDER_PREFIX.length).split('_')[0]!;
+const errorOrderId = (familyId: string, episode: number) => ERROR_ORDER_PREFIX + familyId + (episode > 1 ? '_' + episode : '');
+
+/** Every order this error ever had, oldest first. The id is the claim, so a second scan or a restart finds the same order. */
+export function errorOrders(store: DaemonStoreApi, familyId: string): WorkOrderRecord[] {
+  const orders: WorkOrderRecord[] = [];
+  for (;;) {
+    const order = store.getWorkOrder(errorOrderId(familyId, orders.length + 1));
+    if (!order) return orders;
+    orders.push(order);
+  }
+}
+
+async function findings({ store, inbox, listCloudFeedback }: IntakeSourcesOptions, appId: string, now: number): Promise<NewInput[]> {
+  const found: NewInput[] = [];
+  for (const observation of await listCloudFeedback({ appId, source: 'observations', status: 'open', limit: PAGE_SIZE })) {
+    if (observation.appId !== appId || !isUnconfirmedObservation(observation) || isClosedFeedbackStatus(observation.status)) continue;
+    const order = store.findWorkOrderForThread(appId, observation.id);
+    if (!order) {
+      const at = Date.parse(observation.createdAt);
+      if (now - at <= MAX_AGE_MS) found.push({ kind: 'finding', appId, at, observation });
+      continue;
+    }
+    // The order went on, but the inbox did not hear about it. A linked order counts too.
+    const accepted = order.status !== 'dropped' && (order.id !== 'wo_' + observation.id
+      || store.listWorkOrderEvents(order.id).some(event => event.kind === 'check_completed'));
+    if (accepted) await inbox.reviewObservation?.(observation.id, 'confirm');
+  }
+  return found;
+}
+
+async function errors({ store, inbox, logger }: IntakeSourcesOptions, appId: string, now: number): Promise<NewInput[]> {
+  if (!inbox.errors) return [];
+  const found: NewInput[] = [];
+  for (const family of (await listErrorFamilies(inbox.errors, [appId])).items) {
+    const orders = errorOrders(store, family.id);
+    const last = orders.at(-1);
+    const seenAt = Date.parse(family.lastSeenAt);
+    if (last && !isTerminalWorkOrderStatus(last.status)) continue;
+    if (last) {
+      // Pages that were open before the delivery keep reporting for a while.
+      const quietUntil = Date.parse(last.updatedAt) + DAY * 2 ** (orders.length - 1);
+      if (seenAt <= quietUntil) {
+        if (seenAt > Date.parse(last.updatedAt) && now < quietUntil) continue;
+        const rejected = last.status === 'dropped' && last.triageRoute === 'ignore';
+        await resolveErrorFamily(inbox.errors, family.fingerprint, { keepForRelease: rejected })
+          .catch(error => logger.warn('Could not resolve an error whose order ended', { workOrderId: last.id, error: errMsg(error) }));
+        continue;
+      }
+    }
+    if (family.count < MIN_OCCURRENCES || now - seenAt > MAX_AGE_MS) continue;
+    found.push({ kind: 'error', appId, at: seenAt, family, orderId: errorOrderId(family.id, orders.length + 1) });
+  }
+  return found;
+}
+
+/** New inputs of one app, findings before errors. Also tells the inbox about orders that moved on without it. */
+export async function scanInputs(opts: IntakeSourcesOptions, appId: string, now: number): Promise<NewInput[]> {
+  const parts = await Promise.all([findings, errors].map(scan => scan(opts, appId, now).catch(error => {
+    opts.logger.warn('Could not look for new inputs', { appId, error: errMsg(error) });
+    return [];
+  })));
+  return parts.flat();
+}
+
+/** Create the parked order just before its check starts. Null if the input is gone or already has an order. */
+export async function claimInput({ store, inbox }: IntakeSourcesOptions, input: NewInput): Promise<WorkOrderRecord | null> {
+  const { appId } = input;
+  const base = { appId, kind: 'feedback', status: 'needs_human', track: 'B', triageRoute: 'needs_human' } as const;
+  if (input.kind === 'error') {
+    return store.getWorkOrder(input.orderId) ? null : transitionWorkOrder(store, {
+      ...base, id: input.orderId, title: cleanOneLine(input.family.title, 140) || '系统异常',
+      triageReason: `[${sourceLabels.error}] 已出现 ${input.family.count} 次，等待核查`,
+    });
+  }
+  const { id } = input.observation;
+  // The list can be minutes old. A person may have confirmed or dismissed it since.
+  const feedback = await inbox.getFeedback(id);
+  if (!feedback || !isUnconfirmedObservation(feedback) || isClosedFeedbackStatus(feedback.status)) return null;
+  return store.atomic(() => {
+    if (store.findWorkOrderForThread(appId, id)) return null;
+    const order = transitionWorkOrder(store, {
+      ...base, id: 'wo_' + id, title: cleanOneLine(feedback.title || feedback.message, 140) || 'Finding ' + id,
+      primaryThreadId: id, threadIds: [id], createdAt: feedback.createdAt,
+      triageReason: `[${sourceLabels[feedback.source ?? ''] ?? '线索'}] 等待核查`,
+    });
+    const last = feedback.messages?.findLast(message => message.role !== 'system');
+    if (last) store.recordThreadMessage(order.id, id, last.id);
+    return order;
+  });
+}

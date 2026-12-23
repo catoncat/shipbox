@@ -277,7 +277,10 @@ export type WorkOrderEventKind =
   | 'shipped'
   | 'dropped'
   | 'rex_attached'
-  | 'status_changed';
+  | 'status_changed'
+  | 'check_started'
+  | 'check_completed'
+  | 'check_failed';
 
 export interface WorkOrderEventRecord {
   readonly id: number;
@@ -300,7 +303,7 @@ export type InsertWorkOrderEventInput = Omit<WorkOrderEventRecord, 'id' | 'creat
   readonly createdAt?: string;
 };
 
-export type WorkOrderRoundTrigger = 'initial' | 'rework' | 'followup' | 'retry' | 'rex' | 'manual' | 'research' | 'recover' | 'rebuild';
+export type WorkOrderRoundTrigger = 'initial' | 'rework' | 'followup' | 'retry' | 'rex' | 'manual' | 'research' | 'recover' | 'rebuild' | 'check';
 export type WorkOrderRoundOutcome =
   | 'running' | 'queued' | 'shipped' | 'needs_info' | 'ready_review' | 'failed' | 'cancelled' | 'dropped' | 'open' | 'researched' | 'deferred';
 
@@ -440,6 +443,8 @@ export interface TriagePolicyConfig {
   readonly autoRunBugfix: boolean;
   readonly autoAppendRex: boolean;
   readonly autonomousDefault: boolean;
+  /** Check findings, errors and parked orders against the code without a person. See docs/auto-check.md. */
+  readonly autoCheck: boolean;
   readonly promptAppend: string;
   readonly injectSkills: readonly string[];
 }

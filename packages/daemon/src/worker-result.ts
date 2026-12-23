@@ -16,7 +16,7 @@ import {
   assertExecutionOwner, claimWorkOrderExecution, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata,
 } from './work-order-transitions';
 import { formatWorkerSummary, readWorkerDirectives } from './worker-directives';
-import { collectRequirement, requirementFrom } from './requirement-handoff';
+import { collectRequirement, isPersonReport, requirementFrom } from './requirement-handoff';
 import { workerResult, WorkOrderCancelledError, type AcpWorkerRunResult } from './worker-runtime';
 import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, Git, readGitHead, sanitizeWorktreeBranch, type WorktreeCleanupResult,
@@ -98,6 +98,8 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   if (awaitingInput() && !canDeferNotesToDelivery) return hold();
   if (protocol.kind === 'invalid') return invalid(protocol.reason);
 
+  // Nobody watches an order that a check started, so a decision may not wait here either.
+  const unattended = opts.autoRecover || store.listWorkOrderEvents(wo.id).some(event => event.kind === 'check_completed');
   if (question) {
     if (wo.parentId) {
       return park('needs_info', rawSummary + '\n\n[子单提出业务追问，等待母单汇总：' + question.body + ']', {
@@ -106,7 +108,8 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     }
     const threadId = resolvePrimaryThreadId(owner()) ?? opts.primaryThreadId;
     let delivered = false;
-    if ((opts.autoReplyNeedsInfo ?? true) && inbox && threadId) {
+    const source = unattended && threadId ? await inbox?.getFeedback(threadId).catch(() => null) : null;
+    if ((opts.autoReplyNeedsInfo ?? true) && inbox && threadId && (!source || isPersonReport(source))) {
       delivered = await inbox.replyFeedback(threadId, {
         body: question.body, status: 'needs_info', expectedMessageId: store.lastThreadMessageId(wo.id, threadId),
         ...(question.quickReplies.length ? { quickReplies: question.quickReplies } : {}),
@@ -115,7 +118,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
         return false;
       });
     }
-    if (!delivered && opts.autoRecover) {
+    if (!delivered && unattended) {
       const workOrder = await collectRequirement({
         store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
         workerSummary: rawSummary + '\n\n[业务追问未能送达用户，已转入需求池]',
@@ -129,7 +132,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const head = await readGitHead(worktreePath, execCmd);
   const base = baseMainHead ?? await readGitHead(repoRoot, execCmd);
   const zeroCommits = Boolean(head && base && (head === base || await new Git(worktreePath, execCmd).contains(head, base)));
-  if (defer && protocol.kind === 'valid' && !zeroCommits && opts.autoRecover && !wo.parentId) {
+  if (defer && protocol.kind === 'valid' && !zeroCommits && unattended && !wo.parentId) {
     const workOrder = await collectRequirement({
       store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
       workerSummary: rawSummary + '\n\n[需要产品决定，已转入需求池 · 分支上的提交已保留]',
@@ -175,6 +178,13 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     return workerResult(workOrder, 'completed', costCny);
   }
 
+  if (noCode && empty && !wo.parentId && !resolvePrimaryThreadId(fresh)) {
+    // A captured error has no reporter to answer, and there is nothing to deliver.
+    const { workOrder } = await closeWorkOrderAndSyncCloud({
+      ...close, status: 'shipped', resolutionKind: 'answered_no_code', workerSummary: rawSummary + '\n\n[无需改代码 · 已结单]',
+    });
+    return workerResult(workOrder, 'completed', costCny);
+  }
   if (autoShip && cleanup.reason === 'kept_unmerged') {
     return runDeliveryPipeline({ ...opts, wo: fresh, expectedEpoch, rawSummary }, protocol);
   }

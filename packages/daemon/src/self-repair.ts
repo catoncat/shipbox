@@ -18,7 +18,7 @@ const GATES = ['typecheck', 'test', 'verify:state'];
 /** A repair must pass the existing checks, so it may not touch them, its own guards or the recovery limits. */
 const PROTECTED = [
   /^(?:\.github|\.agents|scripts)\//, /(?:^|\/)(?:package\.json|bun\.lockb?|bunfig\.toml|tsconfig[^/]*\.json|\.oxlintrc\.json|AGENTS\.md)$/,
-  /^packages\/daemon\/src\/(?:self-repair|self-heal[^/]*|recovery-plan)\.ts$/, /(?:^|\/)\.env/,
+  /^packages\/daemon\/src\/(?:self-repair|self-heal[^/]*|recovery-plan|intake-check-plan)\.ts$/, /(?:^|\/)\.env/,
 ];
 const TEST_FILE = /(?:^|\/)tests?\/|\.test\.[jt]sx?$/;
 const SCHEMA = /^[+-].*(?:CREATE|ALTER|DROP)\s+(?:TABLE|INDEX|TRIGGER)|^[+-].*\bPRAGMA\b/im;

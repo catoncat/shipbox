@@ -9,6 +9,9 @@ export interface RequirementBrief {
   readonly userSummary?: string;
 }
 
+/** Only these reports have somebody who can answer a question. */
+export const isPersonReport = ({ source }: { readonly source?: string | null }) => source === 'user' || source === 'delegated';
+
 type Directives = Pick<ReturnType<typeof readWorkerDirectives>, 'question' | 'defer'>;
 
 /** A decision the pipeline may not make. A question nobody received is one too. */

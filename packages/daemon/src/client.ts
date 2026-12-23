@@ -37,12 +37,13 @@ export interface WorkOrderIssue {
 /** Why automatic recovery gave up. */
 export type WorkOrderRecoveryStop = 'attempts' | 'budget' | 'stale' | 'environment' | 'unverifiable' | 'edited' | 'reverted';
 
-/** What the daemon will do next with a stopped order. Null when automatic recovery is off or does not apply. */
+/** What the daemon will do next with a stopped order. Null when nothing automatic applies. */
 export interface WorkOrderRecovery {
-  readonly state: 'scheduled' | 'waiting_main' | 'stopped';
-  readonly cause: WorkOrderIssueCode | 'new_note' | 'split_plan';
+  readonly state: 'scheduled' | 'waiting_main' | 'checking' | 'stopped';
+  /** `unchecked` and `confirmed` belong to orders that no worker has touched yet. */
+  readonly cause: WorkOrderIssueCode | 'new_note' | 'split_plan' | 'unchecked' | 'confirmed';
   /** Null once recovery has stopped. */
-  readonly action: 'resume' | 'rebuild' | 'ship' | 'split' | null;
+  readonly action: 'resume' | 'rebuild' | 'ship' | 'split' | 'check' | 'start' | null;
   /** Automatic runs since a person last acted. */
   readonly attempt: number;
   /** The earliest time of the next step. A shared outage or a busy queue can delay it. */

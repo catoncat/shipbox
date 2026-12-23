@@ -42,10 +42,20 @@ export class RunRepo {
       : this.db.query<WorkOrderRun, [string]>(`${selectRun} WHERE work_order_id = ? ORDER BY started_at, rowid`).all(workOrderId);
   }
 
+  /** Recovery, checks, and the first runs that checks started. */
   automaticCostSince(startedAt: string): number {
     return this.db.query<{ total: number }, [string]>(
-      `SELECT COALESCE(SUM(cost_cny), 0) AS total FROM work_order_runs WHERE trigger IN ('recover', 'rebuild') AND started_at >= ?`,
+      `SELECT (SELECT COALESCE(SUM(cost_cny), 0) FROM work_order_runs WHERE trigger IN ('recover', 'rebuild', 'check') AND started_at >= ?1)
+        + (SELECT COALESCE(SUM(cost_cny), 0) FROM work_order_events WHERE kind IN ('check_completed', 'check_failed') AND created_at >= ?1) AS total`,
     ).get(startedAt)!.total;
+  }
+
+  /** The orders of an app whose check started since then, once per check. */
+  checksSince(appId: string, startedAt: string): string[] {
+    return this.db.query<{ id: string }, [string, string]>(
+      `SELECT wo.id FROM work_order_events e JOIN work_orders wo ON wo.id = e.work_order_id
+       WHERE e.kind = 'check_started' AND wo.app_id = ? AND e.created_at >= ?`,
+    ).all(appId, startedAt).map(row => row.id);
   }
 
   save(run: WorkOrderRun): void {

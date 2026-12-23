@@ -13,6 +13,8 @@ const INTAKE_TURN_MS = 15 * MINUTE;
 const MAX_ATTEMPTS = 3;
 /** An input that waited longer than this before its first check stays with a person. */
 export const MAX_AGE_MS = 3 * DAY;
+/** As in automatic recovery, a long outage ends with a person. */
+const MAX_OUTAGE_MS = 10 * DAY;
 export const DAILY_CHECKS = 20;
 export const DAILY_ERROR_CHECKS = 10;
 /** Checks stop at this share of the daily limit for automatic work. Recovery of started work keeps the rest. */
@@ -52,8 +54,10 @@ export function planCheck(
   if (!checksEnabled(policy) || wo.status !== 'needs_human' || wo.kind === 'requirement' || wo.activeRunId || wo.manualControl
     || wo.parentId || wo.splitPlan || isRexHandoffRef(wo.sessionRef) || isSplitParent(store, wo) || workerRan(store, wo)) return null;
   const changedAt = Date.parse(wo.updatedAt);
-  // A new message or an edit makes earlier checks obsolete.
-  const checks = store.listWorkOrderEvents(wo.id).filter(event => isCheckEvent(event) && Date.parse(event.createdAt) >= changedAt);
+  // A new message, an edit or a reopening makes earlier checks obsolete.
+  const history = store.listWorkOrderEvents(wo.id);
+  const checks = history.slice(history.findLastIndex(event => event.kind === 'reopened') + 1)
+    .filter(event => isCheckEvent(event) && Date.parse(event.createdAt) >= changedAt);
   const last = checks.at(-1);
   if (last?.kind === 'check_completed') {
     if (wo.triageRoute !== 'auto_acp' || !mayStart(policy, wo)) return null;
@@ -69,7 +73,7 @@ export function planCheck(
   const stop = (reason: 'attempts' | 'stale'): WorkOrderRecovery =>
     ({ state: 'stopped', cause, action: null, attempt, nextAt: null, reason });
   if (attempt >= MAX_ATTEMPTS) return stop('attempts');
-  if (!last && now - changedAt > MAX_AGE_MS) return stop('stale');
+  if (now - changedAt > (last ? MAX_OUTAGE_MS : MAX_AGE_MS)) return stop('stale');
   const step = wo.nextStep;
   const at = last ? Date.parse(last.createdAt) + waitAfter(last.error ?? '', failed.length)
     : step && step.kind !== 'review' && step.kind !== 'owner' ? Date.parse(step.since) + INTAKE_TURN_MS : changedAt;

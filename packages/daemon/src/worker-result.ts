@@ -178,18 +178,18 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     return workerResult(workOrder, 'completed', costCny);
   }
 
-  if (noCode && empty && !wo.parentId && !resolvePrimaryThreadId(fresh)) {
-    // A captured error has no reporter to answer, and there is nothing to deliver.
-    const { workOrder } = await closeWorkOrderAndSyncCloud({
-      ...close, status: 'shipped', resolutionKind: 'answered_no_code', workerSummary: rawSummary + '\n\n[无需改代码 · 已结单]',
-    });
-    return workerResult(workOrder, 'completed', costCny);
-  }
   if (autoShip && cleanup.reason === 'kept_unmerged') {
     return runDeliveryPipeline({ ...opts, wo: fresh, expectedEpoch, rawSummary }, protocol);
   }
   if (autoShip && noCode && empty) {
     const threadId = resolvePrimaryThreadId(fresh);
+    if (!threadId && unattended && !wo.parentId) {
+      // A captured error has no reporter to answer, and there is nothing to deliver.
+      const { workOrder } = await closeWorkOrderAndSyncCloud({
+        ...close, status: 'shipped', resolutionKind: 'answered_no_code', workerSummary: rawSummary + '\n\n[无需改代码 · 已结单]',
+      });
+      return workerResult(workOrder, 'completed', costCny);
+    }
     if (!threadId) return park('ready_review', rawSummary);
     const row = store.atomic(() => {
       const { id, appId, title, track, status, activeRunId } = owner();

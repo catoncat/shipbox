@@ -19,6 +19,8 @@ export interface CheckVerdict {
   readonly summary: string;
   readonly acceptance: string | null;
   readonly track: 'A' | 'B';
+  /** Which data or money rule a change would touch. Only the owner may decide that. */
+  readonly reserved: string | null;
   readonly evidence: readonly CheckEvidence[];
   readonly question: string | null;
   readonly options: readonly string[];
@@ -116,15 +118,21 @@ export function readCheckVerdict(reply: string): CheckVerdict {
     const file = text(item?.file, 300), quote = text(item?.quote, 400);
     return file && quote ? [{ file: file.replace(/^\.\//, ''), quote, line: Number.isInteger(item.line) ? item.line : null }] : [];
   });
-  const reserved = works && (raw.changesAccess || raw.changesMoney);
   const question = text(raw.question, 500);
   if (verdict === 'decision' && !question) throw new Error('核查结果没有写明需要决定的问题');
-  return {
-    verdict: reserved ? 'decision' : verdict, title, summary, acceptance, track: raw.track === 'B' ? 'B' : 'A', evidence,
-    question: question ?? (reserved ? `是否同意这项改动？它会影响${raw.changesAccess ? '谁能看到或操作哪些数据' : '金额或计费的算法'}。` : null),
+  const found: CheckVerdict = {
+    verdict, title, summary, acceptance, track: raw.track === 'B' ? 'B' : 'A', evidence,
+    reserved: raw.changesAccess ? '谁能看到或操作哪些数据' : raw.changesMoney ? '金额或计费的算法' : null, question,
     options: (Array.isArray(raw.options) ? raw.options : []).slice(0, 4).flatMap(option => text(option, 300) ?? []),
     recommendation: text(raw.recommendation, 500), reply: text(raw.reply, 360), duplicateOf: text(raw.duplicateOf, 120),
   };
+  return works ? asWork(found, verdict) : found;
+}
+
+/** Send it to a worker, or to the owner if the change is not Shipbox's to decide. */
+export function asWork(found: CheckVerdict, verdict: 'confirmed' | 'unclear' = 'unclear'): CheckVerdict {
+  if (!found.reserved) return { ...found, verdict };
+  return { ...found, verdict: 'decision', question: found.question ?? `是否同意这项改动？它会影响${found.reserved}。` };
 }
 
 /** Closing an input, or changing code that is named for permissions or money, takes a second opinion. */
@@ -135,11 +143,12 @@ export function needsSecondCheck({ verdict, evidence }: CheckVerdict): boolean {
   return reasons.some(reason => /auth-security|billing-money/.test(reason));
 }
 
-/** Either check may ask for a decision. Only both together may reject. */
+/** Either check may ask for a decision or say that the change is reserved. Only both together may reject. */
 export function combineVerdicts(first: CheckVerdict, second: CheckVerdict): CheckVerdict {
-  if (first.verdict === 'decision') return first;
-  if (second.verdict === 'decision' || first.verdict === 'rejected') return second.verdict === 'rejected' ? first : second;
-  return first;
+  if (first.verdict === 'decision' || second.verdict === 'decision') return first.verdict === 'decision' ? first : second;
+  const chosen = first.verdict === 'rejected' && second.verdict !== 'rejected' ? second : first;
+  const found = { ...chosen, reserved: first.reserved ?? second.reserved };
+  return found.verdict === 'confirmed' || found.verdict === 'unclear' ? asWork(found, found.verdict) : found;
 }
 
 const squeeze = (value: string) => value.replace(/\s+/g, ' ').trim();

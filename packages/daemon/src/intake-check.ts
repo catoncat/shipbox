@@ -13,7 +13,7 @@ import {
   CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isOutage, planCheck, waitAfter,
 } from './intake-check-plan';
 import {
-  buildCheckPrompt, CHECK_INSTRUCTIONS, combineVerdicts, evidenceHolds, formatEvidence, needsSecondCheck, readCheckVerdict,
+  asWork, buildCheckPrompt, CHECK_INSTRUCTIONS, combineVerdicts, evidenceHolds, formatEvidence, needsSecondCheck, readCheckVerdict,
   type CheckSubject, type CheckVerdict,
 } from './intake-check-protocol';
 import { claimInput, errorFamilyId, errorOrders, isErrorOrder, scanInputs, type IntakeSourcesOptions, type NewInput } from './intake-sources';
@@ -47,7 +47,6 @@ export interface IntakeCheckOptions extends Omit<OrderAction, 'workOrderId' | 'i
   readonly resolveRepoRoot: (appId: string) => string | null;
   /** True while the daemon stops or drains. */
   readonly paused: () => boolean;
-  readonly nowFn?: () => number;
   /** Self-heal. Resolves to false if it wants to hear about the order again later. */
   readonly onExhausted?: (incident: SelfHealIncident) => Promise<boolean>;
   /** When Shipbox was last repaired for this fault. */
@@ -72,9 +71,6 @@ export class IntakeCheck {
 
   constructor(private readonly opts: IntakeCheckOptions) {}
 
-  private now() { return (this.opts.nowFn ?? Date.now)(); }
-  private iso() { return new Date(this.now()).toISOString(); }
-
   /** The next step as a console should show it. */
   view(wo: WorkOrderRecord): WorkOrderRecovery | null {
     if (wo.status !== 'needs_human') return null;
@@ -85,7 +81,7 @@ export class IntakeCheck {
   /** A repair of Shipbox gives each order that gave up with that fault one more check. */
   private plan(wo: WorkOrderRecord, policy: ResolvedDaemonPolicy): WorkOrderRecovery | null {
     const { store, repairedAt } = this.opts;
-    const step = planCheck(store, wo, policy, this.now());
+    const step = planCheck(store, wo, policy, Date.now());
     if (step?.reason !== 'attempts' || !repairedAt) return step;
     const last = store.listWorkOrderEvents(wo.id).at(-1)!;
     const at = repairedAt(faultKey(wo.appId, step, last.error));
@@ -99,12 +95,12 @@ export class IntakeCheck {
     if (paused() || this.job) return null;
     const apps = this.opts.listApps().filter(app => checksEnabled(resolvePolicy(app)) && resolveRepoRoot(app));
     if (!apps.length) return null;
-    if (this.now() - this.scannedAt >= SCAN_MS) {
-      this.scannedAt = this.now();
+    if (Date.now() - this.scannedAt >= SCAN_MS) {
+      this.scannedAt = Date.now();
       this.inputs.clear();
-      for (const app of apps) this.inputs.set(app, await scanInputs(this.opts, app, this.now()));
+      for (const app of apps) this.inputs.set(app, await scanInputs(this.opts, app, Date.now()));
     }
-    const since = new Date(this.now() - DAY).toISOString();
+    const since = new Date(Date.now() - DAY).toISOString();
     let spent: number | undefined;
     for (const item of this.due(apps)) {
       const { appId } = item;
@@ -114,7 +110,7 @@ export class IntakeCheck {
       spent ??= store.runs.automaticCostSince(since);
       if (spent >= dispatch.recoverBudgetCny * DAILY_BUDGET_FACTOR * CHECK_BUDGET_SHARE) continue;
       if (!starts) {
-        if ((this.outages.get(dispatch.runner)?.until ?? 0) > this.now()) continue;
+        if ((this.outages.get(dispatch.runner)?.until ?? 0) > Date.now()) continue;
         const checks = store.runs.checksSince(appId, since);
         const error = 'order' in item ? isErrorOrder(item.order) : item.input.kind === 'error';
         if (checks.length >= DAILY_CHECKS || (error && checks.filter(id => isErrorOrder({ id })).length >= DAILY_ERROR_CHECKS)) continue;
@@ -124,7 +120,7 @@ export class IntakeCheck {
       if (!order || paused() || this.job || !sameExecution(order, store.getWorkOrder(order.id))) continue;
       const work = starts ? this.start(order) : this.check(order);
       const done = work.catch(error => {
-        this.heldUntil.set(order.id, this.now() + 10 * MINUTE);
+        this.heldUntil.set(order.id, Date.now() + 10 * MINUTE);
         this.opts.logger.warn('Automatic check could not finish', { workOrderId: order.id, error: errMsg(error) });
       }).finally(() => { this.job = null; });
       this.job = { id: order.id, done };
@@ -142,7 +138,7 @@ export class IntakeCheck {
 
   private due(apps: readonly string[]): Due[] {
     const { store, resolvePolicy } = this.opts;
-    const now = this.now();
+    const now = Date.now();
     const found: Due[] = [];
     for (const appId of apps) {
       const policy = resolvePolicy(appId);
@@ -170,7 +166,7 @@ export class IntakeCheck {
     const { onExhausted, store, resolveRepoRoot, logger } = this.opts;
     const last = store.listWorkOrderEvents(wo.id).at(-1);
     const key = `${wo.id}:${last?.id}`;
-    if (!onExhausted || this.reported.has(key) || (this.heldUntil.get(wo.id) ?? 0) > this.now()) return;
+    if (!onExhausted || this.reported.has(key) || (this.heldUntil.get(wo.id) ?? 0) > Date.now()) return;
     this.reported.add(key);
     void onExhausted({
       kind: 'recovery_exhausted', appId: wo.appId, workOrderId: wo.id, threadId: wo.primaryThreadId, title: wo.title,
@@ -181,7 +177,7 @@ export class IntakeCheck {
     }).then(accepted => {
       if (accepted) return;
       this.reported.delete(key);
-      this.heldUntil.set(wo.id, this.now() + 30 * MINUTE);
+      this.heldUntil.set(wo.id, Date.now() + 30 * MINUTE);
     });
   }
 
@@ -196,7 +192,7 @@ export class IntakeCheck {
     this.opts.store.recordWorkOrderEvent({
       workOrderId: order.id, kind, fromStatus: order.status, toStatus: order.status, model: reply?.model ?? null,
       accountSlot: reply?.accountSlot ?? null, acpSessionId: reply?.sessionId ?? null, costCny: reply?.costCny ?? null,
-      summary: fields.summary?.slice(0, 600) ?? null, error: fields.error?.slice(0, 600) ?? null, createdAt: this.iso(),
+      summary: fields.summary?.slice(0, 600) ?? null, error: fields.error?.slice(0, 600) ?? null, createdAt: new Date().toISOString(),
     });
   }
 
@@ -207,7 +203,7 @@ export class IntakeCheck {
     if (!repoRoot) throw new Error('No repository is bound to this app');
     const subject = await this.subject(order);
     // Closed in the inbox. The reconciler ends the order.
-    if (!subject) return void this.heldUntil.set(order.id, this.now() + 10 * MINUTE);
+    if (!subject) return void this.heldUntil.set(order.id, Date.now() + 10 * MINUTE);
     let reply: Reply | null = null;
     this.record(order, 'check_started', null);
     logger.info('Automatic check started', { workOrderId: order.id, appId: order.appId });
@@ -220,7 +216,7 @@ export class IntakeCheck {
           const found = readCheckVerdict(answer.text);
           const held = found.verdict !== 'rejected'
             || await evidenceHolds(found.evidence, file => checkout.output('cat-file', 'blob', `${sha}:${file}`));
-          return held ? found : { ...found, verdict: 'unclear' as const };
+          return held ? found : asWork(found);
         };
         const first = await ask();
         return needsSecondCheck(first) ? combineVerdicts(first, await ask()) : first;
@@ -237,7 +233,7 @@ export class IntakeCheck {
       this.record(order, 'check_failed', reply, { error: message });
       if (isOutage(message)) {
         const failures = (this.outages.get(dispatch.runner)?.failures ?? 0) + 1;
-        this.outages.set(dispatch.runner, { failures, until: this.now() + waitAfter(message, failures) });
+        this.outages.set(dispatch.runner, { failures, until: Date.now() + waitAfter(message, failures) });
       }
       logger.warn('Automatic check failed', { workOrderId: order.id, error: message });
     }
@@ -318,12 +314,16 @@ export class IntakeCheck {
     }
   }
 
-  private async apply(order: WorkOrderRecord, { feedback, openOrders }: CheckSubject, found: CheckVerdict, reply: Reply) {
+  private async apply(order: WorkOrderRecord, { feedback, openOrders }: CheckSubject, answer: CheckVerdict, reply: Reply) {
     const { store, inbox, logger } = this.opts;
+    // A person vouched for it, or it was closed before and came back. A worker looks at it.
+    const vouched = Boolean(feedback?.confirmedAt) || store.listWorkOrderEvents(order.id).some(event => event.kind === 'reopened');
+    const target = answer.verdict === 'duplicate' && openOrders.find(o => o.id === answer.duplicateOf);
+    const found = (answer.verdict === 'rejected' && vouched) || (answer.verdict === 'duplicate' && !target) ? asWork(answer) : answer;
     const evidence = formatEvidence(found.evidence);
     const facts = {
       nextStep: null, workerError: null, triageModel: reply.model,
-      triageCostCny: sumCostCny(order.triageCostCny, reply.costCny), updatedAt: this.iso(),
+      triageCostCny: sumCostCny(order.triageCostCny, reply.costCny), updatedAt: new Date().toISOString(),
     };
     /** The verdict, its cost and its evidence are stored together with the change it causes. */
     const conclude = (label: string, patch: Parameters<typeof updateWorkOrderMetadata>[2]) => {
@@ -332,15 +332,13 @@ export class IntakeCheck {
       this.record(order, 'check_completed', reply, { summary: [triageReason, evidence].filter(Boolean).join('\n') });
       return saved;
     };
-    const close = { store, inbox, flushNow: true, logger, nowFn: this.opts.nowFn };
+    const close = { store, inbox, flushNow: true, logger };
     const accept = async () => {
       // If this fails, the next scan repeats it.
       if (feedback && isUnconfirmedObservation(feedback)) await inbox.reviewObservation?.(feedback.id, 'confirm').catch(() => false);
     };
 
-    // A person vouched for it, or it was closed before and came back. A worker looks at it.
-    const vouched = Boolean(feedback?.confirmedAt) || store.listWorkOrderEvents(order.id).some(event => event.kind === 'reopened');
-    if (found.verdict === 'rejected' && !vouched) {
+    if (found.verdict === 'rejected') {
       const note = feedback && isPersonReport(feedback) ? safeText(found.reply ?? undefined) ?? FALLBACK_REPLY : `${found.summary}\n${evidence}`.slice(0, 2000);
       await closeWorkOrderAndSyncCloud({
         ...close, workOrder: order, status: 'dropped', triageSummary: `${found.summary}\n${evidence}`,
@@ -359,12 +357,15 @@ export class IntakeCheck {
       }, { brief });
       return accept();
     }
-    const target = found.verdict === 'duplicate' && openOrders.find(o => o.id === found.duplicateOf);
-    if (target && this.link(order, target, () => conclude(`与 ${target.id} 重复`, { triageRoute: 'merge' }))) return accept();
-    conclude(found.verdict === 'confirmed' ? '属实' : '未能证实，先复现', {
+    if (target) {
+      if (this.link(order, target, () => conclude(`与 ${target.id} 重复`, { triageRoute: 'merge' }))) return accept();
+      throw new InputChangedError('核查期间目标工单有更新，结论作废');
+    }
+    const confirmed = found.verdict === 'confirmed';
+    conclude(confirmed ? '属实' : '未能证实，先复现', {
       title: found.title, track: found.track, triageRoute: 'auto_acp', workerTier: 'standard',
       triageSummary: [found.summary, evidence].filter(Boolean).join('\n'),
-      acceptance: found.acceptance ?? REPRODUCE,
+      acceptance: [!confirmed && REPRODUCE, found.acceptance].filter(Boolean).join('\n'),
     });
     await accept();
   }
@@ -381,7 +382,7 @@ export class IntakeCheck {
             appendTriageSummary: note, messageId: store.lastThreadMessageId(order.id, threadId) ?? undefined,
           });
           if (!linked) throw new InputChangedError('The target order moved on');
-          if (linked.activeRunId) store.operatorNotes.add(linked.id, note, this.iso(), threadId);
+          if (linked.activeRunId) store.operatorNotes.add(linked.id, note, new Date().toISOString(), threadId);
         }
       });
       return true;

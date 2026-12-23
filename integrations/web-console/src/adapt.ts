@@ -71,8 +71,10 @@ function standing(i: InboxItem, fault: Fault | undefined): [State, string, strin
   if (i.nextStep?.kind === 'retry') return ['heal', '等重试', text(i.nextStep.issue)];
   if (i.issue) return ['stuck', causes[i.issue.code][1], reason(i.issue.message)];
   if (i.status === 'ready_review') return ['held', i.availableActions.includes('ship') ? '等你上线' : '等你看', text(extractConciseResolution(i.workerSummary)) || '改好了', 'merge'];
-  if (i.nextStep) return i.nextStep.kind === 'verify' ? ['held', '等核实', text(i.nextStep.issue), 'check'] : ['held', '等你看', text(i.nextStep.issue)];
-  return i.stage === 'intake' || unjudged(i.triageReason) ? ['held', '刚收到', '还没有判断', 'judge'] : ['held', '等你开始', text(i.triageReason), 'fix'];
+  if (i.nextStep) return i.nextStep.kind === 'verify' ? ['held', '等核实', text(i.nextStep.issue), 'check'] : ['held', '等你看', text(i.nextStep.issue), 'owner'];
+  if (i.stage === 'intake' || unjudged(i.triageReason)) return ['held', '刚收到', '还没有判断', 'judge'];
+  // 判断的结论就是要人看，打开自动修改也不会开始。
+  return i.triageRoute === 'needs_human' ? ['held', '等你看', text(i.triageReason), 'owner'] : ['held', '等你开始', text(i.triageReason), 'fix'];
 }
 
 const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes].join('|');
@@ -115,7 +117,7 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
 /** 流水线自己转来的问题，前面带着这几个字。 */
 const ASKED = /^需要先确认：/;
 export function toNeed(i: InboxItem): Need {
-  const brief = (i.aiSummary ?? i.triageSummary ?? i.triageReason ?? '').trim();
+  const brief = (i.aiSummary ?? i.triageSummary ?? (unjudged(i.triageReason) ? '' : i.triageReason) ?? '').trim();
   const step = i.nextStep && ['owner', 'review', 'question'].includes(i.nextStep.kind) ? i.nextStep.issue : undefined;
   const question = step ?? (ASKED.test(brief) ? brief.replace(ASKED, '') : undefined);
   const people = i.contributors.length > 1 ? `${i.contributors[0]} 等 ${i.contributors.length} 人` : i.contributors[0] ?? i.author ?? '流水线转来的';

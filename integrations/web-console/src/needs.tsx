@@ -49,8 +49,9 @@ function Say(props: { need: Need; id: string; hint: string; button?: string }) {
       e.preventDefault()
       const body = text().trim()
       if (!body) return
+      const { id } = props.need
       onFlush(() => setText(''))
-      if (!(await c.run(props.need.id, 'note', body))) setText(body)
+      if (!(await c.run(id, 'note', body)) && props.need.id === id) setText(body)
     }}>
       <input id={props.id} autocomplete="off" aria-label={props.hint} placeholder={props.hint} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
       <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim()}><Icon name="up" size={17} /></button>}>

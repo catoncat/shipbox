@@ -7,7 +7,8 @@ import type { Fault, Gate } from './types'
 import { Icon } from './ui'
 
 type Filter = { stage: number } | { fault: string } | { gate: Gate }
-const gates: Record<Gate, { title: string; node: string }> = {
+const gates: Record<Gate, { title: string; node?: string }> = {
+  owner: { title: 'AI 看过了，要你拿主意' },
   judge: { title: '收到了，没有自动判断', node: '判断' }, check: { title: '说法还没核实', node: '核实' }, fix: { title: '判断好了，没有自动开始改', node: '修改' }, merge: { title: '改好了，没有自动上线', node: '并入' }
 }
 
@@ -83,14 +84,14 @@ function Now() {
         </section>
       </Show>
       <Show when={held().length}>
-        <section><h2>停着<span>没有出错，是这一环没打开自动</span></h2>
+        <section><h2>停着<span>没有出错，在等你</span></h2>
           <ul class="troubles"><For each={held()} keyed={(g) => g.id}>
             {(g) => (
               <li class={['held', { on: gate() === g().id }]}>
                 <button type="button" class="about" aria-pressed={gate() === g().id ? 'true' : 'false'} onClick={() => toggle({ gate: g().id })}>
                   <Icon name="pause" size={18} /><span><strong>{gates[g().id].title}</strong></span><span class="hit">{g().apps.length} 单</span>
                 </button>
-                <span class="acts"><button type="button" class="plain" onClick={() => c.inspect(g().id, g().apps)}>看「{gates[g().id].node}」的设置</button></span>
+                <Show when={gates[g().id].node}>{(node) => <span class="acts"><button type="button" class="plain" onClick={() => c.inspect(g().id, g().apps)}>看「{node()}」的设置</button></span>}</Show>
               </li>
             )}
           </For></ul>

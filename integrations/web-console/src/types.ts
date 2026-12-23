@@ -9,7 +9,7 @@ export type Stage = 'done' | 'now' | 'fail' | 'todo' | 'skip';
  */
 export type State = 'run' | 'queue' | 'hand' | 'heal' | 'stuck' | 'held' | 'reply' | 'later' | 'done';
 /** 四个可以停下来等人的地方。 */
-export type Gate = 'judge' | 'check' | 'fix' | 'merge';
+export type Gate = 'owner' | 'judge' | 'check' | 'fix' | 'merge';
 export type Source = '反馈' | '报错' | '线索' | '拆分' | '需求';
 
 /** 列表里的一张工单。 */

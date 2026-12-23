@@ -36,7 +36,7 @@ function Now(props: { order: Order }) {
           <div class="acts">
             <button type="button" class="primary" onClick={() => c.run(props.order.id, next()!)}>{verbFor(props.order, next()!)}</button>
             <Show when={props.order.state === 'hand' && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>跳到窗口</button></Show>
-            <Show when={props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>看这一环的设置</button>}</Show>
+            <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>看这一环的设置</button>}</Show>
           </div>
         </Show>
       </>}>
@@ -159,8 +159,10 @@ function Composer(props: { order: Order }) {
       e.preventDefault()
       const body = text().trim()
       if (!body) return
+      const { id } = props.order
       onFlush(() => setText(''))
-      if (!(await c.run(props.order.id, to(), body))) setText(body)
+      // 等结果时可能已经换了一单，别把这句话放进另一单的输入框。
+      if (!(await c.run(id, to(), body)) && props.order.id === id) setText(body)
     }}>
       <Show when={props.order.person && props.order.can.includes('reply')}>
         <Menu label="说给谁" class="target" side="up" trigger={<>{to() === 'note' ? 'AI' : props.order.person}<Icon name="updown" size={12} /></>}>

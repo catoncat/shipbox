@@ -158,6 +158,7 @@ test('the next step follows from recorded checks: old items stay, outages wait, 
   expect(plan(tries(2, 'bad answer'), 1)).toMatchObject({ action: 'check', attempt: 2 });
   expect(plan(tries(3, 'bad answer'), 1)).toMatchObject({ state: 'stopped', reason: 'attempts' });
   expect(plan(tries(9, 'RESOURCE_EXHAUSTED: quota exceeded'), 1)).toMatchObject({ action: 'check', cause: 'quota', attempt: 0 });
+  expect(plan(tries(9, '⚠ UNAVAILABLE (code 503): The stream was closed'), 1)).toMatchObject({ action: 'check', cause: 'interrupted', attempt: 0 });
   expect(plan(tries(1, 'RESOURCE_EXHAUSTED: quota exceeded'), 11 * DAY)).toMatchObject({ reason: 'stale' });
   // The daemon died during each of these checks.
   expect(plan([['check_started'], ['check_started'], ['check_started']], 1)).toMatchObject({ reason: 'attempts' });

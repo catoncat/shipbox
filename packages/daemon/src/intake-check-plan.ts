@@ -1,4 +1,5 @@
 import type { WorkOrderRecovery } from './client';
+import { WAITING_CAUSES } from './recovery-plan';
 import { isRexHandoffRef } from './rex-live';
 import type { DaemonStoreApi, ResolvedDaemonPolicy, WorkOrderEventRecord, WorkOrderRecord } from './types';
 import { errorIssueCode } from './work-order-eligibility';
@@ -22,8 +23,7 @@ export const CHECK_BUDGET_SHARE = 0.5;
 export const ERROR_ORDER_PREFIX = 'wo_err_';
 
 /** These say nothing about the input. Every check on the same runner waits, and nothing is counted. */
-const OUTAGES = new Set<WorkOrderRecovery['cause']>(['quota', 'provider', 'network']);
-export const isOutage = (error: string) => OUTAGES.has(errorIssueCode(error));
+export const isOutage = (error: string) => WAITING_CAUSES.has(errorIssueCode(error));
 
 export const checksEnabled = ({ mode, triage }: Pick<ResolvedDaemonPolicy, 'mode' | 'triage'>) =>
   mode === 'acp-triage' && triage.enabled && triage.autoCheck;

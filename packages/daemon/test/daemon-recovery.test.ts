@@ -10,6 +10,7 @@ import { prepareRecovery } from '../src/recovery-rebuild';
 import { defaultExecCmd } from '../src/exec';
 import { DaemonStore } from '../src/store';
 import type { DispatchPolicyConfig, WorkOrderRoundTrigger } from '../src/types';
+import { errorIssueCode, workOrderIssue } from '../src/work-order-eligibility';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { ensureWorktree, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness } from './helpers';
@@ -41,6 +42,23 @@ function failedRuns(store: DaemonStore, id: string, runs: ReadonlyArray<readonly
   }
   return wo;
 }
+
+test('an outage or an empty quota is told apart from a project that prints the same words', () => {
+  for (const [code, text] of [
+    ['quota', "Runner 'pi' failed: You exceeded your current quota, please check your plan and billing details."],
+    ['quota', 'ACP provider error (gemini-x): Resource has been exhausted (e.g. check quota).'],
+    ['quota', "Runner 'pi' failed: 429 {\"error\":{\"type\":\"rate_limit_error\"}}"],
+    ['quota', "Runner 'pi' failed: You've hit your usage limit. Try again in 3 hours."],
+    ['provider', "Runner 'pi' failed: 529 {\"error\":{\"type\":\"overloaded_error\"}}"],
+    ['network', "Runner 'pi' failed (1): TypeError: fetch failed"],
+    ['failed', '项目验证失败（退出码 1）\n(fail) shows "quota exceeded" after ECONNRESET'],
+    ['deploy_failed', '部署命令 `make ship` 执行失败 (exit 1)\nupstream said: too many requests'],
+    ['failed', "Runner 'pi' failed (1): Cannot find module 'x'"],
+  ] as const) expect([text, errorIssueCode(text)]).toEqual([text, code]);
+  const store = openStore();
+  const limited = failedRuns(store, 'wo_429', [['initial', '⚠ RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model.']]);
+  expect(workOrderIssue(limited)?.code).toBe('quota');
+});
 
 test('the next step follows from the recorded cause, and every chain ends', () => {
   const store = openStore();

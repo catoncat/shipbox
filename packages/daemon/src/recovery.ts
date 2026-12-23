@@ -7,7 +7,7 @@ import { errMsg } from './env';
 import { defaultExecCmd } from './exec';
 import type { AcpWorkerManager } from './plugin-acp-worker';
 import { selectWorkerModel } from './policy';
-import { DAILY_BUDGET_FACTOR, faultKey, isAutomaticRun, planRecovery, recoveryView, sharedCause, type RecoveryStep } from './recovery-plan';
+import { DAILY_BUDGET_FACTOR, faultKey, isAutomaticRun, WAITING_CAUSES, planRecovery, recoveryView, sharedCause, type RecoveryStep } from './recovery-plan';
 import { liveRevisionMatch } from './ship-execute';
 import type { DispatchPolicyConfig, ResolvedDaemonPolicy, SelfHealIncident, WorkOrderRecord } from './types';
 import { shipWorkOrderAction, splitWorkOrderAction, triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
@@ -244,9 +244,9 @@ export class WorkRecovery {
   }
 }
 
-/** Recovery had its chances, or the environment refused. A person's edit, a revert or an empty budget is no fault. */
+/** Recovery had its chances, or the environment refused. An outage, a person's edit, a revert or an empty budget is no fault of Shipbox. */
 function isExhausted(step: RecoveryStep | null): step is RecoveryStep {
-  return step?.state === 'stopped' && (step.reason === 'attempts' || step.reason === 'environment');
+  return step?.state === 'stopped' && !WAITING_CAUSES.has(step.cause) && (step.reason === 'attempts' || step.reason === 'environment');
 }
 
 function recoveryPrompt(note: string, earlier: readonly string[]) {

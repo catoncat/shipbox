@@ -14,10 +14,11 @@ const MAX_WORKING_RUNS = 6;
 /** All orders together may spend this many times the per-order budget in 24 hours. */
 export const DAILY_BUDGET_FACTOR = 5;
 
-/** These say nothing about the order itself. One order probes, the others wait for its result. */
-const SHARED_CAUSES = new Set<WorkOrderRecovery['cause']>(['quota', 'provider', 'interrupted', 'network', 'main_broken']);
-/** Waiting for these is not an attempt at the work. */
-const WAITING_CAUSES = new Set<WorkOrderRecovery['cause']>(['quota', 'main_broken']);
+/**
+ * The cause is outside Shipbox and the order. One order probes, the others wait for its result.
+ * Waiting is not an attempt at the work, and no repair of Shipbox helps.
+ */
+export const WAITING_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted', 'network', 'main_broken']);
 
 type Policy = Pick<DispatchPolicyConfig, 'autoRecover' | 'recoverBudgetCny' | 'allowAutoShip' | 'deploymentCheckCommand'>;
 
@@ -39,7 +40,7 @@ export function faultKey(appId: string, step: Pick<RecoveryStep, 'cause'>, error
   return JSON.stringify([appId, step.cause, line.slice(0, 200)]);
 }
 
-export const sharedCause = (step: RecoveryStep) => SHARED_CAUSES.has(step.cause);
+export const sharedCause = (step: RecoveryStep) => WAITING_CAUSES.has(step.cause);
 
 interface Facts {
   readonly cause: WorkOrderRecovery['cause'];
@@ -69,9 +70,10 @@ function nextStep(f: Facts): Step | WorkOrderRecoveryStop {
     case 'quota': return { action: 'resume', waitMs: 15 * MINUTE };
     case 'main_broken': return { action: again, waitMs: 15 * MINUTE };
     case 'daemon_restarted': return { action: 'resume', waitMs: f.tried ? MINUTE : 0, limit: 8 };
-    case 'interrupted':
-    case 'provider': return { action: 'resume', waitMs: MINUTE, limit: 8 };
-    case 'network': return refused ? 'environment' : { action: again, waitMs: MINUTE, limit: 8 };
+    case 'interrupted': return { action: 'resume', waitMs: MINUTE, limit: 8 };
+    // The wait grows to two hours, so 20 covers an outage of about a day.
+    case 'provider': return { action: 'resume', waitMs: MINUTE, limit: 20 };
+    case 'network': return refused ? 'environment' : { action: again, waitMs: MINUTE, limit: 20 };
     case 'review_incomplete': return { action: 'resume', waitMs: 5 * MINUTE, limit: 3 };
     case 'reverted': return 'reverted';
     case 'deploy_unknown':

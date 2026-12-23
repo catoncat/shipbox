@@ -155,18 +155,23 @@ export function workOrderTakeover(wo: WorkOrderRecord): WorkOrderTakeover | null
 }
 
 const ERROR_CODES: ReadonlyArray<readonly [WorkOrderIssueCode, RegExp]> = [
+  // These quote a project command. Its output can mention a quota or a refused connection of its own.
+  ['main_broken', /待主干修复后重试/],
+  ['failed', /^项目验证失败/],
+  ['deploy_failed', /^部署命令 `/],
   ['quota', new RegExp(QUOTA_ERR_RE.source + '|insufficient[_ ]?quota|rate[_ ]?limit', 'i')],
   ['takeover_closed', TAKEOVER_CLOSED],
-  ['main_broken', /待主干修复后重试/],
   ['reverted', /改动已被回退/],
   ['deploy_unknown', /上线待核实|交付过程中断|请先核对此前发布/],
   ['network', /拉取 origin\/\S+ 失败/],
   ['review_incomplete', /高风险语义审查未完成/],
   ['merge_conflict', /合并冲突|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i],
+  ['network', /\b(?:econnreset|etimedout|econnrefused|enetunreach|ehostunreach|enotfound|eai_again)\b|fetch failed|socket hang up|could not resolve host|connection (?:reset|refused)/i],
   ['timeout', /timed?\s*out(?:\s+after\s+\d+\s*ms)?|prompt\s+stalled/i],
   ['deploy_failed', /自动部署失败|部署命令.*执行失败|部署门禁拦截|推送被远端拒绝|deploy_failed/i],
   ['daemon_restarted', /Interrupted by previous daemon shutdown/i],
   ['review_blocked', /高风险语义审查拦截|待人工复核/],
+  ['provider', /^(?:ACP provider|Agent provider|Runner) error|overloaded|internal server error|bad gateway|service unavailable/i],
 ];
 
 export const errorIssueCode = (error: string): WorkOrderIssueCode =>
@@ -180,7 +185,7 @@ export function workOrderIssue(wo: WorkOrderRecord): WorkOrderIssue | null {
     .replace(/\n*\[(?:worktree 已自动清理|已合入主分支[^\]]*)\]\s*$/, '').trim();
   if (wo.status === 'ready_review' || wo.status === 'needs_human') {
     const interrupted = terminalAcpError(error || summary);
-    if (interrupted) return { code: 'interrupted', message: interrupted[1]!, providerStatus: Number(interrupted[2]) };
+    if (interrupted && !QUOTA_ERR_RE.test(interrupted[1]!)) return { code: 'interrupted', message: interrupted[1]!, providerStatus: Number(interrupted[2]) };
   }
   if (error) return { code: errorIssueCode(error), message: error };
   const failure = detectAcpSoftFailure(summary);

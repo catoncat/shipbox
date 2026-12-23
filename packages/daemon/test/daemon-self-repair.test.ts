@@ -159,6 +159,13 @@ test('an order that recovery cannot get past is reported once, then runs once mo
   using store = s.store;
   const order = { id: 'wo_stuck', appId: 'app', title: 'stuck', track: 'A' as const };
   let wo = transitionWorkOrder(store, { ...order, status: 'needs_human' });
+  // A day without the model service is no fault of Shipbox.
+  const outage = { id: 'wo_outage', appId: 'app', title: 'outage', track: 'A' as const };
+  let down = transitionWorkOrder(store, { ...outage, status: 'needs_human' });
+  for (let i = 0; i <= 20; i++) {
+    down = claimWorkOrderExecution(store, outage.id, { ownerKind: 'acp', trigger: i ? 'recover' : 'initial', expectedEpoch: down.executionEpoch });
+    down = transitionWorkOrder(store, { ...outage, status: 'needs_human', workerError: "Runner 'pi' failed: 503 Service Unavailable" }, { expectedEpoch: down.executionEpoch });
+  }
   const fail = (trigger: 'initial' | 'recover' | 'rebuild') => {
     wo = claimWorkOrderExecution(store, order.id, { ownerKind: 'acp', trigger, expectedEpoch: wo.executionEpoch });
     wo = transitionWorkOrder(store, { ...order, status: 'needs_human', workerError: 'worker exited 137' }, { expectedEpoch: wo.executionEpoch });
@@ -172,6 +179,7 @@ test('an order that recovery cannot get past is reported once, then runs once mo
     paused: () => false, repairedAt: () => repaired, onExhausted: async incident => { reports.push(incident); return true; },
   });
   for (let i = 0; i < 3; i++) { await recovery.runOnce(); await recovery.settle(); }
+  expect(recovery.view(down)).toMatchObject({ state: 'stopped', reason: 'attempts', cause: 'provider' });
   expect(reports).toHaveLength(1);
   expect(reports[0]).toMatchObject({ kind: 'recovery_exhausted', workOrderId: order.id });
   expect(recovery.view(wo)).toMatchObject({ state: 'stopped', reason: 'attempts' });

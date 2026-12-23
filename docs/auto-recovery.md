@@ -12,13 +12,15 @@ Only requirements need the owner's decision. A change that affects who can see w
 
 | Where it stopped | What happens next | Limit |
 | --- | --- | --- |
-| Fetching `origin` failed | Two quick retries inside the command, then the delivery is retried later | 8 |
+| Fetching `origin` failed | Two quick retries inside the command, then the delivery is retried later | 20, about a day |
 | Independent review did not finish | Run the review again on the same commit | 3 per run, then later runs |
 | Independent review found a defect | The finding goes back to the original session. The worker fixes it, or answers it with evidence and the review runs again | The existing repair rounds |
 | Merge conflict or a failed check after the repair rounds | Start again from the latest main branch with the heavy model | 1 rebuild per chain |
 | The main branch itself is broken | Wait until the main branch moves, or six hours. Bring the new main branch into the order's branch and let one order try before the others | Cost limit |
 | Model quota used up | Wait, then let one order per runner try before the others | Cost limit |
-| Daemon stopped, worker interrupted, provider error | Continue in the same worktree. A new session reads what is already there | 8 |
+| The model service failed, or the connection dropped | Wait, then let one order try before the others, in the same worktree. This never starts self-heal | 20, about a day |
+| The model service ended a reply halfway | The same, but it may be the request itself | 8 |
+| Daemon stopped | Continue in the same worktree. A new session reads what is already there | 8 |
 | Any other worker failure | Continue twice, then one rebuild | 3 |
 | The deployment command failed | A network error or a held lock is retried. An unknown failure is retried once, then a worker reads the output | 8, or 1 |
 | Deployment interrupted or its result unknown | Run `deploymentCheckCommand`. Record the delivery if the new version is live. Otherwise see [publishing twice](#side-effects-and-guards) | 4 checks, 1 publish |
@@ -63,6 +65,7 @@ Self-heal changes the program that runs everything else, so it has its own switc
 - A person who rolls back on the hosting platform, without Git, after an interrupted publish looks the same as a publish that never finished. That version may be published again once.
 - `shipCommand` can run twice for the same commit. After an interrupted publish you can prevent that by leaving `deploymentCheckCommand` unset, and Shipbox will stop instead. A command that fails is retried either way, so it must be safe to repeat.
 - The cost limit is checked between runs. One run can exceed it. `workerTimeoutMs` bounds a single run.
+- Causes are recognised from the error text of the runner. An unknown text takes the row "Any other worker failure", so an unrecognised quota message wastes a few runs before the order stops.
 - Rules for the agent in a prompt are instructions, not enforcement. This applies to business rules and to what a repair agent does outside its worktree.
 - An adopted repair is a local commit on the running checkout. Someone still has to review and push it, and a later `git pull` can conflict with it.
 - A change can pass every check and still be wrong. More orders will now reach that point without anyone looking.

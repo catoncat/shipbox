@@ -32,7 +32,7 @@ export type ExecutionOverride = Partial<Omit<ResolvedExecution, 'source'>>;
 type Selection = ExecutionOverride | ResolvedExecution | null | void;
 export type ExecutionResolverFn = (ctx: ExecutionResolveContext) => Selection | Promise<Selection>;
 
-export const QUOTA_ERR_RE = /配额均已耗尽|quota\s+(?:reached|exceeded|exhausted|limit)|third[- ]party quota reached|insufficient quota|rate[- ]?limit exceeded|too many requests|please switch to gemini models|upgrade your subscription/i;
+export const QUOTA_ERR_RE = /配额均已耗尽|quota\s+(?:reached|exceeded|exhausted|limit)|third[- ]party quota reached|insufficient quota|rate[- ]?limit exceeded|too many requests|please switch to gemini models|upgrade your subscription|resource[_ ](?:has been )?exhausted|exhausted your (?:capacity|quota)|usage limit (?:reached|exceeded)|(?:hit|reached|exceeded) your (?:[\w-]+ ){0,3}(?:quota|limit)|credit balance is too low/i;
 
 export class QuotaExhaustedError extends Error {
   constructor(readonly requestedModel: string, readonly fallbackModel: string | null, reason?: string) {

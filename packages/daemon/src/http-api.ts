@@ -11,7 +11,7 @@ import {
   loopbackMutationGuard, filterAndSortByBucket, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
   readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
-import type { WorkOrderRecovery } from './client';
+import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery } from './client';
 import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from './work-order-eligibility';
 import { resolveWorkOrderProofsDir } from './proof-gate';
 import type { InboxAdminClient } from './inbox-client';
@@ -113,6 +113,8 @@ export interface DaemonHttpServerDeps {
   readonly loadAvailableModels?: (opts?: { refresh?: boolean; wait?: boolean }) => Promise<AvailableModelsSnapshot>;
   readonly isWorkerActive?: (workOrderId: string) => boolean;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
+  readonly listFaults?: (appId?: string) => PipelineFault[];
+  readonly onResumeFault?: (id: string) => PipelineFaultResumed | null;
   readonly getWorkerProgress?: (workOrderId: string) => WorkerLiveProgress | null;
   readonly listWorkerProgress?: () => Readonly<Record<string, WorkerLiveProgress>>;
   readonly listCloudFeedback?: (filter?: CloudFeedbackFilter) => Promise<CloudFeedbackSummaryLite[]>;
@@ -336,6 +338,15 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
         return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(needle));
       });
     return c.json({ ok: true, items, ...counts, overview });
+  });
+
+  app.get('/api/faults', c => c.json({ ok: true, items: deps.listFaults?.(c.req.query('app')?.trim() || undefined) ?? [] }));
+
+  app.post('/api/faults/:id/resume', c => {
+    const result = deps.onResumeFault?.(c.req.param('id'));
+    if (!result) throw new HttpApiError(404, 'not_found', '这个故障已经没有停着的工单，请刷新。');
+    if (!result.resumed.length) throw new HttpApiError(409, result.blocked[0]!.code, result.blocked[0]!.message);
+    return c.json({ ok: true, ...result });
   });
 
   app.get('/api/work-orders', async c => {

@@ -2,10 +2,12 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startDelivery } from '../src/delivery-attempt';
+import { newDeploymentReceipt } from '../src/deployment-receipt';
+import { createDaemonHttpApp, type DaemonHttpServerDeps } from '../src/http-api';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { loadDaemonLocalConfig, resolvePolicyForApp } from '../src/policy';
 import { WorkRecovery } from '../src/recovery';
-import { planRecovery } from '../src/recovery-plan';
+import { planRecovery, readStop, resumeStep } from '../src/recovery-plan';
 import { prepareRecovery } from '../src/recovery-rebuild';
 import { defaultExecCmd } from '../src/exec';
 import { DaemonStore } from '../src/store';
@@ -228,12 +230,150 @@ test('a branch that was checked against a broken main receives the repair before
   git(repoRoot, 'add', '.');
   git(repoRoot, 'commit', '-qm', 'repair main');
 
-  const prepare = async (error: string) => {
-    const wo = failedRuns(store, 'wo_main', [['initial', error]]);
-    const running = claimWorkOrderExecution(store, wo.id, { ownerKind: 'acp', trigger: 'recover', expectedEpoch: wo.executionEpoch });
+  const prepare = async (error: string, trigger: 'recover' | 'retry' = 'recover') => {
+    const wo = failedRuns(store, `wo_main_${trigger}`, [['initial', error]]);
+    const running = claimWorkOrderExecution(store, wo.id, { ownerKind: 'acp', trigger, expectedEpoch: wo.executionEpoch });
     return prepareRecovery(store, running, { repoRoot, worktreePath, branchName, workOrderId: wo.id, execCmd: defaultExecCmd });
   };
   expect(await prepare('已跳过自动自修，待主干修复后重试')).toContain('已并入最新主干');
   expect(readFileSync(path.join(worktreePath, 'repair.ts'), 'utf8')).toBe('fixed');
   expect(git(worktreePath, 'log', '--format=%s').split('\n')).toContain('work');
+
+  git(repoRoot, 'commit', '-q', '--allow-empty', '-m', 'second repair');
+  expect(await prepare('已跳过自动自修，待主干修复后重试', 'retry')).toContain('已并入最新主干');
+});
+
+const QUOTA = 'RESOURCE_EXHAUSTED: quota exceeded';
+const outOfQuota = `cat >/dev/null; echo "${QUOTA}" >&2; exit 1`;
+const finish = `cat >/dev/null; f=$(basename "$PWD").ts; echo done > "$f" && git add "$f" && git commit -qm "$f" && ${reply}`;
+
+test('a joint resume sends one order first and holds the others back while the cause is still there', async () => {
+  const p = pipeline({ runnerCommand: outOfQuota, autoRecover: false });
+  const ids = ['wo_a', 'wo_b', 'wo_c', 'wo_d'];
+  for (const id of ids) failedRuns(p.store, id, [['initial', QUOTA]]);
+  const triggers = () => ids.map(id => p.store.runs.list(id).slice(1).map(run => run.trigger).join());
+  const [fault] = p.recovery.faults();
+  expect(fault).toMatchObject({ cause: 'quota', appId: null, state: 'stopped', message: QUOTA });
+  expect(fault!.orders.map(order => order.id).toSorted()).toEqual(ids);
+  expect(await p.step(60)).toBeNull();
+
+  expect(p.recovery.resumeFault('gone')).toBeNull();
+  expect(p.recovery.resumeFault(fault!.id)!.resumed).toHaveLength(4);
+  // Asking twice adds nothing.
+  p.recovery.resumeFault(fault!.id);
+  expect(p.store.listWorkOrderEvents('wo_b').filter(e => e.kind === 'resume_requested')).toHaveLength(1);
+  expect(p.recovery.faults()[0]!.state).toBe('resuming');
+  expect(await p.step(0)).toBe('wo_a');
+  expect(await p.step(0)).toBeNull();
+  expect(triggers()).toEqual(['retry', '', '', '']);
+  expect(p.recovery.faults()).toMatchObject([{ id: fault!.id, state: 'stopped' }]);
+
+  // The quota is back. A change of status in between withdraws the request for that order only.
+  p.configure({ runnerCommand: finish });
+  p.recovery.resumeFault(fault!.id);
+  const { appId, title, track } = p.store.getWorkOrder('wo_c')!;
+  for (const status of ['deferred', 'needs_human'] as const) transitionWorkOrder(p.store, { id: 'wo_c', appId, title, track, status });
+  const started = [await p.recovery.runOnce()];
+  expect(await p.recovery.runOnce()).toBeNull();
+  expect(p.recovery.faults()).toMatchObject([{ state: 'trying' }]);
+  await p.recovery.settle();
+  // The first one got through, so the others need not wait for each other.
+  started.push(await p.recovery.runOnce(), await p.recovery.runOnce());
+  await p.recovery.settle();
+  expect(started.toSorted()).toEqual(['wo_a', 'wo_b', 'wo_d']);
+  expect(await p.step(0)).toBeNull();
+  expect(ids.map(id => p.store.getWorkOrder(id)!.status)).toEqual(['shipped', 'shipped', 'needs_human', 'shipped']);
+});
+
+test('a long run answers an empty quota, but not a failed check that shows at the end', async () => {
+  const p = pipeline({ runnerCommand: `sleep 1; ${finish}`, autoRecover: false });
+  for (const id of ['wo_check_1', 'wo_check_2']) failedRuns(p.store, id, [['initial', '项目验证失败（退出码 1）\n(fail) cart total']]);
+  p.recovery.resumeFault(p.recovery.faults()[0]!.id);
+  expect(await p.recovery.runOnce()).toBe('wo_check_1');
+  expect(await p.step(11)).toBeNull();
+  expect(await p.step(0)).toBe('wo_check_2');
+
+  for (const id of ['wo_quota_1', 'wo_quota_2']) failedRuns(p.store, id, [['initial', QUOTA]]);
+  p.recovery.resumeFault(p.recovery.faults()[0]!.id);
+  expect(await p.recovery.runOnce()).toBe('wo_quota_1');
+  expect(await p.recovery.runOnce()).toBeNull();
+  expect(await p.step(11)).toBe('wo_quota_2');
+});
+
+test('with recovery on, asking brings the wait forward without giving orders new attempts', async () => {
+  const p = pipeline({ runnerCommand: outOfQuota });
+  for (const id of ['wo_a', 'wo_b']) failedRuns(p.store, id, [['initial', QUOTA]]);
+  const [fault] = p.recovery.faults();
+  expect(fault).toMatchObject({ state: 'waiting' });
+  expect(fault!.nextAt).not.toBeNull();
+  expect(await p.step(0)).toBeNull();
+  p.recovery.resumeFault(fault!.id);
+  const first = await p.step(0);
+  expect(first).not.toBeNull();
+  expect(p.store.runs.list(first!).map(run => run.trigger)).toEqual(['initial', 'recover']);
+  // It failed again, so the usual wait applies to both.
+  expect(await p.step(0)).toBeNull();
+  expect(p.recovery.faults()).toMatchObject([{ state: 'waiting' }]);
+});
+
+test('only orders with the same recorded cause form a fault, and none is published on a guess', async () => {
+  const p = pipeline({ runnerCommand: finish, autoRecover: false });
+  const verify = (name: string, ms: number) => `项目验证失败（退出码 1）\n(fail) ${name} [${ms}.10ms]\n 41 pass`;
+  failedRuns(p.store, 'wo_1', [['initial', verify('cart total', 12)]]);
+  failedRuns(p.store, 'wo_2', [['initial', verify('cart total', 345)]]);
+  failedRuns(p.store, 'wo_3', [['initial', verify('login form', 12)]]);
+  failedRuns(p.store, 'wo_4', [['initial', '合并冲突：src/a.ts']]);
+  failedRuns(p.store, 'wo_5', [['initial', '合并冲突：src/a.ts']]);
+  transitionWorkOrder(p.store, { id: 'wo_question', appId: 'app', title: 'q', track: 'A', status: 'needs_human' });
+  const members = () => p.recovery.faults().map(fault => fault.orders.map(order => order.id).toSorted().join()).toSorted();
+  expect(members()).toEqual(['wo_1,wo_2', 'wo_3', 'wo_4', 'wo_5']);
+
+  // The publish was interrupted and nothing can tell which version is live.
+  const stopped = failedRuns(p.store, 'wo_live', [['initial', 'boom']]);
+  const running = claimWorkOrderExecution(p.store, stopped.id, { ownerKind: 'acp', trigger: 'retry', expectedEpoch: stopped.executionEpoch });
+  p.store.deliveries.save({
+    ...startDelivery(p.store, running, 'a'.repeat(40), 'main', []), status: 'failed', merged: true, deployCommand: 'deploy', endedAt: new Date().toISOString(),
+  });
+  transitionWorkOrder(p.store, {
+    id: stopped.id, appId: 'app', title: stopped.title, track: 'A', status: 'needs_human', workerError: '交付过程中断，请核实合入和部署结果再继续。',
+  }, { expectedEpoch: running.executionEpoch, eventKind: 'ship_failed' });
+  const live = () => p.recovery.faults().find(fault => fault.cause === 'deploy_unknown')!;
+  expect(live().orders).toMatchObject([{ id: 'wo_live', blocked: { code: 'unverifiable' } }]);
+
+  // With a check command recovery looks for itself. Asking must not shorten the waits before a second publish.
+  p.store.deliveries.save({
+    ...p.store.deliveries.latest(p.store.runs.list('wo_live').at(-1)!)!, receipt: JSON.stringify(newDeploymentReceipt('a'.repeat(40))),
+  });
+  p.configure({ autoRecover: true, deploymentCheckCommand: '/usr/bin/true' });
+  expect(live()).toMatchObject({ state: 'waiting', orders: [{ blocked: { code: 'checking' } }] });
+  p.configure({});
+
+  // Every check passed and only the command failed. Publishing again needs the permission to publish.
+  const unshipped = failedRuns(p.store, 'wo_ship', [['initial', 'boom']]);
+  const shipping = claimWorkOrderExecution(p.store, unshipped.id, { ownerKind: 'acp', trigger: 'retry', expectedEpoch: unshipped.executionEpoch });
+  p.store.deliveries.save({
+    ...startDelivery(p.store, shipping, 'b'.repeat(40), 'main', []), status: 'failed', endedAt: new Date().toISOString(),
+  });
+  const failed = transitionWorkOrder(p.store, {
+    id: unshipped.id, appId: 'app', title: unshipped.title, track: 'A', status: 'needs_human', workerError: '部署命令 `deploy` 执行失败 (exit 1)\nodd output',
+  }, { expectedEpoch: shipping.executionEpoch, eventKind: 'ship_failed' });
+  const stop = readStop(p.store, failed, policy)!;
+  expect([resumeStep(stop, true), resumeStep(stop, false)]).toMatchObject([{ action: 'ship' }, { action: 'resume' }]);
+
+  const app = createDaemonHttpApp({
+    store: p.store, port: 0, getRuntimeState: () => ({ sseConnected: true, startedAtMs: 0, lastEventAt: null }),
+    loadConfig: () => ({}), saveConfig: () => {}, listFaults: id => p.recovery.faults(id), onResumeFault: id => p.recovery.resumeFault(id),
+    onTriageWorkOrder: async () => { throw new Error('unused'); }, onRunAcpWorker: async () => { throw new Error('unused'); },
+    onAttachRex: async () => { throw new Error('unused'); },
+  } as DaemonHttpServerDeps);
+  const post = (id: string) => app.request(`/api/faults/${id}/resume`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const refused = await post(live().id);
+  expect([refused.status, (await refused.json() as { code: string }).code]).toEqual([409, 'unverifiable']);
+  expect((await post('gone')).status).toBe(404);
+  const listed = await (await app.request('/api/faults?app=other')).json() as { items: unknown[] };
+  expect(listed.items).toEqual([]);
+  const conflict = p.recovery.faults().find(fault => fault.orders[0]!.id === 'wo_4')!;
+  expect(await (await post(conflict.id)).json()).toMatchObject({ resumed: ['wo_4'], blocked: [] });
+  expect(await p.step(0)).toBe('wo_4');
+  expect(p.store.runs.list('wo_live')).toHaveLength(2);
 });

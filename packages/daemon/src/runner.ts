@@ -333,6 +333,13 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       },
       onRequestRestart: requestRestart,
       getRecovery: wo => recovery.view(wo),
+      listFaults: app => recovery.faults(app),
+      onResumeFault: id => {
+        const result = recovery.resumeFault(id);
+        // Do not make the person wait for the next cycle. The reconciler starts the rest.
+        if (result?.resumed.length) void recovery.runOnce().catch(error => logger.warn('Could not resume right away', { error: errMsg(error) }));
+        return result;
+      },
     });
   }
 

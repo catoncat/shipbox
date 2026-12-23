@@ -277,6 +277,8 @@ export type WorkOrderEventKind =
   | 'shipped'
   | 'dropped'
   | 'rex_attached'
+  /** A person asked to resume every order with the same fault. Any later event replaces it. */
+  | 'resume_requested'
   | 'status_changed';
 
 export interface WorkOrderEventRecord {

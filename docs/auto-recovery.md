@@ -71,6 +71,35 @@ Self-heal changes the program that runs everything else, so it has its own switc
 - A change can pass every check and still be wrong. More orders will now reach that point without anyone looking.
 - The kept Git refs live on the same disk as the repository.
 
+## Resuming by hand
+
+Some causes only a person can remove, for example an empty account or a missing permission. Several orders have usually stopped for that same cause. `GET /api/faults` lists stopped orders by cause and `POST /api/faults/:id/resume` continues all of them. On the command line these are `shipbox daemon faults` and `shipbox daemon resume <faultId>`. Both work with `dispatch.autoRecover` on or off.
+
+| Cause | Which orders belong together |
+| --- | --- |
+| Quota, model service, dropped connection | Every order on that runner, across apps |
+| Network, broken main branch, stopped daemon, unknown deployment | Every order of the app |
+| Failed run, failed check, failed deployment, unfinished review | Orders of the app with the same error text, ignoring numbers, paths and ids |
+| Anything else, such as a conflict or a review finding | Each order on its own |
+
+One order goes first. The others start when it finishes without a fault. For a quota, model service, connection or network fault, ten minutes of running are proof enough, because these show at once. If it stops for the same cause, the request ends and nothing else starts. If it stops for another cause, the next order tries.
+
+An order that already has an automatic step takes that step now, and it counts like any other automatic run. While the quota is still empty, each try therefore also doubles the next wait. An order without one gets a retry by the person, which starts a new chain. The history shows the difference.
+
+| Side effect | Guard |
+| --- | --- |
+| **Spending on every order while the cause is still there** | One order tries first, as above |
+| **Resuming orders that stopped for another reason** | The whole error is compared. When the texts differ, the orders stay apart. Two causes with identical text still end up together |
+| **Publishing twice** | An unknown deployment is never repeated by a joint request. Without a check command the order is left out, with one it keeps its schedule |
+| **Publishing where that is not allowed** | With `allowAutoShip` off, a joint request only starts workers |
+| **Overriding a person** | Orders with edits made after the last run and orders whose change was reverted are left out, and the response says why. Any later action on an order withdraws the request for it |
+| **Crowding out new work** | A step still needs a free worker and an empty queue |
+| **An old request acting much later** | It expires after 24 hours |
+
+A request is not held back by the daily limit for automatic runs, because a person asked for it. Pressing it often can therefore cost more than that limit. Reporters see the same progress update as after a single retry, once per order and only when that order really starts.
+
+Self-heal groups more loosely, by the first line of the error, because every new fault there can cost a paid repair.
+
 ## Never recovered automatically
 
 A cancelled run, an order under manual control or handed to a terminal session, a requirement, a split parent, and an order whose earlier sibling has not finished. An order that waits for a delivery decision stays there while `allowAutoShip` is off.
@@ -79,6 +108,7 @@ A cancelled run, an order under manual control or handed to a terminal session, 
 
 - Attempts are counted from the run history. Automatic runs carry the trigger `recover` or `rebuild`. No counter is stored.
 - `recovery-plan.ts` reads an order and its runs and returns the next step, its time and its cause. It writes nothing. The scheduler and the consoles read the same answer.
+- `recovery-faults.ts` groups stopped orders by cause. A joint request is a `resume_requested` event on each order, so it survives a restart. No group is stored.
 - `recovery.ts` runs due steps through the same operations as the buttons in a console. The reconciler calls it.
 - A rebuild keeps the earlier work under `refs/shipbox/superseded/` until the order is closed.
 
@@ -94,5 +124,6 @@ One order that used up its attempts, or that the environment refused, is enough 
 - [x] Redeploy after a verified miss
 - [x] Recovery state in the daemon API
 - [x] Self-heal for a single order
+- [x] Stopped orders by cause, and one request to resume them
 
-Not covered yet: findings and reported errors still need a person to turn them into orders. An order that triage parks for a person before any worker ran stays parked. A broken main branch is only waited for, never repaired.
+Not covered yet: a failed dependency installation in a worktree is only written to the log. The order then stops at its checks, so the fault shows the check output and not the installation error. Findings and reported errors still need a person to turn them into orders. An order that triage parks for a person before any worker ran stays parked. A broken main branch is only waited for, never repaired.

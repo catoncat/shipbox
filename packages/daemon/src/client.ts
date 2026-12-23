@@ -50,5 +50,34 @@ export interface WorkOrderRecovery {
   readonly reason?: WorkOrderRecoveryStop;
 }
 
+/** Stopped orders with the same cause. One request resumes all of them. */
+export interface PipelineFault {
+  /** Stays the same while orders with this cause are stopped. */
+  readonly id: string;
+  readonly cause: WorkOrderIssueCode;
+  /** The latest error with this cause, unchanged. */
+  readonly message: string;
+  /** Null when the cause is not tied to one app, for example an empty quota. */
+  readonly appId: string | null;
+  /**
+   * `trying`: one order runs to see whether the cause is gone. `resuming`: a person asked, and an order starts when a worker is free.
+   * `waiting`: recovery continues by itself. `stopped`: nothing happens until a person acts.
+   */
+  readonly state: 'trying' | 'resuming' | 'waiting' | 'stopped';
+  readonly nextAt: string | null;
+  /** When the first of these orders stopped. */
+  readonly since: string;
+  readonly orders: readonly {
+    readonly id: string; readonly appId: string; readonly title: string;
+    /** Why a joint request leaves this order out. Null when it takes part. */
+    readonly blocked: { readonly code: string; readonly message: string } | null;
+  }[];
+}
+
+export interface PipelineFaultResumed {
+  readonly resumed: readonly string[];
+  readonly blocked: readonly { readonly id: string; readonly code: string; readonly message: string }[];
+}
+
 /** Whether the interactive session that took over this order is still attached. */
 export type WorkOrderTakeover = 'open' | 'closed';

@@ -1,13 +1,18 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import type { WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
+import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
 import { readDeploymentReceipt } from './deployment-receipt';
 import { PRODUCT_DECISION_RULE } from './deploy-repair';
 import { errMsg } from './env';
 import { defaultExecCmd } from './exec';
 import type { AcpWorkerManager } from './plugin-acp-worker';
 import { selectWorkerModel } from './policy';
-import { DAILY_BUDGET_FACTOR, faultKey, isAutomaticRun, WAITING_CAUSES, planRecovery, recoveryView, sharedCause, type RecoveryStep } from './recovery-plan';
+import {
+  BLOCKED, describeFault, faultId, groupByFault, isFault, readStopped, requestedStep, type BlockedReason, type StoppedOrder,
+} from './recovery-faults';
+import {
+  DAILY_BUDGET_FACTOR, EARLY_CAUSES, faultKey, isAutomaticRun, WAITING_CAUSES, planRecovery, readStop, recoveryView, type RecoveryStep, type Stop,
+} from './recovery-plan';
 import { liveRevisionMatch } from './ship-execute';
 import type { DispatchPolicyConfig, ResolvedDaemonPolicy, SelfHealIncident, WorkOrderRecord } from './types';
 import { shipWorkOrderAction, splitWorkOrderAction, triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
@@ -37,24 +42,22 @@ export interface WorkRecoveryOptions extends Omit<OrderAction, 'workOrderId'> {
   readonly repairedAt?: (fault: string) => number | null;
 }
 
-interface Due {
-  readonly wo: WorkOrderRecord;
+interface Due extends Pick<StoppedOrder, 'wo' | 'dispatch' | 'endedAt'> {
   readonly step: RecoveryStep;
-  readonly dispatch: DispatchPolicyConfig;
-  readonly endedAt: number;
+  readonly at: number;
+  /** Set when one order tries first and the others wait for its result. */
   readonly group: string | null;
-  at: number;
-}
-
-/** Orders that failed for the same outside reason share one wait. */
-function sharedGroup(wo: WorkOrderRecord, step: RecoveryStep, dispatch: DispatchPolicyConfig) {
-  if (!sharedCause(step)) return null;
-  return step.cause === 'network' || step.cause === 'main_broken'
-    ? `${wo.appId}:${step.cause}` : `runner:${wo.workerRunner ?? dispatch.runner}`;
+  /** A person asked for this step. */
+  readonly asked: boolean;
+  /** The step is the person's own retry, so it starts a new chain. */
+  readonly person: boolean;
 }
 
 export class WorkRecovery {
-  private readonly running = new Map<string, { group: string | null; startedAt: number; job: Promise<void> }>();
+  private readonly running = new Map<string, { group: string | null; early: boolean; startedAt: number; job: Promise<void> }>();
+  /** When an order last got past this cause. Until it returns, the others need not wait for each other. */
+  private readonly passed = new Map<string, number>();
+  private turn: Promise<unknown> = Promise.resolve();
   private readonly heldUntil = new Map<string, number>();
   /** Reasons found in Git just before a step would have started. Valid for that run only. */
   private readonly stopped = new Map<string, { runId: string; reason: WorkOrderRecoveryStop }>();
@@ -79,9 +82,9 @@ export class WorkRecovery {
   }
 
   /** A repair of Shipbox gives each stopped order with that fault one more run. */
-  private plan(wo: WorkOrderRecord, dispatch: DispatchPolicyConfig): RecoveryStep | null {
+  private plan(wo: WorkOrderRecord, dispatch: DispatchPolicyConfig, stop?: Stop): RecoveryStep | null {
     const { store, repairedAt } = this.opts;
-    const step = planRecovery(store, wo, dispatch, this.now());
+    const step = planRecovery(store, wo, dispatch, this.now(), stop);
     if (!repairedAt || !isExhausted(step)) return step;
     const at = repairedAt(faultKey(wo.appId, step, wo.workerError));
     const endedAt = Date.parse(store.runs.list(wo.id).at(-1)!.endedAt!);
@@ -108,39 +111,111 @@ export class WorkRecovery {
       this.reported.delete(last.runId);
       this.hold(wo.id, 30 * MINUTE);
     }).finally(() => this.running.delete(wo.id));
-    this.running.set(wo.id, { group: null, startedAt: this.now(), job });
+    this.running.set(wo.id, { group: null, early: false, startedAt: this.now(), job });
     return true;
   }
 
-  private due(): Due[] {
+  private readOrders(): StoppedOrder[] {
     const { store, appId, resolvePolicy } = this.opts;
-    const now = this.now();
     const policies = new Map<string, DispatchPolicyConfig>();
-    const found: Due[] = [];
-    let escalated = false;
-    for (const wo of store.listOpenWorkOrders(appId)) {
-      if (wo.status !== 'needs_human' && wo.status !== 'ready_review') continue;
-      if (this.running.has(wo.id)) continue;
+    return store.listOpenWorkOrders(appId).flatMap(wo => {
+      if ((wo.status !== 'needs_human' && wo.status !== 'ready_review') || this.running.has(wo.id)) return [];
       const dispatch = policies.get(wo.appId) ?? resolvePolicy(wo.appId).dispatch;
       policies.set(wo.appId, dispatch);
-      const step = this.plan(wo, dispatch);
-      if (!escalated && isExhausted(step)) escalated = this.escalate(wo, step);
-      if (!step?.action || !step.nextAt) continue;
-      found.push({
-        wo, step, dispatch, at: Date.parse(step.nextAt), group: sharedGroup(wo, step, dispatch),
-        endedAt: Date.parse(store.runs.list(wo.id).at(-1)!.endedAt!),
-      });
-    }
-    const latest = new Map<string, number>();
-    for (const { group, at } of found) if (group) latest.set(group, Math.max(at, latest.get(group) ?? 0));
-    for (const item of found) if (item.group) item.at = latest.get(item.group)!;
-    const probing = new Set([...this.running.values()].filter(entry => entry.startedAt > now - PROBE_MS).map(entry => entry.group));
-    return found.filter(item => item.at <= now && (this.heldUntil.get(item.wo.id) ?? 0) <= now
-      && !(item.group && probing.has(item.group))).sort((a, b) => a.endedAt - b.endedAt);
+      const order = readStopped(store, wo, dispatch, this.now(), stop => this.plan(wo, dispatch, stop));
+      return order ? [order] : [];
+    });
   }
 
-  /** Start at most one step. It continues in the background so that the reconcile cycle never waits for it. */
-  async runOnce(): Promise<string | null> {
+  /** Whether one order is finding out if this cause is gone. Where the cause shows early, a run that lasts has answered that. */
+  private trying(key: string) {
+    const tries = [...this.running.values()].filter(entry => entry.group === key);
+    return tries.length > 0 && !tries.some(entry => entry.early && entry.startedAt <= this.now() - PROBE_MS);
+  }
+
+  private isOpen(key: string, members: readonly StoppedOrder[]) {
+    return (this.passed.get(key) ?? 0) > Math.max(...members.map(order => order.endedAt));
+  }
+
+  private blocked(order: StoppedOrder): BlockedReason | null {
+    if (!this.opts.resolveRepoRoot(order.wo.appId)) return 'no_repository';
+    const found = this.stopped.get(order.wo.id);
+    if (found?.runId === order.stop.last.runId && (found.reason === 'edited' || found.reason === 'reverted')) return found.reason;
+    const next = requestedStep(order);
+    return typeof next === 'string' ? next : null;
+  }
+
+  /** Stopped orders by cause, the ones that need a person first. */
+  faults(appId?: string): PipelineFault[] {
+    const groups = groupByFault(this.readOrders().filter(isFault));
+    return [...groups].filter(([, members]) => !appId || members.some(order => order.wo.appId === appId))
+      .map(([key, members]) => describeFault(members, this.trying(key), order => this.blocked(order)))
+      .sort((a, b) => Number(b.state === 'stopped') - Number(a.state === 'stopped') || b.orders.length - a.orders.length || a.since.localeCompare(b.since));
+  }
+
+  /** Record that a person wants these orders to continue. `runOnce` starts one of them, and the others follow once it gets past the cause. */
+  resumeFault(id: string): PipelineFaultResumed | null {
+    const members = [...groupByFault(this.readOrders().filter(isFault))].find(([key]) => faultId(key) === id)?.[1];
+    if (!members) return null;
+    const { store } = this.opts;
+    const resumed: string[] = [];
+    const blocked: PipelineFaultResumed['blocked'][number][] = [];
+    store.atomic(() => {
+      for (const order of members) {
+        const { wo } = order;
+        const reason = this.blocked(order);
+        if (reason) {
+          blocked.push({ id: wo.id, code: reason, message: BLOCKED[reason] });
+          continue;
+        }
+        resumed.push(wo.id);
+        this.heldUntil.delete(wo.id);
+        if (!order.asked) {
+          store.recordWorkOrderEvent({
+            workOrderId: wo.id, kind: 'resume_requested', fromStatus: wo.status, toStatus: wo.status,
+            model: null, accountSlot: null, costCny: null, acpSessionId: null, summary: null, error: null,
+          });
+        }
+      }
+    });
+    return { resumed, blocked };
+  }
+
+  private due(): Due[] {
+    const now = this.now();
+    const found: Due[] = [];
+    let escalated = false;
+    for (const [key, members] of groupByFault(this.readOrders())) {
+      const planned = members.flatMap(({ step }) => step?.action && step.nextAt ? [Date.parse(step.nextAt)] : []);
+      const waiting = this.trying(key) && !this.isOpen(key, members);
+      for (const order of members) {
+        const { wo, dispatch, endedAt, step, asked, shared } = order;
+        const next = !asked || this.blocked(order) ? null : requestedStep(order);
+        if (next && typeof next === 'object') {
+          if (!waiting) found.push({ wo, dispatch, endedAt, ...next, at: asked!.at, group: key, asked: true });
+          continue;
+        }
+        if (!escalated && isExhausted(step)) escalated = this.escalate(wo, step);
+        if (!step?.action || !step.nextAt || (shared && waiting)) continue;
+        found.push({
+          wo, dispatch, endedAt, step, at: shared ? Math.max(...planned) : Date.parse(step.nextAt),
+          group: shared ? key : null, asked: false, person: false,
+        });
+      }
+    }
+    return found.filter(item => item.at <= now && (this.heldUntil.get(item.wo.id) ?? 0) <= now)
+      .sort((a, b) => Number(b.asked) - Number(a.asked) || a.endedAt - b.endedAt);
+  }
+
+  /** Start at most one step. Calls from the reconciler and from a person take turns, so one cause never gets two first tries. */
+  runOnce(): Promise<string | null> {
+    const next = this.turn.then(() => this.startNext());
+    this.turn = next.catch(() => {});
+    return next;
+  }
+
+  /** The step continues in the background so that the reconcile cycle never waits for it. */
+  private async startNext(): Promise<string | null> {
     const { store, workerManager, paused } = this.opts;
     if (paused()) return null;
     const since = new Date(this.now() - 24 * 60 * MINUTE).toISOString();
@@ -148,12 +223,12 @@ export class WorkRecovery {
     // The same check would fail for the rest of the group, and a fetch can be slow. Look again in the next cycle.
     const notReady = new Set<string>();
     for (const item of this.due()) {
-      const { wo, step, dispatch, group } = item;
+      const { wo, step, dispatch, group, asked } = item;
       if (group && notReady.has(group)) continue;
       if (step.action === 'resume' || step.action === 'rebuild') {
         if (!workerManager.canStart(wo.appId, store)) continue;
         spent ??= store.runs.automaticCostSince(since);
-        if (spent >= dispatch.recoverBudgetCny * DAILY_BUDGET_FACTOR) continue;
+        if (!asked && spent >= dispatch.recoverBudgetCny * DAILY_BUDGET_FACTOR) continue;
       }
       if (!await this.ready(item)) {
         this.hold(wo.id, 5 * MINUTE);
@@ -165,18 +240,29 @@ export class WorkRecovery {
       const job = this.execute(item).catch(error => {
         this.hold(wo.id, 10 * MINUTE);
         this.opts.logger.warn('Automatic recovery could not start', { workOrderId: wo.id, action: step.action, error: errMsg(error) });
-      }).finally(() => this.running.delete(wo.id));
-      this.running.set(wo.id, { group, startedAt: this.now(), job });
-      this.opts.logger.info('Automatic recovery started', { workOrderId: wo.id, action: step.action, cause: step.cause, attempt: step.attempt + 1 });
+      }).finally(() => {
+        this.running.delete(wo.id);
+        if (group && this.gotPast(wo.id, dispatch)) this.passed.set(group, this.now());
+      });
+      this.running.set(wo.id, { group, early: EARLY_CAUSES.has(step.cause), startedAt: this.now(), job });
+      this.opts.logger.info('Automatic recovery started', { workOrderId: wo.id, action: step.action, cause: step.cause, attempt: step.attempt + 1, asked });
       return wo.id;
     }
     return null;
   }
 
+  /** Only a run that ended without any fault proves that the cause is gone. A cancelled one proves nothing. */
+  private gotPast(id: string, dispatch: DispatchPolicyConfig) {
+    const { store } = this.opts;
+    const wo = store.getWorkOrder(id);
+    const last = store.runs.list(id).at(-1);
+    return Boolean(wo && last?.endedAt && last.status !== 'cancelled' && last.ownerKind !== 'rex' && !readStop(store, wo, dispatch));
+  }
+
   async settle() { await Promise.all([...this.running.values()].map(entry => entry.job)); }
 
   private async ready(item: Due) {
-    const { wo, step, endedAt } = item;
+    const { wo, step, endedAt, asked } = item;
     const repoRoot = this.opts.resolveRepoRoot(wo.appId);
     if (!repoRoot) return false;
     const exec = this.opts.execCmd ?? defaultExecCmd;
@@ -188,7 +274,7 @@ export class WorkRecovery {
       return false;
     }
     this.stopped.delete(wo.id);
-    if (step.state !== 'waiting_main' || this.now() >= endedAt + MAIN_WAIT_MS) return true;
+    if (asked || step.state !== 'waiting_main' || this.now() >= endedAt + MAIN_WAIT_MS) return true;
     const target = await resolveLatestMainTarget(repo, await repo.main(await repo.branch() ?? ''));
     return Boolean(target) && await lastMoved(repo, target!.ref) > endedAt;
   }
@@ -202,10 +288,10 @@ export class WorkRecovery {
     return target && await liveRevisionMatch(repo, head, target.sha) === 'reverted' ? 'reverted' : null;
   }
 
-  private async execute({ wo, step, dispatch }: Due) {
+  private async execute({ wo, step, dispatch, person }: Due) {
     const { store, workerManager } = this.opts;
     const action = { ...this.opts, workOrderId: wo.id };
-    const work = (trigger: 'recover' | 'rebuild', note = wo.workerError ?? '') => triggerWorkOrderAcpWorker({
+    const work = (trigger: 'recover' | 'rebuild' | 'retry', note = wo.workerError ?? '') => triggerWorkOrderAcpWorker({
       ...action, workerManager, trigger, prompt: recoveryPrompt(note, trigger === 'rebuild' ? this.earlierErrors(wo.id) : []),
       ...(step.heavy ? { model: selectWorkerModel(dispatch, { track: wo.track, workerTier: 'heavy' }) } : {}),
     });
@@ -223,11 +309,11 @@ export class WorkRecovery {
     }
     if (step.action === 'ship' && (step.cause === 'deploy_unknown' || await this.sameCandidate(wo))) {
       const before = store.runs.list(wo.id).length;
-      const shipped = await shipWorkOrderAction({ ...action, trigger: 'recover', republish: step.republish, waitForLock: true });
+      const shipped = await shipWorkOrderAction({ ...action, trigger: person ? 'manual' : 'recover', republish: step.republish, waitForLock: true });
       if (!shipped.ok && store.runs.list(wo.id).length === before) throw new Error(shipped.message);
       return;
     }
-    await work(step.action === 'rebuild' ? 'rebuild' : 'recover');
+    await work(person ? 'retry' : step.action === 'rebuild' ? 'rebuild' : 'recover');
   }
 
   /** Reviews and checks passed on this exact commit. Anything else needs a new run. */

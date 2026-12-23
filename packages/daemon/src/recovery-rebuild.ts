@@ -10,7 +10,7 @@ interface RebuildOptions {
   readonly workOrderId: string; readonly execCmd: ExecCmdFn;
 }
 
-/** Bring the worktree up to date for an automatic run. Returns what the worker must know, or null if nothing moved. */
+/** Bring the worktree up to date before a stopped order continues. Returns what the worker must know, or null if nothing moved. */
 export async function prepareRecovery(store: DaemonStoreApi, wo: WorkOrderRecord, opts: RebuildOptions): Promise<string | null> {
   const [previous, current] = store.runs.list(wo.id).slice(-2);
   if (current?.trigger === 'rebuild') {
@@ -18,7 +18,7 @@ export async function prepareRecovery(store: DaemonStoreApi, wo: WorkOrderRecord
     return ref && rebuildNote(ref);
   }
   // The branch was checked against a broken main branch. Without the repair it would fail the same way again.
-  return current?.trigger === 'recover' && previous?.error && errorIssueCode(previous.error) === 'main_broken'
+  return (current?.trigger === 'recover' || current?.trigger === 'retry') && previous?.error && errorIssueCode(previous.error) === 'main_broken'
     ? mergeRepairedMain(opts) : null;
 }
 

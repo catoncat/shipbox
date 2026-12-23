@@ -29,6 +29,27 @@ test('serves only the built files and refuses to be framed', async () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('the built page can be installed and never keeps answers of the API', async () => {
+  const app = new Hono();
+  registerWebConsole(app);
+  const read = (name: string) => app.request(`/console/${name}`);
+  const manifest = await (await read('manifest.webmanifest')).json() as { icons: { src: string }[] };
+  for (const { src } of manifest.icons) expect([src, (await read(src)).status]).toEqual([src, 200]);
+
+  const handlers: Record<string, (event: unknown) => void> = {};
+  const scope = 'http://127.0.0.1:4195/console/';
+  new Function('self', 'caches', await (await read('sw.js')).text())({
+    registration: { scope }, addEventListener: (name: string, run: (event: unknown) => void) => { handlers[name] = run; },
+  }, {});
+  const taken = (url: string) => {
+    let answered = false;
+    handlers.fetch!({ request: { method: 'GET', url }, respondWith: (reply: Promise<unknown>) => { answered = true; reply.catch(() => {}); }, waitUntil() {} });
+    return answered;
+  };
+  expect(taken('http://127.0.0.1:4195/api/inbox')).toBe(false);
+  expect(taken(scope + 'app.js')).toBe(true);
+});
+
 test('an order is shown at the step where it is or where it stopped', () => {
   const run = { runId: 'r2' } as WorkOrderRun, runs = [{ runId: 'r1' } as WorkOrderRun, run];
   const delivery = (status: WorkOrderDelivery['status'], more: Partial<WorkOrderDelivery> = {}) => ({ runId: 'r2', status, ...more }) as WorkOrderDelivery;

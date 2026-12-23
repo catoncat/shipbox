@@ -41,8 +41,11 @@ const text = (s: string | null | undefined) => s?.replace(/\s+/g, ' ').trim() ??
 /** 执行器加在前面的外壳不说明原因。 */
 const reason = (s: string | null | undefined) => text(s).replace(/^Runner '[^']+' failed \(\d+\): /, '');
 const spent = (i: Pick<InboxItem, 'triageCostCny' | 'workerCostCny'>) => (i.triageCostCny ?? 0) + (i.workerCostCny ?? 0);
-const ended = (i: Pick<InboxItem, 'status'>) => i.status === 'shipped' || i.status === 'dropped';
-export const isNeed = (i: InboxItem) => i.kind === 'requirement' && !ended(i) && i.status !== 'deferred';
+
+/** 还在需求池里等着定。开工以后就是一张单，和别的单放在一起看。 */
+export const isNeed = (i: InboxItem) => i.status === 'collected';
+/** 判断没有打开时，守护进程用这两句话记下来，不是判断的结论。 */
+const unjudged = (s: string | null | undefined) => /^(Notify-only mode|Triage disabled)/.test(s ?? '');
 
 function sourceOf(i: InboxItem): Source {
   if (i.parentId) return '拆分';
@@ -69,7 +72,7 @@ function standing(i: InboxItem, fault: Fault | undefined): [State, string, strin
   if (i.issue) return ['stuck', causes[i.issue.code][1], reason(i.issue.message)];
   if (i.status === 'ready_review') return ['held', i.availableActions.includes('ship') ? '等你上线' : '等你看', text(extractConciseResolution(i.workerSummary)) || '改好了', 'merge'];
   if (i.nextStep) return i.nextStep.kind === 'verify' ? ['held', '等核实', text(i.nextStep.issue), 'check'] : ['held', '等你看', text(i.nextStep.issue)];
-  return i.stage === 'intake' ? ['held', '刚收到', '还没有判断', 'judge'] : ['held', '等你开始', text(i.triageReason), 'fix'];
+  return i.stage === 'intake' || unjudged(i.triageReason) ? ['held', '刚收到', '还没有判断', 'judge'] : ['held', '等你开始', text(i.triageReason), 'fix'];
 }
 
 const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes].join('|');
@@ -159,7 +162,7 @@ function storyOf(r: OrderResponse): Entry[] {
   const said = messagesOf(r.primaryThread);
   // 刚收到、还没派出去的那一轮不算动过手。
   const done = r.rounds.filter(x => x.dispatchedAt);
-  const judged = text(wo.triageSummary) || text(wo.triageReason);
+  const judged = text(wo.triageSummary) || (unjudged(wo.triageReason) ? '' : text(wo.triageReason));
   const entries: Entry[] = [
     ...said,
     ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'ai', name: '你告诉 AI', text: n.body, files: [] })),

@@ -95,6 +95,9 @@ const read = async <T,>(work: Promise<T>): Promise<Read<T>> => { try { return { 
 const nothing: Snapshot = { orders: [], faults: [], needs: [], apps: [], health: { version: '', connected: false, draining: false, healing: false } }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** 浏览器说可以装的时候给的。Safari 没有，用它自己的「添加到程序坞」。 */
+interface InstallPrompt extends Event { prompt(): Promise<unknown> }
+
 export type Look = 'auto' | 'light' | 'dark'
 const looked = (): Look => { const look = localStorage.getItem('look'); return look === 'light' || look === 'dark' ? look : 'auto' }
 
@@ -128,6 +131,7 @@ function createConsole() {
   /** 右边摊开的那一条，空着就先摊开等你回答的。它走了也不换成别的，免得接着点到另一条。 */
   const [needId, setNeedId] = createSignal('')
   const [needOpen, setNeedOpen] = createSignal(false)
+  const [installer, setInstaller] = createSignal<InstallPrompt>()
   /** 要等 AI 一会儿的操作，做完才有结果。 */
   const [busy, setBusy] = createSignal<Readonly<Record<string, WorkOrderAction | undefined>>>({})
 
@@ -202,7 +206,7 @@ function createConsole() {
   const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: '已经接着做了' })
   const start = (n: Need) => { const { id } = n; setNeedOpen(false); return attempt(() => api.act(id, 'develop'), { text: verbs.develop.said, follow: id }) }
   const review = async (lead: Lead, decision: 'confirm' | 'dismiss') => {
-    const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? '已开单，交给 AI 判断' : '已关掉' })
+    const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? '已开单' : '已关掉' })
     void refresh(waiting)
     return ok
   }
@@ -253,15 +257,20 @@ function createConsole() {
     void poll()
     const back = () => { if (!document.hidden) { setNow(Date.now()); void refresh(board) } }
     document.addEventListener('visibilitychange', back)
+    const offer = (event: Event) => { event.preventDefault(); setInstaller(() => event as InstallPrompt) }
+    const installed = () => setInstaller(undefined)
+    window.addEventListener('beforeinstallprompt', offer)
+    window.addEventListener('appinstalled', installed)
     const tick = setInterval(() => document.hidden || setNow(Date.now()), 1000)
-    return () => { alive = false; clearInterval(tick); document.removeEventListener('visibilitychange', back) }
+    return () => { alive = false; clearInterval(tick); document.removeEventListener('visibilitychange', back); window.removeEventListener('beforeinstallprompt', offer); window.removeEventListener('appinstalled', installed) }
   })
 
   return {
     place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.needs.filter((n) => n.state === 'ask').length, need, needOpen, start, leads, review,
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
     open, close: () => { setPicked(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, runAll, recover,
-    busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now
+    busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now, installer,
+    install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }
 }
 

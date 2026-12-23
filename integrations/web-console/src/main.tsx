@@ -50,4 +50,5 @@ function App() {
     </div>
   )
 }
+if (import.meta.env.PROD) void navigator.serviceWorker?.register('sw.js').catch(() => {})
 render(() => <ConsoleProvider><App /></ConsoleProvider>, document.getElementById('app')!)

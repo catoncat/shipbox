@@ -15,6 +15,7 @@ export function Settings() {
       <div class="cell"><span>外观</span>
         <Segments<Look> label="外观" value={c.look()} options={[['auto', '自动'], ['light', '浅色'], ['dark', '深色']]} onPick={c.setLook} />
       </div>
+      <Show when={c.installer()}><button type="button" class="item" data-close onClick={c.install}><Icon name="install" size={17} /><span>装成应用<small>单独一个窗口，图标上有数字</small></span></button></Show>
       <button type="button" class="item" data-close disabled={!!c.offline() || c.health().draining} onClick={() => c.attempt(api.restart, { text: '会等在跑的单做完再重启' })}><Icon name="redo" size={17} /><span>重启<small>等在跑的单做完</small></span></button>
     </>
   )

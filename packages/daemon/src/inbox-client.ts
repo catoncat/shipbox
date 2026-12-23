@@ -7,7 +7,7 @@ export const DAEMON_REPLY_AUTHOR = 'shipboxd';
 export class FeedbackChangedError extends Error {}
 
 export interface InboxReplyInput {
-  readonly onReceipt?: (id: string) => void;
+  readonly onReceipt?: (id: string, replayed: boolean) => void;
   readonly progressNote?: string | null;
   readonly expectedMessageId?: string;
   readonly idempotencyKey?: string;
@@ -63,15 +63,15 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
     return { bytes: new Uint8Array(await res.arrayBuffer()), mime: (res.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() || 'image/png' };
   };
   const url = (id: string) => `/v1/admin/feedback/${encodeURIComponent(id)}`;
-  const write = async (path: string, method: 'PATCH' | 'POST', data: object, key?: string, onReceipt?: (id: string) => void) => {
+  const write = async (path: string, method: 'PATCH' | 'POST', data: object, key?: string, onReceipt?: InboxReplyInput['onReceipt']) => {
     const res = await authed(path, {
       method, body: JSON.stringify(data), headers: key ? { 'Idempotency-Key': key } : undefined,
     });
     if (res.status === 412) throw new FeedbackChangedError('反馈已有更新，跳过过期回复');
     if (res.ok && onReceipt) {
-      const result = await res.json() as {messageId?: string};
+      const result = await res.json() as { messageId?: string; replayed?: boolean };
       if (!result.messageId) throw new Error('Inbox did not acknowledge this message');
-      onReceipt(result.messageId);
+      onReceipt(result.messageId, result.replayed === true);
     }
     return res.ok;
   };

@@ -445,9 +445,7 @@ export class InboxStore {
 
   // Admin-only receipts and signed subjects never appear in public thread DTOs.
   replyReceipt(id: string, key: string): string | null {
-    return this.db.query<{ id: string }, [string, string]>(
-      "SELECT id FROM feedback_messages WHERE thread_id=? AND client_message_id=? AND role='agent'",
-    ).get(id, 'admin:' + key)?.id ?? null;
+    return this.threads.messageIdForKey(id, 'admin:' + key) ?? null;
   }
 
   feedbackSubject(id: string, appId: string): string | null {
@@ -499,7 +497,7 @@ export class InboxStore {
     return this.events.runInTransaction(() => actOnDelivery(this.db, this, appId, owner, id, body));
   }
 
-  addAdminReply(threadId: string, reply: AdminReply): FeedbackDetailRecord | null {
+  addAdminReply(threadId: string, reply: AdminReply) {
     return this.threads.addAdminReply(threadId, reply);
   }
 

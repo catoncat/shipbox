@@ -67,7 +67,9 @@ An agent can offer advice with `status: "needs_info"` and `confirmResolution: tr
 - Keep a draft in the conversation until the employee approves it. Then post the displayed body with `context.extra.source = "delegated"`, a signed reporter assertion and a stable `clientMessageId` for that confirmation.
 - Use `context.extra.source = "agent"` or `"external"` for unsolicited assistant findings. They stay out of the default inbox, requirements digest and `feedback.created` stream. `source=observations` lists unconfirmed findings still awaiting a decision, including unfinished work from earlier versions. `source=all` includes the archive. An exact source filter includes both confirmed and unconfirmed items.
 - Confirmation queues an open finding once. A legacy case already in progress keeps its status. Dismissal marks it `wontfix`. Host callbacks require `X-Shipbox-Delivery`, the hex HMAC-SHA256 of `JSON.stringify([id, reporterKey, body])` with the app reporter secret, plus the signed reporter assertion. `claimFeedback` requires the same app, reporter and conversation.
-- On admin updates and replies, `expectedMessageId` checks the latest message before writing. HTTP 412 means the thread changed. Read it before deciding what to send. An explicit `reopen: true` can restart a closed case.
+- On admin updates and replies, `expectedMessageId` checks the last non-system message before writing. HTTP 412 means a newer message arrived or the thread closed. Read it before deciding what to send. An explicit `reopen: true` can restart a closed case.
+- Use one `Idempotency-Key` per send on the admin or local reply endpoint. For a retry on the same thread, keep the original key and payload. A replay returns the original `messageId` and `replayed: true` with current state, even after the conversation changes. Check that state before acting again. Omit the key or choose a fresh one for an independent send.
+- The CLI equivalents are `shipbox feedback reply <id> --body <text> --idempotency-key <key> --expected-message-id <id>`. Both flags are optional.
 
 ---
 
@@ -80,7 +82,7 @@ Runs over stdio supporting both newline-delimited JSON-RPC and LSP-style `Conten
 | `feedback_list` | List feedback/requirement summaries (no raw screenshot payloads) | `cwd?`, `appId?`, `status?`, `kind?`, `source?`, `q?`, `limit?` |
 | `feedback_get` | Fetch full thread detail & download screenshots/assets to local cache (`~/.cache/shipbox/`) | `id`, `cwd?`, `includeScreenshot?`, `includeEvidences?`, `maxAssets?` |
 | `feedback_update` | Update feedback/requirement status, triage metadata, or commit/release links | `id`, `status?`, `kind?`, `topic?`, `priority?`, `aiSummary?`, `relatedIds?`, `resolutionNote?`, `resolvedCommit?`, `releaseNoteId?` |
-| `feedback_reply` | Reply to the reporter with optional `quickReplies` and status transition | `id`, `body`, `status?`, `quickReplies?`, `resolvedCommit?`, `releaseNoteId?` |
+| `feedback_reply` | Reply once per key and return the current thread | `id`, `body`, `idempotencyKey?`, `expectedMessageId?`, `role?`, `author?`, `status?`, `progressNote?`, `quickReplies?`, `resolvedCommit?`, `releaseNoteId?`, `cwd?` |
 | `requirements_digest` | Fetch clustered requirements backlog + recent history for planning | `cwd?`, `appId?` |
 | `errors_list` | List deduplicated runtime error groups | `cwd?`, `appId?`, `status?`, `source?`, `since?`, `limit?` |
 | `error_get` | Fetch full error group stack trace & recent occurrences | `key`, `cwd?`, `appId?` |
@@ -112,7 +114,7 @@ Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce
 | `POST` | `/api/work-orders/:id/run-acp` | Start a worker. For `manualControl: true`, close the interactive session first and pass `{ "handback": true }` (CLI: `shipbox daemon run-acp <id> --handback`). Returns `409` if the takeover session is still open or unverifiable. |
 | `POST` | `/api/work-orders/:id/cancel` | Cancel a queued/in-progress worker |
 | `POST` | `/api/work-orders/:id/ship` | Check the chosen revision, merge it and run the configured delivery command. See `resolutionKind` for the outcome |
-| `POST` | `/api/work-orders/:id/reply` | Reply to reporter from local console (`{ body, status?, quickReplies? }`) |
+| `POST` | `/api/work-orders/:id/reply` | Reply to the primary thread with `{ body, status?, quickReplies?, expectedMessageId? }`. Retry with the same `Idempotency-Key` header. Replays leave the current work order and linked threads untouched |
 | `POST` | `/api/work-orders/:id/status` | Transition local/cloud work-order status |
 | `POST` | `/api/work-orders/:id/attach-rex` | Stop the worker and take manual control until explicit handback or closure. Reading the activity timeline does not take control. |
 | `GET` | `/api/work-orders/:id/proof/:file` | Inspect internal capture evidence |

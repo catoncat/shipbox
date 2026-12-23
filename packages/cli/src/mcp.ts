@@ -18,6 +18,7 @@ import {
 } from '@shipbox/core';
 import { buildRequirementsDigestView } from './cmd-requirements';
 import { computeProjectCostReport } from './cost-report';
+import { MAX_QUICK_REPLIES, readOptionalNullableString, readOptionalString, readReply } from './feedback-input';
 import {
   createInboxClient,
   DEFAULT_MAX_ASSET_DOWNLOADS,
@@ -37,7 +38,6 @@ interface JsonRpcRequest {
 }
 
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
-const MAX_QUICK_REPLIES = 4;
 const STATUS_ENUM = [...FEEDBACK_STATUSES];
 const KIND_ENUM = [...FEEDBACK_KINDS];
 const KIND_FILTER_ENUM = [...FEEDBACK_KINDS, 'all'];
@@ -134,6 +134,8 @@ const TOOL_DEFINITIONS = [
       properties: {
         id: { type: 'string', description: 'Feedback thread ID.' },
         body: { type: 'string', maxLength: 4000, description: 'User-facing reply message text.' },
+        idempotencyKey: { type: 'string', minLength: 1, description: 'Generate one key per send. Reuse it only to retry the same reply on this thread.' },
+        expectedMessageId: { type: 'string', minLength: 1, maxLength: 80, description: 'ID of the latest non-system message from feedback_get. If it changed, read the thread again before replying.' },
         role: { type: 'string', enum: ['agent', 'system'], description: 'Defaults to agent.' },
         author: { type: 'string', maxLength: 80, description: 'Optional display author name (defaults to 研发助手).' },
         status: { type: 'string', enum: STATUS_ENUM },
@@ -221,20 +223,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function readOptionalString(v: unknown, field: string): string | undefined {
-  if (v === undefined) return undefined;
-  if (typeof v !== 'string') throw new Error(`${field} must be a string`);
-  const trimmed = v.trim();
-  return trimmed || undefined;
-}
-
-function readOptionalNullableString(v: unknown, field: string, maxLen: number): string | null | undefined {
-  if (v === undefined) return undefined;
-  if (v === null) return null;
-  if (typeof v !== 'string') throw new Error(`${field} must be a string or null`);
-  return v.trim().slice(0, maxLen);
-}
-
 function readOptionalBoolean(v: unknown, field: string, defaultValue: boolean): boolean {
   if (v === undefined) return defaultValue;
   if (typeof v !== 'boolean') throw new Error(`${field} must be a boolean`);
@@ -247,21 +235,6 @@ function readOptionalIntInRange(v: unknown, field: string, min: number, max: num
     throw new Error(`${field} must be an integer between ${min} and ${max}`);
   }
   return v;
-}
-
-function readOptionalQuickReplies(v: unknown): string[] | undefined {
-  if (v === undefined) return undefined;
-  if (!Array.isArray(v)) throw new Error('quickReplies must be an array of strings');
-  const cleaned: string[] = [];
-  for (const item of v) {
-    if (typeof item !== 'string') throw new Error('quickReplies must contain only strings');
-    const trimmed = item.trim().slice(0, 120);
-    if (trimmed) cleaned.push(trimmed);
-  }
-  if (cleaned.length > MAX_QUICK_REPLIES) {
-    throw new Error(`quickReplies supports at most ${MAX_QUICK_REPLIES} items`);
-  }
-  return cleaned.length > 0 ? cleaned : undefined;
 }
 
 function resolveToolInbox(cwdInput?: string) {
@@ -374,34 +347,10 @@ async function callTool(name: string, rawArgs: unknown): Promise<unknown> {
 
   if (name === 'feedback_reply') {
     const id = readOptionalString(args.id, 'id');
-    const body = readOptionalString(args.body, 'body');
     if (!id) throw new Error('id is required');
-    if (!body) throw new Error('body is required');
-    let role: 'agent' | 'system' = 'agent';
-    if (args.role !== undefined) {
-      if (args.role !== 'agent' && args.role !== 'system') {
-        throw new Error("role must be 'agent' or 'system'");
-      }
-      role = args.role;
-    }
-    const author = readOptionalString(args.author, 'author')?.slice(0, 80);
-    const status = args.status !== undefined ? parseFeedbackStatus(args.status) : undefined;
-    const progressNote = readOptionalNullableString(args.progressNote, 'progressNote', 300);
-    const resolvedCommit = readOptionalNullableString(args.resolvedCommit, 'resolvedCommit', 80);
-    const releaseNoteId = readOptionalNullableString(args.releaseNoteId, 'releaseNoteId', 120);
-    const quickReplies = readOptionalQuickReplies(args.quickReplies);
+    const reply = readReply(args);
     const { client } = resolveToolInbox(readOptionalString(args.cwd, 'cwd'));
-    const feedback = await client.replyFeedback(id, {
-      body: body.slice(0, 4000),
-      role,
-      ...(author ? { author } : {}),
-      ...(status !== undefined ? { status } : {}),
-      ...(progressNote !== undefined ? { progressNote } : {}),
-      ...(quickReplies ? { quickReplies } : {}),
-      ...(resolvedCommit !== undefined ? { resolvedCommit } : {}),
-      ...(releaseNoteId !== undefined ? { releaseNoteId } : {}),
-    });
-    return { feedback };
+    return client.replyFeedback(id, reply);
   }
 
   if (name === 'requirements_digest') {

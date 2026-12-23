@@ -288,9 +288,8 @@ export function mountAdminRoutes(
     if (!updated) {
       return c.json({ ok: false, code: 'not_found', error: 'Feedback not found' }, 404);
     }
-    const key = c.req.header('Idempotency-Key');
-    const messageId = key ? store.replyReceipt(id, key) : undefined;
-    return c.json({ ok: true, feedback: updated, messageId }, 201);
+    const { messageId, replayed, ...feedback } = updated;
+    return c.json({ ok: true, feedback, messageId, replayed }, 201);
   });
 
   app.post('/v1/admin/errors', async (c) => {

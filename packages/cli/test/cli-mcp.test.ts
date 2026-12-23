@@ -98,12 +98,15 @@ test('CLI app binding, MCP clarification, resolution and billing agree on the sa
   expect(await hint()).toContain(appId);
   expect(await ctx.json(['feedback', 'count', '--status', 'open'])).toEqual({ appId, count: 1, status: 'open' });
   const quickReplies = ['手机', '平板', '电脑', '都不行'];
+  const expectedMessageId = store.getFeedback(id)!.messages![0]!.id;
+  const question = { id, body: '哪种设备？', status: 'needs_info', quickReplies, expectedMessageId };
   const { schemas, ok, error } = await mcp(ctx, {
     progress: ['feedback_update', { id, progressNote: '已排期' }],
     empty: ['feedback_update', { id }],
     forged: ['feedback_reply', { id, role: 'reporter', body: '假冒' }],
     excess: ['feedback_reply', { id, body: '设备', quickReplies: [...quickReplies, '其他'] }],
-    ask: ['feedback_reply', { id, body: '哪种设备？', status: 'needs_info', quickReplies }],
+    ask: ['feedback_reply', { ...question, idempotencyKey: 'device' }],
+    stale: ['feedback_reply', { ...question, idempotencyKey: 'another-action' }],
     pending: ['feedback_list', { status: 'needs_info' }],
     inspect: ['feedback_list', { source: 'observations' }],
     all: ['feedback_list', { source: 'all' }],
@@ -122,7 +125,11 @@ test('CLI app binding, MCP clarification, resolution and billing agree on the sa
   expect(error('empty')).toContain('progressNote');
   expect(error('forged')).toContain('role');
   expect(error('excess')).toContain('at most 4');
-  expect(ok('ask').feedback.messages[1]).toMatchObject({ quickReplies });
+  expect(ok('ask').feedback.messages[1]).toMatchObject({ id: ok('ask').messageId, quickReplies });
+  expect(error('stale')).toContain('Feedback changed');
+  const replay = await ctx.json(['feedback', 'reply', id, '--body', question.body, '--status', question.status,
+    '--idempotency-key', 'device', '--expected-message-id', expectedMessageId, ...quickReplies.flatMap(q => ['--quick-reply', q])]);
+  expect(replay).toMatchObject({ replayed: true, messageId: ok('ask').messageId, feedback: { status: 'resolved', messageCount: 2 } });
   expect(ok('pending')).toMatchObject({ appId, count: 1, items: [{ id, status: 'needs_info' }] });
   expect(ok('pending').items[0]).not.toHaveProperty('screenshotDataUrl');
   const shot = ok('get').screenshotLocalPath;

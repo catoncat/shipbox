@@ -48,6 +48,11 @@ import {
 
 export type { CountFeedbackFilter, FeedbackRow, ListFeedbackFilter, UpdateFeedbackPatch };
 
+interface AdminReplyResult extends FeedbackDetailRecord {
+  readonly messageId?: string;
+  readonly replayed: boolean;
+}
+
 export interface AdminReply extends ParsedAdminReplyInput {
   readonly idempotencyKey?: string;
   readonly expectedMessageId?: string;
@@ -422,11 +427,11 @@ export class ThreadRepo {
     return latest;
   }
 
-  private hasMessage(threadId: string, clientMessageId?: string): boolean {
-    if (!clientMessageId) return false;
-    return this.db.query(
-      'SELECT 1 FROM feedback_messages WHERE thread_id = ? AND client_message_id = ?',
-    ).get(threadId, clientMessageId) !== null;
+  messageIdForKey(threadId: string, clientMessageId?: string): string | undefined {
+    if (!clientMessageId) return;
+    return this.db.query<{ id: string }, [string, string]>(
+      'SELECT id FROM feedback_messages WHERE thread_id = ? AND client_message_id = ?',
+    ).get(threadId, clientMessageId)?.id;
   }
 
   addReporterReply(input: {
@@ -446,7 +451,7 @@ export class ThreadRepo {
       if (!existing || !canReporterAccessRow(existing, input)) return null;
       const isOwner = existing.reporter_key === input.reporterKey;
 
-      if (this.hasMessage(existing.id, input.reply.clientMessageId)) {
+      if (this.messageIdForKey(existing.id, input.reply.clientMessageId)) {
         return mapRowToReporterDetail(this.db, this.assets, existing, input.reporterKey);
       }
 
@@ -523,32 +528,36 @@ export class ThreadRepo {
     });
   }
 
-  addAdminReply(threadId: string, reply: AdminReply): FeedbackDetailRecord | null {
+  addAdminReply(threadId: string, reply: AdminReply): AdminReplyResult | null {
     if (!SAFE_ID_RE.test(threadId)) return null;
-    return this.events.runInTransaction((recordEvent): FeedbackDetailRecord | null => {
+    return this.events.runInTransaction((recordEvent): AdminReplyResult | null => {
       const existing = this.db.query<FeedbackRow, [string]>('SELECT * FROM feedback WHERE id = ?').get(threadId);
       if (!existing) return null;
       // Reporter IDs cannot contain a colon.
       const clientMessageId = reply.idempotencyKey ? `admin:${reply.idempotencyKey}` : undefined;
-      if (this.hasMessage(threadId, clientMessageId)) return mapRowToDetail(this.db, this.assets, existing);
+      const prior = this.messageIdForKey(threadId, clientMessageId);
+      if (prior) return { ...mapRowToDetail(this.db, this.assets, existing), messageId: prior, replayed: true };
       this.checkLatestMessage(existing, reply);
 
       const curStatus = parseFeedbackStatus(existing.status);
       if (reply.plan) cancelFollowUp(this.db, threadId);
       const offer = finishPlatform(this.db, existing, reply.status);
       if (offer && curStatus === 'needs_info' && existing.resolution_note === reply.body) {
-        return mapRowToDetail(this.db, this.assets, existing);
+        const detail = mapRowToDetail(this.db, this.assets, existing);
+        const messageId = detail.messages?.findLast(m => m.replyAction === 'request_public')?.id;
+        return { ...detail, messageId, replayed: true };
       }
       const nextStatus = offer ? 'needs_info' : reply.status ?? curStatus;
       assertTransition(curStatus, nextStatus, reply.reopen);
 
       const now = new Date().toISOString();
+      const messageId = generateMessageId();
       const action = offer || reply.plan ? 'request_public' : reply.confirmResolution ? 'confirm_resolution' : null;
       this.db.run(
         `INSERT INTO feedback_messages (id, thread_id, role, author, body, quick_replies_json, reply_action, client_message_id, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          generateMessageId(), existing.id, reply.role, reply.author, offer ? reply.body + '\n\n' + offer : reply.body,
+          messageId, existing.id, reply.role, reply.author, offer ? reply.body + '\n\n' + offer : reply.body,
           !action && reply.quickReplies.length ? JSON.stringify(reply.quickReplies) : null, action,
           clientMessageId ?? null, now,
         ],
@@ -582,7 +591,7 @@ export class ThreadRepo {
       });
 
       const updated = this.db.query<FeedbackRow, [string]>('SELECT * FROM feedback WHERE id = ?').get(existing.id);
-      return updated ? mapRowToDetail(this.db, this.assets, updated) : null;
+      return updated ? { ...mapRowToDetail(this.db, this.assets, updated), messageId, replayed: false } : null;
     });
   }
 

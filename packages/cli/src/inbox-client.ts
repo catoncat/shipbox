@@ -95,6 +95,8 @@ export interface RequirementsDigestQuery {
 }
 
 export interface AdminReplyInput {
+  readonly idempotencyKey?: string;
+  readonly expectedMessageId?: string;
   readonly body: string;
   readonly role?: 'agent' | 'system';
   readonly author?: string;
@@ -103,6 +105,12 @@ export interface AdminReplyInput {
   readonly quickReplies?: readonly string[];
   readonly resolvedCommit?: string | null;
   readonly releaseNoteId?: string | null;
+}
+
+interface ReplyResult {
+  readonly feedback: FeedbackDetailRecord;
+  readonly messageId?: string;
+  readonly replayed: boolean;
 }
 
 export interface ListErrorsQuery {
@@ -126,7 +134,7 @@ export interface InboxClient {
   downloadScreenshot(id: string, ext: ScreenshotExt, cacheDir?: string): Promise<string>;
   downloadAsset(assetId: string, ext: AllowedAssetExt, cacheDir?: string): Promise<string>;
   updateFeedback(id: string, patch: UpdateFeedbackPatch): Promise<FeedbackDetailRecord>;
-  replyFeedback(id: string, input: AdminReplyInput): Promise<FeedbackDetailRecord>;
+  replyFeedback(id: string, input: AdminReplyInput): Promise<ReplyResult>;
   getRequirementsDigest(opts?: RequirementsDigestQuery): Promise<RequirementsDigestResponse>;
   registerApp(input: UpsertAppInput): Promise<AppRecord>;
   listErrors(filter?: ListErrorsQuery): Promise<ErrorGroupSummary[]>;
@@ -357,16 +365,15 @@ export function createInboxClient(options: InboxClientOptions): InboxClient {
       return data.feedback;
     },
 
-    async replyFeedback(id: string, input: AdminReplyInput): Promise<FeedbackDetailRecord> {
+    async replyFeedback(id: string, { idempotencyKey, ...input }: AdminReplyInput): Promise<ReplyResult> {
       const safeId = assertSafeFeedbackId(id);
-      const data = await requestJson<{ feedback: FeedbackDetailRecord }>(
-        `/v1/admin/feedback/${encodeURIComponent(safeId)}/messages`,
-        {
-          method: 'POST',
+      const { feedback, messageId, replayed } = await requestJson<ReplyResult>(
+        '/v1/admin/feedback/' + encodeURIComponent(safeId) + '/messages', {
+          method: 'POST', headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
           body: JSON.stringify(input),
         },
       );
-      return data.feedback;
+      return { feedback, messageId, replayed };
     },
 
     async getRequirementsDigest(opts: RequirementsDigestQuery = {}): Promise<RequirementsDigestResponse> {

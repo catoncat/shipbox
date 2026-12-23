@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
+import { adminToken, openInbox, origin } from '../../server/test/helpers';
 import type { CloudFeedbackSummaryLite, WorkerLiveProgress } from '../src/http-api';
+import { createInboxAdminClient } from '../src/inbox-client';
 import type { DaemonLocalConfig } from '../src/types';
 import { createTestHarness, REAL_PNG_BYTES, runBin, SHIPBOX_BIN } from './helpers';
 import { controlApi, TestStore } from './worker-fixture';
@@ -214,4 +216,27 @@ test('closing a cluster syncs linked threads and reopening requires a consistent
   expect(archived.items).toMatchObject([{ workOrderId: 'cluster', status: 'shipped' }]);
   expect(archived.overview).toMatchObject({ shippedCount: 1, deployedCount: 0 });
   expect((await reply('Reopen', 'in_progress')).data.workOrder).toMatchObject({ status: 'needs_human' });
+});
+
+test('retrying a delivered reply cannot close a reopened order or its linked threads again', async () => {
+  using cloud = openInbox();
+  using store = new TestStore();
+  const { id } = await cloud.create('Missing report');
+  const linked = await cloud.create('Missing report as well');
+  store.seed('report', 'needs_human', { threadIds: [id, linked.id] });
+  const inbox = createInboxAdminClient(origin, adminToken, ((url: string, init: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
+  using api = controlApi(store, { replyCloudFeedback: inbox.replyFeedback, updateCloudFeedbackStatus: inbox.updateFeedbackStatus });
+  const initial = cloud.store.getFeedback(id)!.messages![0]!.id;
+  const send = (key: string, expectedMessageId: unknown) => api.request('work-orders/report/reply', 'POST',
+    { body: 'Report restored', status: 'shipped', expectedMessageId }, { 'Idempotency-Key': key });
+  const first = await send('send-1', initial);
+  expect(first.data).toMatchObject({ replayed: false, messageId: expect.any(String), workOrder: { status: 'shipped' } });
+  await api.post('work-orders/report/status', { status: 'needs_human', syncCloudStatus: 'open' });
+  const before = store.listOutbox();
+  expect((await send('send-1', initial)).data).toMatchObject({ replayed: true, messageId: first.data.messageId, workOrder: { status: 'needs_human' } });
+  expect(await send('send-2', initial)).toMatchObject({ status: 412, data: { code: 'feedback_changed' } });
+  expect(store.listOutbox()).toEqual(before);
+  expect(cloud.store.getFeedback(linked.id)?.status).toBe('open');
+  expect((await send('send-2', first.data.messageId)).data).toMatchObject({ replayed: false, workOrder: { status: 'shipped' } });
+  expect(cloud.store.getFeedback(id)?.messages).toHaveLength(3);
 });

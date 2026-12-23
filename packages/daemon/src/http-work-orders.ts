@@ -7,13 +7,13 @@ import { errMsg } from './env';
 import {
   HttpApiError, optBool, optString, optStringList, readJsonObject,
 } from './http-helpers';
-import type { InboxAdminClient, InboxStatusUpdateInput } from './inbox-client';
+import { FeedbackChangedError, type InboxAdminClient, type InboxStatusUpdateInput } from './inbox-client';
 import { isAgentRunnerKind } from './policy';
 import { parseSplitProposal, SplitError } from './work-order-split';
 import { deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker } from './work-order-split-schedule';
 import { isRexHandoffRef } from './rex-live';
 import { flushCloudOutbox } from './cloud-outbox';
-import { applyReportedStatus, collectWorkOrderThreadIds } from './work-order-state';
+import { applyReportedStatus, collectWorkOrderThreadIds, resolvePrimaryThreadId, sameExecution } from './work-order-state';
 import { WORK_ORDER_STATUSES, type WorkOrderRecord, type WorkOrderStatus } from './types';
 
 const LOCAL_STATUS: Record<FeedbackStatus, WorkOrderStatus> = {
@@ -221,7 +221,7 @@ export function registerWorkOrderActions(
     const { wo, body: payload } = await request(c, false);
     if (wo.parentId) throw new HttpApiError(409, 'child_order', '子工单不直接回复提报人，请在母工单处理');
     const replyBody = requiredBody(payload.body, 'invalid_reply_body', 4000);
-    const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? null;
+    const threadId = resolvePrimaryThreadId(wo);
     if (!threadId) throw new HttpApiError(400, 'no_linked_thread', 'WorkOrder has no linked feedback thread');
     const rawStatus = optString(payload.status, 'status'), mapped = replyStatus(rawStatus);
     if (rawStatus && !mapped) throw new HttpApiError(400, 'invalid_status', `Unsupported reply status '${rawStatus}'`);
@@ -230,13 +230,22 @@ export function registerWorkOrderActions(
     if (mapped && isTerminalWorkOrderStatus(mapped.local)) assertUnblocked(splitClosureBlocker(store, wo));
     const reopen = mapped && isTerminalWorkOrderStatus(wo.status) && mapped.local !== wo.status || undefined;
     const resolutionNote = mapped && isTerminalWorkOrderStatus(mapped.local) ? replyBody.slice(0, 2000) : undefined;
+    const idempotencyKey = c.req.header('Idempotency-Key');
+    const expectedMessageId = optString(payload.expectedMessageId, 'expectedMessageId');
+    let receipt: { messageId?: string; replayed: boolean } = { replayed: false };
     const ok = await deps.replyCloudFeedback(threadId, {
-      body: replyBody, status: mapped?.cloud, quickReplies, resolutionNote, reopen,
+      body: replyBody, status: mapped?.cloud, quickReplies, resolutionNote, reopen, expectedMessageId, idempotencyKey,
+      onReceipt: idempotencyKey ? (messageId, replayed) => { receipt = { messageId, replayed }; } : undefined,
+    }).catch(error => {
+      if (error instanceof FeedbackChangedError) throw new HttpApiError(412, 'feedback_changed', error.message);
+      throw error;
     });
     if (!ok) throw new HttpApiError(502, 'cloud_reply_failed', 'Failed to deliver reply to cloud feedback inbox');
     const freshWo = requireWorkOrder(wo.id);
-    // The reply reached the reporter. A newer execution still owns its own status.
-    if (!mapped || freshWo.executionEpoch !== wo.executionEpoch) return c.json({ ok: true, workOrder: freshWo });
+    // A replay acknowledges the original reply without re-closing the order or its linked threads.
+    if (receipt.replayed || !mapped || !sameExecution(wo, freshWo)) {
+      return c.json({ ok: true, ...receipt, workOrder: freshWo });
+    }
     const workerActive = isWorkOrderWorkerActive(wo.id);
     const isReqOrder = freshWo.kind === 'requirement' || freshWo.status === 'collected';
     const nextLocalStatus: WorkOrderStatus = mapped.local === 'in_progress'
@@ -249,7 +258,7 @@ export function registerWorkOrderActions(
         ? { status: mapped.cloud, resolutionNote, reopen } : undefined,
       threadId,
     );
-    return c.json({ ok: true, workOrder });
+    return c.json({ ok: true, ...receipt, workOrder });
   });
 
   app.post('/api/work-orders/:id/kind', async c => {

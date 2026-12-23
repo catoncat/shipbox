@@ -11,6 +11,7 @@ import {
   resolveProjectBinding,
 } from '@shipbox/core';
 import { formatFeedbackDetailLines, formatFeedbackListLine } from './feedback-format';
+import { readReply } from './feedback-input';
 import {
   createInboxClient,
   downloadFeedbackMedia,
@@ -24,8 +25,6 @@ import {
   resolveInboxConnection,
   writeJson,
 } from './shared';
-
-const MAX_QUICK_REPLIES = 4;
 
 function resolveAliasFlag(
   primary: string | undefined,
@@ -275,6 +274,8 @@ async function runFeedbackReply(argv: readonly string[]): Promise<number> {
       'progress-note': { type: 'string' },
       progress: { type: 'string' },
       'quick-reply': { type: 'string', multiple: true },
+      'idempotency-key': { type: 'string' },
+      'expected-message-id': { type: 'string' },
       commit: { type: 'string' },
       'release-note': { type: 'string' },
       cwd: { type: 'string' },
@@ -286,45 +287,24 @@ async function runFeedbackReply(argv: readonly string[]): Promise<number> {
   const body = parsed.values.body?.trim();
   if (!id || parsed.positionals.length > 1 || !body) {
     throw new CliUsageError(
-      'Usage: shipbox feedback reply <id> --body <text> [--role agent|system] [--status <st>] [--progress-note <text>] [--quick-reply <opt> ...] [--commit <sha>] [--release-note <id>] [--json]',
+      'Usage: shipbox feedback reply <id> --body <text> [--idempotency-key <key>] [--expected-message-id <id>] [--role agent|system] [--status <st>] [--progress-note <text>] [--quick-reply <opt> ...] [--commit <sha>] [--release-note <id>] [--json]',
     );
   }
 
-  let role: 'agent' | 'system' = 'agent';
-  if (parsed.values.role !== undefined) {
-    if (parsed.values.role !== 'agent' && parsed.values.role !== 'system') {
-      throw new CliUsageError("--role must be 'agent' or 'system'.");
-    }
-    role = parsed.values.role;
-  }
-  const status = parsed.values.status !== undefined ? parseFeedbackStatus(parsed.values.status) : undefined;
-  const progressNote = resolveAliasFlag(
-    parsed.values['progress-note'],
-    parsed.values.progress,
-    '--progress-note',
-    '--progress',
-  );
-  const quickReplies = (parsed.values['quick-reply'] ?? []).map(s => s.trim()).filter(Boolean);
-  if (quickReplies.length > MAX_QUICK_REPLIES) {
-    throw new CliUsageError(`At most ${MAX_QUICK_REPLIES} --quick-reply options are allowed.`);
-  }
-  const { client } = requireClient(parsed.values.cwd);
-
-  const updated = await client.replyFeedback(id, {
-    body,
-    role,
-    ...(parsed.values.author?.trim() ? { author: parsed.values.author.trim() } : {}),
-    ...(status !== undefined ? { status } : {}),
-    ...(progressNote !== undefined ? { progressNote } : {}),
-    ...(quickReplies.length > 0 ? { quickReplies } : {}),
-    ...(parsed.values.commit !== undefined ? { resolvedCommit: parsed.values.commit } : {}),
-    ...(parsed.values['release-note'] !== undefined ? { releaseNoteId: parsed.values['release-note'] } : {}),
+  const values = parsed.values;
+  const input = readReply({
+    body, role: values.role, author: values.author, status: values.status,
+    progressNote: resolveAliasFlag(values['progress-note'], values.progress, '--progress-note', '--progress'),
+    quickReplies: values['quick-reply'], resolvedCommit: values.commit, releaseNoteId: values['release-note'],
+    idempotencyKey: values['idempotency-key'], expectedMessageId: values['expected-message-id'],
   });
-
-  if (parsed.values.json) {
-    writeJson({ feedback: updated });
-  } else {
-    process.stdout.write(`Replied to ${updated.id} (status: ${updated.status}, messages: ${updated.messages?.length ?? 0})\n`);
+  const { client } = requireClient(values.cwd);
+  const result = await client.replyFeedback(id, input);
+  if (values.json) writeJson(result);
+  else {
+    const { feedback, replayed } = result;
+    process.stdout.write((replayed ? 'Already replied to ' : 'Replied to ') + feedback.id
+      + ' (status: ' + feedback.status + ', messages: ' + (feedback.messages?.length ?? 0) + ')\n');
   }
   return 0;
 }
@@ -452,6 +432,7 @@ export function printFeedbackHelp(): void {
       '  get <id>      Fetch full detail and download screenshot/assets (--no-screenshot, --no-evidences, --max-assets, --json)',
       '  update <id>   Update status/curation metadata (--status, --kind, --topic|--clear-topic, --priority, --ai-summary, --related-ids, --progress-note, --resolution-note|--note, --commit, --release-note)',
       '  reply <id>    Post an agent/system reply (--body, --role, --status, --progress-note, --quick-reply, --commit, --release-note)',
+      '                Retry with the same --idempotency-key. Use --expected-message-id for the last non-system message.',
       '  register-app  Register or update an app on the inbox server (--name, --origin, --key, --reporter-secret)',
       '',
     ].join('\n'),

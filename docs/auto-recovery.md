@@ -95,4 +95,6 @@ One order that used up its attempts, or that the environment refused, is enough 
 - [x] Recovery state in the daemon API
 - [x] Self-heal for a single order
 
-Not covered yet: findings and reported errors still need a person to turn them into orders. An order that triage parks for a person before any worker ran stays parked. A broken main branch is only waited for, never repaired.
+Findings, captured errors and orders that triage parked before any worker ran are handled by [automatic checks](auto-check.md), which have their own switch.
+
+Not covered yet: a broken main branch is only waited for, never repaired.

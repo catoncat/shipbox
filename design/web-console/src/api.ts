@@ -1,20 +1,22 @@
 // 设计稿用内存里的示例数据，接真实守护进程时只换这一个文件。
-// inbox → GET /api/inbox + 执行中工单的 /activity；detail → /api/work-orders/:id；act → 动作自带的 path 和 body；
-// faults → /api/errors；finds → /api/observations；stats → inbox.overview；rules → /api/policy；health → /api/health。
-import type { ActionName, After, Detail, Fault, Find, Health, Live, Order, Rules, Stats, Switch } from './types'
+// orders → GET /api/inbox + /activity；detail → /api/work-orders/:id；act → 动作自带的 path 和 body；
+// rules → /api/policy；stats → inbox.overview。
+// 守护进程还没有的三样：按原因归好的故障（faults、retry）、需求的多轮对话（needs、answer、tell）、每一环的统计。
+import type { ActionName, Detail, Entry, Fault, Flip, Live, Need, Order, Rules, Stats } from './types'
 import * as sample from './sample'
 
-const db = structuredClone({ orders: sample.orders, details: sample.details, faults: sample.faults, finds: sample.finds, rules: sample.rules, health: sample.health })
+const db = structuredClone({ orders: sample.orders, details: sample.details, faults: sample.faults, needs: sample.needs, rules: sample.rules, stats: sample.stats })
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 async function read<T>(value: T, ms = 90): Promise<T> {
   await wait(ms)
   return structuredClone(value)
 }
+const find = (id: string) => db.orders.find((o) => o.id === id)!
 
 let polls = 0
-/** 每读三次，正在跑的工单往前走一步，好看出现场是活的。 */
+/** 每读几次，正在跑的工单往前走一步，好看出现场是活的。 */
 function progress() {
-  if (++polls % 3) return
+  if (++polls % 6) return
   for (const { live } of db.orders) {
     const at = live?.steps.findIndex((s) => s.state === 'now') ?? -1
     if (!live || at < 0 || at >= live.steps.length - 1) continue
@@ -22,82 +24,134 @@ function progress() {
     live.steps[at + 1]!.state = 'now'
   }
 }
-export function inbox(): Promise<Order[]> {
+export function orders(): Promise<Order[]> {
   progress()
-  return read(db.orders, 120)
+  return read(db.orders)
 }
-export const detail = (id: string): Promise<Detail | undefined> => read(db.details.find((d) => d.id === id))
 export const faults = (): Promise<Fault[]> => read(db.faults)
-export const finds = (): Promise<Find[]> => read(db.finds)
-export const stats = (): Promise<Stats> => read(sample.stats)
-export const health = (): Promise<Health> => read(db.health, 60)
-export const rules = (app: string): Promise<Rules> => read(db.rules[app] ?? db.rules['']!)
+export const needs = (): Promise<Need[]> => read(db.needs)
+export const stats = (): Promise<Stats> => read(db.stats)
+export const rules = (app: string): Promise<Rules> => read(db.rules[app] ?? db.rules['']!, 60)
 
-const fresh = (): Live => ({ since: Date.now(), helpers: [], files: [], steps: [{ title: '准备独立工作区', state: 'now' }, { title: '重现问题', state: 'todo' }, { title: '修改并跑检查', state: 'todo' }, { title: '写更新说明', state: 'todo' }] })
-const idle = { live: undefined, queue: undefined, hold: undefined, why: undefined }
-const start = (): Partial<Order> => ({ ...idle, bucket: 'active', label: '执行中', tone: 'run', live: fresh(), available: ['note', 'cancel', 'reply'] })
+export function detail(id: string): Promise<Detail | undefined> {
+  const known = db.details.find((d) => d.id === id)
+  if (known) return read(known)
+  const order = db.orders.find((o) => o.id === id)
+  if (!order) return read(undefined)
+  const [said, judged, page] = sample.brief[id] ?? ['', order.now, '/']
+  const made: Detail = {
+    id, triage: order.round ? 0.16 : order.cost, rework: 0, retry: 0, spent: { total: order.state === 'done' ? '18 分' : '等着' }, facts: [['页面', page], ['工单', id, true]],
+    story: [
+      ...(said ? [{ kind: 'say', from: 'person', name: order.person ?? '提交人', text: said, time: '' } satisfies Entry] : []),
+      { kind: 'judge', text: judged, accept: [], model: 'haiku-5.5', sec: 0, cost: 0 },
+      ...(order.fault === 'quota' ? [{ kind: 'round', n: 1, trigger: '首次处理', runner: 'codex', model: 'codex', start: '10:50', sec: 96, cost: order.cost, outcome: '额度用完', tone: 'wait', error: 'You have hit your usage limit', deliveries: [] } satisfies Entry] : [])
+    ]
+  }
+  db.details.push(made)
+  return read(made)
+}
+
+const fresh = (): Live => ({ helpers: [], files: [], steps: [{ title: '接上原来的进度', state: 'now' }, { title: '修改', state: 'todo' }, { title: '跑检查', state: 'todo' }] })
+const idle = { live: undefined, fault: undefined }
+const begin = (label = '修改中', now = '刚开始'): Partial<Order> => ({ ...idle, stage: 3, state: 'run', label, now, at: Date.now(), live: fresh() })
 
 /** 操作之后工单会变成什么样。界面先按它显示，再用服务端的结果对齐。 */
-export const outcome: Partial<Record<ActionName, () => Partial<Order>>> = {
-  run: start,
-  develop: start,
-  handback: start,
-  takeover: () => ({ ...idle, bucket: 'active', label: '你在处理', tone: 'quiet', available: ['handback', 'reply', 'close'] }),
-  ship: () => ({ ...idle, bucket: 'archived', label: '已上线', tone: 'done', available: ['run', 'reply'] }),
-  split: () => ({ ...idle, bucket: 'active', label: '子单 0/2', tone: 'run', available: ['reply'] }),
-  cancel: () => ({ ...idle, bucket: 'actionable', label: '已中止', tone: 'wait', available: ['run', 'reply', 'close', 'defer', 'drop'] }),
-  close: () => ({ ...idle, bucket: 'archived', label: '人工结单', tone: 'quiet', available: ['run', 'reply'] }),
-  drop: () => ({ ...idle, bucket: 'archived', label: '不处理', tone: 'quiet', available: ['run', 'reply'] }),
-  defer: () => ({ ...idle, bucket: 'deferred', label: '已搁置', tone: 'quiet', available: ['wake', 'reply', 'close', 'drop'] }),
-  wake: () => ({ ...idle, bucket: 'actionable', label: '待决定', tone: 'wait', hold: 'decide', why: '刚从搁置里放回来', available: ['run', 'reply', 'close', 'defer', 'drop'] }),
-  to_feedback: () => ({ ...idle, bucket: 'actionable', label: '待派发', tone: 'wait', hold: 'decide', why: '刚从需求池转来，还没派给 AI', available: ['run', 'reply', 'to_requirement', 'close', 'defer', 'drop'] }),
-  to_requirement: () => ({ ...idle, bucket: 'requirements', label: '已收录', tone: 'quiet', topic: '新收录', available: ['develop', 'reply', 'defer', 'drop'] })
-}
-
-/** 停着的工单收到你的话就接着做；正在跑的只补充要求；回复按「发送后」改状态。 */
-export function effect(order: Order, name: ActionName, after: After = ''): Partial<Order> | undefined {
-  if (name === 'note') return order.live ? undefined : start()
-  if (name !== 'reply' || !after) return outcome[name]?.()
-  return after === 'resolved' ? outcome.close!() : { ...idle, bucket: 'waiting', label: '等提交人补充', tone: 'quiet', available: ['run', 'reply', 'close', 'defer', 'drop'] }
-}
-
-export async function act(id: string, name: ActionName, text = '', after: After = ''): Promise<void> {
-  await wait(name === 'ship' ? 1400 : 350)
-  const order = db.orders.find((o) => o.id === id)!
-  const item = db.details.find((d) => d.id === id)
-  const next = effect(order, name, after)
-  Object.assign(order, next)
-  if (!item) return
-  if (name === 'reply' || name === 'note') item.story.push({ kind: 'say', from: name === 'note' ? 'ai' : 'us', name: name === 'note' ? '你告诉 AI' : '你', text, time: '刚刚' })
-  if (!next) return
-  item.now = item.plan = undefined
-  if (order.live) {
-    order.round += 1
-    order.trigger = name === 'note' ? '你补充了要求' : item.story.some((e) => e.kind === 'round') ? '再次派发' : '首次处理'
-    item.rail = ['done', 'done', 'now', 'todo', 'todo', 'todo']
-    item.story.push({ kind: 'round', n: order.round, trigger: order.trigger, runner: 'claude', model: 'sonnet-5.6', start: '刚刚', outcome: '执行中', tone: 'run', deliveries: [] })
+export function effect(order: Order, name: ActionName): Partial<Order> | undefined {
+  const at = Date.now()
+  switch (name) {
+    case 'run': return { ...begin(order.state === 'done' ? '返工中' : '接着做'), round: order.round + 1 }
+    case 'handback': return { ...begin('接着做', '你交还了，先看你改过什么'), round: order.round + 1 }
+    case 'note': return ['run', 'hand', 'queue'].includes(order.state) ? undefined : { ...begin('接着做', '按你的话接着做'), round: order.round + 1 }
+    case 'takeover': return { ...idle, state: 'hand', label: '你在处理', now: '接手窗口开着', at }
+    case 'cancel': return { ...idle, state: 'later', label: '已中止', now: '你中止了', at }
+    case 'defer': return { ...idle, state: 'later', label: '已搁置', now: '你先放着', at }
+    case 'wake': return { ...idle, state: 'queue', label: '排队', now: '刚放回来', at }
+    case 'close': return { ...idle, state: 'done', label: '已解决', now: '你标为已解决', at }
+    case 'drop': return { ...idle, state: 'done', label: '不处理', now: '你关掉了', at }
   }
-  if (name === 'takeover') item.now = { title: '你在处理这张单', text: 'AI 已经停下。改完后可以交还，它会接着检查和上线。', tone: 'run', lead: 'handback', second: 'close' }
-  if (name === 'ship') {
-    item.rail = item.rail?.map(() => 'done')
-    item.now = { title: '已上线', text: '改动已并入主代码并完成部署，提交人会收到通知。', tone: 'done' }
-  }
-  item.actions = order.available.filter((n) => n !== 'reply' && n !== 'note').map((n) => ({ name: n }))
 }
 
-export async function settle(kind: 'faults' | 'finds', id: string): Promise<void> {
+export async function act(id: string, name: ActionName, text = ''): Promise<void> {
   await wait(300)
-  const list: { id: string }[] = db[kind]
-  list.splice(list.findIndex((x) => x.id === id), 1)
+  const order = find(id)
+  const item = db.details.find((d) => d.id === id)
+  const next = effect(order, name)
+  Object.assign(order, next)
+  tidy()
+  if (name === 'to_requirement') {
+    db.orders.splice(db.orders.indexOf(order), 1)
+    db.needs.unshift({ id, title: order.title, app: order.app, state: 'work', from: '你从工单转来的', at: Date.now(), cost: order.cost, goal: order.now, done: [], not: [], asks: [], quotes: [], talk: [{ from: 'ai', text: '收到，正在把经过整理成需求。', time: '刚刚' }] })
+  }
+  if (!item) return
+  if (text) item.story.push({ kind: 'say', from: name === 'note' ? 'ai' : 'us', name: name === 'note' ? '你告诉 AI' : '你', text, time: '刚刚' })
+  if (next?.live) item.story.push({ kind: 'round', n: order.round, trigger: '你点了接着做', runner: order.runner ?? 'claude', model: order.runner === 'codex' ? 'codex' : 'sonnet-5.6', start: '刚刚', outcome: '修改中', tone: 'run', deliveries: [] })
+  if (next) item.rail = undefined
 }
 
-export async function save(app: string, patch: { switches?: Partial<Record<Switch, boolean>>; workers?: number; models?: Record<string, string>; mode?: Rules['mode']; runner?: string }): Promise<void> {
-  await wait(260)
+/** 没有单再受影响的故障就不用显示了。 */
+function tidy() {
+  db.faults = db.faults.filter((f) => db.orders.some((o) => o.fault === f.id))
+}
+/** 先放一单去试，过几秒通了再放其余的。位置不够的排队。 */
+export async function retry(id: string): Promise<void> {
+  await wait(300)
+  const [first, ...rest] = db.orders.filter((o) => o.fault === id)
+  const fault = db.faults.find((f) => f.id === id)
+  if (!first || !fault) return
+  if (id === 'unknown') {
+    Object.assign(first, { ...idle, state: 'done', label: '已上线', now: '线上已经是新版', at: Date.now() })
+    const item = db.details.find((d) => d.id === first.id)
+    if (item) item.rail = undefined
+    return tidy()
+  }
+  Object.assign(first, begin('接着做', '先放它去试'), { round: first.round + 1 })
+  Object.assign(fault, { state: 'waiting', due: undefined, text: '正在用 1 单去试，通了就放其余的。' })
+  tidy()
+  setTimeout(() => {
+    for (const o of rest) Object.assign(o, idle, { state: 'queue', label: '排队', now: '故障恢复了，等位置', at: Date.now() })
+    tidy()
+  }, 6000)
+}
+
+const need = (id: string) => db.needs.find((n) => n.id === id)!
+export async function answer(id: string, ask: string, choice: string): Promise<void> {
+  await wait(700)
+  const n = need(id)
+  const a = n.asks.find((x) => x.id === ask)!
+  const c = a.choices.find((x) => x.name === choice)!
+  a.answer = choice
+  n[c.not ? 'not' : 'done'].push(c.line)
+  n.fresh = c.line
+  n.talk.push({ from: 'you', text: choice, time: '刚刚' })
+  const left = n.asks.filter((x) => !x.answer).length
+  n.talk.push({ from: 'ai', text: left ? `${c.say}还有 ${left} 个问题。` : `${c.say}都清楚了，可以开工。`, time: '刚刚' })
+  if (!left) n.state = 'ready'
+  n.at = Date.now()
+}
+export async function tell(id: string, text: string): Promise<void> {
+  await wait(900)
+  const n = need(id)
+  n.talk.push({ from: 'you', text, time: '刚刚' }, { from: 'ai', text: '写进「做成什么样」了。你看这样说对不对，不对就直接告诉我。', time: '刚刚' })
+  n.done.push(text)
+  n.fresh = text
+  n.at = Date.now()
+}
+export async function start(id: string): Promise<void> {
+  await wait(400)
+  const n = need(id)
+  for (const a of n.asks) if (!a.answer) { const best = a.choices.find((c) => c.best) ?? a.choices[0]!; n.done.push(best.line) }
+  db.needs.splice(db.needs.indexOf(n), 1)
+  db.orders.unshift({ id, title: n.title, app: n.app, source: '需求', stage: 3, state: 'queue', label: '排队', now: '需求已定，等位置', at: Date.now(), round: 0, cost: n.cost, runner: 'claude' })
+  db.details.push({ id, triage: n.cost, rework: 0, retry: 0, spent: { total: '刚开始' }, facts: [['工单', id, true]], story: [{ kind: 'judge', text: n.goal, accept: n.done, model: '你和 AI 一起定的', sec: 0, cost: 0 }] })
+}
+
+export interface Patch { on?: Partial<Record<Flip, boolean>>; pick?: Record<string, string>; num?: Record<string, number>; text?: Record<string, string> }
+export async function save(app: string, patch: Patch): Promise<void> {
+  await wait(200)
   const base = (db.rules[app] ??= structuredClone(db.rules['']!))
-  Object.assign(base.switches, patch.switches)
-  Object.assign(base.models, patch.models)
-  if (patch.mode) base.mode = patch.mode
-  if (patch.runner) base.runner = patch.runner
-  if (patch.workers) for (const rules of Object.values(db.rules)) rules.workers = patch.workers
-  if (app) base.own = [...new Set([...base.own, ...Object.keys(patch.switches ?? {}), ...Object.keys(patch.models ?? {})])]
+  for (const key of ['on', 'pick', 'num', 'text'] as const) {
+    Object.assign(base[key], patch[key])
+    if (app) base.own = [...new Set([...base.own, ...Object.keys(patch[key] ?? {})])]
+  }
+  if (patch.text?.live) await retry('unknown')
 }

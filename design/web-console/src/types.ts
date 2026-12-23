@@ -1,49 +1,61 @@
-export type Place = 'live' | 'orders' | 'needs' | 'errors' | 'finds' | 'stats' | 'rules'
-export type Bucket = 'actionable' | 'active' | 'waiting' | 'deferred' | 'archived' | 'requirements'
+export type Place = 'live' | 'orders' | 'needs' | 'stats' | 'flow'
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet'
 export type Stage = 'done' | 'now' | 'fail' | 'todo' | 'skip'
-export type ActionName =
-  | 'ship' | 'run' | 'develop' | 'wake' | 'reply' | 'note' | 'triage' | 'research' | 'digest'
-  | 'takeover' | 'handback' | 'to_requirement' | 'close' | 'defer' | 'cancel' | 'drop' | 'split' | 'heal' | 'check' | 'to_feedback' | 'follow_up'
+/** heal：停下了，Shipbox 会自己接着做。stuck：自动恢复也停了。 */
+export type State = 'run' | 'queue' | 'hand' | 'heal' | 'stuck' | 'reply' | 'later' | 'done'
+export type Source = '反馈' | '报错' | '线索' | '拆分' | '需求'
+export type ActionName = 'run' | 'note' | 'reply' | 'takeover' | 'handback' | 'cancel' | 'to_requirement' | 'defer' | 'wake' | 'close' | 'drop'
 
 export interface Step { title: string; state: Stage }
 export interface Helper { id: string; active: boolean; steps: number; sec: number; last: string }
 /** 正在执行时才有，对应 liveProgress 和 /activity。 */
-export interface Live { since: number; steps: Step[]; helpers: Helper[]; files: string[]; said?: string }
-
-/** 停下来的原因，现场页按它分组。 */
-export type Hold = 'ship' | 'decide' | 'split' | 'fail'
+export interface Live { steps: Step[]; helpers: Helper[]; files: string[]; said?: string }
 
 /** 列表里的一张工单，对应 GET /api/inbox 的一项。 */
 export interface Order {
   id: string
   title: string
-  bucket: Bucket
-  label: string
-  tone: Tone
   app: string
-  person: string
-  day: string
-  time: string
-  /** 停在哪、为什么，一句话。 */
-  why?: string
-  hold?: Hold
+  source: Source
+  person?: string
+  /** 停在七个环节里的哪一个，从 0 数起。 */
+  stage: number
+  state: State
+  label: string
+  /** 正在做什么、为什么停、接下来会怎样，一句话。 */
+  now: string
+  /** 最近一次有动静的时刻；在跑的单是这一轮的开始。 */
+  at: number
   round: number
-  trigger?: string
-  model?: string
   cost: number
+  runner?: string
   live?: Live
-  /** 排队的原因。 */
-  queue?: string
+  /** 停下的原因，多张单可以共用一个。 */
+  fault?: string
   parent?: string
   seq?: number
-  topic?: string
-  available: ActionName[]
+  /** 拆成了子单，自己不占位置。 */
+  split?: boolean
 }
 
-/** 一次交付尝试。并入、推送、上线是三件事，分开记。 */
-export interface Delivery { sha: string; label: string; tone: Tone; stages: [string, Stage][] }
+/** 同一个原因停下的单归成一处，对应 recovery 里的 cause 和 faultKey。 */
+export interface Fault {
+  id: string
+  app: string
+  stage: number
+  state: 'waiting' | 'repairing' | 'stopped'
+  title: string
+  /** Shipbox 正在怎么处理，或者为什么停。 */
+  text: string
+  error?: string
+  at: number
+  /** 下一次自动去试的时刻。 */
+  due?: number
+  /** 缺了哪个环节的设置，补上就能恢复。 */
+  fix?: { node: string; name: string }
+}
 
+export interface Delivery { sha: string; label: string; tone: Tone; stages: [string, Stage][] }
 export type Entry =
   | { kind: 'say'; from: 'person' | 'us' | 'ai'; name: string; text: string; time: string; files?: string[] }
   | { kind: 'judge'; text: string; accept: string[]; model: string; sec: number; cost: number }
@@ -51,57 +63,66 @@ export type Entry =
   | { kind: 'gap'; text: string }
 
 export interface Child { id: string; seq: number; title: string; state: Stage; label: string; paths: string[]; after?: number }
-export interface PlanItem { key: string; to: 'spawn' | 'backlog' | 'link'; title: string; accept?: string; paths?: string[]; after?: string; reason?: string }
-export interface Action { name: ActionName; blocked?: string }
 
 /** 打开后才取的内容，对应 GET /api/work-orders/:id。 */
-/** 回复发出后工单改成什么状态，空着就不改。 */
-export type After = '' | 'needs_info' | 'resolved'
-
 export interface Detail {
   id: string
   rail?: Stage[]
-  now?: { title: string; text: string; tone: Tone; lead?: ActionName; second?: ActionName }
   shot?: string
   proof?: string
   proofNote?: string
-  spend: { triage: number; work: number; own: number }
+  /** 报错的原文，来自 /api/errors/:fingerprint。 */
+  raw?: { message: string; stack: string; count: number; routes: string[] }
   spent: { total: string; work?: string; wait?: string }
+  triage: number
   rework: number
   retry: number
   story: Entry[]
-  children?: { mode: string; items: Child[] }
-  plan?: { why: string; items: PlanItem[] }
-  need?: { brief: string; people: string[]; related: [id: string, title: string][]; draft?: string; digest: string }
+  children?: Child[]
   facts: [name: string, value: string, copy?: boolean][]
   logs?: string[]
   linked?: { name: string; time: string; text: string }[]
-  actions: Action[]
 }
 
-export interface Fault { id: string; app: string; from: '页面' | '服务端'; message: string; stack: string; routes: string[]; count: number; seen: string; release: string }
-export interface Find { id: string; app: string; from: string; title: string; text: string; route: string; time: string; order?: string }
+export interface Choice { name: string; note?: string; best?: boolean; line: string; not?: boolean; say: string }
+export interface Ask { id: string; q: string; why: string; choices: Choice[]; answer?: string }
+/** 一条需求。ask：等你回答；ready：想清楚了；work：AI 在整理。 */
+export interface Need {
+  id: string
+  title: string
+  app: string
+  state: 'ask' | 'ready' | 'work'
+  from: string
+  at: number
+  cost: number
+  goal: string
+  done: string[]
+  not: string[]
+  /** 刚写进去的那一条，高亮一下。 */
+  fresh?: string
+  asks: Ask[]
+  talk: { from: 'you' | 'ai'; text: string; time: string }[]
+  quotes: { name: string; time: string; text: string }[]
+}
 
 export interface Stats {
-  /** 收到、点开、建成、想公用的人数。 */
-  people: [string, number][]
+  total: number
+  alone: number
+  hands: { id: string; title: string; app: string; did: string; why: string }[]
   tiles: { name: string; value: string; note: string }[]
   spans: { name: string; count: number }[]
+  people: [string, number][]
   redo: { id: string; title: string; app: string; rounds: number; rework: number; retry: number; cost: number; lead: string }[]
-  shipped: { id: string; title: string; app: string; time: string; cost: number; own: number; shots: number }[]
+  shipped: { id: string; title: string; app: string; time: string; cost: number }[]
 }
 
-export type Switch = 'autoShip' | 'review' | 'fixBugs' | 'improve' | 'answer' | 'noise' | 'shots' | 'heal' | 'append'
+export type Flip = 'check' | 'append' | 'answer' | 'noise' | 'shots' | 'fixBugs' | 'improve' | 'review' | 'autoShip' | 'recover' | 'heal' | 'repair'
+/** 流程图里每一环能调的东西，对应 /api/policy。 */
 export interface Rules {
-  mode: 'notify' | 'triage' | 'direct'
-  runner: string
-  switches: Record<Switch, boolean>
-  workers: number
-  models: Record<string, string>
-  /** 没有单价的模型按兜底价估算。 */
-  prices: { match: string; set?: string[] }[]
-  skills: [route: string, names: string][]
+  on: Record<Flip, boolean>
+  pick: Record<string, string>
+  num: Record<string, number>
+  text: Record<string, string>
   /** 只在这个项目里改过的项。 */
   own: string[]
 }
-export interface Health { connected: boolean; heal?: { app: string; error: string; orders: string[]; since: string } }

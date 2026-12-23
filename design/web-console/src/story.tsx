@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
 import { money, span } from './state'
-import type { Delivery, Entry, Order } from './types'
+import type { Delivery, Entry } from './types'
 import { Icon } from './ui'
 
 type Of<K extends Entry['kind']> = Extract<Entry, { kind: K }>
@@ -48,7 +48,7 @@ const Judge = (props: { entry: Of<'judge'> }) => (
 )
 
 /** 对话、判断和每一轮处理按时间排在一起，看得出为什么又做了一轮。 */
-export function Story(props: { order: Order; entries: Entry[] }) {
+export function Story(props: { entries: Entry[] }) {
   const last = () => props.entries.findLastIndex((e) => e.kind === 'round')
   return (
     <section class="talk">

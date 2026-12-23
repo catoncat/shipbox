@@ -1,4 +1,4 @@
-import type { DaemonStoreApi, WorkOrderRecord, WorkOrderStatus } from './types';
+import { isTerminalWorkOrderStatus, type DaemonStoreApi, type WorkOrderRecord, type WorkOrderStatus } from './types';
 
 export type SplitChildScheduleState =
   | 'terminal'
@@ -24,53 +24,95 @@ export interface SplitSchedule {
   readonly evaluations: ReadonlyMap<string, SplitChildEvaluation>;
 }
 
-const isTerminalChild = (child: WorkOrderRecord): boolean =>
-  child.status === 'shipped' || child.status === 'dropped';
+type Blocker<Code extends string> = { code: Code; message: string };
+
+export function isSplitParent(store: DaemonStoreApi, wo: WorkOrderRecord, children?: readonly WorkOrderRecord[]): boolean {
+  return wo.status === 'coordinating' || !!wo.splitPlan?.appliedKey || (children ?? store.listChildWorkOrders(wo.id)).length > 0;
+}
+
+export function deferBlocker(store: DaemonStoreApi, wo: WorkOrderRecord, workerActive: boolean): Blocker<'worker_active' | 'split_parent'> | null {
+  if (workerActive) return { code: 'worker_active', message: '该工单正在后台执行，请先中止后再搁置' };
+  // A routing-only plan creates no children and can still be deferred.
+  if (wo.status === 'coordinating' || store.listChildWorkOrders(wo.id).length > 0) {
+    return { code: 'split_parent', message: '拆分工单不能直接搁置，请先等待子单完成或回滚拆分' };
+  }
+  return null;
+}
+
+export function openSplitChildren(store: DaemonStoreApi, wo: WorkOrderRecord) {
+  return store.listChildWorkOrders(wo.id).filter(child => !isTerminalWorkOrderStatus(child.status));
+}
+
+export function splitClosureBlocker(store: DaemonStoreApi, wo: WorkOrderRecord): Blocker<'open_children'> | null {
+  const open = openSplitChildren(store, wo);
+  return open.length ? { code: 'open_children', message: `母工单仍有未结束子单，不能直接结单：${open.map(child => child.id).join(', ')}` } : null;
+}
 
 const isRunningChild = (child: WorkOrderRecord): boolean =>
-  !isTerminalChild(child) && (Boolean(child.activeRunId) || child.status === 'in_progress' || child.status === 'verifying');
+  !isTerminalWorkOrderStatus(child.status) && (Boolean(child.activeRunId) || child.status === 'in_progress' || child.status === 'verifying');
 
-export function evaluateSplitSchedule(store: DaemonStoreApi, parent: WorkOrderRecord): SplitSchedule {
+// Manual dispatch, worker claims and automatic scheduling use the same dependency snapshot.
+function splitGraph(store: DaemonStoreApi, parent: WorkOrderRecord) {
   const children = store.listChildWorkOrders(parent.id);
-  const plan = parent.splitPlan;
-  const applied = plan?.applied ?? [];
-  const appliedMap = new Map(applied.map(entry => [entry.localKey, entry.workOrderId]));
-  const keyByChild = new Map(applied.map(entry => [entry.workOrderId, entry.localKey]));
-  const itemByKey = new Map((plan?.items ?? []).map(item => [item.localKey, item]));
-  const childById = new Map(children.map(child => [child.id, child]));
+  const applied = parent.splitPlan?.applied ?? [];
+  const idByKey = new Map(applied.map(entry => [entry.localKey, entry.workOrderId]));
+  const keyById = new Map(applied.map(entry => [entry.workOrderId, entry.localKey]));
+  const depsById = new Map((parent.splitPlan?.items ?? []).map(item => [idByKey.get(item.localKey), item.dependsOn]));
+  const childByKey = new Map(children.map(child => [keyById.get(child.id), child]));
+  const deps = (child: WorkOrderRecord) => depsById.get(child.id) ?? [];
+  const siblingRunning = (child: WorkOrderRecord) => parent.splitMode !== 'parallel'
+    && children.some(other => other.id !== child.id && isRunningChild(other));
 
-  const orderedChildren: WorkOrderRecord[] = [];
-  const visitedKeys = new Set<string>();
-  const visitedIds = new Set<string>();
-  const visitKey = (localKey: string): void => {
-    if (visitedKeys.has(localKey)) return;
-    visitedKeys.add(localKey);
-    for (const depKey of itemByKey.get(localKey)?.dependsOn ?? []) visitKey(depKey);
-    const childId = appliedMap.get(localKey);
-    const child = childId ? childById.get(childId) : undefined;
-    if (child && !visitedIds.has(child.id)) {
-      visitedIds.add(child.id);
-      orderedChildren.push(child);
+  function blockingDependency(child: WorkOrderRecord) {
+    let waiting: Pick<SplitChildEvaluation, 'blockingDepKey' | 'blockingDepId' | 'blockingDepStatus'> | undefined;
+    for (const key of deps(child)) {
+      const status = childByKey.get(key)?.status;
+      if (status === 'shipped') continue;
+      const block = { blockingDepKey: key, blockingDepId: idByKey.get(key) ?? null, blockingDepStatus: status ?? 'missing' } as const;
+      // Surface dropped or missing work even when another prerequisite is still running.
+      if (!status || status === 'dropped') return { ...block, state: 'dependency_dropped' as const };
+      waiting ??= block;
     }
-  };
-  for (const child of children) {
-    if (visitedIds.has(child.id)) continue;
-    const localKey = keyByChild.get(child.id);
-    if (localKey) visitKey(localKey);
-    if (!visitedIds.has(child.id)) {
-      visitedIds.add(child.id);
-      orderedChildren.push(child);
-    }
+    return waiting && { ...waiting, state: 'waiting_dependency' as const };
   }
 
-  const hasRunningSibling = orderedChildren.some(isRunningChild);
+  return { children, keyById, deps, childByKey, siblingRunning, blockingDependency };
+}
+
+export function splitExecutionBlocker(
+  store: DaemonStoreApi, wo: WorkOrderRecord,
+): Blocker<'split_parent' | 'parent_closed' | 'dependency_not_shipped' | 'child_concurrency'> | null {
+  if (!wo.parentId) return isSplitParent(store, wo) ? { code: 'split_parent', message: '母工单已拆分，不能直接派发执行' } : null;
+  const parent = store.getWorkOrder(wo.parentId);
+  if (!parent || isTerminalWorkOrderStatus(parent.status)) return { code: 'parent_closed', message: '母工单已结单或不存在，不能执行子单' };
+  const graph = splitGraph(store, parent);
+  const dep = graph.blockingDependency(wo);
+  if (dep) return {
+    code: 'dependency_not_shipped', message: `前置子单 ${dep.blockingDepId ?? dep.blockingDepKey} 未交付（${dep.blockingDepStatus}），不能执行`,
+  };
+  return graph.siblingRunning(wo) ? { code: 'child_concurrency', message: '顺序拆分子单需等待前一个子单结束' } : null;
+}
+
+export function evaluateSplitSchedule(store: DaemonStoreApi, parent: WorkOrderRecord): SplitSchedule {
+  const graph = splitGraph(store, parent);
+  const orderedChildren: WorkOrderRecord[] = [];
+  const visited = new Set<string>();
+  function visit(child: WorkOrderRecord) {
+    if (visited.has(child.id)) return;
+    visited.add(child.id);
+    for (const key of graph.deps(child)) {
+      const dependency = graph.childByKey.get(key);
+      if (dependency) visit(dependency);
+    }
+    orderedChildren.push(child);
+  }
+  for (const child of graph.children) visit(child);
+
   const evaluations = new Map<string, SplitChildEvaluation>();
   let allEarlierTerminal = true;
-  for (let idx = 0; idx < orderedChildren.length; idx++) {
-    const child = orderedChildren[idx]!;
-    const localKey = keyByChild.get(child.id) ?? null;
-    const base = { child, localKey, topoOrder: idx };
-    if (isTerminalChild(child)) {
+  for (const [topoOrder, child] of orderedChildren.entries()) {
+    const base = { child, localKey: graph.keyById.get(child.id) ?? null, topoOrder };
+    if (isTerminalWorkOrderStatus(child.status)) {
       evaluations.set(child.id, { ...base, state: 'terminal' });
       continue;
     }
@@ -78,49 +120,16 @@ export function evaluateSplitSchedule(store: DaemonStoreApi, parent: WorkOrderRe
     allEarlierTerminal = false;
     if (isRunningChild(child)) {
       evaluations.set(child.id, { ...base, state: 'running' });
-      continue;
-    }
-    if (child.status === 'needs_info') {
+    } else if (child.status === 'needs_info') {
       evaluations.set(child.id, { ...base, state: 'waiting_info' });
-      continue;
-    }
-    if (child.status !== 'queued') {
+    } else if (child.status !== 'queued') {
       evaluations.set(child.id, { ...base, state: 'blocked_human' });
-      continue;
+    } else {
+      // Automatic sequential dispatch also waits for earlier reviews and questions.
+      const wait = graph.siblingRunning(child) || (parent.splitMode !== 'parallel' && !earlierTerminal);
+      const dependency = graph.blockingDependency(child);
+      evaluations.set(child.id, dependency ? { ...base, ...dependency } : { ...base, state: wait ? 'waiting_dependency' : 'ready' });
     }
-    const deps = localKey ? itemByKey.get(localKey)?.dependsOn ?? [] : [];
-    let droppedDep: { key: string; id: string | null; status: WorkOrderStatus | 'missing' } | null = null;
-    let waitingDep: { key: string; id: string | null; status: WorkOrderStatus } | null = null;
-    for (const depKey of deps) {
-      const depId = appliedMap.get(depKey) ?? null;
-      const dep = depId ? (childById.get(depId) ?? store.getWorkOrder(depId)) : null;
-      if (!dep || dep.status === 'dropped') {
-        droppedDep = { key: depKey, id: depId, status: dep?.status ?? 'missing' };
-        break;
-      }
-      if (dep.status !== 'shipped' && !waitingDep) {
-        waitingDep = { key: depKey, id: depId, status: dep.status };
-      }
-    }
-    if (droppedDep) {
-      evaluations.set(child.id, {
-        ...base, state: 'dependency_dropped',
-        blockingDepKey: droppedDep.key, blockingDepId: droppedDep.id, blockingDepStatus: droppedDep.status,
-      });
-      continue;
-    }
-    if (waitingDep) {
-      evaluations.set(child.id, {
-        ...base, state: 'waiting_dependency',
-        blockingDepKey: waitingDep.key, blockingDepId: waitingDep.id, blockingDepStatus: waitingDep.status,
-      });
-      continue;
-    }
-    if (parent.splitMode !== 'parallel' && (hasRunningSibling || !earlierTerminal)) {
-      evaluations.set(child.id, { ...base, state: 'waiting_dependency' });
-      continue;
-    }
-    evaluations.set(child.id, { ...base, state: 'ready' });
   }
   return { orderedChildren, evaluations };
 }

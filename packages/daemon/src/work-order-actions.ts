@@ -1,5 +1,5 @@
 import { claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
-import { evaluateSplitSchedule, type SplitSchedule } from './work-order-split-schedule';
+import { evaluateSplitSchedule, splitExecutionBlocker, type SplitSchedule } from './work-order-split-schedule';
 import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { loadDaemonHooks } from './hooks';
@@ -68,38 +68,8 @@ function resolveOrderSkills(
 }
 
 function assertExecutionEligible(store: OrderAction['store'], wo: WorkOrderRecord) {
-  if (wo.status === 'coordinating' || wo.splitPlan?.appliedKey || store.listChildWorkOrders(wo.id).length > 0) {
-    throw new HttpApiError(409, 'split_parent', '母工单已拆分，不能直接派发执行');
-  }
-  assertChildExecutable(store, wo);
-}
-
-function assertChildExecutable(store: OrderAction['store'], wo: WorkOrderRecord) {
-  if (!wo.parentId) return;
-  const parent = store.getWorkOrder(wo.parentId);
-  if (!parent || isTerminalWorkOrderStatus(parent.status)) {
-    throw new HttpApiError(409, 'parent_closed', '母工单已结单或不存在，不能执行子单');
-  }
-  const plan = parent.splitPlan;
-  if (plan) {
-    const localKey = plan.applied?.find(a => a.workOrderId === wo.id)?.localKey;
-    const item = plan.items.find(entry => entry.localKey === localKey);
-    const appliedMap = new Map((plan.applied ?? []).map(a => [a.localKey, a.workOrderId]));
-    for (const depKey of item?.dependsOn ?? []) {
-      const depId = appliedMap.get(depKey);
-      const dep = depId ? store.getWorkOrder(depId) : null;
-      if (!dep || dep.status !== 'shipped') {
-        throw new HttpApiError(409, 'dependency_not_shipped', `前置子单 ${depId ?? depKey} 未交付（${dep?.status ?? 'missing'}），不能执行`);
-      }
-    }
-  }
-  if (parent.splitMode !== 'parallel') {
-    const runningSiblings = store.listChildWorkOrders(parent.id).filter(child =>
-      child.id !== wo.id && (child.activeRunId || child.status === 'in_progress' || child.status === 'verifying'));
-    if (runningSiblings.length >= 1) {
-      throw new HttpApiError(409, 'child_concurrency', '顺序拆分子单需等待前一个子单结束');
-    }
-  }
+  const blocker = splitExecutionBlocker(store, wo);
+  if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
 }
 
 export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerOptions): Promise<{
@@ -107,9 +77,6 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
 }> {
   const { wo, repoRoot, homeDir, policy } = resolveWorkOrderRepo(opts);
   const { dispatch, triage } = policy;
-  if (wo.splitPlan?.appliedKey || wo.status === 'coordinating' || opts.store.listChildWorkOrders(wo.id).length > 0) {
-    throw new HttpApiError(409, 'split_parent', '母工单已拆分，不能直接派发执行');
-  }
   if (wo.manualControl && !opts.handback) {
     throw new HttpApiError(409, 'manual_control', '工单已由人工接管。请先关闭接管窗口，再确认交还自动开发（--handback）。');
   }
@@ -134,7 +101,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   if ((wo.activeRunId && !opts.handback) || opts.workerManager.isRunning(wo.id)) {
     return { started: false, workOrder: opts.store.getWorkOrder(wo.id) ?? wo };
   }
-  assertChildExecutable(opts.store, wo);
+  assertExecutionEligible(opts.store, wo);
   const { catalog, skills } = resolveOrderSkills(wo, dispatch, homeDir, 'auto_acp', opts.skills);
   const resolvedSkillIds = opts.skills === undefined && wo.injectedSkills.length > 0 ? wo.injectedSkills : skills.map(s => s.id);
   const parentOrder = wo.parentId ? opts.store.getWorkOrder(wo.parentId) : null;

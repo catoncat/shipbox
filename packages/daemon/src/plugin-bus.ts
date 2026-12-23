@@ -1,6 +1,7 @@
 import { errMsg } from './env';
 import { isClosedFeedbackStatus, isUnconfirmedObservation } from '@shipbox/core';
-import { transitionWorkOrder } from './work-order-transitions';
+import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
+import { isSplitParent } from './work-order-split-schedule';
 import { DAEMON_REPLY_AUTHOR, type InboxAdminClient } from './inbox-client';
 import { emitSelfHealIncident } from './self-heal';
 import { applyReportedStatus, canCloudStatusOverwriteLocal, collectWorkOrderThreadIds, resolveCloudClosure, sameExecution } from './work-order-state';
@@ -110,13 +111,13 @@ export class PluginBus {
     if (!wo) return ignored;
     const mapped = mapFeedbackToWorkOrderStatus(payload.status);
     const children = store.listChildWorkOrders(wo.id);
-    const openChildren = children.filter(child => !['shipped', 'dropped'].includes(child.status));
-    if ((!reply && payload.kind === 'requirement' && children.length > 0)
-      || (openChildren.length > 0 && (mapped === 'shipped' || mapped === 'dropped'))) return 'ignored:split_parent';
+    if (!reply && payload.kind === 'requirement' && isSplitParent(store, wo, children)) return 'ignored:split_parent';
+    const hasOpenChildren = children.some(child => !isTerminalWorkOrderStatus(child.status));
     const threads = collectWorkOrderThreadIds(wo);
     let target = mapped;
-    if (target === 'needs_info' && (wo.status === 'coordinating' || openChildren.length > 0)) return 'ignored:split_parent';
+    if (target === 'needs_info' && (wo.status === 'coordinating' || hasOpenChildren)) return 'ignored:split_parent';
     if (mapped === 'shipped' || mapped === 'dropped') {
+      if (hasOpenChildren) return 'ignored:split_parent';
       // Replayed events can predate a new execution. Recheck all the threads before ending it.
       const inbox = this.opts.inbox ?? null;
       const hint = inbox && wo.executionEpoch ? undefined : { threadId, status: payload.status };
@@ -138,7 +139,6 @@ export class PluginBus {
       return requirement ? `synced:${status}` : `synced:feedback:${status}`;
     }
     if (!target || (reply && (target === 'in_progress' || target === wo.status))) return ignored;
-    if (target === 'needs_info' && (wo.status === 'coordinating' || openChildren.length > 0)) return 'ignored:split_parent';
     if (!canCloudStatusOverwriteLocal(wo.status, target, wo.kind)) return ignored;
     const updated = applyReportedStatus(store, wo, target, 'cloud_resolved');
     if (target === 'shipped') await this.notifyShipped(updated);

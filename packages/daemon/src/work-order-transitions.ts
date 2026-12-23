@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readDeploymentReceipt } from './deployment-receipt';
 import {
-  WORK_ORDER_STATUSES,
+  isTerminalWorkOrderStatus, WORK_ORDER_STATUSES,
   type AgentRunnerKind,
   type DaemonStoreApi,
   type ResolutionKind,
@@ -15,11 +15,11 @@ import {
   type WorkOrderStatus,
 } from './types';
 import { clipHistoryText, extractConciseResolution } from './work-order-overview';
-import { evaluateSplitSchedule } from './work-order-split-schedule';
+import {
+  evaluateSplitSchedule, isSplitParent, openSplitChildren, splitClosureBlocker, splitExecutionBlocker,
+} from './work-order-split-schedule';
 
-export const TERMINAL_WORK_ORDER_STATUSES: ReadonlySet<WorkOrderStatus> = new Set(['shipped', 'dropped']);
-export const isTerminalWorkOrderStatus = (status: WorkOrderStatus): boolean =>
-  TERMINAL_WORK_ORDER_STATUSES.has(status);
+export { isTerminalWorkOrderStatus, TERMINAL_WORK_ORDER_STATUSES } from './types';
 
 const resolutions: ReadonlySet<ResolutionKind> = new Set([
   'deployed', 'merged_only', 'answered_no_code', 'cloud_resolved', 'manual_closed',
@@ -159,7 +159,7 @@ export function claimWorkOrderExecution(
       throw new ExecutionOwnershipError(id, options.expectedEpoch);
     }
     const status = options.status ?? current.status;
-    validateTransition(current, { ...core(current), status }, {});
+    validateTransition(store, current, { ...core(current), status }, {});
     if (isTerminalWorkOrderStatus(status)) {
       throw new Error(`Cannot claim execution in status ${status}`);
     }
@@ -167,31 +167,8 @@ export function claimWorkOrderExecution(
     if (current.manualControl && !rex && options.ownerKind !== 'manual' && options.manualControl !== false) {
       throw new ExecutionOwnershipError(id, options.expectedEpoch);
     }
-    if (current.status === 'coordinating' || current.splitPlan?.appliedKey || store.listChildWorkOrders(id).length > 0) {
-      throw new Error('母工单已拆分，不能直接领取执行');
-    }
-    if (current.parentId) {
-      const parent = store.getWorkOrder(current.parentId);
-      const plan = parent?.splitPlan;
-      const localKey = plan?.applied?.find(a => a.workOrderId === id)?.localKey;
-      const item = plan?.items?.find(entry => entry.localKey === localKey);
-      const appliedMap = new Map((plan?.applied ?? []).map(a => [a.localKey, a.workOrderId]));
-      for (const depKey of item?.dependsOn ?? []) {
-        const depId = appliedMap.get(depKey);
-        const dep = depId ? store.getWorkOrder(depId) : null;
-        if (!dep || dep.status === 'dropped') {
-          throw new Error(`前置子单 ${depId ?? depKey} 未交付或已忽略，不能开始`);
-        }
-        if (dep.status !== 'shipped') {
-          throw new Error(`前置子单 ${depId} 未交付（${dep.status}），不能开始`);
-        }
-      }
-      if (parent?.splitMode !== 'parallel') {
-        const runningSiblings = store.listChildWorkOrders(current.parentId).filter(child =>
-          child.id !== id && (child.activeRunId || child.status === 'in_progress' || child.status === 'verifying'));
-        if (runningSiblings.length >= 1) throw new Error('顺序拆分子单需等待前一个子单结束');
-      }
-    }
+    const blocker = splitExecutionBlocker(store, current);
+    if (blocker) throw new Error(blocker.message);
     const previous = activeRun(store, current);
     const startedAt = new Date().toISOString();
     if (previous) saveRun(store, { ...previous, status: 'cancelled', endedAt: startedAt });
@@ -263,7 +240,7 @@ function syncRun(
 }
 
 function validateTransition(
-  current: WorkOrderRecord | null, input: TransitionWorkOrderInput, options: TransitionWorkOrderOptions,
+  store: DaemonStoreApi, current: WorkOrderRecord | null, input: TransitionWorkOrderInput, options: TransitionWorkOrderOptions,
 ): void {
   const { status, resolutionKind } = input;
   if (!WORK_ORDER_STATUSES.includes(status)) throw new Error(`Invalid work order status ${status}`);
@@ -281,8 +258,8 @@ function validateTransition(
     throw new Error(`Invalid work order transition ${current.status} -> ${status}`);
   }
   if (status === 'coordinating') {
-    if (!current || current.parentId || current.kind === 'requirement') {
-      throw new Error('Only top-level feedback work orders can enter coordinating');
+    if (!current || current.parentId || current.kind === 'requirement' || !openSplitChildren(store, current).length) {
+      throw new Error('Only top-level feedback work orders with open children can enter coordinating');
     }
     if (isTerminalWorkOrderStatus(current.status)) throw new Error('Closed work orders cannot enter coordinating');
   }
@@ -333,8 +310,7 @@ function transitionWorkOrderAtomic(
       }
     }
     if (current && input.appId !== current.appId) throw new Error('Cannot change work order appId');
-    if (current && input.kind === 'requirement' && current.kind !== 'requirement'
-      && (current.status === 'coordinating' || store.listChildWorkOrders(current.id).length > 0)) {
+    if (current && input.kind === 'requirement' && current.kind !== 'requirement' && isSplitParent(store, current)) {
       throw new Error('拆分工单不能转入需求池，请先回滚拆分');
     }
     // Inspecting a closed worktree in Rex records only its handle. It cannot replace the resolution or start a run.
@@ -343,12 +319,10 @@ function transitionWorkOrderAtomic(
       recordFact(store, 'rex_attached', current, saved, null);
       return saved;
     }
-    validateTransition(current, input, options);
+    validateTransition(store, current, input, options);
     if (current && isTerminalWorkOrderStatus(input.status) && !isTerminalWorkOrderStatus(current.status)) {
-      const openChildren = store.listChildWorkOrders(current.id).filter(child => !isTerminalWorkOrderStatus(child.status));
-      if (openChildren.length > 0) {
-        throw new Error(`母工单仍有未结束子单，不能直接结单：${openChildren.map(child => child.id).join(', ')}`);
-      }
+      const blocker = splitClosureBlocker(store, current);
+      if (blocker) throw new Error(blocker.message);
     }
     if (options.reopen && current) preserveLegacyClosure(store, current);
     if (options.reopen || isTerminalWorkOrderStatus(input.status)) store.supersedePendingStatus(input.id);

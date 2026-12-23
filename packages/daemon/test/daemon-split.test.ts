@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 import { createDefaultGlobalConfig } from '@shipbox/core';
 import { initStoreSchema } from '../src/store-schema';
+import type { WorkOrderRecord } from '../src/types';
 import os from 'node:os';
 import path from 'node:path';
 import { closeWorkOrderAndSyncCloud } from '../src/work-order-state';
@@ -210,10 +211,14 @@ test('rollback removes children and split-created requirements but refuses after
 test('manual control freezes parent convergence and split routes are validated over HTTP', async () => {
   using store = new TestStore();
   const parent = seedParent(store);
-  const proposal = plan([spawnItem('a'), spawnItem('b')]);
+  const proposal = plan([spawnItem('a'), spawnItem('b', { dependsOn: ['a'] })]);
   using api = controlApi(store, {
     onSplitWorkOrder: (id, opts) => splitWorkOrderAction({ workOrderId: id, store, logger: silentLogger, ...opts }),
   });
+  const status = (status: string) => api.post('work-orders/' + parent.id + '/status', { status });
+  expect(await status('coordinating')).toMatchObject({ status: 409, data: { code: 'execution_required' } });
+  expect(store.getWorkOrder(parent.id)).toEqual(parent);
+  expect(store.listWorkOrderEvents(parent.id)).toEqual([]);
   expect((await api.post(`work-orders/${parent.id}/split/propose`, { items: [] })).status).toBe(400);
   const proposed = await api.post(`work-orders/${parent.id}/split/propose`, proposal);
   expect(proposed.status).toBe(200);
@@ -222,7 +227,16 @@ test('manual control freezes parent convergence and split routes are validated o
     idempotencyKey: 'api-1', expectedPlanHash: planHash, dispatch: false,
   });
   expect(applied.status).toBe(200);
-  const childId = (applied.data.children as Array<{ id: string }>)[0]!.id;
+  const { parent: coordinating, children: [first, second] } = applied.data as {
+    parent: WorkOrderRecord; children: [WorkOrderRecord, WorkOrderRecord];
+  };
+  const childId = first.id;
+  expect(await status('collected')).toMatchObject({ status: 409, data: { code: 'kind_required' } });
+  expect(await status('shipped')).toMatchObject({ status: 409, data: { code: 'open_children' } });
+  expect(await api.post('work-orders/' + second.id + '/kind', { kind: 'feedback', dispatch: true }))
+    .toMatchObject({ status: 409, data: { code: 'dependency_not_shipped' } });
+  expect(store.getWorkOrder(parent.id)).toEqual(coordinating);
+  expect(store.getWorkOrder(second.id)).toEqual(second);
   expect((await api.get(`work-orders/${parent.id}`)).data.splitChildren).toEqual(expect.arrayContaining([expect.objectContaining({ id: childId })]));
 
   const frozen = transitionWorkOrder(store, {

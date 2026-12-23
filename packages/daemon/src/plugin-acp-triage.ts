@@ -8,6 +8,7 @@ import { eligibleIntake, enqueueStep, intakeEnabled, intakeEngine, makeIntakeSte
 import { flushCloudOutbox } from './cloud-outbox';
 import { classify } from './triage-classification';
 import { routeSplitParentReply } from './triage-split-reply';
+import { isSplitParent } from './work-order-split-schedule';
 import { formatFeedbackAttachmentsLines, formatReporterNoteBody } from './feedback-media';
 import type { loadDaemonHooks } from './hooks';
 import type { discoverLiveRexTargets } from './rex-live';
@@ -116,8 +117,7 @@ type IntakeMode = 'triage' | 'notify' | 'direct-rex';
 async function collect(ctx: Intake, title: string, repoRoot: string | null, requirement: boolean, mode: IntakeMode) {
   const { id, appId, threadId, existing, policy, triagePool, feedback, store, inbox, logger, homeDir } = ctx;
   const { engine, model, maxSessionTurns, includeScreenshot } = policy.triage;
-  const splitExisting = existing && (existing.status === 'coordinating' || existing.splitPlan?.appliedKey
-    || store.listChildWorkOrders(existing.id).length > 0);
+  const splitExisting = existing && isSplitParent(store, existing);
   if (!requirement) {
     const direct = mode === 'direct-rex' && !splitExisting;
     const keep = existing && !isTerminalWorkOrderStatus(existing.status) && existing.status !== 'needs_info';
@@ -162,8 +162,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     });
   }
   const { feedback } = ctx;
-  if (event.eventType === 'feedback.replied' && existing && (existing.status === 'coordinating'
-    || existing.splitPlan?.appliedKey || store.listChildWorkOrders(existing.id).length > 0)) {
+  if (event.eventType === 'feedback.replied' && existing && isSplitParent(store, existing)) {
     const body = feedback?.messages?.findLast(m => m.role !== 'system')?.body
       ?? (typeof event.payload.bodyPreview === 'string' ? event.payload.bodyPreview : '')
       ?? (typeof event.payload.body === 'string' ? event.payload.body : '');
@@ -210,8 +209,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     ?? (typeof event.payload.messageId === 'string' ? event.payload.messageId : undefined);
   const reply = event.eventType === 'feedback.replied';
   const closed = !!existing && isTerminalWorkOrderStatus(existing.status);
-  const splitParent = existing && (existing.status === 'coordinating' || existing.splitPlan?.appliedKey
-    || ctx.store.listChildWorkOrders(existing.id).length > 0);
+  const splitParent = existing && isSplitParent(store, existing);
   const finish = (wo: WorkOrderRecord, fields: Partial<TriageDecision> = {}) =>
     result(wo, verdict, repoRoot, costCny, { route, verdict, injectedSkills, ...fields });
 

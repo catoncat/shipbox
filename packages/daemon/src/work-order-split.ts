@@ -4,6 +4,7 @@ import {
   type SplitProposalItem, type WorkOrderRecord, type WorkOrderTrack,
 } from './types';
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
+import { isSplitParent } from './work-order-split-schedule';
 
 export class SplitError extends Error {
   constructor(readonly code: string, message: string) {
@@ -291,7 +292,7 @@ export function proposeSplit(store: DaemonStoreApi, opts: { workOrderId: string;
   if (wo.parentId) throw new SplitError('child_order', '子工单不能再次拆分');
   if (wo.kind === 'requirement' || isTerminalWorkOrderStatus(wo.status)) throw new SplitError('invalid_state', '该工单当前状态不能拆分');
   if (wo.activeRunId) throw new SplitError('active_run', '工单正在执行，请先停止后再拆分');
-  if (wo.splitPlan?.appliedKey || store.listChildWorkOrders(wo.id).length > 0) {
+  if (isSplitParent(store, wo)) {
     throw new SplitError('already_split', '工单已经拆分');
   }
   validateSplitPlanForStore(store, wo, opts.plan);

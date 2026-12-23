@@ -10,6 +10,7 @@ import {
 import type { InboxAdminClient, InboxStatusUpdateInput } from './inbox-client';
 import { isAgentRunnerKind } from './policy';
 import { parseSplitProposal, SplitError } from './work-order-split';
+import { deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker } from './work-order-split-schedule';
 import { isRexHandoffRef } from './rex-live';
 import { applyReportedStatus, collectWorkOrderThreadIds, flushCloudOutbox } from './work-order-state';
 import { WORK_ORDER_STATUSES, type WorkOrderRecord, type WorkOrderStatus } from './types';
@@ -21,6 +22,10 @@ const LOCAL_STATUS: Record<FeedbackStatus, WorkOrderStatus> = {
 function replyStatus(raw?: string) {
   const cloud = raw === 'shipped' ? 'resolved' : raw === 'dropped' ? 'wontfix' : FEEDBACK_STATUSES.find(s => s === raw);
   return cloud && { cloud, local: LOCAL_STATUS[cloud] };
+}
+
+function assertUnblocked(blocker: { code: string; message: string } | null) {
+  if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
 }
 
 function requiredBody(raw: unknown, code: string, max: number) {
@@ -221,12 +226,7 @@ export function registerWorkOrderActions(
     if (rawStatus && !mapped) throw new HttpApiError(400, 'invalid_status', `Unsupported reply status '${rawStatus}'`);
     const quickReplies = optStringList(payload.quickReplies, 'quickReplies');
     if (!deps.replyCloudFeedback) throw new HttpApiError(503, 'cloud_unavailable', 'Cloud feedback reply is not configured');
-    if (mapped && isTerminalWorkOrderStatus(mapped.local)) {
-      const openChildren = store.listChildWorkOrders(wo.id).filter(child => !isTerminalWorkOrderStatus(child.status));
-      if (openChildren.length > 0) {
-        throw new HttpApiError(409, 'open_children', `母工单仍有未结束子单，不能直接结单：${openChildren.map(child => child.id).join(', ')}`);
-      }
-    }
+    if (mapped && isTerminalWorkOrderStatus(mapped.local)) assertUnblocked(splitClosureBlocker(store, wo));
     const reopen = mapped && isTerminalWorkOrderStatus(wo.status) && mapped.local !== wo.status || undefined;
     const resolutionNote = mapped && isTerminalWorkOrderStatus(mapped.local) ? replyBody.slice(0, 2000) : undefined;
     const ok = await deps.replyCloudFeedback(threadId, {
@@ -258,20 +258,21 @@ export function registerWorkOrderActions(
     const dispatch = optBool(body.dispatch, 'dispatch');
     if (wo.manualControl && (dispatch || kind === 'requirement')) throw new HttpApiError(409, 'manual_control', '工单已由人工接管，请先交还自动开发。');
     const requirement = kind === 'requirement';
-    const splitParent = wo.status === 'coordinating' || Boolean(wo.splitPlan?.appliedKey) || store.listChildWorkOrders(wo.id).length > 0;
+    const start = !requirement && dispatch;
+    const splitParent = !start && isSplitParent(store, wo);
     if (requirement && splitParent) {
       throw new HttpApiError(409, 'split_parent', '拆分工单不能转入需求池，请先回滚拆分');
     }
-    if (!requirement && dispatch && splitParent) {
-      throw new HttpApiError(409, 'split_parent', '拆分工单不能直接派发，请等待子单完成或回滚拆分');
+    if (start) {
+      assertUnblocked(splitExecutionBlocker(store, wo));
+      checkDispatch();
     }
     if (requirement && isWorkOrderWorkerActive(wo.id)) {
       throw new HttpApiError(409, 'worker_active', '该工单正在后台执行，请先中止运行后再转入需求池');
     }
-    if (!requirement && dispatch) checkDispatch();
     let workOrder = await changeAndSync(() => transitionWorkOrder(store, {
       id: wo.id, appId: wo.appId, title: wo.title, kind, workerError: null, deferReason: null,
-      status: requirement ? 'collected' : dispatch ? 'queued' : splitParent ? wo.status : 'needs_human',
+      status: requirement ? 'collected' : start ? 'queued' : splitParent ? wo.status : 'needs_human',
       track: requirement ? 'C' : wo.track === 'C' ? 'B' : wo.track,
     }, { expectedEpoch: wo.executionEpoch, reopen: isTerminalWorkOrderStatus(wo.status) }),
     requirement ? { kind, status: 'open' } : { kind });
@@ -283,7 +284,7 @@ export function registerWorkOrderActions(
           deps.logger?.warn('background requirement digest failed after kind switch', { workOrderId: wo.id, error: errMsg(err) }),
         );
       }
-    } else if (!requirement && dispatch && workOrder.status === 'queued' && !workOrder.manualControl) {
+    } else if (start && workOrder.status === 'queued' && !workOrder.manualControl) {
       ({ started: dispatched, workOrder } = await deps.onRunAcpWorker(wo.id));
     }
     return c.json({ ok: true, workOrder, dispatched: dispatch === undefined ? undefined : dispatched });
@@ -311,15 +312,13 @@ export function registerWorkOrderActions(
     const requested = optString(payload.status, 'status');
     const status = WORK_ORDER_STATUSES.find(s => s === requested);
     if (!status) throw new HttpApiError(400, 'invalid_status', `status must be one of: ${WORK_ORDER_STATUSES.join(', ')}`);
-    if (status !== wo.status && ['queued', 'triaging', 'in_progress', 'verifying'].includes(status)) {
-      throw new HttpApiError(409, 'execution_required', '请从分诊或执行入口启动任务，不能通过改状态启动。');
+    if (status !== wo.status && ['queued', 'triaging', 'in_progress', 'verifying', 'coordinating'].includes(status)) {
+      throw new HttpApiError(409, 'execution_required', '请从分诊、执行或拆分入口启动任务，不能通过改状态启动。');
     }
-    if (status === 'deferred') {
-      if (isWorkOrderWorkerActive(wo.id)) throw new HttpApiError(409, 'worker_active', '该工单正在后台执行，请先中止后再搁置');
-      if (wo.status === 'coordinating' || store.listChildWorkOrders(wo.id).length > 0) {
-        throw new HttpApiError(409, 'split_parent', '拆分工单不能直接搁置，请先等待子单完成或回滚拆分');
-      }
+    if (status === 'collected' && status !== wo.status && wo.kind !== 'requirement') {
+      throw new HttpApiError(409, 'kind_required', '请通过工单类型转换转入需求池。');
     }
+    if (status === 'deferred') assertUnblocked(deferBlocker(store, wo, isWorkOrderWorkerActive(wo.id)));
     const raw = optString(payload.syncCloudStatus, 'syncCloudStatus');
     const syncCloudStatus = FEEDBACK_STATUSES.find(s => s === raw);
     if (raw && !syncCloudStatus) throw new HttpApiError(400, 'invalid_cloud_status', `Unsupported syncCloudStatus '${raw}'`);
@@ -329,12 +328,7 @@ export function registerWorkOrderActions(
       || (terminalCloud && (!mapped || mapped.cloud !== syncCloudStatus)))) {
       throw new HttpApiError(400, 'invalid_cloud_status', '本地和云端的处理结果不一致。');
     }
-    if (terminalCloud) {
-      const openChildren = store.listChildWorkOrders(wo.id).filter(child => !isTerminalWorkOrderStatus(child.status));
-      if (openChildren.length > 0) {
-        throw new HttpApiError(409, 'open_children', `母工单仍有未结束子单，不能直接结单：${openChildren.map(child => child.id).join(', ')}`);
-      }
-    }
+    if (isTerminalWorkOrderStatus(status)) assertUnblocked(splitClosureBlocker(store, wo));
     const resolutionNote = optString(payload.resolutionNote, 'resolutionNote');
     const deferReason = optString(payload.reason, 'reason') ?? optString(payload.deferReason, 'deferReason');
     const cloudPatch = syncCloudStatus

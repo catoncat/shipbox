@@ -1,4 +1,5 @@
 import { errMsg } from './env';
+import { isSplitParent } from './work-order-split-schedule';
 import { ExecutionOwnershipError, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
 import { cleanupWorkOrderWorktreeIfSafe, settleInterruptedRun } from './worker-result';
 import { existsSync } from 'node:fs';
@@ -164,7 +165,8 @@ export class DaemonReconciler {
       const primary = states.get(ids[0]);
       if ((!primary && !closed) || !sameExecution(wo, store.getWorkOrder(wo.id))) continue;
       try {
-        const hasOpenChildren = store.listChildWorkOrders(wo.id).some(child => !isTerminalWorkOrderStatus(child.status));
+        const children = store.listChildWorkOrders(wo.id);
+        const hasOpenChildren = children.some(child => !isTerminalWorkOrderStatus(child.status));
         if (closed && hasOpenChildren) {
           logger?.warn('Skipped cloud closure while split children are still open', { workOrderId: wo.id });
           continue;
@@ -175,7 +177,7 @@ export class DaemonReconciler {
           if (this.opts.isWorkerActive?.(wo.id)) continue;
           if (wo.manualControl || wo.activeRunId || wo.status === 'deferred') continue;
           if (primary?.kind === 'requirement' && !isClosedFeedbackStatus(primary.status)) {
-            if (wo.manualControl || wo.activeRunId || (wo.kind === 'requirement' && wo.status === 'collected')) continue;
+            if (isSplitParent(store, wo, children) || (wo.kind === 'requirement' && wo.status === 'collected')) continue;
             transitionWorkOrder(store, {
               id: wo.id, appId: wo.appId, title: wo.title, kind: 'requirement', status: 'collected', track: 'C', workerError: null,
             }, { expectedEpoch: wo.executionEpoch });

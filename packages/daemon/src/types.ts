@@ -23,6 +23,10 @@ export const WORK_ORDER_STATUSES = [
 ] as const;
 export type WorkOrderStatus = typeof WORK_ORDER_STATUSES[number];
 
+export const TERMINAL_WORK_ORDER_STATUSES: ReadonlySet<WorkOrderStatus> = new Set(['shipped', 'dropped']);
+export const isTerminalWorkOrderStatus = (status: WorkOrderStatus): boolean =>
+  TERMINAL_WORK_ORDER_STATUSES.has(status);
+
 export const SPLIT_ACTIONS = ['spawn_ticket', 'route_to_backlog', 'link_existing', 'drop'] as const;
 export type SplitAction = typeof SPLIT_ACTIONS[number];
 export type SplitMode = 'sequential' | 'parallel';

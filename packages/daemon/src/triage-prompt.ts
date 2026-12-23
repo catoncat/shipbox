@@ -2,7 +2,7 @@ import { parseAppPlan, isPlaceholderFeedbackLine, type CorrelatedErrorSummary, t
 import { cleanOneLine, formatFeedbackAttachmentsLines, formatFeedbackConversationLines } from './feedback-media';
 import { researchContext } from './research-context';
 import { readModelJson } from './worker-protocol';
-import type { LiveRexTarget } from './rex-live';
+import type { HandoffTarget } from './handoff-window';
 import {
   TRIAGE_ROUTES, WORK_ORDER_TRACKS,
   type AcpTriageVerdict, type DaemonEvent, type TriageRoute,
@@ -17,7 +17,7 @@ export interface TriageUserPromptInput {
   readonly existingWorkOrder?: WorkOrderRecord | null;
   readonly workOrderContext?: string;
   readonly availableSkillIds?: readonly string[];
-  readonly liveRexTargets?: readonly LiveRexTarget[];
+  readonly liveRexTargets?: readonly HandoffTarget[];
   readonly repoRoot: string | null;
   readonly diagnostics?: readonly string[];
   readonly imageManifestLines?: readonly string[];

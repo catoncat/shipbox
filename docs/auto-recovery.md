@@ -17,6 +17,7 @@ Only requirements need the owner's decision. A change that affects who can see w
 | Independent review found a defect | The finding goes back to the original session. The worker fixes it, or answers it with evidence and the review runs again | The existing repair rounds |
 | Merge conflict or a failed check after the repair rounds | Start again from the latest main branch with the heavy model | 1 rebuild per chain |
 | The main branch itself is broken | Wait until the main branch moves, or six hours. Bring the new main branch into the order's branch and let one order try before the others | Cost limit |
+| Dependencies could not be installed, and the checks then missed a package or a tool | An outage is waited out, and each retry only repeats the installation. With any other error, such as a stale lockfile, the new main branch is brought into the order's branch and a worker continues with the error in its task. A missing command or a refused login stops | 20, 1 or 0 |
 | Model quota used up | Wait, then let one order per runner try before the others | Cost limit |
 | The model service failed, or the connection dropped | Wait, then let one order try before the others, in the same worktree. This never starts self-heal | 20, about a day |
 | The model service ended a reply halfway | The same, but it may be the request itself | 8 |
@@ -31,6 +32,12 @@ Only requirements need the owner's decision. A change that affects who can see w
 
 Waiting doubles after each attempt for the same cause, up to two hours. Six automatic runs that were not just waiting end the chain. So does the cost limit below. Any action by a person starts a new chain.
 
+### A failed installation does not stop the first run
+
+The setup step of a project can be optional. Take an order that changes one sentence, in a project whose `scripts/ensure-worktree.ts` starts a local database. Docker is off, so the script fails, and the change still passes its checks and ships. If every failed setup stopped the run, that project would deliver nothing until someone started Docker.
+
+So the checks decide. The worker starts anyway, and the installation becomes the cause only if the check output names a missing package or tool. From then on the order is known to need its dependencies. Its next run installs them first and ends before the agent starts if an outage or a missing command is still there.
+
 ## Side effects and guards
 
 Each row is something recovery could make worse, and the rule that prevents it.
@@ -40,8 +47,12 @@ Each row is something recovery could make worse, and the rule that prevents it.
 | **Publishing twice, or over someone's rollback** | Publish again only when the previous command did not exit successfully, the check command reports a version, and that version is an older commit on the same line of history. If the commit was reverted, overwritten, or another version is live, stop. One extra publish, after two checks. A command that reported a failure is retried without this proof, but no recovery step starts once the merged change was reverted on the main branch |
 | **Spending without end** | `dispatch.recoverBudgetCny` limits what automatic runs may cost per chain, default 20. All automatic runs together stop at five times that amount in 24 hours. The count limits still apply when a runner reports no cost |
 | **A wave of old orders when the switch is first turned on** | An order whose last run ended more than three days ago is not picked up. Ten days for quota and a broken main branch |
-| **Every order failing for the same reason at once** | Quota, provider, network and main branch failures share one wait. One order tries first. At most one recovery starts per reconcile cycle |
+| **Every order failing for the same reason at once** | Quota, provider, network, installation and main branch failures share one wait. One order tries first. At most one recovery starts per reconcile cycle |
+| **Paying a worker that cannot succeed without its dependencies** | Only the first run can cost money this way. After that, the installation has to succeed before an agent starts, unless the agent may be able to repair it |
+| **Blaming an optional setup script for a real defect** | The check output has to name a missing package or tool. Otherwise the failed check stays the cause, and its last line mentions the installation |
+| **Continuing on a half-finished installation** | A failed `pnpm install` is repeated before the next run, even if it left a `node_modules` folder |
 | **Delaying new work** | Recovery starts only when a worker slot is free and no order is queued |
+| **Repeating a run every few seconds because a person's note is still unread** | The note asks for another run only if it arrived during the last one, and never while a service is missing. Otherwise the failure keeps its own wait and limit, and the next run reads the note |
 | **Losing earlier changes in a rebuild** | Uncommitted files are committed first and the old tip is kept as a Git ref in the same repository. If that fails, there is no rebuild |
 | **Overwriting a person's edits** | If the worktree or its branch changed more than a minute after the last run ended, recovery leaves the order alone until a person acts |
 | **Settling a business rule without the owner** | Repair and rebuild prompts forbid it and ask for `defer`, which moves the order to requirements. The independent review still runs on every candidate |
@@ -66,10 +77,42 @@ Self-heal changes the program that runs everything else, so it has its own switc
 - `shipCommand` can run twice for the same commit. After an interrupted publish you can prevent that by leaving `deploymentCheckCommand` unset, and Shipbox will stop instead. A command that fails is retried either way, so it must be safe to repeat.
 - The cost limit is checked between runs. One run can exceed it. `workerTimeoutMs` bounds a single run.
 - Causes are recognised from the error text of the runner. An unknown text takes the row "Any other worker failure", so an unrecognised quota message wastes a few runs before the order stops.
+- A missing dependency is recognised from the last lines of the check output. With an unknown text the failed check stays the cause.
+- If an optional setup script always fails and the order's own code imports a package that does not exist, the setup script is blamed.
+- The temporary checkout for a deployment installs dependencies too. A failure there is still only logged, and the deployment command reports its own error.
 - Rules for the agent in a prompt are instructions, not enforcement. This applies to business rules and to what a repair agent does outside its worktree.
 - An adopted repair is a local commit on the running checkout. Someone still has to review and push it, and a later `git pull` can conflict with it.
 - A change can pass every check and still be wrong. More orders will now reach that point without anyone looking.
 - The kept Git refs live on the same disk as the repository.
+
+## Resuming by hand
+
+Some causes only a person can remove, for example an empty account or a missing permission. Several orders have usually stopped for that same cause. `GET /api/faults` lists stopped orders by cause and `POST /api/faults/:id/resume` continues all of them. On the command line these are `shipbox daemon faults` and `shipbox daemon resume <faultId>`. Both work with `dispatch.autoRecover` on or off.
+
+| Cause | Which orders belong together |
+| --- | --- |
+| Quota, model service, dropped connection | Every order on that runner, across apps |
+| Network, broken main branch, failed installation, stopped daemon, unknown deployment | Every order of the app |
+| Failed run, failed check, failed deployment, unfinished review | Orders of the app with the same error text, ignoring numbers, paths and ids |
+| Anything else, such as a conflict or a review finding | Each order on its own |
+
+One order goes first. The others start when it finishes without a fault. For a quota, model service, connection or network fault, ten minutes of running are proof enough, because these show at once. If it stops for the same cause, the request ends and nothing else starts. If it stops for another cause, the next order tries.
+
+An order that already has an automatic step takes that step now, and it counts like any other automatic run. While the quota is still empty, each try therefore also doubles the next wait. An order without one gets a retry by the person, which starts a new chain. The history shows the difference.
+
+| Side effect | Guard |
+| --- | --- |
+| **Spending on every order while the cause is still there** | One order tries first, as above |
+| **Resuming orders that stopped for another reason** | The whole error is compared. When the texts differ, the orders stay apart. Two causes with identical text still end up together |
+| **Publishing twice** | An unknown deployment is never repeated by a joint request. Without a check command the order is left out, with one it keeps its schedule |
+| **Publishing where that is not allowed** | With `allowAutoShip` off, a joint request only starts workers |
+| **Overriding a person** | Orders with edits made after the last run and orders whose change was reverted are left out, and the response says why. Any later action on an order withdraws the request for it |
+| **Crowding out new work** | A step still needs a free worker and an empty queue |
+| **An old request acting much later** | It expires after 24 hours |
+
+A request is not held back by the daily limit for automatic runs, because a person asked for it. Pressing it often can therefore cost more than that limit. Reporters see the same progress update as after a single retry, once per order and only when that order really starts.
+
+Self-heal groups more loosely, by the first line of the error, because every new fault there can cost a paid repair.
 
 ## Never recovered automatically
 
@@ -79,12 +122,14 @@ A cancelled run, an order under manual control or handed to a terminal session, 
 
 - Attempts are counted from the run history. Automatic runs carry the trigger `recover` or `rebuild`. No counter is stored.
 - `recovery-plan.ts` reads an order and its runs and returns the next step, its time and its cause. It writes nothing. The scheduler and the consoles read the same answer.
+- `install-failure.ts` words a failed installation and reads from that text whether waiting, a person or a worker can help.
+- `recovery-faults.ts` groups stopped orders by cause. A joint request is a `resume_requested` event on each order, so it survives a restart. No group is stored.
 - `recovery.ts` runs due steps through the same operations as the buttons in a console. The reconciler calls it.
 - A rebuild keeps the earlier work under `refs/shipbox/superseded/` until the order is closed.
 
 ## When recovery gives up
 
-One order that used up its attempts, or that the environment refused, is enough to start self-heal. An order that stopped because of its budget, its age, a person's edit or a revert is not. With `selfHeal.autoRepair` it may fix Shipbox, and each affected order then continues once more. A fault is identified by app, issue code and normalized error line. If the same fault returns, the order stays stopped until a person resumes it. While recovery is on, self-heal no longer reacts to single worker failures, because recovery handles those first.
+One order that used up its attempts, or that the environment refused, is enough to start self-heal. An order that stopped because of its budget, its age, a person's edit or a revert is not. Neither is one whose dependencies cannot be installed, because no repair of Shipbox helps there. With `selfHeal.autoRepair` it may fix Shipbox, and each affected order then continues once more. A fault is identified by app, issue code and normalized error line. If the same fault returns, the order stays stopped until a person resumes it. While recovery is on, self-heal no longer reacts to single worker failures, because recovery handles those first.
 
 ## Progress
 
@@ -94,6 +139,8 @@ One order that used up its attempts, or that the environment refused, is enough 
 - [x] Redeploy after a verified miss
 - [x] Recovery state in the daemon API
 - [x] Self-heal for a single order
+- [x] Stopped orders by cause, and one request to resume them
+- [x] A failed dependency installation as a cause of its own
 
 Findings, captured errors and orders that triage parked before any worker ran are handled by [automatic checks](auto-check.md), which have their own switch.
 

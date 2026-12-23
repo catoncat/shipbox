@@ -1,11 +1,14 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startDelivery } from '../src/delivery-attempt';
+import { newDeploymentReceipt } from '../src/deployment-receipt';
+import { createDaemonHttpApp, type DaemonHttpServerDeps } from '../src/http-api';
+import { explainCheckFailure } from '../src/install-failure';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { loadDaemonLocalConfig, resolvePolicyForApp } from '../src/policy';
 import { WorkRecovery } from '../src/recovery';
-import { planRecovery } from '../src/recovery-plan';
+import { planRecovery, readStop, resumeStep } from '../src/recovery-plan';
 import { prepareRecovery } from '../src/recovery-rebuild';
 import { defaultExecCmd } from '../src/exec';
 import { DaemonStore } from '../src/store';
@@ -121,6 +124,35 @@ test('orders that a person controls or that publish without proof are left alone
   expect(planRecovery(store, store.getWorkOrder(wo.id)!, policy)).toBeNull();
 });
 
+test('a note that no run has read never replaces the wait for an empty quota', () => {
+  const store = openStore();
+  const QUOTA = 'RESOURCE_EXHAUSTED: quota exceeded';
+  const note = (id: string, seconds: number) => store.operatorNotes.add(id, 'keep the total', new Date(Date.now() + seconds * 1000).toISOString());
+  const plan = (id: string) => planRecovery(store, store.getWorkOrder(id)!, policy, Date.now() + 5000);
+
+  // An answered requirement: the note is older than the run, and the run ended before an agent read it.
+  note('wo_answered', -60);
+  failedRuns(store, 'wo_answered', [['initial', QUOTA], ['recover', QUOTA], ['recover', QUOTA]]);
+  expect(plan('wo_answered')).toMatchObject({ cause: 'quota', attempt: 2 });
+  expect(Date.parse(plan('wo_answered')!.nextAt!) - Date.now()).toBeGreaterThan(50 * 60_000);
+  note('wo_crashed', -60);
+  failedRuns(store, 'wo_crashed', [['initial', 'boom'], ['recover', 'boom'], ['recover', 'boom'], ['rebuild', 'boom']]);
+  expect(plan('wo_crashed')).toMatchObject({ state: 'stopped', reason: 'attempts' });
+
+  // Written while the run was going: the next run should read it at once, unless the service is what is missing.
+  const during = (id: string, error: string | undefined) => {
+    failedRuns(store, id, []);
+    const { executionEpoch } = claimWorkOrderExecution(store, id, { ownerKind: 'acp', trigger: 'initial', expectedEpoch: store.getWorkOrder(id)!.executionEpoch });
+    Bun.sleepSync(3);
+    store.operatorNotes.add(id, 'keep the total');
+    transitionWorkOrder(store, { id, appId: 'app', title: id, track: 'A', status: 'needs_human', workerError: error }, { expectedEpoch: executionEpoch });
+    return plan(id);
+  };
+  expect(during('wo_held', undefined)).toMatchObject({ cause: 'new_note', action: 'resume' });
+  expect(during('wo_late', 'boom')).toMatchObject({ cause: 'new_note', action: 'resume' });
+  expect(during('wo_empty', QUOTA)).toMatchObject({ cause: 'quota' });
+});
+
 const deliver = '```shipbox-worker\n{"version":1,"action":"deliver","userSummary":"已更新列表。"}\n```';
 const reply = `printf '%s\\n' '${JSON.stringify({ text: deliver, sessionId: 's', costUsd: 0.1 }).replaceAll("'", "'\\''")}'`;
 
@@ -228,12 +260,231 @@ test('a branch that was checked against a broken main receives the repair before
   git(repoRoot, 'add', '.');
   git(repoRoot, 'commit', '-qm', 'repair main');
 
-  const prepare = async (error: string) => {
-    const wo = failedRuns(store, 'wo_main', [['initial', error]]);
-    const running = claimWorkOrderExecution(store, wo.id, { ownerKind: 'acp', trigger: 'recover', expectedEpoch: wo.executionEpoch });
+  let n = 0;
+  const prepare = async (error: string, trigger: 'recover' | 'retry' = 'recover') => {
+    const wo = failedRuns(store, `wo_main_${n++}`, [['initial', error]]);
+    const running = claimWorkOrderExecution(store, wo.id, { ownerKind: 'acp', trigger, expectedEpoch: wo.executionEpoch });
     return prepareRecovery(store, running, { repoRoot, worktreePath, branchName, workOrderId: wo.id, execCmd: defaultExecCmd });
   };
   expect(await prepare('已跳过自动自修，待主干修复后重试')).toContain('已并入最新主干');
   expect(readFileSync(path.join(worktreePath, 'repair.ts'), 'utf8')).toBe('fixed');
   expect(git(worktreePath, 'log', '--format=%s').split('\n')).toContain('work');
+
+  git(repoRoot, 'commit', '-q', '--allow-empty', '-m', 'second repair');
+  expect(await prepare('已跳过自动自修，待主干修复后重试', 'retry')).toContain('已并入最新主干');
+
+  // The branch holds the lockfile that main has repaired since. An outage has nothing to do with main.
+  git(repoRoot, 'commit', '-q', '--allow-empty', '-m', 'repair the lockfile');
+  expect(await prepare(`${INSTALL}\nconnect ECONNREFUSED 192.0.2.1:443`)).toBeNull();
+  expect(await prepare(`${INSTALL}\nERR_PNPM_OUTDATED_LOCKFILE`)).toContain('已并入最新主干');
+});
+
+const QUOTA = 'RESOURCE_EXHAUSTED: quota exceeded';
+const outOfQuota = `cat >/dev/null; echo "${QUOTA}" >&2; exit 1`;
+const finish = `cat >/dev/null; f=$(basename "$PWD").ts; echo done > "$f" && git add "$f" && git commit -qm "$f" && ${reply}`;
+
+test('a joint resume sends one order first and holds the others back while the cause is still there', async () => {
+  const p = pipeline({ runnerCommand: outOfQuota, autoRecover: false });
+  const ids = ['wo_a', 'wo_b', 'wo_c', 'wo_d'];
+  for (const id of ids) failedRuns(p.store, id, [['initial', QUOTA]]);
+  const triggers = () => ids.map(id => p.store.runs.list(id).slice(1).map(run => run.trigger).join());
+  const [fault] = p.recovery.faults();
+  expect(fault).toMatchObject({ cause: 'quota', appId: null, state: 'stopped', message: QUOTA });
+  expect(fault!.orders.map(order => order.id).toSorted()).toEqual(ids);
+  expect(await p.step(60)).toBeNull();
+
+  expect(p.recovery.resumeFault('gone')).toBeNull();
+  expect(p.recovery.resumeFault(fault!.id)!.resumed).toHaveLength(4);
+  // Asking twice adds nothing.
+  p.recovery.resumeFault(fault!.id);
+  expect(p.store.listWorkOrderEvents('wo_b').filter(e => e.kind === 'resume_requested')).toHaveLength(1);
+  expect(p.recovery.faults()[0]!.state).toBe('resuming');
+  expect(await p.step(0)).toBe('wo_a');
+  expect(await p.step(0)).toBeNull();
+  expect(triggers()).toEqual(['retry', '', '', '']);
+  expect(p.recovery.faults()).toMatchObject([{ id: fault!.id, state: 'stopped' }]);
+
+  // The quota is back. A change of status in between withdraws the request for that order only.
+  p.configure({ runnerCommand: finish });
+  p.recovery.resumeFault(fault!.id);
+  const { appId, title, track } = p.store.getWorkOrder('wo_c')!;
+  for (const status of ['deferred', 'needs_human'] as const) transitionWorkOrder(p.store, { id: 'wo_c', appId, title, track, status });
+  const started = [await p.recovery.runOnce()];
+  expect(await p.recovery.runOnce()).toBeNull();
+  expect(p.recovery.faults()).toMatchObject([{ state: 'trying' }]);
+  await p.recovery.settle();
+  // The first one got through, so the others need not wait for each other.
+  started.push(await p.recovery.runOnce(), await p.recovery.runOnce());
+  await p.recovery.settle();
+  expect(started.toSorted()).toEqual(['wo_a', 'wo_b', 'wo_d']);
+  expect(await p.step(0)).toBeNull();
+  expect(ids.map(id => p.store.getWorkOrder(id)!.status)).toEqual(['shipped', 'shipped', 'needs_human', 'shipped']);
+});
+
+test('a long run answers an empty quota, but not a failed check that shows at the end', async () => {
+  const p = pipeline({ runnerCommand: `sleep 1; ${finish}`, autoRecover: false });
+  for (const id of ['wo_check_1', 'wo_check_2']) failedRuns(p.store, id, [['initial', '项目验证失败（退出码 1）\n(fail) cart total']]);
+  p.recovery.resumeFault(p.recovery.faults()[0]!.id);
+  expect(await p.recovery.runOnce()).toBe('wo_check_1');
+  expect(await p.step(11)).toBeNull();
+  expect(await p.step(0)).toBe('wo_check_2');
+
+  for (const id of ['wo_quota_1', 'wo_quota_2']) failedRuns(p.store, id, [['initial', QUOTA]]);
+  p.recovery.resumeFault(p.recovery.faults()[0]!.id);
+  expect(await p.recovery.runOnce()).toBe('wo_quota_1');
+  expect(await p.recovery.runOnce()).toBeNull();
+  expect(await p.step(11)).toBe('wo_quota_2');
+});
+
+test('with recovery on, asking brings the wait forward without giving orders new attempts', async () => {
+  const p = pipeline({ runnerCommand: outOfQuota });
+  for (const id of ['wo_a', 'wo_b']) failedRuns(p.store, id, [['initial', QUOTA]]);
+  const [fault] = p.recovery.faults();
+  expect(fault).toMatchObject({ state: 'waiting' });
+  expect(fault!.nextAt).not.toBeNull();
+  expect(await p.step(0)).toBeNull();
+  p.recovery.resumeFault(fault!.id);
+  const first = await p.step(0);
+  expect(first).not.toBeNull();
+  expect(p.store.runs.list(first!).map(run => run.trigger)).toEqual(['initial', 'recover']);
+  // It failed again, so the usual wait applies to both.
+  expect(await p.step(0)).toBeNull();
+  expect(p.recovery.faults()).toMatchObject([{ state: 'waiting' }]);
+});
+
+test('only orders with the same recorded cause form a fault, and none is published on a guess', async () => {
+  const p = pipeline({ runnerCommand: finish, autoRecover: false });
+  const verify = (name: string, ms: number) => `项目验证失败（退出码 1）\n(fail) ${name} [${ms}.10ms]\n 41 pass`;
+  failedRuns(p.store, 'wo_1', [['initial', verify('cart total', 12)]]);
+  failedRuns(p.store, 'wo_2', [['initial', verify('cart total', 345)]]);
+  failedRuns(p.store, 'wo_3', [['initial', verify('login form', 12)]]);
+  failedRuns(p.store, 'wo_4', [['initial', '合并冲突：src/a.ts']]);
+  failedRuns(p.store, 'wo_5', [['initial', '合并冲突：src/a.ts']]);
+  transitionWorkOrder(p.store, { id: 'wo_question', appId: 'app', title: 'q', track: 'A', status: 'needs_human' });
+  const members = () => p.recovery.faults().map(fault => fault.orders.map(order => order.id).toSorted().join()).toSorted();
+  expect(members()).toEqual(['wo_1,wo_2', 'wo_3', 'wo_4', 'wo_5']);
+
+  // The publish was interrupted and nothing can tell which version is live.
+  const stopped = failedRuns(p.store, 'wo_live', [['initial', 'boom']]);
+  const running = claimWorkOrderExecution(p.store, stopped.id, { ownerKind: 'acp', trigger: 'retry', expectedEpoch: stopped.executionEpoch });
+  p.store.deliveries.save({
+    ...startDelivery(p.store, running, 'a'.repeat(40), 'main', []), status: 'failed', merged: true, deployCommand: 'deploy', endedAt: new Date().toISOString(),
+  });
+  transitionWorkOrder(p.store, {
+    id: stopped.id, appId: 'app', title: stopped.title, track: 'A', status: 'needs_human', workerError: '交付过程中断，请核实合入和部署结果再继续。',
+  }, { expectedEpoch: running.executionEpoch, eventKind: 'ship_failed' });
+  const live = () => p.recovery.faults().find(fault => fault.cause === 'deploy_unknown')!;
+  expect(live().orders).toMatchObject([{ id: 'wo_live', blocked: { code: 'unverifiable' } }]);
+
+  // With a check command recovery looks for itself. Asking must not shorten the waits before a second publish.
+  p.store.deliveries.save({
+    ...p.store.deliveries.latest(p.store.runs.list('wo_live').at(-1)!)!, receipt: JSON.stringify(newDeploymentReceipt('a'.repeat(40))),
+  });
+  p.configure({ autoRecover: true, deploymentCheckCommand: '/usr/bin/true' });
+  expect(live()).toMatchObject({ state: 'waiting', orders: [{ blocked: { code: 'checking' } }] });
+  p.configure({});
+
+  // Every check passed and only the command failed. Publishing again needs the permission to publish.
+  const unshipped = failedRuns(p.store, 'wo_ship', [['initial', 'boom']]);
+  const shipping = claimWorkOrderExecution(p.store, unshipped.id, { ownerKind: 'acp', trigger: 'retry', expectedEpoch: unshipped.executionEpoch });
+  p.store.deliveries.save({
+    ...startDelivery(p.store, shipping, 'b'.repeat(40), 'main', []), status: 'failed', endedAt: new Date().toISOString(),
+  });
+  const failed = transitionWorkOrder(p.store, {
+    id: unshipped.id, appId: 'app', title: unshipped.title, track: 'A', status: 'needs_human', workerError: '部署命令 `deploy` 执行失败 (exit 1)\nodd output',
+  }, { expectedEpoch: shipping.executionEpoch, eventKind: 'ship_failed' });
+  const stop = readStop(p.store, failed, policy)!;
+  expect([resumeStep(stop, true), resumeStep(stop, false)]).toMatchObject([{ action: 'ship' }, { action: 'resume' }]);
+
+  const app = createDaemonHttpApp({
+    store: p.store, port: 0, getRuntimeState: () => ({ sseConnected: true, startedAtMs: 0, lastEventAt: null }),
+    loadConfig: () => ({}), saveConfig: () => {}, listFaults: id => p.recovery.faults(id), onResumeFault: id => p.recovery.resumeFault(id),
+    onTriageWorkOrder: async () => { throw new Error('unused'); }, onRunAcpWorker: async () => { throw new Error('unused'); },
+    onAttachRex: async () => { throw new Error('unused'); },
+  } as DaemonHttpServerDeps);
+  const post = (id: string) => app.request(`/api/faults/${id}/resume`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const refused = await post(live().id);
+  expect([refused.status, (await refused.json() as { code: string }).code]).toEqual([409, 'unverifiable']);
+  expect((await post('gone')).status).toBe(404);
+  const listed = await (await app.request('/api/faults?app=other')).json() as { items: unknown[] };
+  expect(listed.items).toEqual([]);
+  const conflict = p.recovery.faults().find(fault => fault.orders[0]!.id === 'wo_4')!;
+  expect(await (await post(conflict.id)).json()).toMatchObject({ resumed: ['wo_4'], blocked: [] });
+  expect(await p.step(0)).toBe('wo_4');
+  expect(p.store.runs.list('wo_live')).toHaveLength(2);
+});
+
+const INSTALL = '依赖安装失败（pnpm install，退出码 1）';
+const NO_TOOL = '项目验证失败（退出码 127）\nsh: vitest: command not found';
+
+test('a failed installation is the cause only when the checks miss something', () => {
+  for (const [code, check] of [
+    ['install_failed', NO_TOOL],
+    ['install_failed', '项目验证失败（退出码 1）\nerror: Cannot find package "hono" from "/w/src/app.ts"'],
+    // The repair step adds this when every failing file is outside the order's change. The main branch is not at fault here.
+    ['install_failed', "项目验证失败（退出码 2）\nsrc/a.ts(1,1): error TS2307: Cannot find module 'hono'（门禁报错仅涉及本工单未修改的文件，待主干修复后重试）"],
+    // An optional setup script can fail on every order. A defect in the order's own code must stay visible.
+    ['failed', "项目验证失败（退出码 2）\nsrc/a.ts(1,1): error TS2307: Cannot find module './cart'"],
+    ['failed', '项目验证失败（退出码 1）\n(fail) cart total [12.10ms]'],
+  ] as const) {
+    const text = explainCheckFailure(`${INSTALL}\nERR_PNPM_OUTDATED_LOCKFILE`, check);
+    expect([check, errorIssueCode(text)]).toEqual([check, code]);
+    expect(text).toContain(check);
+    expect(text).toContain(INSTALL);
+  }
+  expect(explainCheckFailure(null, NO_TOOL)).toBe(NO_TOOL);
+
+  const store = openStore();
+  let n = 0;
+  const plan = (output: string, tries = 0, step = INSTALL) => {
+    const error = `${step}\n${output}\n${NO_TOOL}`;
+    return planRecovery(store, failedRuns(store, `wo_${n++}`, [['initial', error], ...Array.from({ length: tries }, () => ['recover', error] as const)]), policy);
+  };
+  const outage = 'ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR: tcp connect error: Connection refused (os error 61)';
+  expect(plan(outage, 6)).toMatchObject({ cause: 'install_failed', action: 'resume', state: 'scheduled' });
+  // The check says "command not found" as well. That is a result of the outage and not a missing installer.
+  expect(plan('sh: pnpm: command not found', 0, '依赖安装失败（pnpm install，退出码 127）')).toMatchObject({ state: 'stopped', reason: 'environment' });
+  expect(plan('ERR_PNPM_OUTDATED_LOCKFILE')).toMatchObject({ action: 'resume' });
+  expect(plan('ERR_PNPM_OUTDATED_LOCKFILE', 1)).toMatchObject({ state: 'stopped', reason: 'attempts' });
+});
+
+test('orders whose installation fails form one fault, and retries cost nothing until it works', async () => {
+  const p = pipeline({ runnerCommand: finish });
+  const registry = path.join(p.homeDir, 'registry-up');
+  const agentRuns = path.join(p.homeDir, 'agent-runs');
+  const down = (output: string, code: number) => `test -e '${registry}' || { echo "$(basename "$PWD"): ${output}" >&2; exit ${code}; }`;
+  const commands = {
+    runnerCommand: `echo x >> '${agentRuns}'; ${finish.replace('echo done >', 'echo done >>')}`,
+    bootstrapCommand: down('connect ECONNREFUSED 192.0.2.1:443', 1), verifyCommand: down('tsc: command not found', 127),
+  };
+  p.configure(commands);
+  const paid = () => readFileSync(agentRuns, 'utf8').length / 2;
+  const ids = ['wo_a', 'wo_b'];
+  for (const id of ids) await p.run(id);
+  failedRuns(p.store, 'wo_other', [['initial', '项目验证失败（退出码 1）\n(fail) cart total']]);
+  const fault = () => p.recovery.faults().find(item => item.cause === 'install_failed')!;
+  expect(fault()).toMatchObject({ appId: 'app', state: 'waiting' });
+  expect(fault().message).toStartWith('依赖安装失败（bootstrapCommand，退出码 1）');
+  expect(fault().orders.map(order => order.id).toSorted()).toEqual(ids);
+  expect(paid()).toBe(2);
+
+  p.configure({ ...commands, autoRecover: false });
+  p.recovery.resumeFault(fault().id);
+  expect(await p.step(0)).not.toBeNull();
+  expect(await p.step(0)).toBeNull();
+  expect(fault().orders).toHaveLength(2);
+  expect(paid()).toBe(2);
+
+  writeFileSync(registry, '');
+  p.recovery.resumeFault(fault().id);
+  expect([await p.step(0), await p.step(0)].toSorted()).toEqual(ids);
+  expect(ids.map(id => p.store.getWorkOrder(id)!.status)).toEqual(['shipped', 'shipped']);
+  expect(paid()).toBe(4);
+});
+
+test('an optional setup script that always fails does not hold an order back', async () => {
+  const p = pipeline({ runnerCommand: finish, bootstrapCommand: 'echo "cannot connect to the docker daemon" >&2; exit 1', verifyCommand: 'true' });
+  await p.run('wo_docs');
+  expect(p.store.getWorkOrder('wo_docs')!.status).toBe('shipped');
+  expect(existsSync(path.join(p.repoRoot, 'wo_docs.ts'))).toBe(true);
 });

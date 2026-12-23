@@ -2,7 +2,7 @@ import { isPidAlive } from './process-lock';
 import { existsSync } from 'node:fs';
 import { readDeliveryGit } from './delivery-git';
 import { detectDeployLockContention, isRetryableDeployFailure } from './deploy-classifier';
-import { isRexHandoffRef } from './rex-live';
+import { isHandoffRef } from './handoff-window';
 import type { ShipWorkOrderOptions } from './ship';
 import { extractUserFacingResolutionNote, ShipFailure } from './ship-command';
 import type { WorkOrderRecord } from './types';
@@ -64,7 +64,7 @@ export async function runDeployWithRecovery(
 }
 
 function available(order: WorkOrderRecord) {
-  return order.status === 'ready_review' && !order.activeRunId && !order.manualControl && !isRexHandoffRef(order.sessionRef);
+  return order.status === 'ready_review' && !order.activeRunId && !order.manualControl && !isHandoffRef(order.sessionRef);
 }
 
 /** A later real deployment may include other orders whose push succeeded but deployment failed. */

@@ -1,7 +1,8 @@
 import type { WorkOrderIssueCode, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
 import { classifyDeployFailure } from './deploy-classifier';
 import { deploymentToReconcile } from './deployment-receipt';
-import { isRexHandoffRef } from './rex-live';
+import { isHandoffRef } from './handoff-window';
+import { installOutlook } from './install-failure';
 import type { DaemonStoreApi, DispatchPolicyConfig, WorkOrderRecord, WorkOrderRun } from './types';
 import { errorIssueCode, workOrderIssue } from './work-order-eligibility';
 import { isSplitParent, splitExecutionBlocker } from './work-order-split-schedule';
@@ -18,7 +19,13 @@ export const DAILY_BUDGET_FACTOR = 5;
  * The cause is outside Shipbox and the order. One order probes, the others wait for its result.
  * Waiting is not an attempt at the work, and no repair of Shipbox helps.
  */
-export const WAITING_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted', 'network', 'main_broken']);
+export const WAITING_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted', 'network', 'main_broken', 'install_failed']);
+
+/** The runner's service or account is the cause, whichever app the order belongs to. */
+export const RUNNER_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted']);
+
+/** A run meets these within minutes. Any other cause, such as a failed check, can still show at the very end of a run. */
+export const EARLY_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set([...RUNNER_CAUSES, 'network']);
 
 type Policy = Pick<DispatchPolicyConfig, 'autoRecover' | 'recoverBudgetCny' | 'allowAutoShip' | 'deploymentCheckCommand'>;
 
@@ -33,14 +40,33 @@ export const isAutomaticRun = (run: Pick<WorkOrderRun, 'trigger'>) => run.trigge
 /** Null when the run ended without an error text, for example after a provider warning in the reply. */
 const runCause = (run: WorkOrderRun) => run.error ? errorIssueCode(run.error) : null;
 
-/** The same fault in another order, or in a later run, has the same key. */
+const withoutIds = (text: string) => text.toLowerCase()
+  .replace(/\bwo_[\w-]+/g, '<order>').replace(/(?:\/[\w.@-]+){2,}/g, '<path>').replace(/\b[0-9a-f]{7,64}\b/g, '#').replace(/\d+/g, '#');
+
+/** Self-heal repairs a fault once a week. Only the first line counts, so that similar failures share one paid attempt. */
 export function faultKey(appId: string, step: Pick<RecoveryStep, 'cause'>, error: string | null) {
-  const line = (error ?? '').trim().split('\n', 1)[0]!.toLowerCase()
-    .replace(/\bwo_[\w-]+/g, '<order>').replace(/(?:\/[\w.@-]+){2,}/g, '<path>').replace(/\b[0-9a-f]{7,64}\b/g, '#').replace(/\d+/g, '#');
-  return JSON.stringify([appId, step.cause, line.slice(0, 200)]);
+  return JSON.stringify([appId, step.cause, withoutIds((error ?? '').trim().split('\n', 1)[0]!).slice(0, 200)]);
 }
 
-export const sharedCause = (step: RecoveryStep) => WAITING_CAUSES.has(step.cause);
+/**
+ * Orders with the same key stopped for the same reason. The whole error counts, because every failed check starts with
+ * the same line. An order whose own change is the reason, such as a conflict, never shares a key.
+ */
+export function stopKey(wo: WorkOrderRecord, cause: WorkOrderRecovery['cause'], runner: string) {
+  if (RUNNER_CAUSES.has(cause)) return `runner:${wo.workerRunner ?? runner}`;
+  switch (cause) {
+    case 'network':
+    case 'main_broken':
+    case 'install_failed':
+    case 'daemon_restarted':
+    case 'deploy_unknown': return `${wo.appId}:${cause}`;
+    case 'failed':
+    case 'deploy_failed':
+    case 'review_incomplete':
+      return JSON.stringify([wo.appId, cause, withoutIds(wo.workerError ?? '').split('\n').map(line => line.trim()).filter(Boolean)]);
+    default: return `order:${wo.id}`;
+  }
+}
 
 interface Facts {
   readonly cause: WorkOrderRecovery['cause'];
@@ -74,6 +100,11 @@ function nextStep(f: Facts): Step | WorkOrderRecoveryStop {
     // The wait grows to two hours, so 20 covers an outage of about a day.
     case 'provider': return { action: 'resume', waitMs: MINUTE, limit: 20 };
     case 'network': return refused ? 'environment' : { action: again, waitMs: MINUTE, limit: 20 };
+    case 'install_failed': {
+      const outlook = installOutlook(f.output);
+      // During an outage a retry only repeats the installation. Otherwise a worker reads the error, and a second one would know no more.
+      return outlook === 'refused' ? 'environment' : { action: 'resume', waitMs: MINUTE, limit: outlook === 'outage' ? 20 : 1 };
+    }
     case 'review_incomplete': return { action: 'resume', waitMs: 5 * MINUTE, limit: 3 };
     case 'reverted': return 'reverted';
     case 'deploy_unknown':
@@ -99,17 +130,25 @@ function nextStep(f: Facts): Step | WorkOrderRecoveryStop {
 function recoveryCause(store: DaemonStoreApi, wo: WorkOrderRecord, last: WorkOrderRun, unknownPublish: boolean): WorkOrderRecovery['cause'] | null {
   if (wo.status === 'needs_human' && last.status === 'open' && wo.splitPlan && !wo.splitPlan.appliedKey) return 'split_plan';
   if (unknownPublish) return last.error && errorIssueCode(last.error) === 'reverted' ? 'reverted' : 'deploy_unknown';
-  if (store.operatorNotes.pending(wo.id).some(note => note.createdAt <= last.endedAt!)) return 'new_note';
   const code: WorkOrderIssueCode | undefined = workOrderIssue(wo)?.code;
+  // A run that failed before it read an older note failed for its own reason, and the next run takes the note along.
+  // Counting the note as the cause would skip the wait and repeat the run every few seconds. A run that only ships reads no notes.
+  const unread = store.operatorNotes.pending(wo.id).some(note => note.createdAt <= last.endedAt!
+    && (!last.error || last.ownerKind === 'manual' || note.createdAt > last.startedAt));
+  if (unread && !(code && WAITING_CAUSES.has(code))) return 'new_note';
   return !code || code === 'takeover_closed' ? null : code;
 }
 
-/**
- * The next automatic step for a stopped order. Reads recorded facts only, so the scheduler and every console agree.
- * Null means that automatic recovery does not apply. See docs/auto-recovery.md for the rules and their reasons.
- */
-export function planRecovery(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Policy, now = Date.now()): RecoveryStep | null {
-  if (!policy.autoRecover || wo.activeRunId || wo.manualControl || isRexHandoffRef(wo.sessionRef) || wo.kind === 'requirement') return null;
+/** An order that the pipeline left standing. Orders that wait for a person's decision have none. */
+export interface Stop {
+  readonly last: WorkOrderRun;
+  readonly chain: readonly WorkOrderRun[];
+  readonly facts: Facts;
+}
+
+/** Reads recorded facts only. The answer does not depend on whether automatic recovery is on. */
+export function readStop(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Policy): Stop | null {
+  if (wo.activeRunId || wo.manualControl || isHandoffRef(wo.sessionRef) || wo.kind === 'requirement') return null;
   if (wo.status !== 'needs_human' && !(wo.status === 'ready_review' && policy.allowAutoShip)) return null;
   const runs = store.runs.list(wo.id);
   const last = runs.at(-1);
@@ -125,16 +164,46 @@ export function planRecovery(store: DaemonStoreApi, wo: WorkOrderRecord, policy:
 
   const chain = runs.slice(runs.findLastIndex(run => !isAutomaticRun(run)) + 1);
   const other = chain.findLastIndex(run => run !== last && (runCause(run) ?? cause) !== cause);
-  const tried = chain.length - 1 - other;
-  const rebuilt = chain.some(run => run.trigger === 'rebuild');
-  const step = nextStep({
-    cause, tried, rebuilt, shipOnly: last.ownerKind === 'manual',
-    checked: Boolean(delivery?.candidateSha) && store.listWorkOrderEvents(wo.id).some(e => e.runId === last.runId && e.kind === 'ship_failed'),
-    // A failure message quotes the whole command. Only its output says what went wrong.
-    output: delivery?.receipt?.includes('exitCode=') ? delivery.receipt : wo.workerError ?? '',
-    probe: Boolean(pending && policy.deploymentCheckCommand?.trim()),
-    publishStarted: Boolean(pending || delivery?.deployCommand),
-  });
+  return {
+    last, chain,
+    facts: {
+      cause, tried: chain.length - 1 - other, rebuilt: chain.some(run => run.trigger === 'rebuild'),
+      shipOnly: last.ownerKind === 'manual',
+      checked: Boolean(delivery?.candidateSha) && store.listWorkOrderEvents(wo.id).some(e => e.runId === last.runId && e.kind === 'ship_failed'),
+      // A failure message quotes the whole command. Only its output says what went wrong.
+      output: delivery?.receipt?.includes('exitCode=') ? delivery.receipt : wo.workerError ?? '',
+      probe: Boolean(pending && policy.deploymentCheckCommand?.trim()),
+      publishStarted: Boolean(pending || delivery?.deployCommand),
+    },
+  };
+}
+
+/**
+ * The step after a person asked to resume, for an order without an automatic step of its own.
+ * It continues the existing work, never resets a branch, and publishes only where automatic delivery is allowed.
+ * A string means that this order needs its own decision.
+ */
+export function resumeStep({ facts }: Stop, allowShip: boolean): RecoveryStep | 'unverifiable' | 'reverted' {
+  const step = nextStep({ ...facts, tried: 0, rebuilt: false });
+  if (step === 'unverifiable' || step === 'reverted') return step;
+  const ship = typeof step === 'object' ? step.action === 'ship' : facts.checked;
+  const action = ship && allowShip ? 'ship' : 'resume';
+  return { state: 'scheduled', cause: facts.cause, action, attempt: 0, nextAt: null, ...(facts.rebuilt ? { heavy: true } : {}) };
+}
+
+/**
+ * The next automatic step for a stopped order. Reads recorded facts only, so the scheduler and every console agree.
+ * Null means that automatic recovery does not apply. See docs/auto-recovery.md for the rules and their reasons.
+ */
+export function planRecovery(
+  store: DaemonStoreApi, wo: WorkOrderRecord, policy: Policy, now = Date.now(), known?: Stop,
+): RecoveryStep | null {
+  if (!policy.autoRecover) return null;
+  const stopped = known ?? readStop(store, wo, policy);
+  if (!stopped) return null;
+  const { last, chain, facts } = stopped;
+  const { cause, tried, rebuilt } = facts;
+  const step = nextStep(facts);
   const common = { cause, attempt: chain.length };
   const stop = (reason: WorkOrderRecoveryStop): RecoveryStep => ({ ...common, state: 'stopped', action: null, nextAt: null, reason });
   const spent = chain.reduce((sum, run) => sum + Math.max(0, run.costCny ?? 0), 0);
@@ -143,7 +212,7 @@ export function planRecovery(store: DaemonStoreApi, wo: WorkOrderRecord, policy:
   if (typeof step === 'string') return stop(step);
   if (tried >= (step.limit ?? Infinity)) return stop('attempts');
   if (chain.filter(run => !WAITING_CAUSES.has(runCause(run) ?? 'failed')).length >= MAX_WORKING_RUNS) return stop('attempts');
-  const endedAt = Date.parse(last.endedAt);
+  const endedAt = Date.parse(last.endedAt!);
   if (now - endedAt > (WAITING_CAUSES.has(cause) ? 10 : 3) * DAY) return stop('stale');
   return {
     ...common, action: step.action, state: cause === 'main_broken' ? 'waiting_main' : 'scheduled',

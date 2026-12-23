@@ -3,6 +3,7 @@ import { workerAccountPicker, type WorkerOptions } from './acp-worker-accounts';
 import { WorkerSession, type WorkerRun } from './acp-worker-session';
 import { classifyModelFamily, QuotaExhaustedError, sumCostCny, type ResolvedExecution } from './execution';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
+import { blocksNextRun, InstallFailedError } from './install-failure';
 import { DEFAULT_DISPATCH_POLICY, DEFAULT_WORKER_IDLE_TIMEOUT_MS, DEFAULT_WORKER_TIMEOUT_MS } from './policy';
 import { prepareRecovery } from './recovery-rebuild';
 import type { RiskReviewPromptInvocation } from './risk-review';
@@ -114,6 +115,8 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     let ensured = await prepare();
     const recoveryNote = await prepareRecovery(store, wo, { repoRoot, worktreePath, branchName, workOrderId: id, execCmd: guardedExec });
     if (recoveryNote) ensured = await prepare();
+    const { installError } = ensured;
+    if (installError && blocksNextRun(installError, store.runs.list(id).at(-2)?.error)) throw new InstallFailedError(installError);
     const operatorPrompt = [recoveryNote, opts.operatorPrompt].filter(Boolean).join('\n\n') || undefined;
     const baseMainHead = ensured.baseHead ?? await readGitHead(repoRoot, guardedExec);
     const { title, track } = check();
@@ -181,7 +184,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     releaseSlot?.();
     releaseSlot = undefined;
     return await finalizeWorkerRun({
-      wo: check(), repoRoot, homeDir, worktreePath, branchName, baseMainHead, costsPosted,
+      wo: check(), repoRoot, homeDir, worktreePath, branchName, baseMainHead, installError, costsPosted,
       acpSessionId: session.sid, activeAccountSlot: session.account.slot, activeModel: session.model, modelText, costCny: runCostCny,
       allowAutoShip, autoRecover: opts.autoRecover, autoReplyNeedsInfo: opts.autoReplyNeedsInfo ?? false, replyOnShip: opts.replyOnShip,
       shipCommand: opts.shipCommand, deploymentCheckCommand: opts.deploymentCheckCommand, verifyCommand: opts.verifyCommand, canAutoShipNow: !signal.aborted,
@@ -199,7 +202,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     logger[wasCancelled ? 'warn' : 'error']('ACP worker stopped', { appId, workOrderId: id, error: errorMsg });
     return await persistWorkerFailure({
       wo, wasCancelled, errorMsg, worktreePath, store, execCmd, repoRoot, logger, runCostCny: costsPosted ? undefined : runCostCny,
-      onIncident: signal.aborted || error instanceof QuotaExhaustedError ? undefined : onIncident,
+      onIncident: signal.aborted || error instanceof QuotaExhaustedError || error instanceof InstallFailedError ? undefined : onIncident,
     });
   } finally {
     releaseSlot?.();

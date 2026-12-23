@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { errMsg, isPlainObject, resolveHomeDir } from './env';
 import type { ExecutionResolverFn } from './execution';
-import type { HandoffState } from './rex-live';
+import type { HandoffState } from './handoff-window';
 import type {
   DaemonEvent, DaemonLogger, DaemonPlugin, DaemonPolicyHooks, ResolvedDaemonPolicy, WorkOrderRecord,
 } from './types';

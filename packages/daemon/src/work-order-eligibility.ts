@@ -1,8 +1,8 @@
 import type {
   WorkOrderAction, WorkOrderActionInfo, WorkOrderIssue, WorkOrderIssueCode, WorkOrderTakeover,
 } from './client';
-import { detectAcpSoftFailure, QUOTA_ERR_RE, terminalAcpError } from './execution';
-import { isRexHandoffRef } from './rex-live';
+import { detectAcpSoftFailure, NETWORK_ERR_RE, QUOTA_ERR_RE, terminalAcpError } from './execution';
+import { isHandoffRef } from './handoff-window';
 import { resolvePrimaryThreadId } from './work-order-state';
 import {
   closedParentBlocker, deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker, type Blocker,
@@ -31,13 +31,13 @@ export function triageBlocker(wo: WorkOrderRecord) {
 }
 
 export function followUpBlocker(wo: WorkOrderRecord) {
-  if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '该工单已结束，无需再发起 Rex 跟进。');
-  return wo.activeRunId && !isRexHandoffRef(wo.sessionRef) ? block('worker_active', '该工单正在后台执行中，暂不能在 Rex 重复跟进。') : null;
+  if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '该工单已结束，无需再发起跟进。');
+  return wo.activeRunId && !isHandoffRef(wo.sessionRef) ? block('worker_active', '该工单正在后台执行中，暂不能重复跟进。') : null;
 }
 
 export function shipBlocker(store: DaemonStoreApi, wo: WorkOrderRecord) {
   if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '工单已结束，不能再次合入部署。');
-  const takenOver = wo.status === 'in_progress' && (wo.manualControl || isRexHandoffRef(wo.sessionRef));
+  const takenOver = wo.status === 'in_progress' && (wo.manualControl || isHandoffRef(wo.sessionRef));
   return ['in_progress', 'queued', 'verifying'].includes(wo.status) && !takenOver
     ? block('work_order_active', `工单 ${wo.id} 当前处于 ${wo.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`) : splitExecutionBlocker(store, wo);
 }
@@ -146,16 +146,18 @@ export function workOrderActions(ctx: ActionContext, wo: WorkOrderRecord): WorkO
   });
 }
 
-const TAKEOVER_CLOSED = /Rex 接管窗口已关闭/;
+/** "<program> 接管窗口已关闭", as the reconciler writes it. "无法确认原接管窗口已关闭" proves nothing. */
+const TAKEOVER_CLOSED = /\S 接管窗口已关闭/;
 
 export function workOrderTakeover(wo: WorkOrderRecord): WorkOrderTakeover | null {
   if (isTerminalWorkOrderStatus(wo.status)) return null;
   if (TAKEOVER_CLOSED.test(wo.workerError ?? '')) return 'closed';
-  return isRexHandoffRef(wo.sessionRef) ? 'open' : null;
+  return isHandoffRef(wo.sessionRef) ? 'open' : null;
 }
 
 const ERROR_CODES: ReadonlyArray<readonly [WorkOrderIssueCode, RegExp]> = [
   // These quote a project command. Its output can mention a quota or a refused connection of its own.
+  ['install_failed', /^依赖安装失败/],
   ['main_broken', /待主干修复后重试/],
   ['failed', /^项目验证失败/],
   ['deploy_failed', /^部署命令 `/],
@@ -166,7 +168,7 @@ const ERROR_CODES: ReadonlyArray<readonly [WorkOrderIssueCode, RegExp]> = [
   ['network', /拉取 origin\/\S+ 失败/],
   ['review_incomplete', /高风险语义审查未完成/],
   ['merge_conflict', /合并冲突|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i],
-  ['network', /\b(?:econnreset|etimedout|econnrefused|enetunreach|ehostunreach|enotfound|eai_again)\b|fetch failed|socket hang up|could not resolve host|connection (?:reset|refused)/i],
+  ['network', NETWORK_ERR_RE],
   ['timeout', /timed?\s*out(?:\s+after\s+\d+\s*ms)?|prompt\s+stalled/i],
   ['deploy_failed', /自动部署失败|部署命令.*执行失败|部署门禁拦截|推送被远端拒绝|deploy_failed/i],
   ['daemon_restarted', /Interrupted by previous daemon shutdown/i],

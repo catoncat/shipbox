@@ -34,6 +34,8 @@ export type ExecutionResolverFn = (ctx: ExecutionResolveContext) => Selection | 
 
 export const QUOTA_ERR_RE = /配额均已耗尽|quota\s+(?:reached|exceeded|exhausted|limit)|third[- ]party quota reached|insufficient quota|rate[- ]?limit exceeded|too many requests|please switch to gemini models|upgrade your subscription|resource[_ ](?:has been )?exhausted|exhausted your (?:capacity|quota)|usage limit (?:reached|exceeded)|(?:hit|reached|exceeded) your (?:[\w-]+ ){0,3}(?:quota|limit)|credit balance is too low/i;
 
+export const NETWORK_ERR_RE = /\b(?:econnreset|etimedout|econnrefused|enetunreach|ehostunreach|enotfound|eai_again)\b|fetch failed|socket hang up|could not resolve host|connection (?:reset|refused)/i;
+
 export class QuotaExhaustedError extends Error {
   constructor(readonly requestedModel: string, readonly fallbackModel: string | null, reason?: string) {
     const models = fallbackModel ? `${requestedModel} (fallback: ${fallbackModel})` : requestedModel;

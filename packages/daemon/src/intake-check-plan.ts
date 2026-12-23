@@ -1,6 +1,6 @@
 import type { WorkOrderRecovery } from './client';
+import { isHandoffRef } from './handoff-window';
 import { WAITING_CAUSES } from './recovery-plan';
-import { isRexHandoffRef } from './rex-live';
 import type { DaemonStoreApi, ResolvedDaemonPolicy, WorkOrderEventRecord, WorkOrderRecord } from './types';
 import { errorIssueCode } from './work-order-eligibility';
 import { isSplitParent } from './work-order-split-schedule';
@@ -52,7 +52,7 @@ export function planCheck(
   store: DaemonStoreApi, wo: WorkOrderRecord, policy: ResolvedDaemonPolicy, now = Date.now(),
 ): WorkOrderRecovery | null {
   if (!checksEnabled(policy) || wo.status !== 'needs_human' || wo.kind === 'requirement' || wo.activeRunId || wo.manualControl
-    || wo.parentId || wo.splitPlan || isRexHandoffRef(wo.sessionRef) || isSplitParent(store, wo) || workerRan(store, wo)) return null;
+    || wo.parentId || wo.splitPlan || isHandoffRef(wo.sessionRef) || isSplitParent(store, wo) || workerRan(store, wo)) return null;
   const changedAt = Date.parse(wo.updatedAt);
   // A new message, an edit or a reopening makes earlier checks obsolete.
   const history = store.listWorkOrderEvents(wo.id);

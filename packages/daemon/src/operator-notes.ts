@@ -74,6 +74,13 @@ export class OperatorNotesRepo {
     ).all(workOrderId, afterId).map(toNote);
   }
 
+  /** How many notes of a person wait for the next run of each order. */
+  waiting(): ReadonlyMap<string, number> {
+    return new Map(this.db.query<{ id: string; n: number }, []>(
+      'SELECT work_order_id AS id, count(*) AS n FROM operator_notes WHERE delivered_at IS NULL AND source_thread_id IS NULL GROUP BY 1',
+    ).all().map(row => [row.id, row.n]));
+  }
+
   /** Atomically mark a note delivered; false if someone else already delivered it. */
   markDelivered(id: number, delivery: OperatorNoteDelivery, nowIso = new Date().toISOString()): boolean {
     return this.db.run(

@@ -1,0 +1,149 @@
+import { afterEach, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { createDefaultGlobalConfig } from '@shipbox/core';
+import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
+import { handoffProbe } from '../src/handoff-host';
+import { takesMessages, type HandoffHost, type HandoffTarget } from '../src/handoff-window';
+import { AcpWorkerManager } from '../src/plugin-acp-worker';
+import { PluginBus } from '../src/plugin-bus';
+import { createRexAgyCodexPlugin } from '../src/plugin-rex';
+import { DEFAULT_SELF_HEAL_POLICY, saveDaemonLocalConfig } from '../src/policy';
+import { DaemonReconciler } from '../src/reconciler';
+import { analyzeRequirementsInRex, attachWorkOrderRex, forwardOperatorNoteToRex, triggerWorkOrderAcpWorker } from '../src/runner';
+import { ShipboxSelfHealer } from '../src/self-heal';
+import { focusSelfHealSession, readSelfHealStatus } from '../src/self-heal-status';
+import type { DaemonLocalConfig } from '../src/types';
+import { workOrderTakeover } from '../src/work-order-eligibility';
+import { cleanupWorktreeIfSafe, resolveWorktreePath } from '../src/worktree';
+import { createTestHarness } from './helpers';
+import { mockAcp } from './mock-acp';
+import { initGitRepo, silentLogger, TestStore } from './worker-fixture';
+
+const harness = createTestHarness();
+afterEach(() => harness.cleanupAll());
+
+/** Only the required operations: no list of places to join and no reading of the screen. */
+function webTerminals() {
+  const open = new Map<string, HandoffTarget & { readonly cwd?: string; readonly command: readonly string[]; readonly lines: string[] }>();
+  const focused: string[] = [];
+  let opened = 0;
+  const host: HandoffHost = {
+    name: '网页终端',
+    connect: cwd => ({
+      open: async (label, command) => {
+        const blockId = `handoff:web:${++opened}`;
+        const terminal = { sessionId: 'web', sessionLabel: 'web', windowId: null, blockId, label, cwd, command, lines: [] };
+        open.set(blockId, terminal);
+        return terminal;
+      },
+      find: async ref => ({ target: open.get(ref), complete: true }),
+      send: async (target, line) => { open.get(target.blockId)?.lines.push(line); return { ok: open.has(target.blockId) }; },
+      focus: async target => { focused.push(target.blockId); return { ok: true }; },
+    }),
+    probe: () => async (sessionRef, ownerRef) => open.has(sessionRef ?? '') || open.has(ownerRef ?? '') ? 'open' : 'closed',
+  };
+  return { host, open, focused };
+}
+
+function setup() {
+  const homeDir = harness.makeTempDir('handoff-host');
+  const repoRoot = path.join(homeDir, 'repo');
+  initGitRepo(repoRoot);
+  // Rex is installed, answers, and has no window open. Nothing may ask it about another program's window.
+  const rex = path.join(homeDir, '.local/bin/rex');
+  mkdirSync(path.dirname(rex), { recursive: true });
+  writeFileSync(rex, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const rexCalls: string[][] = [];
+  const execCmd: ExecCmdFn = async (bin, args, opts) => {
+    if (bin !== rex) return defaultExecCmd(bin, args, opts);
+    rexCalls.push([...args]);
+    return { exitCode: 0, stdout: args[0] === 'window' ? '' : JSON.stringify({ sessions: [], blocks: [] }), stderr: '' };
+  };
+  const cfg: DaemonLocalConfig = { mode: 'acp-triage', autoWakeRex: true, repoPaths: { demo: repoRoot }, dispatch: { runner: 'agy-acp' } };
+  saveDaemonLocalConfig(cfg, path.join(homeDir, '.config/shipbox/daemon.json'));
+  return { homeDir, repoRoot, execCmd, rexCalls, cfg };
+}
+
+test('another program can hold a takeover from opening to handback, and Rex cannot declare its window closed', async () => {
+  using store = new TestStore();
+  const { homeDir, repoRoot, execCmd, rexCalls, cfg } = setup();
+  const { host, open, focused } = webTerminals();
+  const mock = mockAcp(async () => ({ text: 'NO_CODE_CHANGE: true\nUSER_SUMMARY: done' }));
+  const workerManager = new AcpWorkerManager({ homeDir, spawnImpl: mock.spawnImpl, agyBin: '/mock/agy' });
+  const id = store.seed('wo_web', 'needs_human', { appId: 'demo', threadIds: ['fb_web'], primaryThreadId: 'fb_web' }).id;
+  const elsewhere = { workOrderId: id, store, homeDir, execCmd, workerManager, logger: silentLogger };
+  const opts = { ...elsewhere, handoffHost: host };
+  try {
+    expect((await attachWorkOrderRex(opts)).outcome).toBe('spawned_new');
+    const terminal = open.get('handoff:web:1')!;
+    expect(terminal.cwd).toBe(repoRoot);
+    expect(terminal.command.at(-1)).toContain('workOrder=wo_web');
+    const held = store.getWorkOrder(id)!;
+    expect(held).toMatchObject({ sessionRef: 'handoff:web:1', manualControl: true, status: 'in_progress' });
+    expect(workOrderTakeover(held)).toBe('open');
+
+    expect((await forwardOperatorNoteToRex({ ...opts, body: '先别改接口' })).delivered).toBe(true);
+    const bus = new PluginBus({ store, logger: silentLogger, plugins: [createRexAgyCodexPlugin({
+      homeDir, execCmd, handoffHost: host, loadGlobalConfig: createDefaultGlobalConfig, loadDaemonConfig: () => cfg,
+    })] });
+    await bus.enqueue({
+      id: 1, eventType: 'feedback.replied', threadId: 'fb_web', appId: 'demo',
+      payload: { role: 'reporter', bodyPreview: '还有一张截图' }, createdAt: new Date().toISOString(),
+    });
+    expect(terminal.lines).toEqual([expect.stringContaining('先别改接口'), expect.stringContaining('还有一张截图')]);
+    expect((await attachWorkOrderRex(opts)).outcome).toBe('woke_existing');
+    expect(focused).toEqual(['handoff:web:1']);
+
+    const reconcile = (extra: object) => new DaemonReconciler({
+      store, homeDir, execCmd, rexGraceMs: 0, inbox: null, resolveRepoRoot: () => repoRoot, ...extra,
+    }).reconcileRexWorkOrders();
+    expect(await reconcile({ handoffHost: host })).toBe(0);
+    await expect(triggerWorkOrderAcpWorker({ ...opts, handback: true })).rejects.toThrow('请先关闭');
+    // A process without this host only knows Rex, where no window is open.
+    expect(await reconcile({})).toBe(0);
+    await expect(triggerWorkOrderAcpWorker({ ...elsewhere, handback: true })).rejects.toThrow('无法确认');
+    expect((await cleanupWorktreeIfSafe({
+      homeDir, repoRoot, execCmd, sessionRef: 'handoff:web:1', worktreePath: resolveWorktreePath(homeDir, 'demo', id),
+    })).reason).toBe('kept_in_use');
+    expect(rexCalls).toEqual([]);
+    // Only a reference that is no window at all is left to the `onHandoffStatus` hook.
+    expect(await handoffProbe(null)('handoff:web:1', null)).toBe('unknown');
+    expect(await handoffProbe(host)('tmux:1', 'saved-session')).toBeUndefined();
+    expect(takesMessages('rex-window:1')).toBe(false);
+
+    open.clear();
+    expect(await reconcile({ handoffHost: host })).toBe(1);
+    const closed = store.getWorkOrder(id)!;
+    expect(closed).toMatchObject({ status: 'needs_human', manualControl: true, workerError: expect.stringContaining('网页终端 接管窗口已关闭') });
+    expect(workOrderTakeover(closed)).toBe('closed');
+    expect((await triggerWorkOrderAcpWorker({ ...opts, handback: true })).result?.outcome).toBe('completed');
+    expect(store.getWorkOrder(id)?.manualControl).toBe(false);
+  } finally {
+    await workerManager.dispose();
+  }
+});
+
+test('requirement talks and self-heal use the same program', async () => {
+  using store = new TestStore();
+  const { homeDir, repoRoot, execCmd, rexCalls } = setup();
+  const { host, open, focused } = webTerminals();
+  store.seed('wo_req', 'collected', { appId: 'demo', kind: 'requirement' });
+  const talk = () => analyzeRequirementsInRex({ store, homeDir, execCmd, handoffHost: host, workOrderId: 'wo_req' });
+  expect(await talk()).toMatchObject({ outcome: 'spawned_new', workOrder: { sessionRef: 'handoff:web:1' } });
+  expect(await talk()).toMatchObject({ outcome: 'woke_existing', blockId: 'handoff:web:1' });
+
+  const heal = { homeDir, execCmd, handoffHost: host };
+  const healer = new ShipboxSelfHealer({
+    ...heal, store, logger: silentLogger, getPolicy: () => ({ ...DEFAULT_SELF_HEAL_POLICY, shipboxRepoPath: repoRoot }),
+  });
+  const report = () => healer.reportIncident({ kind: 'worker_failed', appId: 'demo', workOrderId: 'wo_x', error: 'exit 1' }, { manual: true });
+  expect(await report()).toMatchObject({ outcome: 'spawned_new', blockId: 'handoff:web:2' });
+  expect((await report()).outcome).toBe('appended_existing');
+  expect((await readSelfHealStatus({ ...heal, enabled: true })).activeSession).toMatchObject({ alive: true, state: 'running' });
+  expect(await focusSelfHealSession(heal)).toMatchObject({ ok: true, message: '已切到排查 网页终端 窗口' });
+  expect(focused).toEqual(['handoff:web:1', 'handoff:web:2']);
+  open.clear();
+  expect((await readSelfHealStatus({ ...heal, enabled: true })).activeSession?.state).toBe('closed');
+  expect(rexCalls).toEqual([]);
+});

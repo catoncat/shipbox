@@ -1,0 +1,34 @@
+# Web console
+
+A browser console for a running `shipboxd`. It shows where every order is in the pipeline, what stopped and why, and resumes stopped orders together. Requirements wait there for your decision. The flow chart shows each step with its settings.
+
+Open <http://127.0.0.1:4195/console/> while the daemon runs. There is nothing to install: the built page is in `dashboards/web/` and the daemon serves it.
+
+The page has no rights of its own. It calls the same [daemon control API](../../docs/api-reference.md) as every other console, and the daemon only listens on `127.0.0.1`.
+
+## Install it as an app
+
+Chrome and Edge offer **装成应用** in the connection menu at the bottom of the sidebar. In Safari on a Mac, choose File › Add to Dock. The app has its own window, and its icon shows how many requirements wait for an answer.
+
+The page opens even while Shipbox is stopped and shows how to start it. Only the files of the page are kept in the browser. Orders and feedback are never stored there.
+
+A phone cannot open this address, because the daemon accepts connections from its own computer only. The daemon also refuses changes that come through a proxy under another name.
+
+## Develop
+
+```bash
+bun run --cwd integrations/web-console dev   # http://127.0.0.1:5191, proxies /api to the daemon
+bun run build:web                            # writes dashboards/web/, commit it with the source
+```
+
+Set `SHIPBOX_DAEMON_URL` to use a daemon on another port. The stack is Solid 2 with Vite+.
+
+| File | Purpose |
+| --- | --- |
+| `src/api.ts` | HTTP requests |
+| `src/adapt.ts` | Turns daemon facts into the words and states on the page |
+| `src/rules.ts` | Converts between the flow chart and `daemon.json` |
+| `src/state.tsx` | One shared poll, the open order and the actions |
+| `public/sw.js` | Opens the page while the daemon is stopped |
+
+The daemon decides which actions are allowed. The page reads them from `availableActions` and never repeats those rules.

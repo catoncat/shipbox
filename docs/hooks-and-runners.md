@@ -77,6 +77,25 @@ All hooks are optional. Without a hook, Shipbox uses built-in behavior.
 
 For custom terminals, return `targetRef` from `onHandoff` and implement `onHandoffStatus` to return `'closed'` only after verifying that target has exited (`'unknown'` if unverifiable).
 
+### Replace the handoff window
+
+Takeovers, requirement talks, feedback sent to an open session and self-heal all use one contract, [`HandoffHost`](../packages/daemon/src/handoff-window.ts). Rex implements it and is the default. A host does four things:
+
+| Operation | Purpose |
+| :--- | :--- |
+| `open` | Run the given command in a new window |
+| `send` | Type one line into it and submit |
+| `find`, `probe` | Tell whether it is still there |
+| `focus` | Bring it to the front |
+
+`list` and `read` are optional. Without `list`, a new report never joins an open session. Without `read`, a self-heal session counts as busy until its reuse window ends.
+
+- Give every window an ID that starts with `handoff:<host>:`. Shipbox stores it on the order.
+- Answer `closed` only with proof. After `closed`, a worker can take the order back and its worktree can be removed. A failed check is `unknown`.
+- Return `undefined` from `probe` for a reference that another program made. Shipbox treats it as `unknown`, so changing hosts never releases an order that is still held elsewhere.
+
+Pass the host to `runShipboxDaemon({ handoffHost })`. There is no setting for it yet. Detached workers and CLI commands run in other processes and do not see an injected host. They keep the worktree, open no self-heal window and leave the check to the daemon. Stored columns, API paths and settings keep their `rex` names.
+
 ### Local logging example
 
 Hooks are trusted code. Keep credentials and feedback text out of logs. Check [hook signatures](../packages/daemon/src/hooks.ts) and [execution overrides](../packages/daemon/src/execution.ts) before changing a runner or sending data to another service.

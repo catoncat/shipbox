@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir } from './env';
 import { DEFAULT_SELF_HEAL_REUSE_WINDOW_MS } from './policy';
-import { rexClient, type RexOptions, type RexWindow } from './rex-live';
+import { resolveHandoffHost, type HandoffHostOptions } from './handoff-host';
+import type { HandoffWindow } from './handoff-window';
 import { incidentFiles } from './self-heal';
 import { readHealState, saveHealState } from './self-heal-state';
 import { isTerminalWorkOrderStatus } from './work-order-transitions';
@@ -35,9 +36,9 @@ function parseBriefSummary(briefPath: string) {
   };
 }
 
-/** Classify the tail of a Rex terminal capture running an interactive `agy` self-heal session. */
-export function classifyRexCaptureActivity(rawStdout: string): 'working' | 'idle' | 'unknown' {
-  const tailLines = rawStdout.trimEnd().split(/\r?\n/).slice(-18);
+/** Classify the last lines on screen of an interactive `agy` self-heal session. */
+export function classifyScreenActivity(screen: string): 'working' | 'idle' | 'unknown' {
+  const tailLines = screen.trimEnd().split(/\r?\n/).slice(-18);
   const tail = tailLines.join('\n');
   const lastTen = tailLines.slice(-10).join('\n');
   if (WORKING_STATUS_RE.test(tail) || BRAILLE_SPINNER_LINE_RE.test(lastTen)) return 'working';
@@ -45,7 +46,7 @@ export function classifyRexCaptureActivity(rawStdout: string): 'working' | 'idle
   return 'unknown';
 }
 
-export async function readSelfHealStatus(opts: RexOptions & {
+export async function readSelfHealStatus(opts: HandoffHostOptions & {
   readonly enabled: boolean;
   readonly checkLive?: boolean;
   readonly maxIncidents?: number;
@@ -69,13 +70,13 @@ export async function readSelfHealStatus(opts: RexOptions & {
         || order.status === 'verifying';
     });
     let target;
-    let activity: ReturnType<typeof classifyRexCaptureActivity> = 'unknown';
+    let activity: ReturnType<typeof classifyScreenActivity> = 'unknown';
     if (opts.checkLive !== false) {
       try {
-        const rex = rexClient(opts, homeDir, 'shipbox');
-        target = (await rex.find(blockId)).target;
-        if (target) activity = classifyRexCaptureActivity(await rex.capture(target));
-      } catch { /* Rex may be offline. */ }
+        const windows = resolveHandoffHost(opts)?.connect(homeDir, 'shipbox');
+        target = (await windows?.find(blockId))?.target;
+        if (target) activity = classifyScreenActivity(await windows?.read?.(target) ?? '');
+      } catch { /* The window's program may be offline. */ }
     }
     const elapsed = (opts.nowFn ?? Date.now)() - lastAppendedAtMs;
     const idleAfter = activity === 'idle' ? IDLE_GRACE_MS : opts.reuseWindowMs ?? DEFAULT_SELF_HEAL_REUSE_WINDOW_MS;
@@ -110,26 +111,28 @@ export function dismissSelfHealSession(opts: { readonly homeDir?: string } = {})
     const blockId = state.activeSession?.blockId;
     if (!blockId) return { ok: true, dismissed: false, blockId: null, message: '当前没有可清除的排查会话记录' };
     saveHealState(homeDir, { ...state, activeSession: null });
-    return { ok: true, dismissed: true, blockId, message: '已清除排查状态提示（未关闭 Rex 窗口）' };
+    return { ok: true, dismissed: true, blockId, message: '已清除排查状态提示（未关闭窗口）' };
   } catch {
     return { ok: false, dismissed: false, blockId: null, message: '清除排查状态记录失败' };
   }
 }
 
-export async function focusSelfHealSession(opts: RexOptions = {}) {
+export async function focusSelfHealSession(opts: HandoffHostOptions = {}) {
   const homeDir = opts.homeDir ?? resolveHomeDir();
   const active = readHealState(homeDir).activeSession;
-  const result = (ok: boolean, message: string, ids: RexWindow | null = active) => ({
+  const result = (ok: boolean, message: string, ids: HandoffWindow | null = active) => ({
     ok, message, blockId: ids?.blockId ?? null, sessionId: ids?.sessionId ?? null, windowId: ids?.windowId ?? null,
   });
-  if (!active) return result(false, '当前没有活跃的排查 Rex 会话');
+  if (!active) return result(false, '当前没有活跃的排查会话');
+  const host = resolveHandoffHost(opts);
+  if (!host) return result(false, '无法连接 Rex');
   try {
-    const rex = rexClient(opts, homeDir, 'shipbox');
-    const { target } = await rex.find(active.blockId);
-    if (!target) return result(false, '排查 Rex 窗口已关闭');
-    const { exitCode, stderr } = await rex.focus(target);
-    return result(exitCode === 0, exitCode ? `切到排查窗口失败：${stderr.trim() || exitCode}` : '已切到排查 Rex 窗口', target);
+    const windows = host.connect(homeDir, 'shipbox');
+    const { target } = await windows.find(active.blockId);
+    if (!target) return result(false, `排查 ${host.name} 窗口已关闭`);
+    const { ok, error } = await windows.focus(target);
+    return result(ok, ok ? `已切到排查 ${host.name} 窗口` : `切到排查窗口失败：${error ?? '未知原因'}`, target);
   } catch {
-    return result(false, '无法连接 Rex');
+    return result(false, `无法连接 ${host.name}`);
   }
 }

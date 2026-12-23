@@ -1,4 +1,5 @@
 import type { ExecCmdFn } from './exec';
+import { installOutlook } from './install-failure';
 import type { DaemonStoreApi, WorkOrderRecord } from './types';
 import { errorIssueCode } from './work-order-eligibility';
 import { Git, resolveLatestMainTarget } from './worktree';
@@ -10,16 +11,17 @@ interface RebuildOptions {
   readonly workOrderId: string; readonly execCmd: ExecCmdFn;
 }
 
-/** Bring the worktree up to date for an automatic run. Returns what the worker must know, or null if nothing moved. */
+/** Bring the worktree up to date before a stopped order continues. Returns what the worker must know, or null if nothing moved. */
 export async function prepareRecovery(store: DaemonStoreApi, wo: WorkOrderRecord, opts: RebuildOptions): Promise<string | null> {
   const [previous, current] = store.runs.list(wo.id).slice(-2);
   if (current?.trigger === 'rebuild') {
     const ref = await rebuildFromMain(opts);
     return ref && rebuildNote(ref);
   }
-  // The branch was checked against a broken main branch. Without the repair it would fail the same way again.
-  return current?.trigger === 'recover' && previous?.error && errorIssueCode(previous.error) === 'main_broken'
-    ? mergeRepairedMain(opts) : null;
+  if ((current?.trigger !== 'recover' && current?.trigger !== 'retry') || !previous?.error) return null;
+  // The branch was checked against a broken main branch or holds its broken lockfile. Without the repair it would fail the same way again.
+  const cause = errorIssueCode(previous.error);
+  return cause === 'main_broken' || (cause === 'install_failed' && installOutlook(previous.error) === 'project') ? mergeRepairedMain(opts) : null;
 }
 
 async function mergeRepairedMain({ repoRoot, worktreePath, branchName, execCmd }: RebuildOptions) {
@@ -29,7 +31,7 @@ async function mergeRepairedMain({ repoRoot, worktreePath, branchName, execCmd }
   const target = await resolveLatestMainTarget(git, await root.main(await root.branch() ?? ''));
   if (!target || await git.contains(target.sha)) return null;
   const merged = await git.run('merge', '--no-edit', '-m', `merge(shipbox): sync ${target.ref} into ${branchName}`, target.sha);
-  if (!merged.exitCode) return `[已并入最新主干 ${target.sha.slice(0, 12)}] 主干之前有问题，请重新运行检查。`;
+  if (!merged.exitCode) return `[已并入最新主干 ${target.sha.slice(0, 12)}] 上次停下的原因可能已在主干修复，请重新运行检查。`;
   if (await git.rev('MERGE_HEAD')) await git.run('merge', '--abort');
   return null;
 }

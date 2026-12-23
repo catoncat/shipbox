@@ -2,7 +2,6 @@ import { isClosedFeedbackStatus, isUnconfirmedObservation, type FeedbackSummaryI
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { AcpTriageSessionPool } from './acp-client';
-import type { ExecCmdFn } from './exec';
 import type { ExecutionResolveContext } from './execution';
 import type { CloudFeedbackSummaryLite } from './http-api';
 import { assertUnblocked, HttpApiError } from './http-helpers';
@@ -10,11 +9,9 @@ import { followUpBlocker, triageBlocker } from './work-order-eligibility';
 import { resolvePrimaryThreadId, syncUntrackedFeedback } from './work-order-state';
 import { runSingleFeedbackTriage } from './plugin-acp-triage';
 import { createInboxAdminClient, type InboxAdminClient } from './inbox-client';
-import {
-  discoverLiveRexTargets, focusExistingRexSession, isRexHandoffRef, latestRexOwnerRef,
-  openBacklogAnalysisInRex, openRequirementsAnalysisInRex, rexWindowRef,
-  type OpenRequirementsAnalysisResult,
-} from './rex-live';
+import { openBacklogAnalysisInRex, openRequirementsAnalysisInRex, type OpenRequirementsAnalysisResult } from './handoff-analysis';
+import { discoverLiveRexTargets, focusHandoff, resolveHandoffHost, type HandoffHostOptions } from './handoff-host';
+import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef } from './handoff-window';
 import {
   resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
   resolvePolicyForApp,
@@ -44,10 +41,8 @@ export interface TriageWorkOrderOrFeedbackOptions extends CloudActionBaseOptions
   readonly id: string; readonly model?: string; readonly dryRun?: boolean; readonly allowAutoDispatch?: boolean;
 }
 
-export interface AnalyzeBacklogRexOptions {
-  readonly store: DaemonStoreApi; readonly appId?: string; readonly homeDir?: string;
-  readonly rexBin?: string | null; readonly agentBin?: string; readonly rexLabelBin?: string;
-  readonly execCmd?: ExecCmdFn;
+export interface AnalyzeBacklogRexOptions extends HandoffHostOptions {
+  readonly store: DaemonStoreApi; readonly appId?: string; readonly agentBin?: string;
 }
 
 export function resolveEngineOverride(explicit?: TriageEngine): TriageEngine | undefined {
@@ -188,7 +183,7 @@ function analysisTarget(opts: AnalyzeBacklogRexOptions, orders: readonly WorkOrd
   }
   const target = {
     appId, homeDir, repoRoot: repoRoot ?? process.cwd(),
-    rexBin: opts.rexBin, agentBin: opts.agentBin, rexLabelBin: opts.rexLabelBin, execCmd: opts.execCmd,
+    rexBin: opts.rexBin, agentBin: opts.agentBin, rexLabelBin: opts.rexLabelBin, execCmd: opts.execCmd, handoffHost: opts.handoffHost,
     executionResolver: (ctx: ExecutionResolveContext) => resolveHooksExecution(cfgPath, appId, ctx),
   };
   return { target, daemonConfig };
@@ -246,21 +241,20 @@ async function analyzeSingleRequirementInRex(
   const localRequirements = opts.store.listWorkOrders({ appId: scopedAppId })
     .filter(w => !isTerminalWorkOrderStatus(w.status) && (w.kind === 'requirement' || w.status === 'collected'));
   const { target } = analysisTarget(opts, localRequirements, scopedAppId);
-  if (isRexHandoffRef(focusWorkOrder.sessionRef) || focusWorkOrder.manualControl) {
-    const ownerRef = focusWorkOrder.manualControl ? latestRexOwnerRef(opts.store, focusWorkOrder.id) : null;
-    const existing = await focusExistingRexSession(target, focusWorkOrder.sessionRef, ownerRef);
+  if (isHandoffRef(focusWorkOrder.sessionRef) || focusWorkOrder.manualControl) {
+    const ownerRef = focusWorkOrder.manualControl ? latestHandoffOwnerRef(opts.store, focusWorkOrder.id) : null;
+    const host = resolveHandoffHost(target);
+    const existing = await focusHandoff(host, { sessionRef: focusWorkOrder.sessionRef, ownerRef }, target.repoRoot, target.appId);
     if (existing.state === 'focused') {
-      return {
-        outcome: 'woke_existing', briefPath: null, count: 1,
-        sessionId: existing.sessionId, windowId: existing.windowId, blockId: existing.blockId,
-        workOrder: focusWorkOrder,
-      };
+      const { sessionId, windowId, blockId } = existing.target;
+      return { outcome: 'woke_existing', briefPath: null, count: 1, sessionId, windowId, blockId, workOrder: focusWorkOrder };
     }
     if (existing.state === 'open_unfocused') {
-      throw new HttpApiError(409, 'rex_session_open', '原 Rex 跟进窗口仍在，请回到 Rex 继续，或关闭原窗口后再重新打开。');
+      const name = host?.name ?? 'Rex';
+      throw new HttpApiError(409, 'rex_session_open', `原 ${name} 跟进窗口仍在，请回到 ${name} 继续，或关闭原窗口后再重新打开。`);
     }
     if (existing.state === 'unknown') {
-      throw new HttpApiError(409, 'rex_session_unknown', '无法确认原 Rex 跟进窗口已关闭，请稍后再试。');
+      throw new HttpApiError(409, 'rex_session_unknown', '无法确认原跟进窗口已关闭，请稍后再试。');
     }
     if (focusWorkOrder.manualControl) {
       throw new HttpApiError(409, 'manual_control', '该工单处于人工接管状态，请使用「重新接管」或先交还自动开发。');
@@ -271,11 +265,11 @@ async function analyzeSingleRequirementInRex(
     opts.inbox?.getRequirementsDigest?.({ appId: target.appId, limit: 100, historyLimit: 30 }).catch(() => null) ?? null,
     focusTid && opts.inbox ? opts.inbox.getFeedback(focusTid).catch(() => null) : null,
   ]);
-  if (!opts.forceNew && !isRexHandoffRef(focusWorkOrder.sessionRef) && focusFeedback?.status === 'in_progress') {
+  if (!opts.forceNew && !isHandoffRef(focusWorkOrder.sessionRef) && focusFeedback?.status === 'in_progress') {
     throw new HttpApiError(409, 'requirement_in_progress', '该需求已在推进中（未绑定当前 Rex 窗口），请回到原会话继续；如需另开新窗口，请在「更多」菜单选择「在 Rex 新开跟进」。');
   }
   const res = await openRequirementsAnalysisInRex({ ...target, localRequirements, digest, focusWorkOrder, focusFeedback });
-  const nextSessionRef = res.blockId ?? rexWindowRef(res.windowId);
+  const nextSessionRef = res.blockId ?? handoffWindowRef(res.windowId);
   const latest = opts.store.getWorkOrder(focusWorkOrder.id);
   const workOrder = latest && nextSessionRef && latest.executionEpoch === focusWorkOrder.executionEpoch && !isTerminalWorkOrderStatus(latest.status)
     ? transitionWorkOrder(opts.store, {

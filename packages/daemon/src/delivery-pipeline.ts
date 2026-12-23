@@ -33,6 +33,8 @@ export interface DeliveryPipelineInput {
   readonly worktreePath: string;
   readonly branchName: string;
   readonly baseMainHead: string | null;
+  /** Dependencies could not be installed before the worker started. */
+  readonly installError?: string | null;
   readonly acpSessionId: string | null;
   readonly activeAccountSlot: number | null;
   readonly activeModel: string | null;

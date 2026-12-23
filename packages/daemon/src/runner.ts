@@ -13,6 +13,8 @@ import { AcpWorkerManager, createAcpWorkerPlugin } from './plugin-acp-worker';
 import { followIntake } from './intake-followup';
 import { PluginBus } from './plugin-bus';
 import { createRexAgyCodexPlugin } from './plugin-rex';
+import { discoverLiveRexTargets } from './handoff-host';
+import type { HandoffHost } from './handoff-window';
 import { createModelCatalog } from './model-discovery';
 import {
   resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort,
@@ -53,11 +55,13 @@ export interface RunShipboxDaemonOptions {
   readonly appId?: string; readonly once?: boolean; readonly dryRun?: boolean; readonly noRex?: boolean;
   readonly httpPort?: number; readonly triageEngine?: TriageEngine; readonly fetchImpl?: typeof fetch;
   readonly execCmd?: ExecCmdFn; readonly extraPlugins?: readonly DaemonPlugin[];
+  /** Shows handoff windows in place of Rex. */
+  readonly handoffHost?: HandoffHost | null;
   readonly logger?: DaemonLogger; readonly signal?: AbortSignal;
 }
 
 export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
-  const { baseUrl, adminToken, appId, execCmd, fetchImpl, noRex, dryRun, once, signal } = options;
+  const { baseUrl, adminToken, appId, execCmd, fetchImpl, noRex, dryRun, once, signal, handoffHost } = options;
   const homeDir = resolveHomeDir(options.homeDir);
   const logger = options.logger ?? createDaemonLogger();
   const dbPath = options.dbPath ?? resolveDaemonDbPath(homeDir);
@@ -76,7 +80,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const listCloudFeedback = (filter?: CloudFeedbackFilter) => listCloudFeedbackSummaries(baseUrl, adminToken, filter, fetchImpl);
   const inbox = createInboxAdminClient(baseUrl, adminToken, fetchImpl);
   const store = new DaemonStore(dbPath);
-  const local = { store, homeDir, logger, execCmd };
+  const local = { store, homeDir, logger, execCmd, handoffHost };
   let http: ReturnType<typeof startDaemonHttpServer> | undefined;
 
   const makeHealer = (app?: string) => new ShipboxSelfHealer({
@@ -94,7 +98,8 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const guiSessionId = useDetachedWorkers ? await readCurrentMacosGuiSessionId() : null;
   const workerManager = new AcpWorkerManager({
     ...local, inbox, executionResolver, onIncident,
-    detachedWorkers: useDetachedWorkers && { noRex, dbPath, baseUrl, adminToken, guiSessionId },
+    // A worker process cannot reach an injected host, and must not open its incidents in Rex instead.
+    detachedWorkers: useDetachedWorkers && { noRex: noRex || handoffHost !== undefined, dbPath, baseUrl, adminToken, guiSessionId },
   });
   function syncConcurrency(config: DaemonLocalConfig) {
     configureSplitLimits(config.splitLimits ?? null);
@@ -107,9 +112,12 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     store, logger, dryRun, appIdFilter: appId, inbox, onIncident,
     plugins: [
       createDaemonHooksPlugin({ resolvePolicy, resolveRepoRoot, logger }),
-      createAcpTriagePlugin({ ...shared, triagePool, onIncident }),
+      createAcpTriagePlugin({
+        ...shared, triagePool, onIncident,
+        discoverLiveTargets: handoffHost === undefined ? undefined : opts => discoverLiveRexTargets({ ...opts, handoffHost }),
+      }),
       createAcpWorkerPlugin({ ...shared, execCmd, executionResolver, workerManager, onIncident, awaitCompletion: !!once }),
-      createRexAgyCodexPlugin({ ...shared, executionResolver, execCmd, autoWakeRex: noRex ? false : undefined }),
+      createRexAgyCodexPlugin({ ...shared, executionResolver, execCmd, handoffHost, autoWakeRex: noRex ? false : undefined }),
       ...(options.extraPlugins ?? []),
     ],
   });
@@ -307,7 +315,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       },
       onFocusSelfHeal: () => {
         cached = undefined;
-        return focusSelfHealSession({ homeDir, execCmd });
+        return focusSelfHealSession(local);
       },
       onDismissSelfHeal: () => {
         cached = undefined;
@@ -335,6 +343,13 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       },
       onRequestRestart: requestRestart,
       getRecovery: wo => recovery.view(wo) ?? checks.view(wo),
+      listFaults: app => recovery.faults(app),
+      onResumeFault: id => {
+        const result = recovery.resumeFault(id);
+        // Do not make the person wait for the next cycle. The reconciler starts the rest.
+        if (result?.resumed.length) void recovery.runOnce().catch(error => logger.warn('Could not resume right away', { error: errMsg(error) }));
+        return result;
+      },
     });
   }
 

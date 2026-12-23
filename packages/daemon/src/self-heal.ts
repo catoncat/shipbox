@@ -7,7 +7,9 @@ import { normalizeRunnerModel } from './policy';
 import { acquireProcessLock } from './process-lock';
 import { existingDirectory } from './repo';
 import { LAUNCH_AGENT_LABEL, readDaemonLogs } from './launchd';
-import { buildAgyTrustedWorkspaceArgs, rexClient, resolveRexBinary, type RexOptions, type RexWindow } from './rex-live';
+import { resolveHandoffHost, type HandoffHostOptions } from './handoff-host';
+import type { HandoffWindow } from './handoff-window';
+import { agyLauncher, buildAgyTrustedWorkspaceArgs, piCommand, type InteractiveAgentOptions } from './interactive-agent';
 import { healStateDir, readHealState, saveHealState, type SelfRepair } from './self-heal-state';
 import { dropRepairWorktree, prepareRepairWorktree } from './self-repair';
 import type { AgentRunnerKind, DaemonLogger, DaemonStoreApi, SelfHealIncident, SelfHealPolicyConfig, SelfHealIncidentHandler } from './types';
@@ -19,13 +21,13 @@ export type SelfHealTriggerOutcome =
   | 'skipped_disabled' | 'skipped_excluded' | 'skipped_cooldown' | 'skipped_rate_limit'
   | 'skipped_no_repo' | 'skipped_no_rex' | 'skipped_quota_exhausted' | 'skipped_repaired' | 'skipped_busy';
 
-export interface SelfHealTriggerResult extends Partial<RexWindow> {
+export interface SelfHealTriggerResult extends Partial<HandoffWindow> {
   readonly outcome: SelfHealTriggerOutcome;
   readonly reason?: string;
   readonly briefPath?: string;
 }
 
-export interface ShipboxSelfHealerOptions extends RexOptions {
+export interface ShipboxSelfHealerOptions extends HandoffHostOptions, InteractiveAgentOptions {
   readonly getPolicy: () => SelfHealPolicyConfig;
   readonly getRunner?: () => AgentRunnerKind;
   readonly getDaemonRepoPaths?: () => Readonly<Record<string, string>> | undefined;
@@ -217,8 +219,8 @@ export class ShipboxSelfHealer {
       return { outcome: 'skipped_excluded', reason: 'no shared failure blocking multiple orders' };
     }
     if (!repo) return { outcome: 'skipped_no_repo', reason: 'shipbox repository not found' };
-    const rexBin = opts.rexBin === undefined ? resolveRexBinary(homeDir) : opts.rexBin;
-    if (!rexBin) return { outcome: 'skipped_no_rex', reason: 'rex binary not found' };
+    const host = resolveHandoffHost({ ...opts, homeDir });
+    if (!host) return { outcome: 'skipped_no_rex', reason: 'rex binary not found' };
 
     const state = readHealState(homeDir);
     const key = JSON.stringify([appId, phase, error]);
@@ -240,7 +242,7 @@ export class ShipboxSelfHealer {
     } else if (!manual && key in state.cooldownByKey) return { outcome: 'skipped_cooldown', reason: 'cooldown active' };
 
     const active = state.activeSession;
-    const finder = rexClient({ ...opts, rexBin }, repo, 'shipbox');
+    const finder = host.connect(repo, 'shipbox');
     // A repair needs its own directory, so it never joins an open session.
     const target = !repair && active && now - active.openedAtMs < policy.reuseWindowMs
       ? (await finder.find(active.blockId)).target : undefined;
@@ -255,36 +257,33 @@ export class ShipboxSelfHealer {
       try { checkout = await prepareRepairWorktree(repo, homeDir, now, execCmd); }
       catch (e) { return { outcome: 'failed', reason: errMsg(e), briefPath }; }
     }
-    const rex = repair ? rexClient({ ...opts, rexBin }, checkout.worktreePath, 'shipbox') : finder;
+    const windows = repair ? host.connect(checkout.worktreePath, 'shipbox') : finder;
     const prompt = manual ? healPrompt(briefPath, repo, httpPort, workOrderId)
       : repair ? repairPrompt(briefPath, repo, exhausted.workOrderId, checkout)
       : `[Shipbox 故障排查] 读 ${briefPath}，核对 ${affected.join('、')} 的日志、会话和交付回执。只读排查是否存在共同原因，汇报证据和恢复建议。勿改代码、重启或重派工单。`;
-    let ids: RexWindow;
+    let ids: HandoffWindow;
     try {
       if (target) {
-        const sent = await rex.send(target, prompt);
-        if (sent.exitCode !== 0) throw new Error(sent.stderr || 'Rex append failed');
-        if (focus) await rex.focus(target).catch(() => {});
+        const sent = await windows.send(target, prompt);
+        if (!sent.ok) throw new Error(sent.error || `${host.name} append failed`);
+        if (focus) await windows.focus(target).catch(() => {});
         ids = target;
       } else {
-        const rexRunner = (opts.getRunner?.() ?? 'agy-acp') === 'pi' ? 'pi' : 'agy-acp';
-        const model = normalizeRunnerModel(rexRunner, policy.model);
-        const command = rexRunner === 'pi'
-          ? [
-              process.env.SHIPBOX_PI_BIN?.trim() || 'pi', ...(model ? ['--model', model] : []),
-              '--thinking', 'high', '--approve', '--', prompt,
-            ]
+        const runner = (opts.getRunner?.() ?? 'agy-acp') === 'pi' ? 'pi' : 'agy-acp';
+        const model = normalizeRunnerModel(runner, policy.model);
+        const command = runner === 'pi'
+          ? [...piCommand(model), '--', prompt]
           : [
-              await rex.launcher({ healModel: model }), ...buildAgyTrustedWorkspaceArgs([checkout.worktreePath]),
+              await agyLauncher({ ...opts, homeDir }, { model, selfHeal: true }), ...buildAgyTrustedWorkspaceArgs([checkout.worktreePath]),
               ...(model ? ['--model', model] : []), '-i', prompt,
             ];
-        ids = await rex.spawn(manual || repair ? '自愈修复 · shipbox' : '故障排查 · shipbox', command, focus ? undefined : false);
+        ids = await windows.open(manual || repair ? '自愈修复 · shipbox' : '故障排查 · shipbox', command, focus ? undefined : false);
         state.launchTimestampsMs.push(now);
       }
     } catch (e) {
       if (repair) await dropRepairWorktree(repo, { ...exhausted, ...checkout, startedAtMs: now, outcome: 'running' }, execCmd);
       if (e instanceof QuotaExhaustedError) return { outcome: 'skipped_quota_exhausted', reason: e.message, briefPath };
-      opts.logger?.error('Self-heal Rex delivery failed', { kind: incident.kind, error: errMsg(e), briefPath });
+      opts.logger?.error('Self-heal delivery failed', { kind: incident.kind, error: errMsg(e), briefPath });
       return { outcome: 'failed', reason: errMsg(e), briefPath };
     }
     const { sessionId, windowId, blockId } = ids;

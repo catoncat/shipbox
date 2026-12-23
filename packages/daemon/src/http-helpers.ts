@@ -4,11 +4,13 @@ import type { Context, MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
   type DaemonLogger, type DaemonStoreApi,
-  type WorkOrderMetrics, type WorkOrderRecord, type WorkOrderRun, type WorkOrderStatus,
+  type WorkOrderDelivery, type WorkOrderMetrics, type WorkOrderRecord, type WorkOrderRun, type WorkOrderStatus,
 } from './types';
 import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServerDeps, WorkerLiveProgress } from './http-api';
 import { buildWorkOrderHistory } from './work-order-history';
 import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
+import { workOrderStage } from './work-order-stage';
+import { isErrorOrder } from './intake-sources';
 import type { WorkOrderActionInfo, WorkOrderRecovery } from './client';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 
@@ -134,16 +136,20 @@ export function computeOwnCostCny(wo: WorkOrderRecord, runs?: readonly WorkOrder
 
 export function serializeWorkOrder(
   wo: WorkOrderRecord, cloud: CloudFeedbackSummaryLite | null, liveProgress: WorkerLiveProgress | null, metrics: WorkOrderMetrics,
-  runs: readonly WorkOrderRun[] | undefined, actions: readonly WorkOrderActionInfo[], recovery: WorkOrderRecovery | null = null,
+  runs: readonly WorkOrderRun[] = [], deliveries: readonly WorkOrderDelivery[] = [], actions: readonly WorkOrderActionInfo[] = [],
+  recovery: WorkOrderRecovery | null = null,
 ) {
   const kind: FeedbackKind = wo.status === 'collected' ? 'requirement' : wo.kind ?? cloud?.kind ?? 'feedback';
   const digestUpdatedAt = nonEmpty(cloud?.digestUpdatedAt);
   const digestTime = Date.parse(digestUpdatedAt ?? '');
   const updatedAt = nonEmpty(cloud?.updatedAt) ?? wo.updatedAt;
-  const source = nonEmpty(cloud?.source);
+  // An order for a captured error has no feedback thread to name its source.
+  const source = nonEmpty(cloud?.source) ?? (isErrorOrder(wo) ? 'error' : null);
+  const issue = workOrderIssue(wo);
+  const phase = liveProgress && liveProgress.phase !== 'queued' ? liveProgress.phase : null;
   return {
-    ...wo, kind, liveProgress, metrics,
-    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue: workOrderIssue(wo), takeover: workOrderTakeover(wo), recovery,
+    ...wo, kind, liveProgress, metrics, stage: recovery?.action === 'check' ? 'verify' as const : workOrderStage(wo, phase, issue?.code ?? null, runs, deliveries),
+    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue, takeover: workOrderTakeover(wo), recovery,
     ownCostCny: computeOwnCostCny(wo, runs),
     accountSlot: wo.accountSlot !== null && Number.isInteger(wo.accountSlot) && wo.accountSlot >= 0 ? wo.accountSlot : null,
     workerModel: nonEmpty(wo.workerModel),
@@ -331,18 +337,20 @@ export function buildProofShots(baseUrl: string, wo: WorkOrderRecord) {
   }));
 }
 
-export function toInboxItem(wo: ProjectedOrder, cloud: CloudFeedbackSummaryLite | null, baseUrl: string) {
+export function toInboxItem(wo: ProjectedOrder, cloud: CloudFeedbackSummaryLite | null, baseUrl: string, pendingNotes = 0) {
   const {
     id, proof, executionEpoch: _epoch, activeRunId: _run, summaryCommitSha: _sha, workerTier: _tier, ...item
   } = wo;
   const primaryThreadId = resolvePrimaryThreadId(wo);
   const hasScreenshot = cloud?.hasScreenshot ?? false;
   return {
-    ...item, workOrderId: id, primaryThreadId, proofCount: proof?.screenshots.length ?? 0, workerCostCny: wo.workerCostCny ?? null,
+    ...item, workOrderId: id, primaryThreadId, pendingNotes, proofCount: proof?.screenshots.length ?? 0, workerCostCny: wo.workerCostCny ?? null,
     route: cloud?.route ?? null, author: cloud?.author ?? null, hasScreenshot,
     screenshotUrl: buildShotUrl(baseUrl, cloud?.primaryAssetId, hasScreenshot, primaryThreadId), consoleErrorCount: 0,
   };
 }
+
+export type InboxItem = ReturnType<typeof toInboxItem>;
 
 export async function proxyBinary(
   c: Context,

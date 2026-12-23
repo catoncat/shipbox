@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseAppId, parseFeedbackKind } from '@shipbox/core';
+import { faultsCommand, resumeCommand } from './cmd-daemon-faults';
 import { adoptRepairCommand } from './cmd-daemon-repair';
 import {
   AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, bindDaemonRepo, buildSystemdUserUnit, createDaemonLogger,
@@ -91,6 +92,8 @@ export function printDaemonHelp(): void {
       '  sync                      Import untracked cloud feedbacks into local WorkOrders (--triage, --app, --json)',
       '  triage <id>               Run ACP triage on a WorkOrder or cloud feedback id (--model, --dry-run, --json)',
       '  run-acp <workOrderId>     Run a worker; after closing a manual session, confirm with --handback (--model, --json)',
+      '  faults                    List stopped WorkOrders by cause (--app, --json)',
+      '  resume <faultId>          Resume every WorkOrder with that cause; one goes first (--json)',
       '  cancel <workOrderId>      Cancel an in-flight or queued ACP worker via local shipboxd HTTP API (--json)',
       '  attach <workOrderId>      Resume ACP session or open fresh Rex takeover tab (--new, --json)',
       '  ship <workOrderId>        Merge worktree branch into main and deploy via shipboxd lock (--commit-dirty, --dry-run, --resolution-note, --no-wait, --json)',
@@ -596,6 +599,7 @@ const DAEMON_SUBCOMMANDS: Readonly<Record<string, (argv: readonly string[]) => n
   ship: runDaemonShipSubcommand, analyze: runDaemonAnalyzeSubcommand, policy: runDaemonPolicySubcommand,
   install: runDaemonInstallSubcommand, 'work-orders': runDaemonWorkOrdersSubcommand,
   'bind-repo': runDaemonBindRepoSubcommand, logs: runDaemonLogsSubcommand, 'adopt-repair': adoptRepairCommand,
+  faults: faultsCommand, resume: resumeCommand,
 };
 
 async function dispatchDaemonSubcommand(argv: readonly string[]): Promise<number> {

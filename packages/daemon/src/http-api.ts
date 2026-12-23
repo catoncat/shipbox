@@ -11,7 +11,7 @@ import {
   loopbackMutationGuard, filterAndSortByBucket, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
   readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
-import type { WorkOrderRecovery } from './client';
+import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery } from './client';
 import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from './work-order-eligibility';
 import { resolveWorkOrderProofsDir } from './proof-gate';
 import type { InboxAdminClient } from './inbox-client';
@@ -22,7 +22,7 @@ import type { RunRequirementDigestResult } from './requirement-digest';
 import type { RunRequirementResearchResult } from './requirement-research';
 import type { RunSingleFeedbackTriageResult } from './plugin-acp-triage';
 import type { AttachWorkOrderInRexResult } from './plugin-rex';
-import type { OpenBacklogAnalysisResult } from './rex-live';
+import type { OpenBacklogAnalysisResult } from './handoff-analysis';
 import type { AnalyzeRequirementsRexResult } from './inbox-actions';
 import type { ShipWorkOrderResult } from './ship';
 import type { AttachWorkOrderRexOptions, ShipWorkOrderActionOptions, SplitWorkOrderActionResult, TriggerWorkOrderAcpWorkerOptions } from './work-order-actions';
@@ -30,6 +30,7 @@ import type { SelfHealTriggerResult } from './self-heal';
 import type { SelfHealDismissResult, SelfHealFocusResult, SelfHealStatusSnapshot } from './self-heal-status';
 import { discoverInstalledSkills } from './skills';
 import type { AvailableModelsSnapshot } from './model-discovery';
+import { registerWebConsole } from './web-console';
 import { computeInboxOverviewStats } from './work-order-history';
 import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
@@ -113,6 +114,8 @@ export interface DaemonHttpServerDeps {
   readonly loadAvailableModels?: (opts?: { refresh?: boolean; wait?: boolean }) => Promise<AvailableModelsSnapshot>;
   readonly isWorkerActive?: (workOrderId: string) => boolean;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
+  readonly listFaults?: (appId?: string) => PipelineFault[];
+  readonly onResumeFault?: (id: string) => PipelineFaultResumed | null;
   readonly getWorkerProgress?: (workOrderId: string) => WorkerLiveProgress | null;
   readonly listWorkerProgress?: () => Readonly<Record<string, WorkerLiveProgress>>;
   readonly listCloudFeedback?: (filter?: CloudFeedbackFilter) => Promise<CloudFeedbackSummaryLite[]>;
@@ -224,7 +227,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       const cloud = collectWorkOrderThreadIds(wo).map(id => feedback.get(id)).find(Boolean) ?? null;
       const metrics = computeMetricsFromBatch(wo, cloud, history);
       const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
-      const workOrder = serializeWorkOrder(wo, cloud, live ?? null, metrics, history.runs.get(wo.id), workOrderActions(actions, wo), recoveryOf(wo));
+      const workOrder = serializeWorkOrder(
+        wo, cloud, live ?? null, metrics, history.runs.get(wo.id), history.deliveries.get(wo.id), workOrderActions(actions, wo), recoveryOf(wo),
+      );
       return { workOrder, cloud, metrics };
     });
     return { entries, page: filterAndSortByBucket(entries, bucket) };
@@ -245,6 +250,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   });
   app.notFound(c => c.json({ ok: false, code: 'not_found', error: 'Not found' }, 404));
   app.use('*', loopbackMutationGuard);
+  registerWebConsole(app);
 
   app.get('/api/health', async c => {
     const rt = deps.getRuntimeState();
@@ -320,9 +326,10 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const { entries, page } = orderList(scoped, feedback, bucket, progress);
     const overview = { ...computeInboxOverviewStats(entries), deliveryPeople };
     const baseUrl = localBaseUrl();
+    const notes = deps.store.operatorNotes.waiting();
     const items = page
       .filter(({ workOrder }) => bucket !== 'actionable' || !pending.has(workOrder.id))
-      .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl))
+      .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl, notes.get(workOrder.id)))
       .filter(it => {
         if (!needle) return true;
         const fields: Array<string | null | undefined> = [
@@ -336,6 +343,15 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
         return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(needle));
       });
     return c.json({ ok: true, items, ...counts, overview });
+  });
+
+  app.get('/api/faults', c => c.json({ ok: true, items: deps.listFaults?.(c.req.query('app')?.trim() || undefined) ?? [] }));
+
+  app.post('/api/faults/:id/resume', c => {
+    const result = deps.onResumeFault?.(c.req.param('id'));
+    if (!result) throw new HttpApiError(404, 'not_found', '这个故障已经没有停着的工单，请刷新。');
+    if (!result.resumed.length) throw new HttpApiError(409, result.blocked[0]!.code, result.blocked[0]!.message);
+    return c.json({ ok: true, ...result });
   });
 
   app.get('/api/work-orders', async c => {
@@ -366,7 +382,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const withState = (o: WorkOrderRecord) => ({ ...o, issue: workOrderIssue(o), takeover: workOrderTakeover(o), recovery: recoveryOf(o) });
     const parent = wo.parentId ? deps.store.getWorkOrder(wo.parentId) : null;
     return c.json({
-      ok: true, workOrder: serializeWorkOrder(wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), available, recoveryOf(wo)),
+      ok: true, workOrder: serializeWorkOrder(
+        wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deps.store.deliveries.list(wo.id), available, recoveryOf(wo),
+      ),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
       primaryThread, linkedThreads,

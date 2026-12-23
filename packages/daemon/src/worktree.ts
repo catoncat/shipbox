@@ -1,9 +1,11 @@
-import { existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmdirSync, symlinkSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseRepoShipboxConfig } from '@shipbox/core';
 import { classifyDeployFailure } from './deploy-classifier';
 import type { ExecCmdFn } from './exec';
-import { isRexHandoffRef, rexHandoffProbe } from './rex-live';
+import { handoffProbe, resolveHandoffHost } from './handoff-host';
+import { isHandoffRef, type HandoffHost } from './handoff-window';
+import { describeInstallFailure } from './install-failure';
 import type { DaemonLogger } from './types';
 
 export const sanitizeWorktreeSeg = (raw: string) =>
@@ -132,35 +134,45 @@ async function linkIgnoredPaths(repoRoot: string, git: Git, links: string[]) {
   }
 }
 
+/** Returns what went wrong, or null. The caller decides whether that matters, because a setup script can be optional. */
 export async function bootstrapWorktreeDependencies(
   repoRoot: string, cwd: string, exec: ExecCmdFn, logger?: DaemonLogger, opts?: BootstrapWorktreeOptions,
-): Promise<void> {
+): Promise<string | null> {
   const links = ['.env', '.env.local', ...trustedLinks(repoRoot)];
   const configured = opts?.bootstrapCommand?.trim();
   const run = (cmd: string, ...args: string[]) => exec(cmd, args, { cwd })
     .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
   let result;
+  let step = 'bootstrapCommand';
   if (configured) {
     result = await run('sh', '-lc', configured);
   } else if (existsSync(path.join(cwd, 'pnpm-lock.yaml'))) {
-    // pnpm's links belong to the checkout which created them.
-    if (!existsSync(path.join(cwd, 'node_modules'))) {
+    // pnpm's links belong to the checkout which created them. A failed installation can leave an incomplete folder behind.
+    const modules = path.join(cwd, 'node_modules');
+    const incomplete = path.join(modules, '.shipbox-install-failed');
+    if (!existsSync(modules) || existsSync(incomplete)) {
+      step = 'pnpm install';
       const args = ['install', '--frozen-lockfile', '--prefer-offline'];
       result = await run('pnpm', ...args);
       if (result.exitCode && /not found|enoent/i.test(result.stderr + result.stdout)) {
         result = await run('sh', '-lc', 'pnpm ' + args.join(' '));
       }
+      if (!result.exitCode) rmSync(incomplete, { force: true });
+      else if (existsSync(modules)) writeFileSync(incomplete, '');
     }
   } else {
     const hook = 'scripts/ensure-worktree.ts';
     if (existsSync(path.join(repoRoot, hook)) && existsSync(path.join(cwd, hook))) {
       const bun = /bun/i.test(path.basename(process.execPath)) ? process.execPath : Bun.which('bun') ?? 'bun';
+      step = hook;
       result = await run(bun, hook);
     }
     links.push(...globSync(['node_modules', '*/node_modules', '{apps,packages,services}/*/node_modules'], { cwd: repoRoot }));
   }
-  if (result?.exitCode) logger?.warn('Worktree bootstrap failed', { cwd, detail: (result.stderr || result.stdout).slice(-300) });
+  const failure = result?.exitCode ? describeInstallFailure(step, result) : null;
+  if (failure) logger?.warn('Worktree bootstrap failed', { cwd, detail: failure });
   await linkIgnoredPaths(repoRoot, new Git(cwd, exec), links);
+  return failure;
 }
 
 export function ensureWorktree(
@@ -188,8 +200,8 @@ export function ensureWorktree(
         await wt.run('reset', '--hard', baseHead);
       }
     }
-    await bootstrapWorktreeDependencies(repoRoot, worktreePath, execCmd, logger, opts);
-    return { created, baseHead };
+    const installError = await bootstrapWorktreeDependencies(repoRoot, worktreePath, execCmd, logger, opts);
+    return { created, baseHead, installError };
   });
 }
 
@@ -216,6 +228,7 @@ interface CleanupWorktreeOptions {
   readonly baseHead?: string | null;
   readonly expectedHead?: string | null;
   readonly sessionRef?: string | null;
+  readonly handoffHost?: HandoffHost | null;
   readonly assertOwner?: () => void;
   readonly execCmd: ExecCmdFn;
   readonly logger?: DaemonLogger;
@@ -236,9 +249,9 @@ export async function cleanupWorktreeIfSafe(opts: CleanupWorktreeOptions): Promi
   const { homeDir, repoRoot, worktreePath, branchName, execCmd, expectedHead, assertOwner } = opts;
   const keep = (reason: CleanupReason, mergedIntoHead = false) => ({ cleaned: false, reason, mergedIntoHead });
   if (!isManagedWorktreePath(homeDir, worktreePath)) return keep('outside_managed_root');
-  // A Rex caller still needs its working directory after the ship command returns.
+  // An agent in a handoff window still needs its working directory after the ship command returns.
   const ref = opts.sessionRef ?? null;
-  if (isRexHandoffRef(ref) && await rexHandoffProbe(homeDir, execCmd)(ref, null) !== 'closed') {
+  if (isHandoffRef(ref) && await handoffProbe(resolveHandoffHost(opts))(ref, null) !== 'closed') {
     return keep('kept_in_use');
   }
   return withRepoWorktreeLock<WorktreeCleanupResult>(repoRoot, async () => {

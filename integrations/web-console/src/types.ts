@@ -1,0 +1,157 @@
+import type { AgentRunnerKind, InboxOverviewStats, ResolvedDaemonPolicy, WorkOrderAction } from '@shipbox/daemon/client';
+
+export type Place = 'live' | 'orders' | 'needs' | 'stats' | 'flow';
+export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
+export type Stage = 'done' | 'now' | 'fail' | 'todo' | 'skip';
+/**
+ * heal：停下了，Shipbox 会自己接着做。stuck：自动恢复也停了。
+ * held：没出错，是这一环没打开自动，停在这里。
+ */
+export type State = 'run' | 'queue' | 'hand' | 'heal' | 'stuck' | 'held' | 'reply' | 'later' | 'done';
+/** 四个可以停下来等人的地方。 */
+export type Gate = 'owner' | 'judge' | 'check' | 'fix' | 'merge';
+export type Source = '反馈' | '报错' | '线索' | '拆分' | '需求';
+
+/** 列表里的一张工单。 */
+export interface Order {
+  id: string;
+  title: string;
+  app: string;
+  source: Source;
+  person?: string;
+  /** 停在七个环节里的哪一个，从 0 数起。 */
+  stage: number;
+  state: State;
+  label: string;
+  /** 正在做什么、为什么停、接下来会怎样，一句话。 */
+  now: string;
+  /** 最近一次有动静的时刻。在跑的单是这一轮的开始。 */
+  at: number;
+  round: number;
+  cost: number;
+  /** 有 Agent 正在干活。 */
+  live: boolean;
+  /** 停下的原因，多张单可以共用一个。 */
+  fault?: string;
+  parent?: string;
+  seq: number;
+  /** 拆成了子单，自己不占位置。 */
+  split: boolean;
+  /** 停在哪个没打开自动的环节，对应流程图上的节点。 */
+  gate?: Gate;
+  can: WorkOrderAction[];
+  /** 内容变了才重新读详情。 */
+  stamp: string;
+}
+
+/** 同一个原因停下的单归成一处。 */
+export interface Fault {
+  id: string;
+  app: string;
+  apps: string[];
+  stage: number;
+  state: 'trying' | 'resuming' | 'waiting' | 'stopped';
+  title: string;
+  /** Shipbox 正在怎么处理，或者为什么停。 */
+  text: string;
+  error: string;
+  /** 下一次自动去试的时刻。 */
+  due?: number;
+  orders: string[];
+  /** 不能一起恢复的单和原因。 */
+  apart: { id: string; why: string }[];
+  /** 改这一环的设置就能恢复。 */
+  fix?: { node: string; name: string };
+}
+
+export type Points = [name: string, state: Stage][];
+export interface Delivery { sha: string; label: string; tone: Tone; stages: Points }
+export type Entry = { at: number } & (
+  | { kind: 'say'; from: 'person' | 'us' | 'ai'; name: string; text: string; files: string[] }
+  | { kind: 'judge'; text: string; accept: string[]; model: string; cost: number }
+  | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
+  | { kind: 'gap'; text: string }
+);
+export interface Child { id: string; seq: number; title: string; state: Stage; label: string; paths: string[] }
+export interface Shot { url: string; label: string; note?: string }
+
+/** 打开后才取的内容。 */
+export interface Detail {
+  id: string;
+  shots: Shot[];
+  triage: number;
+  rework: number;
+  retry: number;
+  spent: { total?: number; work?: number; wait?: number };
+  story: Entry[];
+  children: Child[];
+  /** 哪些操作现在不能做，以及为什么。 */
+  blocked: { name: WorkOrderAction; why: string }[];
+  facts: { name: string; value: string; short?: string; copy?: boolean }[];
+  logs: string[];
+  linked: { name: string; at: number; text: string }[];
+}
+
+/** 正在执行时才有。 */
+export interface Live {
+  id: string;
+  steps: { title: string; state: Stage }[];
+  helpers: { id: string; active: boolean; steps: number; sec: number; last: string }[];
+  files: { mark: string; path: string }[];
+  said?: string;
+}
+
+/** 一条需求。ask：等你回答；ready：整理好了；raw：还没整理。 */
+export interface Need {
+  id: string;
+  title: string;
+  app: string;
+  state: 'ask' | 'ready' | 'raw';
+  from: string;
+  at: number;
+  cost: number;
+  goal: string;
+  topic?: string;
+  urgent: boolean;
+  question?: string;
+  can: WorkOrderAction[];
+  stamp: string;
+}
+export interface NeedDetail {
+  id: string;
+  /** 你补充过的，开工时一起交给 AI。 */
+  notes: { id: number; text: string; at: number }[];
+  quotes: { name: string; at: number; text: string }[];
+  shots: Shot[];
+  related: { id: string; title: string }[];
+  /** 预研写下的方案。 */
+  research?: string;
+}
+
+/** 还没有变成工单的线索和报错。 */
+export interface Lead { id: string; kind: '线索' | '报错'; title: string; app: string; at: number; count: number }
+
+export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean }
+export interface Snapshot { orders: Order[]; faults: Fault[]; needs: Need[]; apps: string[]; health: Health }
+export type Stats = InboxOverviewStats;
+
+export type Flip = 'append' | 'autoCheck' | 'judge' | 'answer' | 'noise' | 'shots' | 'fixBugs' | 'improve' | 'review' | 'autoShip' | 'recover' | 'heal' | 'repair';
+export type Pick = 'triage' | 'runner' | 'bug' | 'improve' | 'light' | 'heavy' | 'review';
+export type Num = 'workers' | 'timeout' | 'budget' | 'launches';
+export type Text = 'extra' | 'setup' | 'verify' | 'ship' | 'live';
+/** 流程图里每一环能调的东西。 */
+export interface Rules {
+  checking: boolean;
+  on: Record<Flip, boolean>;
+  pick: Record<Pick, string>;
+  num: Record<Num, number>;
+  text: Record<Text, string>;
+  runner: AgentRunnerKind;
+  models: { id: string; name: string }[];
+  /** 这个 Agent 现在用的整套模型。旧配置没有单独的一套时，改一项要把整套写下来，否则其余的会丢。 */
+  profile: NonNullable<ResolvedDaemonPolicy['dispatch']['runnerProfiles'][AgentRunnerKind]>;
+  split: boolean;
+  /** 只在这个项目里改过的项。 */
+  own: string[];
+}
+export interface Patch { on?: Partial<Rules['on']>; pick?: Partial<Rules['pick']>; num?: Partial<Rules['num']>; text?: Partial<Rules['text']> }

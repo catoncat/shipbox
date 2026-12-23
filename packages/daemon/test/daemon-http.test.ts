@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { adminToken, openInbox, origin } from '../../server/test/helpers';
 import type { CloudFeedbackSummaryLite, WorkerLiveProgress } from '../src/http-api';
 import { createInboxAdminClient } from '../src/inbox-client';
@@ -147,6 +147,34 @@ test('inbox and detail preserve local progress offline and CLI cancellation reac
   expect(cancel.exitCode).toBe(0);
   expect(JSON.parse(cancel.stdout)).toMatchObject({ cancelled: true, workOrder: { id: 'wo_run', status: 'needs_human' } });
   expect(store.getWorkOrder('other')?.status).toBe('needs_human');
+});
+
+test('a slow or failed cloud read never holds back an inbox that was already read', async () => {
+  using store = new TestStore();
+  store.seed('wo', 'needs_human', { threadIds: ['fb'] });
+  let now = Date.now();
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  try {
+    let read = async () => [makeCloudSummary('fb', { topic: 'first' })];
+    using api = controlApi(store, { listCloudFeedback: () => read() });
+    const items = async () => (await api.get('inbox')).data.items;
+    expect(await items()).toMatchObject([{ topic: 'first' }]);
+
+    const slow = Promise.withResolvers<ReturnType<typeof makeCloudSummary>[]>();
+    read = () => slow.promise;
+    now += 60_000;
+    store.seed('wo', 'in_progress', { threadIds: ['fb'] });
+    expect(await items()).toMatchObject([{ topic: 'first', status: 'in_progress' }]);
+    slow.resolve([makeCloudSummary('fb', { topic: 'second' })]);
+    await Bun.sleep(0);
+    expect(await items()).toMatchObject([{ topic: 'second' }]);
+
+    read = async () => { throw new Error('offline'); };
+    now += 60_000;
+    expect(await items()).toMatchObject([{ topic: 'second' }]);
+    await Bun.sleep(0);
+    expect(await items()).toMatchObject([{ topic: 'second' }]);
+  } finally { clock.mockRestore(); }
 });
 
 test('sync triages only new work and forwards the chosen runner and handoff options', async () => {

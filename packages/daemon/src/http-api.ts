@@ -177,6 +177,8 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   const feedbackIndexInFlight = new Map<string, Promise<FeedbackIndexEntry>>();
   const FEEDBACK_INDEX_TTL_MS = 3_000;
 
+  // Order state is local, so a list that was read before is shown at once and refreshed behind it.
+  // Only the first read waits for the cloud, which can take many seconds.
   async function feedbackIndex(appId?: string, onPeople?: CloudFeedbackFilter['onPeople']) {
     const key = appId ?? '';
     const now = Date.now();
@@ -212,7 +214,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       feedbackIndexInFlight.set(key, pending);
     }
 
-    const result = await pending;
+    const result = cached ?? await pending;
     if (result.people && onPeople) onPeople(result.people);
     return result.feedback;
   }
@@ -568,7 +570,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
 export function startDaemonHttpServer(deps: DaemonHttpServerDeps) {
   let actualPort = deps.port;
   const app = createDaemonHttpApp(deps, () => actualPort);
-  const server = Bun.serve({ hostname: '127.0.0.1', port: deps.port, fetch: app.fetch });
+  const server = Bun.serve({ hostname: '127.0.0.1', port: deps.port, fetch: app.fetch, idleTimeout: 60 });
   actualPort = server.port ?? deps.port;
   return { server, port: actualPort, url: `http://127.0.0.1:${actualPort}`, close: (force = true) => server.stop(force) };
 }

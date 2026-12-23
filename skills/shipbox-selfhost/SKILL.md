@@ -1,54 +1,24 @@
 ---
 name: shipbox-selfhost
-description: Self-host the Shipbox Inbox Server (@shipbox/server) via Docker Compose or systemd + reverse proxy, bootstrap apps, and verify health and SSE streaming.
+description: Self-host the Shipbox Inbox Server (@shipbox/server) with systemd and a reverse proxy, bootstrap apps, and verify health and SSE streaming.
 ---
 
 # Shipbox Self-Hosting Playbook
 
-Use this skill when deploying `@shipbox/server` to a VPS, container host, or private network. Shipbox Server runs on **Bun + SQLite + local disk** with zero external database dependencies.
+Use this skill when deploying `@shipbox/server` to a Linux VPS or private network. Shipbox Server runs on **Bun + SQLite + local disk** with zero external database dependencies.
 
-## Deployment Options
-
-### Option 1: Docker Compose (Fastest)
-
-1. For a new inbox, generate a strong `SHIPBOX_ADMIN_TOKEN` and persist it in a private secret store. Reuse the same value on restarts. Check port exposure first. The Compose file publishes on all interfaces by default. Set `SHIPBOX_PORT=127.0.0.1:4190` for a same-host proxy.
-
-```bash
-export SHIPBOX_PORT=127.0.0.1:4190
-export SHIPBOX_ADMIN_TOKEN="$(openssl rand -hex 24)"
-```
-
-2. Optionally prepare `SHIPBOX_BOOTSTRAP_APPS_JSON` to seed your first app on boot:
-
-```bash
-export SHIPBOX_BOOTSTRAP_APPS_JSON='[
-  {
-    "appId": "my-app",
-    "name": "My Web App",
-    "allowedOrigins": ["https://app.example.com", "http://localhost:5173"]
-  }
-]'
-```
-
-3. Build and start:
-
-```bash
-docker compose up -d --build
-curl -fsS http://127.0.0.1:4190/health
-```
-
-Persistent SQLite (`inbox.db`) and uploaded screenshots/attachments live in the `shipbox-data` volume (`/data`).
-
-### Option 2: Linux Bare-Metal / VPS (`systemd` + `scripts/deploy-server.sh`)
+## Deploy with systemd
 
 1. Provision the `shipbox` system user and group, Bun at `/usr/local/bin/bun` and a writable release directory under `/opt/shipbox-inbox`. Confirm the SSH target and deployment scope before switching a running service.
 2. Copy `deploy/systemd/shipbox-inbox.service` to `/etc/systemd/system/shipbox-inbox.service` and create `/etc/shipbox-inbox/env` (`chmod 600`) containing:
 
 ```env
 SHIPBOX_ADMIN_TOKEN=<random-48-hex-chars>
+# Optional: seed the first app on boot
+SHIPBOX_BOOTSTRAP_APPS_JSON='[{"appId":"my-app","name":"My Web App","allowedOrigins":["https://app.example.com"]}]'
 ```
 
-   (The unit file already sets `NODE_ENV=production`, `HOST=127.0.0.1`, `PORT=4190`, and `SHIPBOX_DATA_DIR=/var/lib/shipbox-inbox`.)
+   Generate the token with `openssl rand -hex 24` and reuse it on restarts. (The unit file already sets `NODE_ENV=production`, `HOST=127.0.0.1`, `PORT=4190`, and `SHIPBOX_DATA_DIR=/var/lib/shipbox-inbox`.)
 
 3. Reload systemd and enable the service on the host. Deploy from a clean local checkout after installing dependencies.
 
@@ -86,11 +56,11 @@ Verify `/widget.js` is JavaScript, check `sseConnected` on the local daemon at `
 
 ## Backup Strategy
 
-Run these commands from a maintenance environment with the volume mounted at `/data` and a protected destination mounted at `/backups`. Pause writes for a consistent database and asset pair. SQLite runs in WAL mode inside `SHIPBOX_DATA_DIR`. Back up safely using SQLite's online backup command rather than raw file copy while writes are active:
+Run these commands on the host with a protected destination at `/backups`. Pause writes for a consistent database and asset pair. SQLite runs in WAL mode inside `SHIPBOX_DATA_DIR`. Back up safely using SQLite's online backup command rather than raw file copy while writes are active:
 
 ```bash
-sqlite3 /data/inbox.db ".backup '/backups/inbox-$(date +%F).db'"
-rsync -a /data/assets/ /backups/assets/
+sqlite3 /var/lib/shipbox-inbox/inbox.db ".backup '/backups/inbox-$(date +%F).db'"
+rsync -a /var/lib/shipbox-inbox/assets/ /backups/assets/
 ```
 
 Restore to an isolated directory and open a synthetic attachment before relying on a backup. Protect legacy screenshots and any other files under the data directory as well.

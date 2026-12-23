@@ -52,6 +52,7 @@ export const DEFAULT_SELF_HEAL_REUSE_WINDOW_MS = 2_700_000;
 
 export const DEFAULT_SELF_HEAL_POLICY: SelfHealPolicyConfig = {
   enabled: false,
+  autoRepair: false,
   model: '',
   shipboxRepoPath: null,
   cooldownMs: 900_000,
@@ -199,7 +200,7 @@ function appPatch(raw: unknown): AppPolicyOverride | undefined {
 function selfHealPatch(raw: unknown): SelfHealPolicyPatch | undefined {
   if (!isPlainObject(raw)) return;
   return defined({
-    enabled: bool(raw.enabled), model: trimmed(raw.model), shipboxRepoPath: nullable(raw.shipboxRepoPath),
+    enabled: bool(raw.enabled), autoRepair: bool(raw.autoRepair), model: trimmed(raw.model), shipboxRepoPath: nullable(raw.shipboxRepoPath),
     cooldownMs: integer(raw.cooldownMs, 0, 86_400_000), reuseWindowMs: integer(raw.reuseWindowMs, 0, 86_400_000),
     maxLaunchesPerHour: integer(raw.maxLaunchesPerHour, 1, 20),
   });

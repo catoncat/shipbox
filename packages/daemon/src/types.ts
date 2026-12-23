@@ -502,6 +502,7 @@ export type SelfHealIncidentKind =
   | 'worker_failed'
   | 'triage_failed'
   | 'auto_ship_failed'
+  | 'recovery_exhausted'
   | 'plugin_hook_failed'
   | 'outbox_dead';
 
@@ -518,6 +519,8 @@ export interface SelfHealIncident {
   readonly accountSlot?: number | null;
   readonly workerModel?: string | null;
   readonly shipCode?: string | null;
+  /** Set when automatic recovery gave up. Orders with the same fault share one repair. */
+  readonly fault?: string;
   readonly detail?: string | null;
 }
 
@@ -525,6 +528,8 @@ export type SelfHealIncidentHandler = (incident: SelfHealIncident) => void | Pro
 
 export interface SelfHealPolicyConfig {
   readonly enabled: boolean;
+  /** Let self-heal change and restart Shipbox when recovery gave up on an order. */
+  readonly autoRepair: boolean;
   readonly model: string;
   readonly shipboxRepoPath: string | null;
   readonly cooldownMs: number;

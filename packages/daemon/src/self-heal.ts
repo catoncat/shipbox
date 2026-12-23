@@ -1,12 +1,15 @@
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { errMsg, resolveHomeDir } from './env';
+import { defaultExecCmd } from './exec';
 import { QUOTA_ERR_RE, QuotaExhaustedError } from './execution';
 import { normalizeRunnerModel } from './policy';
 import { acquireProcessLock } from './process-lock';
 import { existingDirectory } from './repo';
 import { LAUNCH_AGENT_LABEL, readDaemonLogs } from './launchd';
 import { buildAgyTrustedWorkspaceArgs, rexClient, resolveRexBinary, type RexOptions, type RexWindow } from './rex-live';
+import { healStateDir, readHealState, saveHealState, type SelfRepair } from './self-heal-state';
+import { dropRepairWorktree, prepareRepairWorktree } from './self-repair';
 import type { AgentRunnerKind, DaemonLogger, DaemonStoreApi, SelfHealIncident, SelfHealPolicyConfig, SelfHealIncidentHandler } from './types';
 import { resolveAgyTranscriptPath } from './worker-activity';
 import { resolveSidecarLogPath } from './worker-sidecar';
@@ -14,7 +17,7 @@ import { resolveSidecarLogPath } from './worker-sidecar';
 export type SelfHealTriggerOutcome =
   | 'spawned_new' | 'appended_existing' | 'failed'
   | 'skipped_disabled' | 'skipped_excluded' | 'skipped_cooldown' | 'skipped_rate_limit'
-  | 'skipped_no_repo' | 'skipped_no_rex' | 'skipped_quota_exhausted';
+  | 'skipped_no_repo' | 'skipped_no_rex' | 'skipped_quota_exhausted' | 'skipped_repaired' | 'skipped_busy';
 
 export interface SelfHealTriggerResult extends Partial<RexWindow> {
   readonly outcome: SelfHealTriggerOutcome;
@@ -31,13 +34,8 @@ export interface ShipboxSelfHealerOptions extends RexOptions {
   readonly logger?: DaemonLogger;
   readonly nowFn?: () => number;
   readonly defaultShipboxRepoRoot?: string;
-}
-
-interface PersistedActiveSession extends RexWindow {
-  readonly blockId: string;
-  readonly openedAtMs: number;
-  readonly lastAppendedAtMs: number;
-  readonly workOrderIds: readonly string[];
+  /** Automatic recovery deals with failed workers first and reports the ones it cannot get past. */
+  readonly isRecovering?: (appId: string) => boolean;
 }
 
 export interface ReportIncidentOptions {
@@ -45,23 +43,21 @@ export interface ReportIncidentOptions {
   readonly focus?: boolean;
 }
 
-interface PersistedSelfHealState {
-  activeSession: PersistedActiveSession | null;
-  launchTimestampsMs: number[];
-  cooldownByKey: Record<string, number>;
-}
-
 const HOUR_MS = 3_600_000;
+const FAULT_WINDOW_MS = 7 * 24 * HOUR_MS;
+/** A repair session that never reported back stops blocking the next one after this long. */
+const REPAIR_LIMIT_MS = 6 * HOUR_MS;
 const MAX_KEPT_BRIEFS = 40;
 const NON_INCIDENT_ERR_RE = /已手动中止运行|已无缝转交 Rex 接管|AcpWorkerManager disposed|ACP client disposed/i;
+
+const runningRepo = (opts: ShipboxSelfHealerOptions) => opts.defaultShipboxRepoRoot ?? path.resolve(import.meta.dir, '../../..');
 
 function shipboxRepo(opts: ShipboxSelfHealerOptions, configured?: string | null) {
   const explicit = existingDirectory(configured?.trim(), opts.homeDir)
     ?? existingDirectory(process.env.SHIPBOX_REPO_ROOT?.trim(), opts.homeDir);
   if (explicit) return explicit;
   const bound = existingDirectory(opts.getDaemonRepoPaths?.()?.shipbox?.trim(), opts.homeDir);
-  const fallback = opts.defaultShipboxRepoRoot ?? path.resolve(import.meta.dir, '../../..');
-  return [bound, fallback].find(dir => dir && existsSync(path.join(dir, 'packages/daemon/package.json')));
+  return [bound, runningRepo(opts)].find(dir => dir && existsSync(path.join(dir, 'packages/daemon/package.json')));
 }
 
 export function emitSelfHealIncident(
@@ -86,31 +82,9 @@ export function shouldSkipSelfHealIncident(incident: SelfHealIncident): string |
   return null;
 }
 
-const stateDir = (homeDir: string) => path.join(homeDir, '.local/state/shipbox');
-
-const stateFile = (home: string) => path.join(stateDir(home), 'self-heal-state.json');
-
-export function readHealState(homeDir: string): PersistedSelfHealState {
-  const file = stateFile(homeDir);
-  const state: PersistedSelfHealState = { activeSession: null, launchTimestampsMs: [], cooldownByKey: {} };
-  if (!existsSync(file)) return state;
-  const { activeSession, launchTimestampsMs, cooldownByKey }: PersistedSelfHealState = JSON.parse(readFileSync(file, 'utf8'));
-  if (activeSession?.blockId && Number.isFinite(activeSession.openedAtMs)) state.activeSession = activeSession;
-  state.launchTimestampsMs = launchTimestampsMs ?? [];
-  state.cooldownByKey = cooldownByKey ?? {};
-  return state;
-}
-
-export function saveHealState(homeDir: string, state: PersistedSelfHealState) {
-  const file = stateFile(homeDir);
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
-  renameSync(tmp, file);
-}
-
 // The filename starts with the event timestamp, independent of subsequent reads or edits.
 export function incidentFiles(homeDir: string) {
-  const dir = path.join(stateDir(homeDir), 'incidents');
+  const dir = path.join(healStateDir(homeDir), 'incidents');
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter(name => /^incident-\d+-.+\.md$/.test(name))
     .sort().reverse().map(name => path.join(dir, name));
@@ -161,7 +135,7 @@ function readWorkerLogTail(homeDir: string, workOrderId?: string | null): string
 function writeIncidentBrief(
   homeDir: string, incident: SelfHealIncident, repo: string, port: number, now: number, blockedOrders?: string[],
 ) {
-  const dir = path.join(stateDir(homeDir), 'incidents');
+  const dir = path.join(healStateDir(homeDir), 'incidents');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const { error, detail, ...info } = incident;
   const slug = (info.workOrderId || info.appId || 'daemon').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
@@ -197,13 +171,25 @@ function healPrompt(brief: string, repo: string, port: number, id?: string | nul
   return `[Shipbox 自愈] 读 ${brief}，核对日志和会话。仅当确认是 Shipbox 缺陷才在 ${repo} 按仓库规则修复、验证和交付，必要时用 shipbox daemon restart。${follow}汇报根因和恢复结果。`;
 }
 
+function repairPrompt(brief: string, repo: string, id: string, { branch, worktreePath }: Pick<SelfRepair, 'branch' | 'worktreePath'>) {
+  return [
+    `[Shipbox 自动修复] 读 ${brief}。工单 ${id} 用完了自动恢复的次数。先查清根因，再决定要不要改代码。`,
+    `只有确认是 Shipbox 自身缺陷才修改。只在 ${worktreePath}（分支 ${branch}）里改，改完提交到这个分支。`,
+    '不要推送，不要自己合并、切换代码或重启守护进程。不要改守护进程配置、交付命令、凭证、数据库结构和任何项目仓库。不要删除或放宽检查和测试。',
+    `提交后运行：${process.execPath} ${path.join(repo, 'packages/cli/src/main.ts')} daemon adopt-repair ${branch}`,
+    '这个命令会跑完检查、切换代码、等运行中的工单结束后重启，并核对守护进程是否恢复，不恢复会自动退回。它可能要运行很久，请等它结束。成功后受影响的工单会自动继续，不要手动重派。',
+    '如果根因不在 Shipbox 代码里（磁盘、权限、网络、项目自身或需求不清楚），不要改代码，直接说明根因、证据和需要谁做什么。',
+    '最后汇报根因、改动和结果。',
+  ].join('\n');
+}
+
 export class ShipboxSelfHealer {
   constructor(private readonly opts: ShipboxSelfHealerOptions) {}
 
   async reportIncident(incident: SelfHealIncident, options: ReportIncidentOptions = {}): Promise<SelfHealTriggerResult> {
     // A daemon and several detached workers share the same Rex session and budget.
     const home = this.opts.homeDir ?? resolveHomeDir();
-    const release = await acquireProcessLock(path.join(stateDir(home), 'locks/self-heal.lock'), true);
+    const release = await acquireProcessLock(path.join(healStateDir(home), 'locks/self-heal.lock'), true);
     try { return await this.handle(incident, options, home); }
     finally { release?.(); }
   }
@@ -214,16 +200,20 @@ export class ShipboxSelfHealer {
     const now = (opts.nowFn ?? Date.now)();
     const httpPort = opts.getHttpPort?.() ?? 4195;
     const repo = shipboxRepo(opts, policy.shipboxRepoPath);
+    const { appId, kind, error, workOrderId, fault } = incident;
+    if (!manual && kind.startsWith('worker_') && opts.isRecovering?.(appId)) {
+      return { outcome: 'skipped_excluded', reason: 'automatic recovery handles it first' };
+    }
     const excluded = !manual && shouldSkipSelfHealIncident(incident);
     if (!manual && !policy.enabled) {
       const briefPath = !excluded && repo ? writeIncidentBrief(homeDir, incident, repo, httpPort, now) : undefined;
       return { outcome: 'skipped_disabled', reason: 'selfHeal disabled by policy', briefPath };
     }
     if (excluded) return { outcome: 'skipped_excluded', reason: excluded };
-    const { appId, kind, error, workOrderId } = incident;
     const phase = kind === 'triage_failed' ? kind : kind.startsWith('worker_') ? 'run_failed' : null;
-    const affected = manual && workOrderId ? [workOrderId] : phase && error.trim() ? opts.store.blockedByFailure(appId, phase, error) : [];
-    if (!manual && (!workOrderId || affected.length < 2 || !affected.includes(workOrderId))) {
+    const exhausted = kind === 'recovery_exhausted' && !manual && workOrderId && fault ? { workOrderId, fault } : null;
+    const affected = (manual || exhausted) && workOrderId ? [workOrderId] : phase && error.trim() ? opts.store.blockedByFailure(appId, phase, error) : [];
+    if (!manual && !exhausted && (!workOrderId || affected.length < 2 || !affected.includes(workOrderId))) {
       return { outcome: 'skipped_excluded', reason: 'no shared failure blocking multiple orders' };
     }
     if (!repo) return { outcome: 'skipped_no_repo', reason: 'shipbox repository not found' };
@@ -232,22 +222,42 @@ export class ShipboxSelfHealer {
 
     const state = readHealState(homeDir);
     const key = JSON.stringify([appId, phase, error]);
+    const repair = exhausted && policy.autoRepair;
     state.launchTimestampsMs = state.launchTimestampsMs.filter(t => now - t < HOUR_MS);
     for (const [k, t] of Object.entries(state.cooldownByKey)) {
       if (now - t >= policy.cooldownMs) delete state.cooldownByKey[k];
     }
-    if (!manual && key in state.cooldownByKey) return { outcome: 'skipped_cooldown', reason: 'cooldown active' };
+    if (exhausted) {
+      if (state.repairs.some(r => r.fault === exhausted.fault && now - r.startedAtMs < FAULT_WINDOW_MS)) {
+        return { outcome: 'skipped_repaired', reason: 'this fault already had its repair' };
+      }
+      if (repair && state.repairs.some(r => r.outcome === 'running' && now - r.startedAtMs < REPAIR_LIMIT_MS)) {
+        return { outcome: 'skipped_busy', reason: 'another repair is running' };
+      }
+      if (repair && path.resolve(repo) !== path.resolve(runningRepo(opts))) {
+        return { outcome: 'skipped_no_repo', reason: 'the daemon does not run from shipboxRepoPath, so a repair there would not reach it' };
+      }
+    } else if (!manual && key in state.cooldownByKey) return { outcome: 'skipped_cooldown', reason: 'cooldown active' };
 
-    const rex = rexClient({ ...opts, rexBin }, repo, 'shipbox');
     const active = state.activeSession;
-    const target = active && now - active.openedAtMs < policy.reuseWindowMs
-      ? (await rex.find(active.blockId)).target : undefined;
+    const finder = rexClient({ ...opts, rexBin }, repo, 'shipbox');
+    // A repair needs its own directory, so it never joins an open session.
+    const target = !repair && active && now - active.openedAtMs < policy.reuseWindowMs
+      ? (await finder.find(active.blockId)).target : undefined;
     if (!target && !manual && state.launchTimestampsMs.length >= policy.maxLaunchesPerHour) {
       return { outcome: 'skipped_rate_limit', reason: `hourly limit reached (${policy.maxLaunchesPerHour}/h)` };
     }
 
     const briefPath = writeIncidentBrief(homeDir, incident, repo, httpPort, now, manual ? undefined : affected);
+    const execCmd = opts.execCmd ?? defaultExecCmd;
+    let checkout = { base: '', branch: '', worktreePath: repo };
+    if (repair) {
+      try { checkout = await prepareRepairWorktree(repo, homeDir, now, execCmd); }
+      catch (e) { return { outcome: 'failed', reason: errMsg(e), briefPath }; }
+    }
+    const rex = repair ? rexClient({ ...opts, rexBin }, checkout.worktreePath, 'shipbox') : finder;
     const prompt = manual ? healPrompt(briefPath, repo, httpPort, workOrderId)
+      : repair ? repairPrompt(briefPath, repo, exhausted.workOrderId, checkout)
       : `[Shipbox 故障排查] 读 ${briefPath}，核对 ${affected.join('、')} 的日志、会话和交付回执。只读排查是否存在共同原因，汇报证据和恢复建议。勿改代码、重启或重派工单。`;
     let ids: RexWindow;
     try {
@@ -265,13 +275,14 @@ export class ShipboxSelfHealer {
               '--thinking', 'high', '--approve', '--', prompt,
             ]
           : [
-              await rex.launcher({ healModel: model }), ...buildAgyTrustedWorkspaceArgs([repo]),
+              await rex.launcher({ healModel: model }), ...buildAgyTrustedWorkspaceArgs([checkout.worktreePath]),
               ...(model ? ['--model', model] : []), '-i', prompt,
             ];
-        ids = await rex.spawn(manual ? '自愈修复 · shipbox' : '故障排查 · shipbox', command, focus ? undefined : false);
+        ids = await rex.spawn(manual || repair ? '自愈修复 · shipbox' : '故障排查 · shipbox', command, focus ? undefined : false);
         state.launchTimestampsMs.push(now);
       }
     } catch (e) {
+      if (repair) await dropRepairWorktree(repo, { ...exhausted, ...checkout, startedAtMs: now, outcome: 'running' }, execCmd);
       if (e instanceof QuotaExhaustedError) return { outcome: 'skipped_quota_exhausted', reason: e.message, briefPath };
       opts.logger?.error('Self-heal Rex delivery failed', { kind: incident.kind, error: errMsg(e), briefPath });
       return { outcome: 'failed', reason: errMsg(e), briefPath };
@@ -283,7 +294,15 @@ export class ShipboxSelfHealer {
       sessionId, windowId, blockId, workOrderIds: [...workOrderIds],
       openedAtMs: previous?.openedAtMs ?? now, lastAppendedAtMs: now,
     } : null;
-    if (!manual) state.cooldownByKey[key] = now;
+    if (exhausted) {
+      for (const old of state.repairs) {
+        if (now - old.startedAtMs >= FAULT_WINDOW_MS && old.branch) await dropRepairWorktree(repo, old, execCmd);
+      }
+      state.repairs = [
+        ...state.repairs.filter(old => now - old.startedAtMs < FAULT_WINDOW_MS),
+        { ...exhausted, ...checkout, startedAtMs: now, outcome: repair ? 'running' : 'investigating' },
+      ];
+    } else if (!manual) state.cooldownByKey[key] = now;
     saveHealState(homeDir, state);
     const outcome = target ? 'appended_existing' : 'spawned_new';
     opts.logger?.info('Self-heal incident sent', { outcome, blockId, briefPath, manual });

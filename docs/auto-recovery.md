@@ -51,18 +51,20 @@ Each row is something recovery could make worse, and the rule that prevents it.
 
 Self-heal changes the program that runs everything else, so it has its own switch, `selfHeal.autoRepair`, off by default. Without it, self-heal keeps investigating without changing anything.
 
-- It works in a separate worktree and commits to a local branch. It does not push.
-- It may not change the daemon configuration, delivery commands, credentials, or project repositories, and may not remove or loosen a check or test to get past it.
-- `typecheck`, `test` and `verify:state` must pass before the running checkout moves.
-- The restart drains, so running orders finish first. If `/api/health` does not recover, the checkout goes back to the previous commit and the daemon restarts again.
+- Shipbox creates a separate worktree from the commit that is running and starts the agent there. The agent commits to a local branch and does not push.
+- The agent is told not to change the daemon configuration, delivery commands, credentials or project repositories.
+- Only `shipbox daemon adopt-repair` moves the running checkout. It refuses a repair that touches build files, scripts, its own guards, the recovery limits or the database schema, or that removes, skips or thins out tests. Then `typecheck`, `test` and `verify:state` must pass on that exact commit.
+- The restart drains, so running orders finish first. If the new process does not answer steadily or does not reconnect to the event stream, the checkout goes back to the previous commit and the daemon restarts again. This part runs in its own process, so closing the agent's window does not skip it.
 - One repair at a time, once per fault in seven days, within `maxLaunchesPerHour`.
+- It needs the macOS service, because something has to start the daemon again, and Rex, like the other self-heal sessions. The daemon must run from `shipboxRepoPath`. Without these the order stays stopped and visible.
 
 ### What the guards do not cover
 
 - A person who rolls back on the hosting platform, without Git, after an interrupted publish looks the same as a publish that never finished. That version may be published again once.
 - `shipCommand` can run twice for the same commit. After an interrupted publish you can prevent that by leaving `deploymentCheckCommand` unset, and Shipbox will stop instead. A command that fails is retried either way, so it must be safe to repeat.
 - The cost limit is checked between runs. One run can exceed it. `workerTimeoutMs` bounds a single run.
-- Rules for the agent in a prompt are instructions, not enforcement. This applies to business rules and to the self-heal restrictions.
+- Rules for the agent in a prompt are instructions, not enforcement. This applies to business rules and to what a repair agent does outside its worktree.
+- An adopted repair is a local commit on the running checkout. Someone still has to review and push it, and a later `git pull` can conflict with it.
 - A change can pass every check and still be wrong. More orders will now reach that point without anyone looking.
 - The kept Git refs live on the same disk as the repository.
 
@@ -79,7 +81,7 @@ A cancelled run, an order under manual control or handed to a terminal session, 
 
 ## When recovery gives up
 
-One stopped order is enough to start self-heal. With `selfHeal.autoRepair` it may fix Shipbox, and the affected orders then continue once more. A fault is identified by app, issue code and normalized error line. If the same fault returns, the order shows as stopped with one button to resume.
+One order that used up its attempts, or that the environment refused, is enough to start self-heal. An order that stopped because of its budget, its age, a person's edit or a revert is not. With `selfHeal.autoRepair` it may fix Shipbox, and each affected order then continues once more. A fault is identified by app, issue code and normalized error line. If the same fault returns, the order stays stopped until a person resumes it. While recovery is on, self-heal no longer reacts to single worker failures, because recovery handles those first.
 
 ## Progress
 
@@ -88,6 +90,6 @@ One stopped order is enough to start self-heal. With `selfHeal.autoRepair` it ma
 - [x] Rebuild from the latest main branch
 - [x] Redeploy after a verified miss
 - [x] Recovery state in the daemon API
-- [ ] Self-heal for a single order
+- [x] Self-heal for a single order
 
 Not covered yet: findings and reported errors still need a person to turn them into orders. An order that triage parks for a person before any worker ran stays parked. A broken main branch is only waited for, never repaired.

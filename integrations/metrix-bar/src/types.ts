@@ -60,7 +60,7 @@ export type ViewKey = 'inbox' | 'observations' | 'errors' | 'overview' | 'policy
 export type WidgetFamily = 'small' | 'medium' | 'large';
 export type ReplyStatus = '' | 'needs_info' | 'in_progress' | 'resolved';
 export type { SelfHealSessionState } from '@shipbox/daemon/client';
-type SelfHealHealthSummary = Pick<SelfHealStatusSnapshot, 'enabled' | 'activeSession' | 'recentIncidentCount'>;
+type SelfHealHealthSummary = Pick<SelfHealStatusSnapshot, 'enabled' | 'activeSession' | 'recentIncidentCount'> & Partial<Pick<SelfHealStatusSnapshot, 'lastRepair'>>;
 export type SelfHealActiveSession = NonNullable<SelfHealHealthSummary['activeSession']>;
 
 export type ActiveWorkOrderStatus = 'in_progress' | 'verifying' | 'coordinating' | 'triaging' | 'queued';

@@ -32,6 +32,7 @@ export * from './deploy-repair';
 export { captureProof } from './proof-gate';
 export * from './self-heal';
 export * from './self-heal-status';
+export * from './self-repair';
 export * from './plugin-acp-triage';
 export * from './plugin-acp-worker';
 export * from './reconciler';

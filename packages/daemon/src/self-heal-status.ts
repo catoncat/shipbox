@@ -3,7 +3,8 @@ import path from 'node:path';
 import { resolveHomeDir } from './env';
 import { DEFAULT_SELF_HEAL_REUSE_WINDOW_MS } from './policy';
 import { rexClient, type RexOptions, type RexWindow } from './rex-live';
-import { incidentFiles, readHealState, saveHealState } from './self-heal';
+import { incidentFiles } from './self-heal';
+import { readHealState, saveHealState } from './self-heal-state';
 import { isTerminalWorkOrderStatus } from './work-order-transitions';
 import type { DaemonStoreApi } from './types';
 
@@ -91,8 +92,13 @@ export async function readSelfHealStatus(opts: RexOptions & {
     };
   }
   const files = incidentFiles(homeDir);
+  const repair = readHealState(homeDir).repairs.at(-1);
   return {
     enabled: opts.enabled, activeSession, recentIncidentCount: files.length,
+    lastRepair: repair ? {
+      workOrderId: repair.workOrderId, outcome: repair.outcome, commit: repair.commit ?? null, note: repair.note ?? null,
+      startedAt: new Date(repair.startedAtMs).toISOString(), endedAt: repair.endedAtMs ? new Date(repair.endedAtMs).toISOString() : null,
+    } : null,
     recentIncidents: files.slice(0, Math.max(0, opts.maxIncidents ?? 8)).map(parseBriefSummary),
   };
 }

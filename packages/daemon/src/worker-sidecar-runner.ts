@@ -91,6 +91,7 @@ async function runSidecar(spec: WorkerSidecarSpec, wo: WorkOrderRecord, store: D
   const healer = !spec.noRex && new ShipboxSelfHealer({
     homeDir, store, logger, executionResolver,
     getPolicy: () => policy().selfHeal,
+    isRecovering: () => policy().dispatch.autoRecover,
     getRunner: () => policy().dispatch.runner,
     getDaemonRepoPaths: () => config().repoPaths,
     getHttpPort: () => resolveDaemonHttpPort(homeDir),

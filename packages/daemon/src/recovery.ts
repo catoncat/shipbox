@@ -7,9 +7,9 @@ import { errMsg } from './env';
 import { defaultExecCmd } from './exec';
 import type { AcpWorkerManager } from './plugin-acp-worker';
 import { selectWorkerModel } from './policy';
-import { DAILY_BUDGET_FACTOR, isAutomaticRun, planRecovery, recoveryView, sharedCause, type RecoveryStep } from './recovery-plan';
+import { DAILY_BUDGET_FACTOR, faultKey, isAutomaticRun, planRecovery, recoveryView, sharedCause, type RecoveryStep } from './recovery-plan';
 import { liveRevisionMatch } from './ship-execute';
-import type { DispatchPolicyConfig, ResolvedDaemonPolicy, WorkOrderRecord } from './types';
+import type { DispatchPolicyConfig, ResolvedDaemonPolicy, SelfHealIncident, WorkOrderRecord } from './types';
 import { shipWorkOrderAction, splitWorkOrderAction, triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
 import { readWorkOrderCycleHistory, sameExecution } from './work-order-state';
 import { Git, resolveLatestMainTarget, sanitizeWorktreeBranch } from './worktree';
@@ -31,6 +31,10 @@ export interface WorkRecoveryOptions extends Omit<OrderAction, 'workOrderId'> {
   /** True while the daemon stops or drains. */
   readonly paused: () => boolean;
   readonly nowFn?: () => number;
+  /** Self-heal. Resolves to false if it wants to hear about the order again later. */
+  readonly onExhausted?: (incident: SelfHealIncident) => Promise<boolean>;
+  /** When Shipbox was last repaired for this fault. */
+  readonly repairedAt?: (fault: string) => number | null;
 }
 
 interface Due {
@@ -54,6 +58,8 @@ export class WorkRecovery {
   private readonly heldUntil = new Map<string, number>();
   /** Reasons found in Git just before a step would have started. Valid for that run only. */
   private readonly stopped = new Map<string, { runId: string; reason: WorkOrderRecoveryStop }>();
+  /** Runs that self-heal already knows about. */
+  private readonly reported = new Set<string>();
 
   constructor(private readonly opts: WorkRecoveryOptions) {}
 
@@ -65,10 +71,45 @@ export class WorkRecovery {
   view(wo: WorkOrderRecord): WorkOrderRecovery | null {
     if (wo.status !== 'needs_human' && wo.status !== 'ready_review') return null;
     const { store, resolvePolicy } = this.opts;
-    const view = recoveryView(planRecovery(store, wo, resolvePolicy(wo.appId).dispatch, this.now()));
+    const last = store.runs.list(wo.id).at(-1);
+    const view = recoveryView(this.plan(wo, resolvePolicy(wo.appId).dispatch));
     const found = this.stopped.get(wo.id);
-    return view?.action && found && found.runId === store.runs.list(wo.id).at(-1)?.runId
+    return view?.action && found && found.runId === last?.runId
       ? { ...view, state: 'stopped', action: null, nextAt: null, reason: found.reason } : view;
+  }
+
+  /** A repair of Shipbox gives each stopped order with that fault one more run. */
+  private plan(wo: WorkOrderRecord, dispatch: DispatchPolicyConfig): RecoveryStep | null {
+    const { store, repairedAt } = this.opts;
+    const step = planRecovery(store, wo, dispatch, this.now());
+    if (!repairedAt || !isExhausted(step)) return step;
+    const at = repairedAt(faultKey(wo.appId, step, wo.workerError));
+    const endedAt = Date.parse(store.runs.list(wo.id).at(-1)!.endedAt!);
+    const { reason: _reason, ...rest } = step;
+    return at && at > endedAt ? { ...rest, state: 'scheduled', action: 'resume', nextAt: new Date(at).toISOString() } : step;
+  }
+
+  /** Hand one order that recovery cannot get past to self-heal. */
+  private escalate(wo: WorkOrderRecord, step: RecoveryStep) {
+    const { onExhausted, store } = this.opts;
+    const last = store.runs.list(wo.id).at(-1)!;
+    if (!onExhausted || this.reported.has(last.runId) || (this.heldUntil.get(wo.id) ?? 0) > this.now()) return false;
+    this.reported.add(last.runId);
+    const job = onExhausted({
+      kind: 'recovery_exhausted', appId: wo.appId, workOrderId: wo.id, threadId: wo.primaryThreadId, title: wo.title,
+      targetRepoRoot: this.opts.resolveRepoRoot(wo.appId), worktreePath: wo.worktreePath, acpSessionId: wo.acpSessionId,
+      accountSlot: wo.accountSlot, workerModel: wo.workerModel, error: wo.workerError?.trim() || '自动恢复未成功',
+      fault: faultKey(wo.appId, step, wo.workerError), detail: this.earlierErrors(wo.id).join('\n'),
+    }).catch(error => {
+      this.opts.logger.warn('Self-heal could not take over', { workOrderId: wo.id, error: errMsg(error) });
+      return false;
+    }).then(accepted => {
+      if (accepted) return;
+      this.reported.delete(last.runId);
+      this.hold(wo.id, 30 * MINUTE);
+    }).finally(() => this.running.delete(wo.id));
+    this.running.set(wo.id, { group: null, startedAt: this.now(), job });
+    return true;
   }
 
   private due(): Due[] {
@@ -76,12 +117,14 @@ export class WorkRecovery {
     const now = this.now();
     const policies = new Map<string, DispatchPolicyConfig>();
     const found: Due[] = [];
+    let escalated = false;
     for (const wo of store.listOpenWorkOrders(appId)) {
       if (wo.status !== 'needs_human' && wo.status !== 'ready_review') continue;
       if (this.running.has(wo.id)) continue;
       const dispatch = policies.get(wo.appId) ?? resolvePolicy(wo.appId).dispatch;
       policies.set(wo.appId, dispatch);
-      const step = planRecovery(store, wo, dispatch, now);
+      const step = this.plan(wo, dispatch);
+      if (!escalated && isExhausted(step)) escalated = this.escalate(wo, step);
       if (!step?.action || !step.nextAt) continue;
       found.push({
         wo, step, dispatch, at: Date.parse(step.nextAt), group: sharedGroup(wo, step, dispatch),
@@ -199,6 +242,11 @@ export class WorkRecovery {
     const chain = runs.slice(Math.max(0, runs.findLastIndex(run => !isAutomaticRun(run))));
     return chain.flatMap(run => run.error ? [run.error.split('\n', 1)[0]!.slice(0, 200)] : []);
   }
+}
+
+/** Recovery had its chances, or the environment refused. A person's edit, a revert or an empty budget is no fault. */
+function isExhausted(step: RecoveryStep | null): step is RecoveryStep {
+  return step?.state === 'stopped' && (step.reason === 'attempts' || step.reason === 'environment');
 }
 
 function recoveryPrompt(note: string, earlier: readonly string[]) {

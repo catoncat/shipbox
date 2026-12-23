@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseAppId, parseFeedbackKind } from '@shipbox/core';
+import { adoptRepairCommand } from './cmd-daemon-repair';
 import {
   AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, bindDaemonRepo, buildSystemdUserUnit, createDaemonLogger,
   createInboxAdminClient, DaemonStore, DaemonUsageError, getLaunchAgentStatus, getLiveSidecarWorker, installLaunchAgent, LAUNCH_AGENT_LABEL,
@@ -99,6 +100,7 @@ export function printDaemonHelp(): void {
       '  uninstall                 Bootout and remove the LaunchAgent plist',
       '  start | stop | status     Manage LaunchAgent service state and probe local HTTP health',
       '  restart                   Hot-restart preserving detached workers, or drain active ones (--drain, --force, --cancel, --json)',
+      '  adopt-repair <branch>     Check a self-heal repair, switch the running daemon to it, and go back if it does not recover',
       '  logs                      Show recent shipboxd stdout/stderr logs (--tail <n>)',
       '  work-orders               List or inspect local WorkOrders (--app, --status, --kind, --open, --q, --id, --limit, --offset, --full, --json)',
       '  bind-repo <appId> <path>  Save explicit appId -> repoPath mapping in ~/.config/shipbox/daemon.json',
@@ -592,7 +594,7 @@ const DAEMON_SUBCOMMANDS: Readonly<Record<string, (argv: readonly string[]) => n
   'run-acp': runDaemonRunAcpSubcommand, cancel: runDaemonCancelSubcommand, attach: runDaemonAttachSubcommand,
   ship: runDaemonShipSubcommand, analyze: runDaemonAnalyzeSubcommand, policy: runDaemonPolicySubcommand,
   install: runDaemonInstallSubcommand, 'work-orders': runDaemonWorkOrdersSubcommand,
-  'bind-repo': runDaemonBindRepoSubcommand, logs: runDaemonLogsSubcommand,
+  'bind-repo': runDaemonBindRepoSubcommand, logs: runDaemonLogsSubcommand, 'adopt-repair': adoptRepairCommand,
 };
 
 async function dispatchDaemonSubcommand(argv: readonly string[]): Promise<number> {

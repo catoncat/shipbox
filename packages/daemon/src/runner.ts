@@ -24,6 +24,7 @@ import { resolveRepoRootForApp } from './repo';
 import { transitionWorkOrder } from './work-order-transitions';
 import { evaluateSplitSchedule } from './work-order-split-schedule';
 import { ShipboxSelfHealer } from './self-heal';
+import { repairedAt } from './self-repair';
 import {
   dismissSelfHealSession, focusSelfHealSession, readSelfHealStatus, type SelfHealStatusSnapshot,
 } from './self-heal-status';
@@ -83,6 +84,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     getRunner: () => resolvePolicy(app).dispatch.runner,
     getDaemonRepoPaths: () => readConfig().repoPaths,
     getHttpPort: () => http?.port ?? port,
+    isRecovering: id => resolvePolicy(id).dispatch.autoRecover,
   });
   const healer = dryRun || noRex ? null : makeHealer();
   const onIncident = healer?.reportIncident.bind(healer);
@@ -170,6 +172,11 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const recovery = new WorkRecovery({
     ...local, inbox, appId, workerManager, resolvePolicy, resolveRepoRoot,
     paused: () => stopping || !!restart,
+    repairedAt: fault => repairedAt(homeDir, fault),
+    onExhausted: healer ? async incident => {
+      const { outcome } = await healer.reportIncident(incident);
+      return !['failed', 'skipped_busy', 'skipped_rate_limit', 'skipped_quota_exhausted'].includes(outcome);
+    } : undefined,
   });
   const reconciler = new DaemonReconciler({
     recover: () => recovery.runOnce(),

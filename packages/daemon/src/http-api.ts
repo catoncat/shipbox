@@ -259,13 +259,13 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       lastEventAt: rt.lastEventAt, ...counts,
       draining: Boolean(rt.draining),
       drainRequestedAt: rt.drainRequestedAt || undefined, activeWorkers,
-      selfHeal: sh ? { enabled: sh.enabled, activeSession: sh.activeSession, recentIncidentCount: sh.recentIncidentCount } : undefined,
+      selfHeal: sh ? { enabled: sh.enabled, activeSession: sh.activeSession, recentIncidentCount: sh.recentIncidentCount, lastRepair: sh.lastRepair } : undefined,
     });
   });
 
   app.get('/api/self-heal', async c => {
     if (!deps.getSelfHealStatus) {
-      return c.json({ ok: true, enabled: false, activeSession: null, recentIncidents: [], recentIncidentCount: 0 });
+      return c.json({ ok: true, enabled: false, activeSession: null, recentIncidents: [], recentIncidentCount: 0, lastRepair: null });
     }
     const status = await deps.getSelfHealStatus({ fresh: true });
     return c.json({ ok: true, ...status });

@@ -32,6 +32,13 @@ export const isAutomaticRun = (run: Pick<WorkOrderRun, 'trigger'>) => run.trigge
 /** Null when the run ended without an error text, for example after a provider warning in the reply. */
 const runCause = (run: WorkOrderRun) => run.error ? errorIssueCode(run.error) : null;
 
+/** The same fault in another order, or in a later run, has the same key. */
+export function faultKey(appId: string, step: Pick<RecoveryStep, 'cause'>, error: string | null) {
+  const line = (error ?? '').trim().split('\n', 1)[0]!.toLowerCase()
+    .replace(/\bwo_[\w-]+/g, '<order>').replace(/(?:\/[\w.@-]+){2,}/g, '<path>').replace(/\b[0-9a-f]{7,64}\b/g, '#').replace(/\d+/g, '#');
+  return JSON.stringify([appId, step.cause, line.slice(0, 200)]);
+}
+
 export const sharedCause = (step: RecoveryStep) => SHARED_CAUSES.has(step.cause);
 
 interface Facts {
@@ -128,13 +135,14 @@ export function planRecovery(store: DaemonStoreApi, wo: WorkOrderRecord, policy:
   });
   const common = { cause, attempt: chain.length };
   const stop = (reason: WorkOrderRecoveryStop): RecoveryStep => ({ ...common, state: 'stopped', action: null, nextAt: null, reason });
+  const spent = chain.reduce((sum, run) => sum + Math.max(0, run.costCny ?? 0), 0);
+  // Checked first: an order that used up its money gets no repair and no extra run either.
+  if (spent >= policy.recoverBudgetCny && !(typeof step === 'object' && step.action === 'ship')) return stop('budget');
   if (typeof step === 'string') return stop(step);
   if (tried >= (step.limit ?? Infinity)) return stop('attempts');
   if (chain.filter(run => !WAITING_CAUSES.has(runCause(run) ?? 'failed')).length >= MAX_WORKING_RUNS) return stop('attempts');
   const endedAt = Date.parse(last.endedAt);
   if (now - endedAt > (WAITING_CAUSES.has(cause) ? 10 : 3) * DAY) return stop('stale');
-  const spent = chain.reduce((sum, run) => sum + Math.max(0, run.costCny ?? 0), 0);
-  if (step.action !== 'ship' && spent >= policy.recoverBudgetCny) return stop('budget');
   return {
     ...common, action: step.action, state: cause === 'main_broken' ? 'waiting_main' : 'scheduled',
     nextAt: new Date(endedAt + Math.min(MAX_WAIT_MS, step.waitMs * 2 ** tried)).toISOString(),

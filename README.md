@@ -4,6 +4,10 @@
 
 Collect annotated feedback inside a web app, investigate it from your editor and reply in the same thread. Shipbox stores reports in a self-hosted Bun + SQLite inbox. You can use it without an AI account.
 
+![A report goes from the widget in your web app to a self-hosted inbox. You read the evidence and reply from your editor through the CLI or MCP. An optional local daemon can start a coding agent in a separate Git worktree.](docs/images/how-shipbox-works.svg)
+
+The web app, inbox and editor are enough to collect and answer feedback. The daemon and coding agent on the right are optional.
+
 ## Try a report locally
 
 Install [Bun](https://bun.sh) and Git, then run

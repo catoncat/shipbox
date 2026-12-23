@@ -2,7 +2,7 @@ import type {
   WorkOrderAction, WorkOrderActionInfo, WorkOrderIssue, WorkOrderIssueCode, WorkOrderTakeover,
 } from './client';
 import { detectAcpSoftFailure, QUOTA_ERR_RE, terminalAcpError } from './execution';
-import { isRexHandoffRef } from './rex-live';
+import { isHandoffRef } from './handoff-window';
 import { resolvePrimaryThreadId } from './work-order-state';
 import {
   closedParentBlocker, deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker, type Blocker,
@@ -31,13 +31,13 @@ export function triageBlocker(wo: WorkOrderRecord) {
 }
 
 export function followUpBlocker(wo: WorkOrderRecord) {
-  if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '该工单已结束，无需再发起 Rex 跟进。');
-  return wo.activeRunId && !isRexHandoffRef(wo.sessionRef) ? block('worker_active', '该工单正在后台执行中，暂不能在 Rex 重复跟进。') : null;
+  if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '该工单已结束，无需再发起跟进。');
+  return wo.activeRunId && !isHandoffRef(wo.sessionRef) ? block('worker_active', '该工单正在后台执行中，暂不能重复跟进。') : null;
 }
 
 export function shipBlocker(store: DaemonStoreApi, wo: WorkOrderRecord) {
   if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '工单已结束，不能再次合入部署。');
-  const takenOver = wo.status === 'in_progress' && (wo.manualControl || isRexHandoffRef(wo.sessionRef));
+  const takenOver = wo.status === 'in_progress' && (wo.manualControl || isHandoffRef(wo.sessionRef));
   return ['in_progress', 'queued', 'verifying'].includes(wo.status) && !takenOver
     ? block('work_order_active', `工单 ${wo.id} 当前处于 ${wo.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`) : splitExecutionBlocker(store, wo);
 }
@@ -146,12 +146,13 @@ export function workOrderActions(ctx: ActionContext, wo: WorkOrderRecord): WorkO
   });
 }
 
-const TAKEOVER_CLOSED = /Rex 接管窗口已关闭/;
+/** "<program> 接管窗口已关闭", as the reconciler writes it. "无法确认原接管窗口已关闭" proves nothing. */
+const TAKEOVER_CLOSED = /\S 接管窗口已关闭/;
 
 export function workOrderTakeover(wo: WorkOrderRecord): WorkOrderTakeover | null {
   if (isTerminalWorkOrderStatus(wo.status)) return null;
   if (TAKEOVER_CLOSED.test(wo.workerError ?? '')) return 'closed';
-  return isRexHandoffRef(wo.sessionRef) ? 'open' : null;
+  return isHandoffRef(wo.sessionRef) ? 'open' : null;
 }
 
 const ERROR_CODES: ReadonlyArray<readonly [WorkOrderIssueCode, RegExp]> = [

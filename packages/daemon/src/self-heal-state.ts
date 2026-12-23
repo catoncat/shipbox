@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { RexWindow } from './rex-live';
+import type { HandoffWindow } from './handoff-window';
 
-interface PersistedActiveSession extends RexWindow {
+interface PersistedActiveSession extends HandoffWindow {
   readonly blockId: string;
   readonly openedAtMs: number;
   readonly lastAppendedAtMs: number;

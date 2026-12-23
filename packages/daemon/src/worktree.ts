@@ -3,7 +3,8 @@ import path from 'node:path';
 import { parseRepoShipboxConfig } from '@shipbox/core';
 import { classifyDeployFailure } from './deploy-classifier';
 import type { ExecCmdFn } from './exec';
-import { isRexHandoffRef, rexHandoffProbe } from './rex-live';
+import { handoffProbe, resolveHandoffHost } from './handoff-host';
+import { isHandoffRef, type HandoffHost } from './handoff-window';
 import type { DaemonLogger } from './types';
 
 export const sanitizeWorktreeSeg = (raw: string) =>
@@ -216,6 +217,7 @@ interface CleanupWorktreeOptions {
   readonly baseHead?: string | null;
   readonly expectedHead?: string | null;
   readonly sessionRef?: string | null;
+  readonly handoffHost?: HandoffHost | null;
   readonly assertOwner?: () => void;
   readonly execCmd: ExecCmdFn;
   readonly logger?: DaemonLogger;
@@ -236,9 +238,9 @@ export async function cleanupWorktreeIfSafe(opts: CleanupWorktreeOptions): Promi
   const { homeDir, repoRoot, worktreePath, branchName, execCmd, expectedHead, assertOwner } = opts;
   const keep = (reason: CleanupReason, mergedIntoHead = false) => ({ cleaned: false, reason, mergedIntoHead });
   if (!isManagedWorktreePath(homeDir, worktreePath)) return keep('outside_managed_root');
-  // A Rex caller still needs its working directory after the ship command returns.
+  // An agent in a handoff window still needs its working directory after the ship command returns.
   const ref = opts.sessionRef ?? null;
-  if (isRexHandoffRef(ref) && await rexHandoffProbe(homeDir, execCmd)(ref, null) !== 'closed') {
+  if (isHandoffRef(ref) && await handoffProbe(resolveHandoffHost(opts))(ref, null) !== 'closed') {
     return keep('kept_in_use');
   }
   return withRepoWorktreeLock<WorktreeCleanupResult>(repoRoot, async () => {

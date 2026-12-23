@@ -9,7 +9,8 @@ import type { FeedbackDetail } from './triage-prompt';
 import type { InboxAdminClient } from './inbox-client';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { dropSupersededRefs } from './recovery-rebuild';
-import { isRexHandoffRef, latestRexOwnerRef, rexHandoffProbe } from './rex-live';
+import { handoffProbe, resolveHandoffHost } from './handoff-host';
+import { isHandoffRef, latestHandoffOwnerRef, type HandoffHost } from './handoff-window';
 import { isRepoShipLockHeld } from './ship-isolated';
 import type {
   DaemonLogger, DaemonStoreApi, SelfHealIncidentHandler, WorkOrderRecord,
@@ -103,7 +104,7 @@ export interface DaemonReconcilerOptions {
   readonly store: DaemonStoreApi; readonly inbox: InboxAdminClient | null; readonly homeDir: string;
   readonly appId?: string; readonly resolveRepoRoot?: (appId: string) => string | null;
   readonly listCloudFeedback?: (filter?: CloudFeedbackFilter) => Promise<readonly CloudState[]>;
-  readonly rexBin?: string | null; readonly rexGraceMs?: number;
+  readonly rexBin?: string | null; readonly rexGraceMs?: number; readonly handoffHost?: HandoffHost | null;
   readonly execCmd?: ExecCmdFn; readonly logger?: DaemonLogger; readonly nowFn?: () => number;
   readonly baseBackoffMs?: number; readonly onIncident?: SelfHealIncidentHandler;
   readonly costSyncIntervalMs?: number; readonly enableCostSync?: boolean;
@@ -193,7 +194,7 @@ export class DaemonReconciler {
   }
 
   async reconcileClosedWorktrees(): Promise<number> {
-    const { store, appId, homeDir, resolveRepoRoot, logger } = this.opts;
+    const { store, appId, homeDir, resolveRepoRoot } = this.opts;
     if (!resolveRepoRoot) return 0;
     const execCmd = this.opts.execCmd ?? defaultExecCmd;
     const filterBase = appId ? { appId } : {};
@@ -206,7 +207,7 @@ export class DaemonReconciler {
     for (const wo of closedWithWt) {
       const repoRoot = resolveRepoRoot(wo.appId);
       if (!repoRoot || isRepoShipLockHeld(repoRoot, homeDir)) continue;
-      const { cleanup } = await cleanupWorkOrderWorktreeIfSafe(wo, { homeDir, repoRoot, store, execCmd, logger });
+      const { cleanup } = await cleanupWorkOrderWorktreeIfSafe(wo, { ...this.opts, repoRoot });
       if (cleanup?.cleaned) {
         cleaned++;
         await dropSupersededRefs(new Git(repoRoot, execCmd), wo.id);
@@ -216,18 +217,20 @@ export class DaemonReconciler {
   }
 
   async reconcileRexWorkOrders(): Promise<number> {
-    const { store, appId, homeDir, resolveRepoRoot, logger } = this.opts;
+    const { store, appId, homeDir, resolveRepoRoot } = this.opts;
     const execCmd = this.opts.execCmd ?? defaultExecCmd;
-    const rexOwned = store.listOpenWorkOrders(appId).filter(wo => isRexHandoffRef(wo.sessionRef) && (
+    const rexOwned = store.listOpenWorkOrders(appId).filter(wo => isHandoffRef(wo.sessionRef) && (
       wo.status === 'in_progress' || (wo.manualControl && (wo.status === 'needs_info' || wo.status === 'ready_review'))
     ));
     const rexFollowed = [
       ...store.listWorkOrders({ ...(appId ? { appId } : {}), status: 'collected' }),
       ...store.listOpenWorkOrders(appId).filter(wo => wo.status === 'needs_human'),
-    ].filter(wo => !wo.manualControl && !wo.activeRunId && isRexHandoffRef(wo.sessionRef));
+    ].filter(wo => !wo.manualControl && !wo.activeRunId && isHandoffRef(wo.sessionRef));
     if (rexOwned.length === 0 && rexFollowed.length === 0) return 0;
 
-    const probe = rexHandoffProbe(homeDir, execCmd, this.opts.rexBin);
+    const host = resolveHandoffHost(this.opts);
+    const probe = handoffProbe(host);
+    const closed = `${host?.name ?? 'Rex'} 接管窗口已关闭`;
     const nowMs = (this.opts.nowFn ?? Date.now)();
     const graceMs = Math.max(0, this.opts.rexGraceMs ?? DEFAULT_REX_DEAD_GRACE_MS);
     let converged = 0;
@@ -269,13 +272,13 @@ export class DaemonReconciler {
             workerSummary: appendNoteOnce(current.workerSummary, '[检测到分支已合入主分支，自动收敛结单]'),
             updateStatusPayload: { status: 'resolved', resolutionNote: reporterNote('mergedUnconfirmed', { title: current.title }) },
           });
-          await cleanupWorkOrderWorktreeIfSafe(workOrder, { homeDir, repoRoot, store, execCmd, logger });
+          await cleanupWorkOrderWorktreeIfSafe(workOrder, { ...this.opts, repoRoot });
           converged++;
           continue;
         }
       }
       if (nowMs - Date.parse(wo.updatedAt) < graceMs) continue;
-      const ownerRef = wo.manualControl ? latestRexOwnerRef(store, wo.id) : null;
+      const ownerRef = wo.manualControl ? latestHandoffOwnerRef(store, wo.id) : null;
       if (await probe(wo.sessionRef, ownerRef) !== 'closed') continue;
 
       const ahead = !wo.manualControl && !wtDirty && branchSha && repo
@@ -283,10 +286,10 @@ export class DaemonReconciler {
       const partial = !wo.manualControl && wtDirty && effectiveWt ? await capturePartialWorktreeSummary(effectiveWt, execCmd) : null;
       const current = store.getWorkOrder(wo.id);
       if (!sameExecution(wo, current)) continue;
-      const note = ahead > 0 ? `[Rex 接管窗口已关闭，分支 ${branchName} 有 ${ahead} 笔提交待验收]` : partial;
-      const error = current.manualControl ? 'Rex 接管窗口已关闭，请恢复接管或确认交还自动开发。'
-        : wtDirty ? 'Rex 接管窗口已关闭，worktree 存在未提交改动，请重新接管提交后上线'
-        : 'Rex 接管窗口已关闭，尚未检测到待合入提交，请重新接管或重跑';
+      const note = ahead > 0 ? `[${closed}，分支 ${branchName} 有 ${ahead} 笔提交待验收]` : partial;
+      const error = current.manualControl ? `${closed}，请恢复接管或确认交还自动开发。`
+        : wtDirty ? `${closed}，worktree 存在未提交改动，请重新接管提交后上线`
+        : `${closed}，尚未检测到待合入提交，请重新接管或重跑`;
       transitionWorkOrder(store, {
         id: wo.id, appId: wo.appId, title: current.title, track: current.track, worktreePath: effectiveWt,
         status: ahead > 0 ? 'ready_review' : 'needs_human', sessionRef: current.manualControl ? current.sessionRef : current.acpSessionId,
@@ -324,7 +327,7 @@ export class DaemonReconciler {
         continue;
       }
       if (!run) {
-        if (wo.manualControl || isRexHandoffRef(wo.sessionRef)) continue;
+        if (wo.manualControl || isHandoffRef(wo.sessionRef)) continue;
         if (wo.status !== 'in_progress' && wo.status !== 'verifying' && !(wo.status === 'queued' && wo.triageRoute === 'auto_acp')) continue;
         if (startup && wo.status === 'queued' && wo.triageRoute === 'auto_acp' && !wo.worktreePath
           && !wo.acpSessionId && !isWorkerActive(wo.id) && store.runs.list(wo.id).length === 0 && this.opts.resumeQueuedWorkOrder) {

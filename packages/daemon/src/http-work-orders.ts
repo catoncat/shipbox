@@ -13,7 +13,7 @@ import { parseSplitProposal, SplitError } from './work-order-split';
 import { actionBlocker, drainBlocker, type ActionContext } from './work-order-eligibility';
 import type { WorkOrderAction } from './client';
 import { isSplitParent } from './work-order-split-schedule';
-import { isRexHandoffRef } from './rex-live';
+import { isHandoffRef } from './handoff-window';
 import { flushCloudOutbox } from './cloud-outbox';
 import { applyReportedStatus, collectWorkOrderThreadIds, resolvePrimaryThreadId, sameExecution } from './work-order-state';
 import { WORK_ORDER_STATUSES, type WorkOrderRecord, type WorkOrderStatus } from './types';
@@ -247,7 +247,7 @@ export function registerWorkOrderActions(
     const workerActive = actionContext().workerActive(wo.id);
     const isReqOrder = freshWo.kind === 'requirement' || freshWo.status === 'collected';
     const nextLocalStatus: WorkOrderStatus = mapped.local === 'in_progress'
-      && (isReqOrder || (!workerActive && !freshWo.manualControl && !isRexHandoffRef(freshWo.sessionRef)))
+      && (isReqOrder || (!workerActive && !freshWo.manualControl && !isHandoffRef(freshWo.sessionRef)))
         ? (isReqOrder ? 'collected' : 'needs_human')
         : mapped.local;
     const workOrder = await changeAndSync(

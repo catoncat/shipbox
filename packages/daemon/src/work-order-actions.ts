@@ -2,10 +2,11 @@ import { reporterNote } from '@shipbox/core';
 import { claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { evaluateSplitSchedule, splitExecutionBlocker, type SplitSchedule } from './work-order-split-schedule';
 import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
-import { defaultExecCmd, type ExecCmdFn } from './exec';
+import type { ExecCmdFn } from './exec';
 import { loadDaemonHooks } from './hooks';
 import { HttpApiError } from './http-helpers';
-import { appendToLiveRexBlock, isRexHandoffRef, latestRexOwnerRef, rexHandoffProbe, rexWindowRef } from './rex-live';
+import { handoffProbe, resolveHandoffHost, sendToHandoff } from './handoff-host';
+import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef, takesMessages, type HandoffHost } from './handoff-window';
 import { enqueueCloudSync } from './cloud-outbox';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 import type { InboxAdminClient } from './inbox-client';
@@ -24,6 +25,7 @@ import type { AgentRunnerKind, DispatchPolicyConfig, DaemonLogger, DaemonStoreAp
 export interface OrderAction {
   readonly workOrderId: string; readonly store: DaemonStoreApi; readonly logger: DaemonLogger;
   readonly homeDir?: string; readonly inbox?: InboxAdminClient | null; readonly execCmd?: ExecCmdFn;
+  readonly handoffHost?: HandoffHost | null;
 }
 
 export interface TriggerWorkOrderAcpWorkerOptions extends OrderAction {
@@ -86,10 +88,10 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   }
   if (opts.handback) {
     if (!wo.manualControl) throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
-    const ownerRef = latestRexOwnerRef(opts.store, wo.id);
-    const rexState = await rexHandoffProbe(homeDir, opts.execCmd ?? defaultExecCmd)(wo.sessionRef, ownerRef);
+    const ownerRef = latestHandoffOwnerRef(opts.store, wo.id);
+    const windowState = await handoffProbe(resolveHandoffHost({ ...opts, homeDir }))(wo.sessionRef, ownerRef);
     const targetRef = wo.sessionRef ?? ownerRef;
-    const state = rexState ?? (targetRef ? await loadDaemonHooks(policy.hooksModule, repoRoot)
+    const state = windowState ?? (targetRef ? await loadDaemonHooks(policy.hooksModule, repoRoot)
       .then(hooks => hooks?.onHandoffStatus?.({ workOrder: wo, targetRef, repoRoot, policy }))
       .catch(error => opts.logger.warn('Cannot verify the handoff owner', { workOrderId: wo.id, error: errMsg(error) })) : undefined);
     if (state !== 'closed') {
@@ -119,7 +121,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   const targetWo = transitionWorkOrder(opts.store, {
     id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track,
     injectedSkills: resolvedSkillIds, workerError: null,
-    ...(opts.handback || isRexHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
+    ...(opts.handback || isHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
   }, { expectedEpoch: wo.executionEpoch, reopen });
   const job = opts.workerManager.runWorkOrder(targetWo, {
     trigger: opts.trigger ?? (reopen ? 'rework' : wo.status === 'needs_info' ? 'followup' : wo.workerError ? 'retry' : 'manual'),
@@ -179,16 +181,12 @@ async function reopenInRex(
 
 export async function forwardOperatorNoteToRex(opts: OrderAction & { readonly body: string }) {
   const wo = opts.store.getWorkOrder(opts.workOrderId);
-  if (!wo?.sessionRef?.startsWith('block:')) return { delivered: false };
+  if (!wo || !takesMessages(wo.sessionRef)) return { delivered: false };
   assertExecutionEligible(opts.store, wo);
   const { homeDir, repoRoot, policy } = orderContext(opts, wo);
   if (!repoRoot) return { delivered: false };
-  const prompt = buildRexNotesPrompt(wo, [{ body: opts.body }], policy.dispatch.allowAutoShip);
-  if (!prompt) return { delivered: false };
-  const sent = await appendToLiveRexBlock({
-    homeDir, execCmd: opts.execCmd, repoRoot, blockId: wo.sessionRef, sessionId: null, prompt,
-  });
-  if (!sent.ok) return { delivered: false };
+  const line = buildRexNotesPrompt(wo, [{ body: opts.body }], policy.dispatch.allowAutoShip);
+  if (!line || !await sendToHandoff({ ...opts, homeDir, repoRoot, ref: wo.sessionRef, line })) return { delivered: false };
   const updatedWo = isTerminalWorkOrderStatus(wo.status)
     ? await reopenInRex(opts, wo, wo.sessionRef)
     : opts.store.getWorkOrder(wo.id) ?? wo;
@@ -244,7 +242,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
     const target = resolveRexTakeoverTarget(latestWo, policy.dispatch, Boolean(opts.forceNew));
     const diagnosticLines = !target.resumeSessionId && opts.inbox && threadId
       ? await opts.inbox.getFeedback(threadId).then(formatFeedbackDiagnosticsLines).catch(err => {
-        opts.logger.warn('Failed to fetch feedback diagnostics for Rex takeover', {
+        opts.logger.warn('Failed to fetch feedback diagnostics for the takeover', {
           workOrderId: latestWo.id, threadId, error: errMsg(err),
         });
         return [];
@@ -252,15 +250,15 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
     const res = await attachWorkOrderInRex({
       workOrder: latestWo, repoRoot, homeDir, forceNew: opts.forceNew,
       takeoverTarget: target,
-      ownerRef: latestWo.manualControl ? latestRexOwnerRef(opts.store, latestWo.id) : null,
+      ownerRef: latestWo.manualControl ? latestHandoffOwnerRef(opts.store, latestWo.id) : null,
       resumePrompt: effectivePrompt, autoContinue: opts.autoContinue, handedOffFromWorker,
       allowAutoShip: policy.dispatch.allowAutoShip,
       diagnosticLines,
       skillPrompt: buildSkillInjectionPrompt(skills),
       executionResolver: ctx => resolveHooksExecution(cfgPath, latestWo.appId, ctx, opts.logger),
-      execCmd: opts.execCmd,
+      execCmd: opts.execCmd, handoffHost: opts.handoffHost,
     });
-    const windowRef = rexWindowRef(res.rexWindowId);
+    const windowRef = handoffWindowRef(res.rexWindowId);
     const rexMeta = res.outcome === 'woke_existing'
       ? undefined
       : { acpSessionId: res.acpSessionId, workerRunner: res.runner, workerModel: res.model ?? null };
@@ -269,10 +267,10 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
   } catch (err) {
     if (handedOffFromWorker) {
       const current = opts.store.getWorkOrder(wo.id);
-      if (current && current.executionEpoch === wo.executionEpoch && (current.status === 'in_progress' || current.status === 'verifying') && !isRexHandoffRef(current.sessionRef)) {
+      if (current && current.executionEpoch === wo.executionEpoch && (current.status === 'in_progress' || current.status === 'verifying') && !isHandoffRef(current.sessionRef)) {
         transitionWorkOrder(opts.store, {
           id: current.id, appId: current.appId, title: current.title, status: 'needs_human', track: current.track,
-          workerError: `移交 Rex 失败：${errMsg(err)}`,
+          workerError: `移交 ${resolveHandoffHost({ ...opts, homeDir })?.name ?? 'Rex'} 失败：${errMsg(err)}`,
         }, { expectedEpoch: wo.executionEpoch, eventKind: 'run_failed' });
       }
     }

@@ -22,7 +22,7 @@ import type { RunRequirementDigestResult } from './requirement-digest';
 import type { RunRequirementResearchResult } from './requirement-research';
 import type { RunSingleFeedbackTriageResult } from './plugin-acp-triage';
 import type { AttachWorkOrderInRexResult } from './plugin-rex';
-import type { OpenBacklogAnalysisResult } from './rex-live';
+import type { OpenBacklogAnalysisResult } from './handoff-analysis';
 import type { AnalyzeRequirementsRexResult } from './inbox-actions';
 import type { ShipWorkOrderResult } from './ship';
 import type { AttachWorkOrderRexOptions, ShipWorkOrderActionOptions, SplitWorkOrderActionResult, TriggerWorkOrderAcpWorkerOptions } from './work-order-actions';

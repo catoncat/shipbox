@@ -5,6 +5,7 @@ import { resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { extractUserFacingResolutionNote } from './ship';
 import { emitSelfHealIncident } from './self-heal';
+import type { HandoffHost } from './handoff-window';
 import type { DaemonLogger, DaemonStoreApi, SelfHealIncidentHandler, SplitProposal, WorkOrderRecord } from './types';
 import { parseSplitProposal, planFingerprint, SplitError, validateSplitPlanForStore } from './work-order-split';
 import { closeWorkOrderAndSyncCloud, flushCloudOutbox } from './cloud-outbox';
@@ -284,7 +285,10 @@ export async function persistWorkerFailure(opts: InterruptedRun & { execCmd: Exe
 
 export async function cleanupWorkOrderWorktreeIfSafe(
   wo: WorkOrderRecord,
-  opts: { readonly repoRoot: string; readonly store: DaemonStoreApi; readonly homeDir?: string; readonly execCmd?: ExecCmdFn; readonly logger?: DaemonLogger },
+  opts: {
+    readonly repoRoot: string; readonly store: DaemonStoreApi; readonly homeDir?: string; readonly execCmd?: ExecCmdFn; readonly logger?: DaemonLogger;
+    readonly handoffHost?: HandoffHost | null;
+  },
 ): Promise<{ readonly workOrder: WorkOrderRecord; readonly cleanup: WorktreeCleanupResult | null }> {
   const { store } = opts;
   const assertOwner = () => {
@@ -299,7 +303,7 @@ export async function cleanupWorkOrderWorktreeIfSafe(
     if (!wo.worktreePath) return { workOrder: current, cleanup: null };
     const cleanup = await cleanupWorktreeIfSafe({
       homeDir: opts.homeDir ?? resolveHomeDir(), repoRoot: opts.repoRoot, worktreePath: wo.worktreePath, sessionRef: wo.sessionRef, assertOwner,
-      branchName: sanitizeWorktreeBranch(wo.id), execCmd: opts.execCmd ?? defaultExecCmd, logger: opts.logger,
+      branchName: sanitizeWorktreeBranch(wo.id), execCmd: opts.execCmd ?? defaultExecCmd, logger: opts.logger, handoffHost: opts.handoffHost,
     });
     const workOrder = cleanup.cleaned
       ? updateWorkOrderMetadata(store, wo.id, { worktreePath: null }, wo.executionEpoch) : current;

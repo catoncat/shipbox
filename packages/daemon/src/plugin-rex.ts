@@ -2,14 +2,15 @@ import { reporterNote } from '@shipbox/core';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { errMsg, resolveHomeDir } from './env';
-import { defaultExecCmd } from './exec';
 import { cleanOneLine } from './feedback-media';
 import { formatOperatorNotes, formatReporterNotes, type OperatorNote } from './operator-notes';
 import { triageDirectRex, type AcpTriagePluginOptions } from './plugin-acp-triage';
 import { resolvePolicyForApp, type RexInteractiveRunner, type RexTakeoverTarget } from './policy';
 import { existingDirectory } from './repo';
 import { formatResearchBriefContext } from './requirement-research';
-import { appendToLiveRexBlock, buildAgyTrustedWorkspaceArgs, latestRexOwnerRef, rexClient, rexHandoffProbe, resolveRexBinary, type RexOptions } from './rex-live';
+import { handoffProbe, requireHandoffHost, resolveHandoffHost, sendToHandoff, type HandoffHostOptions } from './handoff-host';
+import { handoffWindowRef, latestHandoffOwnerRef, takesMessages } from './handoff-window';
+import { agyLauncher, buildAgyTrustedWorkspaceArgs, piCommand, type InteractiveAgentOptions } from './interactive-agent';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
 import { resolveDaemonDbPath } from './store';
 import type { DaemonEvent, DaemonPlugin, DispatchResult, TriageDecision, WorkOrderRecord } from './types';
@@ -20,8 +21,12 @@ import { sanitizeWorktreeBranch } from './worktree';
 export { defaultExecCmd, type ExecCmdFn, type ExecCmdResult } from './exec';
 export { resolveRepoRootForApp } from './repo';
 export * from './rex-live';
+export * from './handoff-window';
+export * from './handoff-host';
+export * from './handoff-analysis';
+export * from './interactive-agent';
 
-export interface RexPluginOptions extends RexOptions, AcpTriagePluginOptions {
+export interface RexPluginOptions extends HandoffHostOptions, InteractiveAgentOptions, AcpTriagePluginOptions {
   readonly autoWakeRex?: boolean;
   readonly nowFn?: () => number;
 }
@@ -59,15 +64,15 @@ export function createRexAgyCodexPlugin(options: RexPluginOptions): DaemonPlugin
       const blockId = owner?.sessionRef;
       if (owner?.manualControl) {
         const repoRoot = decision.repoRoot ?? owner.worktreePath;
-        if (ev.eventType === 'feedback.replied' && repoRoot && blockId?.startsWith('block:') && autoWake && policy.mode !== 'notify') {
-          const sent = await appendToLiveRexBlock({
-            ...options, repoRoot, blockId,
-            prompt: `[Shipbox 反馈补充回复] ${threadId}：${cleanOneLine(ev.payload.bodyPreview, 240)}。请查看完整反馈，按人工安排继续。`,
+        if (ev.eventType === 'feedback.replied' && repoRoot && takesMessages(blockId) && autoWake && policy.mode !== 'notify') {
+          const sent = await sendToHandoff({
+            ...options, repoRoot, ref: blockId,
+            line: `[Shipbox 反馈补充回复] ${threadId}：${cleanOneLine(ev.payload.bodyPreview, 240)}。请查看完整反馈，按人工安排继续。`,
           });
-          if (sent.ok) {
+          if (sent) {
             if (owner.status === 'needs_info') {
               claimWorkOrderExecution(store, workOrderId, {
-                ownerKind: 'rex', ownerRef: latestRexOwnerRef(store, workOrderId) ?? blockId,
+                ownerKind: 'rex', ownerRef: latestHandoffOwnerRef(store, workOrderId) ?? blockId,
                 acpSessionId: owner.acpSessionId, workerModel: owner.workerModel,
                 sessionRef: blockId, trigger: 'followup', expectedEpoch: owner.executionEpoch, status: 'in_progress',
               });
@@ -96,9 +101,13 @@ export function createRexAgyCodexPlugin(options: RexPluginOptions): DaemonPlugin
       if (!autoWake) return park('未启用自动唤起 Rex，请手动接管。');
       const repoRoot = decision.repoRoot;
       if (!repoRoot) return park('未找到项目目录。');
-      const rexBin = options.rexBin === undefined ? resolveRexBinary(homeDir) : options.rexBin;
-      if (!rexBin) return park('未找到 Rex。');
-      const rex = rexClient({ ...options, rexBin }, repoRoot, appId);
+      const host = resolveHandoffHost({ ...options, homeDir });
+      if (!host) return park('未找到 Rex。');
+      const windows = host.connect(repoRoot, appId);
+      const append = async (ref: string, prompt: string, sessionId?: string | null) => {
+        const { target } = await windows.find(ref, sessionId);
+        return target && (await windows.send(target, prompt)).ok ? target : null;
+      };
       const skills = injectedSkills?.length ? buildSkillInjectionPrompt(resolveSkillsForRoute({
         route: route ?? 'escalate_rex', policySkills: injectedSkills, catalog: options.skillsCatalog ?? discoverInstalledSkills(homeDir),
       })) : '';
@@ -107,22 +116,22 @@ export function createRexAgyCodexPlugin(options: RexPluginOptions): DaemonPlugin
       let pane;
       try {
         if (route === 'append_rex' && targetRexBlockId) {
-          pane = await rex.append(targetRexBlockId, intakePrompt(ev, decision, skills, true), decision.targetRexSessionId);
+          pane = await append(targetRexBlockId, intakePrompt(ev, decision, skills, true), decision.targetRexSessionId);
         }
         if (!pane) {
           const prompt = intakePrompt(ev, decision, skills, false);
           const warm = orch?.rexBlockId && path.resolve(orch.repoRoot) === path.resolve(repoRoot)
-            ? await rex.append(orch.rexBlockId, prompt) : null;
+            ? await append(orch.rexBlockId, prompt) : null;
           outcome = warm ? 'woke_existing' : 'spawned_new';
-          pane = warm ?? await rex.spawn(`反馈总控 · ${appId}`, [await rex.launcher(), '-i', prompt], false);
+          pane = warm ?? await windows.open(`反馈总控 · ${appId}`, [await agyLauncher({ ...options, homeDir }, { appId }), '-i', prompt], false);
         }
       } catch (e) {
-        return park(`Rex 交付失败：${errMsg(e)}`);
+        return park(`${host.name} 交付失败：${errMsg(e)}`);
       }
 
       const rexBlockId = pane.blockId;
       const rexWindowId = pane.windowId ?? (outcome === 'woke_existing' ? orch?.rexWindowId ?? null : null);
-      const sessionRef = rexBlockId ?? rexWindowId;
+      const sessionRef = rexBlockId ?? handoffWindowRef(rexWindowId);
       const order = owner ?? transitionWorkOrder(store, {
         id: workOrderId, appId, title: decision.title, status: 'in_progress', track: decision.track, threadIds: [threadId],
       });
@@ -147,7 +156,7 @@ export function createRexAgyCodexPlugin(options: RexPluginOptions): DaemonPlugin
   };
 }
 
-export interface AttachWorkOrderInRexOptions extends RexOptions {
+export interface AttachWorkOrderInRexOptions extends HandoffHostOptions, InteractiveAgentOptions {
   readonly workOrder: WorkOrderRecord; readonly repoRoot: string;
   readonly ownerRef?: string | null;
   readonly forceNew?: boolean; readonly skillPrompt?: string;
@@ -207,22 +216,22 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
   const cwd = worktree ?? opts.repoRoot;
   const label = `接管 · ${wo.appId}`;
 
-  const rex = rexClient(opts, cwd, wo.appId);
-  if ((!opts.forceNew || wo.manualControl) && wo.sessionRef?.startsWith('block:')) {
-    const { target, complete } = await rex.find(wo.sessionRef);
+  const host = requireHandoffHost(opts);
+  const windows = host.connect(cwd, wo.appId);
+  if ((!opts.forceNew || wo.manualControl) && takesMessages(wo.sessionRef)) {
+    const { target, complete } = await windows.find(wo.sessionRef);
     if (target) {
-      await rex.focus(target).catch(() => {});
+      await windows.focus(target).catch(() => {});
       const prompt = opts.resumePrompt?.trim();
-      if (prompt && (await rex.send(target, prompt)).exitCode !== 0) throw new Error('未能送达原 Rex 窗口，请检查后重试。');
+      if (prompt && !(await windows.send(target, prompt)).ok) throw new Error(`未能送达原 ${host.name} 窗口，请检查后重试。`);
       return { outcome: 'woke_existing', rexWindowId: target.windowId, rexBlockId: target.blockId, acpSessionId: wo.acpSessionId };
     }
     if (wo.manualControl && !complete) throw new Error('无法确认原接管窗口已关闭，请稍后再试。');
   }
   if (wo.manualControl && !isTerminalWorkOrderStatus(wo.status)) {
-    const probe = rexHandoffProbe(opts.homeDir ?? resolveHomeDir(), opts.execCmd ?? defaultExecCmd, opts.rexBin);
-    const state = await probe(wo.sessionRef, opts.ownerRef ?? null);
+    const state = await handoffProbe(host)(wo.sessionRef, opts.ownerRef ?? null);
     if (state !== 'closed') throw new Error(state === 'open'
-      ? '原接管窗口仍在，请回到 Rex 继续，或关闭原窗口后重新接管。'
+      ? `原接管窗口仍在，请回到 ${host.name} 继续，或关闭原窗口后重新接管。`
       : '无法确认原接管窗口已关闭，请核对窗口后重试。');
   }
 
@@ -231,7 +240,7 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
   let effectiveAcpSessionId = resume;
   let args: string[];
   if (target.rexRunner === 'pi') {
-    args = [process.env.SHIPBOX_PI_BIN?.trim() || 'pi', ...(target.model ? ['--model', target.model] : []), '--thinking', 'high', '--approve'];
+    args = piCommand(target.model);
     if (resume) args.push('--session', resume);
     else {
       effectiveAcpSessionId = randomUUID();
@@ -241,7 +250,7 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
     args = ['env', `SHIPBOX_DAEMON_DB=${resolveDaemonDbPath(opts.homeDir)}`];
     // Fresh AGY sessions choose their own ID after launch. Resumes already have historical billing windows.
     if (!resume) args.push(`SHIPBOX_REX_WORK_ORDER_ID=${wo.id}`);
-    args.push(await rex.launcher({ order: wo, model: target.launcherModel }));
+    args.push(await agyLauncher(opts, { appId: wo.appId, workOrderId: wo.id, model: target.launcherModel ?? wo.workerModel }));
     if (worktree) args.push(...buildAgyTrustedWorkspaceArgs([worktree, opts.repoRoot]));
     if (resume) {
       if (target.model) args.push('--model', target.model);
@@ -254,7 +263,7 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
     else args.push('-i', prompt);
   }
   try {
-    const { windowId, blockId } = await rex.spawn(label, args);
+    const { windowId, blockId } = await windows.open(label, args);
     return {
       outcome: resume ? 'resumed_acp' : 'spawned_new',
       rexWindowId: windowId,

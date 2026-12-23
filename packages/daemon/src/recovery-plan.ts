@@ -1,7 +1,7 @@
 import type { WorkOrderIssueCode, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
 import { classifyDeployFailure } from './deploy-classifier';
 import { deploymentToReconcile } from './deployment-receipt';
-import { isRexHandoffRef } from './rex-live';
+import { isHandoffRef } from './handoff-window';
 import type { DaemonStoreApi, DispatchPolicyConfig, WorkOrderRecord, WorkOrderRun } from './types';
 import { errorIssueCode, workOrderIssue } from './work-order-eligibility';
 import { isSplitParent, splitExecutionBlocker } from './work-order-split-schedule';
@@ -109,7 +109,7 @@ function recoveryCause(store: DaemonStoreApi, wo: WorkOrderRecord, last: WorkOrd
  * Null means that automatic recovery does not apply. See docs/auto-recovery.md for the rules and their reasons.
  */
 export function planRecovery(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Policy, now = Date.now()): RecoveryStep | null {
-  if (!policy.autoRecover || wo.activeRunId || wo.manualControl || isRexHandoffRef(wo.sessionRef) || wo.kind === 'requirement') return null;
+  if (!policy.autoRecover || wo.activeRunId || wo.manualControl || isHandoffRef(wo.sessionRef) || wo.kind === 'requirement') return null;
   if (wo.status !== 'needs_human' && !(wo.status === 'ready_review' && policy.allowAutoShip)) return null;
   const runs = store.runs.list(wo.id);
   const last = runs.at(-1);

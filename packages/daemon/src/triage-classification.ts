@@ -4,7 +4,8 @@ import { inspectTriage } from './triage-investigation';
 import { runTriageModel, type TriageModelInput, type TriageModelResult } from './triage-model';
 import { fetchThreadImageBlocks } from './feedback-media';
 import { loadDaemonHooks, type ShipboxDaemonHooks } from './hooks';
-import { discoverLiveRexTargets, type LiveRexTarget } from './rex-live';
+import { discoverLiveRexTargets } from './handoff-host';
+import type { HandoffTarget } from './handoff-window';
 import { isMergeableWorkOrder } from './work-order-state';
 import { buildWorkOrderContext } from './work-order-context';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, findMissingSkillIds, resolveSkillsForRoute,
@@ -61,7 +62,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     && ctx.allowAutoDispatch !== false && repoRoot && policy.mode === 'acp-triage' && triage.enabled && triage.autonomousDefault
     ? new Map<string, WorkOrderRecord>() : undefined;
   const discover = ctx.discoverLiveTargets ?? discoverLiveRexTargets;
-  let targets: readonly LiveRexTarget[] | undefined;
+  let targets: readonly HandoffTarget[] | undefined;
   const liveTargets = async () => targets ??= await attempt('discoverLiveTargets', () => discover({ homeDir, appId, repoRoot })) ?? [];
   const useCli = triage.engine === 'runner' && dispatch.runner !== 'agy-acp';
   const skip = hookFailure ?? (before?.skipTriage ? 'Skipped ACP triage by policy hook'

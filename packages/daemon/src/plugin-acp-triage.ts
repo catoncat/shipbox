@@ -11,7 +11,7 @@ import { routeSplitParentReply } from './triage-split-reply';
 import { isSplitParent } from './work-order-split-schedule';
 import { formatFeedbackAttachmentsLines, formatReporterNoteBody } from './feedback-media';
 import type { loadDaemonHooks } from './hooks';
-import type { discoverLiveRexTargets } from './rex-live';
+import type { discoverLiveRexTargets } from './handoff-host';
 import { resolvePolicyForApp, selectWorkerModel } from './policy';
 import { resolveRepoRootForApp } from './repo';
 import { runRequirementDigest } from './requirement-digest';

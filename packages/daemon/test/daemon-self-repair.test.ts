@@ -92,6 +92,8 @@ test('one stopped order starts one isolated repair, and the same fault is not re
   expect(git(s.repoRoot, 'status', '--porcelain')).toBe('');
   expect((await s.healer.reportIncident(exhausted('wo_2', 'fault'))).outcome).toBe('skipped_repaired');
   expect((await s.healer.reportIncident(exhausted('wo_3', 'other'))).outcome).toBe('skipped_busy');
+  // Two workers with one error used to start self-heal. Recovery gets to try first.
+  s.store.blockedByFailure = () => ['wo_4', 'wo_5'];
   expect((await s.healer.reportIncident({ kind: 'worker_failed', appId: 'app', workOrderId: 'wo_4', error: 'boom' })).outcome).toBe('skipped_excluded');
   s.advance(8 * 24 * 3_600_000);
   expect((await s.healer.reportIncident(exhausted('wo_2', 'fault'))).outcome).toBe('spawned_new');

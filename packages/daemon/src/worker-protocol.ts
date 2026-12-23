@@ -1,0 +1,238 @@
+import { cleanOneLine } from './feedback-media';
+import { parseSplitProposal } from './work-order-split';
+import type { SplitProposalItem } from './types';
+
+export const WORKER_PROTOCOL_PROMPT = [
+  'End your reply with exactly one ```shipbox-worker JSON block using version 1. Put any implementation and verification notes before it.',
+  '```shipbox-worker',
+  '{"version":1,"action":"deliver","userSummary":"已修复列表显示问题。"}',
+  '```',
+  'Pick one action. deliver and no_code require userSummary (1–2 plain-Chinese sentences for the reporter, without internal details). no_code requires zero commits.',
+  'needs_info requires needsInfo: {"body":"<question for the reporter>","quickReplies":["<optional short answer>"]}. Leave the change unshipped.',
+  'defer requires zero commits, userSummary, and deferReason (what you investigated and why this belongs in the requirements pool). topic is optional.',
+  'For deliver, if the actual changes introduce a material risk (e.g. relaxing a lookup limit), include reviewRisk with one sentence naming the changed behavior and its consequence for independent review. Otherwise omit it.',
+  'Default: keep all related work in this single work order and implement it here; do not split small UI/style items or checklist entries into separate orders.',
+  'Decide whether to split before editing. With existing commits or local edits, keep the work and never split or reset. For independent delivery units in an untouched worktree, immediately return action split_proposal with userSummary and splitItems: [{localKey, action, title, acceptance, scopePaths, mergeRejectionReason, dependsOn?, dedupeKey?, acceptanceSource?, targetWorkOrderId?, brief?}].',
+  'Actions: spawn_ticket (max 3; every item needs non-empty acceptance, non-overlapping scopePaths and mergeRejectionReason), route_to_backlog (aggregate policy/decision items by theme, max 2), link_existing (targetWorkOrderId required), drop (audit only). Parallel is allowed only when scopePaths do not overlap and dependsOn is empty. Make zero code changes; the operator confirms before orders are created.',
+].join('\n');
+
+export interface ProofTarget {
+  readonly route: string;
+  readonly role: string;
+  readonly expectTexts: readonly string[];
+  readonly clicks: readonly string[];
+}
+
+interface WorkerNeedsInfo {
+  readonly body: string;
+  readonly quickReplies: readonly string[];
+}
+
+interface WorkerProtocolBase {
+  readonly version: 1;
+  readonly proofTarget?: Partial<ProofTarget>;
+  readonly topic?: string;
+}
+
+export type WorkerProtocolResult = WorkerProtocolBase & (
+  | { readonly action: 'deliver'; readonly userSummary: string; readonly reviewRisk?: string }
+  | { readonly action: 'no_code'; readonly userSummary: string }
+  | { readonly action: 'needs_info'; readonly needsInfo: WorkerNeedsInfo; readonly userSummary?: string }
+  | { readonly action: 'defer'; readonly userSummary: string; readonly deferReason: string }
+  | { readonly action: 'split_proposal'; readonly userSummary: string; readonly splitItems: readonly SplitProposalItem[] }
+);
+
+export type WorkerProtocolParseResult =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'invalid'; readonly reason: string }
+  | { readonly kind: 'valid'; readonly result: WorkerProtocolResult };
+
+const WORKER_FENCE_CANDIDATE = /^(?:`{3,}|~{3,})\s*shipbox-worker/i;
+const WORKER_FENCE = /^(`{3,}|~{3,})[ \t]*shipbox-worker$/;
+const JSON_TOKENS = /"(?:[^"\\]|\\[\s\S])*"|[{}[\]:,]/g;
+export const PLACEHOLDER = /^(?:<[^<>]+>|none|null|n\/a|无|tbd|todo)$/i;
+
+function readObject(value: unknown, field: string, keys: readonly string[]): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${field} must be an object`);
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some(key => !keys.includes(key))) throw new Error(`${field} has an unknown field`);
+  return record;
+}
+
+function readText(value: unknown, field: string, maxLength = Infinity): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length > maxLength) throw new Error(`Invalid ${field}`);
+  return text;
+}
+
+function readMeaningfulText(value: unknown, field: string, maxLength: number): string {
+  const text = readText(value, field, maxLength);
+  if (PLACEHOLDER.test(text)) throw new Error(`${field} contains placeholder text`);
+  return text;
+}
+
+function readTextList(value: unknown, field: string, maxLength = Infinity, maxItems = Infinity): readonly string[] {
+  if (!Array.isArray(value)) throw new Error(`${field} must be an array of strings`);
+  if (value.length > maxItems) throw new Error(`${field} accepts at most ${maxItems} strings`);
+  return value.map(item => readText(item, field, maxLength));
+}
+
+function readProofTarget(value: unknown): Partial<ProofTarget> | undefined {
+  if (value == null) return;
+  // Older v1 responses may include a free-form caption for the retired image reviewer.
+  const target = readObject(value, 'proofTarget', ['route', 'role', 'expect', 'expectTexts', 'clicks']);
+  const route = target.route == null ? undefined : readText(target.route, 'proofTarget.route');
+  if (route && !/^\/(?!\/)[^\s\\]*$/.test(route)) throw new Error('proofTarget.route must be a local path');
+  const role = target.role == null ? undefined : readText(target.role, 'proofTarget.role');
+  if (role && !/^[a-z0-9_-]+$/i.test(role)) throw new Error('proofTarget.role must be a role identifier');
+  return {
+    route, role,
+    expectTexts: target.expectTexts == null ? [] : readTextList(target.expectTexts, 'proofTarget.expectTexts'),
+    clicks: target.clicks == null ? [] : readTextList(target.clicks, 'proofTarget.clicks'),
+  };
+}
+
+function readNeedsInfo(value: unknown): WorkerNeedsInfo {
+  const info = readObject(value, 'needsInfo', ['body', 'quickReplies']);
+  return {
+    body: readMeaningfulText(info.body, 'needsInfo.body', 1000),
+    quickReplies: Object.hasOwn(info, 'quickReplies') ? readTextList(info.quickReplies, 'needsInfo.quickReplies', 60, 4) : [],
+  };
+}
+
+/** JSON.parse validates syntax first. Reject duplicate keys before trusting its last-value result. */
+function rejectDuplicateKeys(json: string): void {
+  const containers: Array<Set<string> | null> = [];
+  let previous = '';
+  for (const [token] of json.matchAll(JSON_TOKENS)) {
+    if (token === '{') containers.push(new Set());
+    if (token === '[') containers.push(null);
+    if (token === '}' || token === ']') containers.pop();
+    if (token === ':') {
+      const keys = containers.at(-1)!;
+      const key: string = JSON.parse(previous);
+      if (keys.has(key)) throw new Error('Worker result has a duplicate JSON field');
+      keys.add(key);
+    }
+    previous = token;
+  }
+}
+
+export function readModelJson(text: string): unknown {
+  const value = JSON.parse(text);
+  rejectDuplicateKeys(text);
+  return value;
+}
+
+export const REVIEW_PROTOCOL_PROMPT =
+  'Reply with one JSON object only: {"verdict":"pass"} (optional "reason") or {"verdict":"block","reason":"<one concise Chinese sentence naming the file and defect>"}.';
+
+function extractValidReviewDecisions(text: string): Array<{ verdict: 'pass' | 'block'; reason: string }> {
+  const decisions: Array<{ verdict: 'pass' | 'block'; reason: string }> = [];
+  const starts: number[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      starts.push(i);
+    } else if (ch === '}' && starts.length > 0) {
+      const start = starts.pop()!;
+      const candidate = text.slice(start, i + 1);
+      if (!candidate.includes('"verdict"')) continue;
+      try {
+        const { verdict, reason } = readObject(readModelJson(candidate), 'Review', ['verdict', 'reason']);
+        const normalized = typeof verdict === 'string' ? verdict.trim().toLowerCase() : '';
+        if (normalized !== 'pass' && normalized !== 'block') continue;
+        const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 400) : '';
+        if (normalized === 'block' && (!cleanReason || PLACEHOLDER.test(cleanReason))) continue;
+        decisions.push({ verdict: normalized, reason: cleanReason });
+      } catch {
+        // Ignore non-decision JSON objects and keep scanning.
+      }
+    }
+  }
+  return decisions;
+}
+
+export function parseReviewDecision(text: string): { verdict: 'pass' | 'block'; reason: string } | null {
+  const decisions = extractValidReviewDecisions(text);
+  if (decisions.length === 0) return null;
+  const hasPass = decisions.some(d => d.verdict === 'pass');
+  const hasBlock = decisions.some(d => d.verdict === 'block');
+  if (hasPass && hasBlock) return null;
+  return decisions.at(-1)!;
+}
+
+const NULLABLE_OPTIONAL_FIELDS = new Set(['needsInfo', 'deferReason', 'reviewRisk', 'topic', 'splitItems', 'proofTarget']);
+
+function readWorkerResult(value: unknown): WorkerProtocolResult {
+  const raw = readObject(value, 'Worker result', ['version', 'action', 'userSummary', 'reviewRisk', 'proofTarget', 'needsInfo', 'deferReason', 'topic', 'splitItems']);
+  const record: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (val === null && (NULLABLE_OPTIONAL_FIELDS.has(key) || (key === 'userSummary' && raw.action === 'needs_info'))) continue;
+    record[key] = val;
+  }
+  if (record.version !== 1) throw new Error('Unsupported worker protocol version');
+  const { action } = record;
+  if (action !== 'deliver' && action !== 'no_code' && action !== 'needs_info' && action !== 'defer' && action !== 'split_proposal') {
+    throw new Error('Unknown worker action');
+  }
+  if (action !== 'needs_info' && Object.hasOwn(record, 'needsInfo')) throw new Error('needsInfo requires the needs_info action');
+  if (action !== 'defer' && Object.hasOwn(record, 'deferReason')) throw new Error('deferReason requires the defer action');
+  if (action !== 'split_proposal' && Object.hasOwn(record, 'splitItems')) throw new Error('splitItems requires the split_proposal action');
+  const topic = record.topic === undefined ? undefined : readText(record.topic, 'topic', 60);
+  // Discard invalid capture hints without relaxing validation of the delivery itself.
+  let proofTarget: Partial<ProofTarget> | undefined;
+  try { proofTarget = readProofTarget(record.proofTarget); } catch { proofTarget = undefined; }
+  const base: WorkerProtocolBase = {
+    version: 1,
+    ...(topic !== undefined ? { topic } : {}),
+    ...(proofTarget !== undefined ? { proofTarget } : {}),
+  };
+  if (action === 'needs_info') {
+    const userSummary = record.userSummary === undefined ? undefined : readMeaningfulText(record.userSummary, 'userSummary', 1000);
+    return { ...base, action, needsInfo: readNeedsInfo(record.needsInfo), ...(userSummary !== undefined ? { userSummary } : {}) };
+  }
+  const userSummary = readMeaningfulText(record.userSummary, 'userSummary', 1000);
+  if (action === 'split_proposal') {
+    if (!Array.isArray(record.splitItems)) throw new Error('splitItems must be an array');
+    const plan = parseSplitProposal({ version: 1, items: record.splitItems });
+    return { ...base, action, userSummary, splitItems: plan.items };
+  }
+  if (action === 'defer') return { ...base, action, userSummary, deferReason: readMeaningfulText(record.deferReason, 'deferReason', 1600) };
+  const reviewRisk = cleanOneLine(record.reviewRisk, 400);
+  if (action === 'deliver' && reviewRisk && !PLACEHOLDER.test(reviewRisk)) return { ...base, action, userSummary, reviewRisk };
+  return { ...base, action, userSummary };
+}
+
+/** Only the absent case permits the caller to read legacy directives. */
+export function parseWorkerProtocol(text: string): WorkerProtocolParseResult {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex(line => WORKER_FENCE_CANDIDATE.test(line.trim()));
+  if (start < 0) return { kind: 'absent' };
+  const fence = WORKER_FENCE.exec(lines[start].trim())?.[1];
+  if (!fence) return { kind: 'invalid', reason: 'Malformed worker result opening fence' };
+  if (lines.slice(start + 1).some(line => WORKER_FENCE_CANDIDATE.test(line.trim()))) {
+    return { kind: 'invalid', reason: 'Multiple worker result blocks' };
+  }
+  const closeRe = fence[0] === '~' ? /^~{3,}$/ : /^`{3,}$/;
+  const end = lines.findIndex((line, index) => index > start && closeRe.test(line.trim()) && line.trim().length >= fence.length);
+  if (end < 0) return { kind: 'invalid', reason: 'Unclosed worker result block' };
+  if (lines.slice(end + 1).some(line => line.trim())) return { kind: 'invalid', reason: 'Worker result block must end the reply' };
+  const json = lines.slice(start + 1, end).join('\n');
+  try {
+    return { kind: 'valid', result: readWorkerResult(readModelJson(json)) };
+  } catch (error) {
+    const reason = error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Worker result is not valid JSON';
+    return { kind: 'invalid', reason };
+  }
+}

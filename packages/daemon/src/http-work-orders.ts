@@ -1,0 +1,354 @@
+import type { DaemonHttpServerDeps } from './http-api';
+import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
+import { MAX_OPERATOR_NOTE_LEN } from './operator-notes';
+import { FEEDBACK_STATUSES, type FeedbackStatus } from '@shipbox/core';
+import type { Context, Hono } from 'hono';
+import { errMsg } from './env';
+import {
+  HttpApiError, optBool, optString, optStringList, readJsonObject,
+} from './http-helpers';
+import type { InboxAdminClient, InboxStatusUpdateInput } from './inbox-client';
+import { isAgentRunnerKind } from './policy';
+import { parseSplitProposal, SplitError } from './work-order-split';
+import { isRexHandoffRef } from './rex-live';
+import { applyReportedStatus, collectWorkOrderThreadIds, flushCloudOutbox } from './work-order-state';
+import { WORK_ORDER_STATUSES, type WorkOrderRecord, type WorkOrderStatus } from './types';
+
+const LOCAL_STATUS: Record<FeedbackStatus, WorkOrderStatus> = {
+  open: 'needs_human', needs_info: 'needs_info', in_progress: 'in_progress', resolved: 'shipped', wontfix: 'dropped',
+};
+
+function replyStatus(raw?: string) {
+  const cloud = raw === 'shipped' ? 'resolved' : raw === 'dropped' ? 'wontfix' : FEEDBACK_STATUSES.find(s => s === raw);
+  return cloud && { cloud, local: LOCAL_STATUS[cloud] };
+}
+
+function requiredBody(raw: unknown, code: string, max: number) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text || text.length > max) throw new HttpApiError(400, code, `body must be 1..${max} chars`);
+  return text;
+}
+
+export function registerWorkOrderActions(
+  app: Hono, deps: DaemonHttpServerDeps, requireWorkOrder: (id: string) => WorkOrderRecord,
+): void {
+  const { store } = deps;
+  const request = async (c: Context, allowEmpty = true) => {
+    const body = await readJsonObject(c, allowEmpty);
+    return { body, wo: requireWorkOrder(c.req.param('id')!) };
+  };
+  const checkDispatch = () => {
+    if (deps.getRuntimeState().draining) throw new HttpApiError(409, 'daemon_draining', '守护进程正在等待进行中任务完成后自动重启，暂不接受新 ACP 任务');
+  };
+  const isWorkOrderWorkerActive = deps.isWorkerActive ?? (id => deps.getRuntimeState().activeWorkers?.includes(id) ?? false);
+  const patchInbox = deps.updateCloudFeedbackStatus
+    ? { updateFeedbackStatus: deps.updateCloudFeedbackStatus } as InboxAdminClient : null;
+
+  const changeAndSync = async (
+    change: () => WorkOrderRecord, patch?: InboxStatusUpdateInput, repliedTo?: string,
+  ): Promise<WorkOrderRecord> => {
+    const { order, rows } = store.atomic(() => {
+      const order = change();
+      const rows = patch ? collectWorkOrderThreadIds(order).filter(tid => tid !== repliedTo).map(threadId =>
+        store.enqueueOutbox({ workOrderId: order.id, threadId, action: 'update_status', payload: patch })) : [];
+      return { order, rows };
+    });
+    await flushCloudOutbox(rows, { store, inbox: patchInbox, logger: deps.logger });
+    const current = requireWorkOrder(order.id);
+    if (!deps.onWorkOrderClosed || current.executionEpoch !== order.executionEpoch || !isTerminalWorkOrderStatus(current.status)) return current;
+    try {
+      return await deps.onWorkOrderClosed(current) ?? current;
+    } catch (err) {
+      deps.logger?.warn('failed to clean worktree after closure', { workOrderId: current.id, error: errMsg(err) });
+      return current;
+    }
+  };
+
+  app.post('/api/work-orders/:id/triage', async c => {
+    const { wo, body } = await request(c);
+    if (wo.manualControl) throw new HttpApiError(409, 'manual_control', '工单已由人工接管，无需重新分诊。');
+    const model = optString(body.model, 'model'), force = optBool(body.force, 'force');
+    const check = optBool(body.check,'check');
+    const dispatch = optBool(body.dispatch, 'dispatch');
+    if (check && (dispatch || wo.kind !== 'requirement' || wo.status !== 'collected'))
+      throw new HttpApiError(409,'check_unavailable','仅可核查已收录需求，不能同时派单。');
+    if (dispatch) checkDispatch();
+    const res = await deps.onTriageWorkOrder(wo.id, { model, force, dispatch, check });
+    let dispatched = false;
+    if (dispatch && res.decision?.action === 'dispatch' && res.decision.route === 'auto_acp' && res.workOrder.status === 'queued') {
+      dispatched = (await deps.onRunAcpWorker(wo.id)).started;
+    }
+    return c.json({ ok: true, ...res, workOrder: requireWorkOrder(wo.id), decision: res.decision ?? null, dispatched });
+  });
+
+  app.post('/api/work-orders/:id/run-acp', async c => {
+    const { wo, body } = await request(c);
+    checkDispatch();
+    const model = optString(body.model, 'model'), skills = optStringList(body.skills, 'skills');
+    const handback = optBool(body.handback, 'handback');
+    const prompt = optString(body.prompt, 'prompt'), replyOnShip = optBool(body.replyOnShip, 'replyOnShip');
+    const rawRunner = optString(body.runner, 'runner');
+    const runner = rawRunner && isAgentRunnerKind(rawRunner) ? rawRunner : undefined;
+    if (rawRunner && !runner) throw new HttpApiError(400, 'invalid_runner', `Unknown runner '${rawRunner}'`);
+    const { started, workOrder } = await deps.onRunAcpWorker(wo.id, { handback, model, runner, skills, prompt, replyOnShip });
+    return c.json({ ok: true, started, workOrder });
+  });
+
+  // Operator note: delivered live into a running ACP worker or live Rex block, or auto-dispatches rework on idle feedback orders.
+  app.post('/api/work-orders/:id/notes', async c => {
+    const { wo, body: payload } = await request(c, false);
+    const body = requiredBody(payload.body, 'invalid_note_body', MAX_OPERATOR_NOTE_LEN);
+    const dispatch = optBool(payload.dispatch, 'dispatch');
+    const note = store.operatorNotes.add(wo.id, body);
+    const queued = { ok: true, note, running: false, dispatched: false, delivery: 'queued', workOrder: wo };
+    if (isWorkOrderWorkerActive(wo.id)) return c.json({ ...queued, running: true });
+    if (wo.sessionRef?.startsWith('block:') && deps.onForwardOperatorNoteToRex) {
+      const forwarded = await deps.onForwardOperatorNoteToRex(wo.id, body).catch(err => {
+        deps.logger?.warn('Failed forwarding operator note to live Rex block', { workOrderId: wo.id, error: errMsg(err) });
+        return { delivered: false as const };
+      });
+      if (forwarded.delivered) {
+        store.operatorNotes.markDelivered(note.id, 'live');
+        const deliveredNote = store.operatorNotes.list(wo.id).find(n => n.id === note.id) ?? note;
+        return c.json({
+          ...queued, note: deliveredNote, running: true, delivery: 'rex',
+          workOrder: forwarded.workOrder ?? store.getWorkOrder(wo.id) ?? wo,
+        });
+      }
+    }
+    const isReq = wo.kind === 'requirement' || wo.status === 'collected' || wo.status === 'deferred';
+    if (wo.manualControl || isReq || dispatch === false) return c.json(queued);
+    if (deps.getRuntimeState().draining) {
+      return c.json({ ...queued, message: '守护进程正在排空重启，已记下要求，重启后可立即重跑' });
+    }
+    const { started, workOrder } = await deps.onRunAcpWorker(wo.id);
+    return c.json({ ok: true, note, running: !started, dispatched: started, delivery: started ? 'dispatched' : 'queued', workOrder });
+  });
+
+  app.post('/api/work-orders/:id/cancel', async c => {
+    if (!deps.onCancelAcpWorker) throw new HttpApiError(503, 'cancel_unavailable', 'WorkOrder worker cancellation is not configured');
+    const { wo } = await request(c);
+    return c.json({ ok: true, ...await deps.onCancelAcpWorker(wo.id) });
+  });
+
+  app.post('/api/work-orders/:id/attach-rex', async c => {
+    const { wo, body } = await request(c);
+    const forceNew = optBool(body.forceNew, 'forceNew'), prompt = optString(body.prompt, 'prompt'), autoContinue = optBool(body.autoContinue, 'autoContinue');
+    return c.json({ ok: true, ...await deps.onAttachRex(wo.id, { forceNew, prompt, autoContinue }) });
+  });
+
+  app.post('/api/work-orders/:id/self-heal', async c => {
+    if (!deps.onTriggerWorkOrderSelfHeal) throw new HttpApiError(503, 'self_heal_unavailable', 'Self-heal trigger is not configured');
+    const { wo } = await request(c);
+    const res = await deps.onTriggerWorkOrderSelfHeal(wo.id);
+    if (res.outcome !== 'spawned_new' && res.outcome !== 'appended_existing') {
+      throw new HttpApiError(422, res.outcome, res.reason || `自愈未启动 (${res.outcome})`);
+    }
+    return c.json({ ok: true, ...res });
+  });
+
+  const splitError = (err: unknown): never => {
+    if (err instanceof SplitError) {
+      const status = err.code === 'not_found' ? 404 : err.code === 'invalid_split' ? 400 : 409;
+      throw new HttpApiError(status, err.code, err.message);
+    }
+    throw err;
+  };
+
+  app.post('/api/work-orders/:id/split/propose', async c => {
+    if (!deps.onSplitWorkOrder) throw new HttpApiError(503, 'split_unavailable', 'Split action is not configured');
+    const { wo, body } = await request(c, false);
+    try {
+      const plan = parseSplitProposal(body, wo.splitPlan);
+      return c.json({ ok: true, ...await deps.onSplitWorkOrder(wo.id, { action: 'propose', plan }) });
+    } catch (err) { return splitError(err); }
+  });
+
+  app.post('/api/work-orders/:id/split/apply', async c => {
+    if (!deps.onSplitWorkOrder) throw new HttpApiError(503, 'split_unavailable', 'Split action is not configured');
+    const { wo, body } = await request(c);
+    const rawMode = optString(body.mode, 'mode');
+    if (rawMode && rawMode !== 'sequential' && rawMode !== 'parallel') {
+      throw new HttpApiError(400, 'invalid_mode', 'mode must be sequential or parallel');
+    }
+    const dispatch = optBool(body.dispatch, 'dispatch');
+    if (dispatch !== false) checkDispatch();
+    try {
+      const plan = body.items === undefined ? undefined : parseSplitProposal({ items: body.items }, wo.splitPlan);
+      const result = await deps.onSplitWorkOrder(wo.id, {
+        action: 'apply', plan, idempotencyKey: optString(body.idempotencyKey, 'idempotencyKey'),
+        expectedPlanHash: optString(body.expectedPlanHash, 'expectedPlanHash'),
+        mode: rawMode as 'sequential' | 'parallel' | undefined, dispatch,
+      });
+      return c.json({ ok: true, ...result });
+    } catch (err) { return splitError(err); }
+  });
+
+  app.post('/api/work-orders/:id/split/rollback', async c => {
+    if (!deps.onSplitWorkOrder) throw new HttpApiError(503, 'split_unavailable', 'Split action is not configured');
+    const { wo } = await request(c);
+    try {
+      return c.json({ ok: true, ...await deps.onSplitWorkOrder(wo.id, { action: 'rollback' }) });
+    } catch (err) { return splitError(err); }
+  });
+
+  app.post('/api/work-orders/:id/ship', async c => {
+    const body = await readJsonObject(c);
+    if (body.shipCommand !== undefined) {
+      throw new HttpApiError(
+        400,
+        'ship_command_forbidden',
+        'shipCommand cannot be passed over HTTP; configure dispatch.shipCommand in local daemon policy or repository package.json',
+      );
+    }
+    if (!deps.onShipWorkOrder) throw new HttpApiError(503, 'ship_unavailable', 'WorkOrder merge & deploy is not configured');
+    const wo = requireWorkOrder(c.req.param('id'));
+    const commitDirty = optBool(body.commitDirty, 'commitDirty'), dryRun = optBool(body.dryRun, 'dryRun');
+    const waitForLock = optBool(body.waitForLock, 'waitForLock'), resolutionNote = optString(body.resolutionNote, 'resolutionNote');
+    const res = await deps.onShipWorkOrder(wo.id, { commitDirty, dryRun, waitForLock, resolutionNote });
+    if (res.ok) return c.json(res);
+    const { message, code, workOrder, deployCommand, outputTail } = res;
+    return c.json({ ok: false, error: message, code, workOrder, deployCommand, outputTail }, code === 'deploy_failed' ? 502 : 409);
+  });
+
+  app.post('/api/work-orders/:id/reply', async c => {
+    const { wo, body: payload } = await request(c, false);
+    if (wo.parentId) throw new HttpApiError(409, 'child_order', '子工单不直接回复提报人，请在母工单处理');
+    const replyBody = requiredBody(payload.body, 'invalid_reply_body', 4000);
+    const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? null;
+    if (!threadId) throw new HttpApiError(400, 'no_linked_thread', 'WorkOrder has no linked feedback thread');
+    const rawStatus = optString(payload.status, 'status'), mapped = replyStatus(rawStatus);
+    if (rawStatus && !mapped) throw new HttpApiError(400, 'invalid_status', `Unsupported reply status '${rawStatus}'`);
+    const quickReplies = optStringList(payload.quickReplies, 'quickReplies');
+    if (!deps.replyCloudFeedback) throw new HttpApiError(503, 'cloud_unavailable', 'Cloud feedback reply is not configured');
+    if (mapped && isTerminalWorkOrderStatus(mapped.local)) {
+      const openChildren = store.listChildWorkOrders(wo.id).filter(child => !isTerminalWorkOrderStatus(child.status));
+      if (openChildren.length > 0) {
+        throw new HttpApiError(409, 'open_children', `母工单仍有未结束子单，不能直接结单：${openChildren.map(child => child.id).join(', ')}`);
+      }
+    }
+    const reopen = mapped && isTerminalWorkOrderStatus(wo.status) && mapped.local !== wo.status || undefined;
+    const resolutionNote = mapped && isTerminalWorkOrderStatus(mapped.local) ? replyBody.slice(0, 2000) : undefined;
+    const ok = await deps.replyCloudFeedback(threadId, {
+      body: replyBody, status: mapped?.cloud, quickReplies, resolutionNote, reopen,
+    });
+    if (!ok) throw new HttpApiError(502, 'cloud_reply_failed', 'Failed to deliver reply to cloud feedback inbox');
+    const freshWo = requireWorkOrder(wo.id);
+    // The reply reached the reporter. A newer execution still owns its own status.
+    if (!mapped || freshWo.executionEpoch !== wo.executionEpoch) return c.json({ ok: true, workOrder: freshWo });
+    const workerActive = isWorkOrderWorkerActive(wo.id);
+    const isReqOrder = freshWo.kind === 'requirement' || freshWo.status === 'collected';
+    const nextLocalStatus: WorkOrderStatus = mapped.local === 'in_progress'
+      && (isReqOrder || (!workerActive && !freshWo.manualControl && !isRexHandoffRef(freshWo.sessionRef)))
+        ? (isReqOrder ? 'collected' : 'needs_human')
+        : mapped.local;
+    const workOrder = await changeAndSync(
+      () => applyReportedStatus(store, freshWo, nextLocalStatus, 'manual_closed', replyBody),
+      isTerminalWorkOrderStatus(nextLocalStatus)
+        ? { status: mapped.cloud, resolutionNote, reopen } : undefined,
+      threadId,
+    );
+    return c.json({ ok: true, workOrder });
+  });
+
+  app.post('/api/work-orders/:id/kind', async c => {
+    const { wo, body } = await request(c, false);
+    const kind = body.kind === 'feedback' || body.kind === 'requirement' ? body.kind : null;
+    if (!kind) throw new HttpApiError(400, 'invalid_kind', 'kind must be feedback or requirement');
+    const dispatch = optBool(body.dispatch, 'dispatch');
+    if (wo.manualControl && (dispatch || kind === 'requirement')) throw new HttpApiError(409, 'manual_control', '工单已由人工接管，请先交还自动开发。');
+    const requirement = kind === 'requirement';
+    const splitParent = wo.status === 'coordinating' || Boolean(wo.splitPlan?.appliedKey) || store.listChildWorkOrders(wo.id).length > 0;
+    if (requirement && splitParent) {
+      throw new HttpApiError(409, 'split_parent', '拆分工单不能转入需求池，请先回滚拆分');
+    }
+    if (!requirement && dispatch && splitParent) {
+      throw new HttpApiError(409, 'split_parent', '拆分工单不能直接派发，请等待子单完成或回滚拆分');
+    }
+    if (requirement && isWorkOrderWorkerActive(wo.id)) {
+      throw new HttpApiError(409, 'worker_active', '该工单正在后台执行，请先中止运行后再转入需求池');
+    }
+    if (!requirement && dispatch) checkDispatch();
+    let workOrder = await changeAndSync(() => transitionWorkOrder(store, {
+      id: wo.id, appId: wo.appId, title: wo.title, kind, workerError: null, deferReason: null,
+      status: requirement ? 'collected' : dispatch ? 'queued' : splitParent ? wo.status : 'needs_human',
+      track: requirement ? 'C' : wo.track === 'C' ? 'B' : wo.track,
+    }, { expectedEpoch: wo.executionEpoch, reopen: isTerminalWorkOrderStatus(wo.status) }),
+    requirement ? { kind, status: 'open' } : { kind });
+    let dispatched = false;
+    if (requirement && workOrder.kind === 'requirement') {
+      const alreadyDigested = wo.kind === 'requirement' && Boolean(wo.triageSummary?.trim());
+      if (deps.onDigestWorkOrder && !alreadyDigested) {
+        void deps.onDigestWorkOrder(wo.id).catch(err =>
+          deps.logger?.warn('background requirement digest failed after kind switch', { workOrderId: wo.id, error: errMsg(err) }),
+        );
+      }
+    } else if (!requirement && dispatch && workOrder.status === 'queued' && !workOrder.manualControl) {
+      ({ started: dispatched, workOrder } = await deps.onRunAcpWorker(wo.id));
+    }
+    return c.json({ ok: true, workOrder, dispatched: dispatch === undefined ? undefined : dispatched });
+  });
+
+  app.post('/api/work-orders/:id/digest', async c => {
+    const { wo } = await request(c);
+    if (!deps.onDigestWorkOrder) throw new HttpApiError(503, 'digest_unavailable', 'Requirement digest is not configured');
+    const { workOrder, digest, costCny, error } = await deps.onDigestWorkOrder(wo.id);
+    return c.json({ ok: true, workOrder, digest, costCny, error });
+  });
+
+  app.post('/api/work-orders/:id/research', async c => {
+    const { wo, body } = await request(c, false);
+    if (!deps.onResearchWorkOrder) throw new HttpApiError(503, 'research_unavailable', 'Requirement research is not configured');
+    if (isWorkOrderWorkerActive(wo.id)) throw new HttpApiError(409, 'worker_active', '该工单正在后台执行，不能同时发起预研');
+    const model = optString(body.model, 'model');
+    const prompt = optString(body.prompt, 'prompt');
+    const { workOrder, researchPath, summary, costCny, error } = await deps.onResearchWorkOrder(wo.id, { model, prompt });
+    return c.json({ ok: !error, workOrder, researchPath, summary, costCny, error });
+  });
+
+  app.post('/api/work-orders/:id/status', async c => {
+    const { wo, body: payload } = await request(c, false);
+    const requested = optString(payload.status, 'status');
+    const status = WORK_ORDER_STATUSES.find(s => s === requested);
+    if (!status) throw new HttpApiError(400, 'invalid_status', `status must be one of: ${WORK_ORDER_STATUSES.join(', ')}`);
+    if (status !== wo.status && ['queued', 'triaging', 'in_progress', 'verifying'].includes(status)) {
+      throw new HttpApiError(409, 'execution_required', '请从分诊或执行入口启动任务，不能通过改状态启动。');
+    }
+    if (status === 'deferred') {
+      if (isWorkOrderWorkerActive(wo.id)) throw new HttpApiError(409, 'worker_active', '该工单正在后台执行，请先中止后再搁置');
+      if (wo.status === 'coordinating' || store.listChildWorkOrders(wo.id).length > 0) {
+        throw new HttpApiError(409, 'split_parent', '拆分工单不能直接搁置，请先等待子单完成或回滚拆分');
+      }
+    }
+    const raw = optString(payload.syncCloudStatus, 'syncCloudStatus');
+    const syncCloudStatus = FEEDBACK_STATUSES.find(s => s === raw);
+    if (raw && !syncCloudStatus) throw new HttpApiError(400, 'invalid_cloud_status', `Unsupported syncCloudStatus '${raw}'`);
+    const mapped = replyStatus(status);
+    const terminalCloud = syncCloudStatus === 'resolved' || syncCloudStatus === 'wontfix';
+    if (syncCloudStatus && ((mapped && syncCloudStatus !== mapped.cloud)
+      || (terminalCloud && (!mapped || mapped.cloud !== syncCloudStatus)))) {
+      throw new HttpApiError(400, 'invalid_cloud_status', '本地和云端的处理结果不一致。');
+    }
+    if (terminalCloud) {
+      const openChildren = store.listChildWorkOrders(wo.id).filter(child => !isTerminalWorkOrderStatus(child.status));
+      if (openChildren.length > 0) {
+        throw new HttpApiError(409, 'open_children', `母工单仍有未结束子单，不能直接结单：${openChildren.map(child => child.id).join(', ')}`);
+      }
+    }
+    const resolutionNote = optString(payload.resolutionNote, 'resolutionNote');
+    const deferReason = optString(payload.reason, 'reason') ?? optString(payload.deferReason, 'deferReason');
+    const cloudPatch = syncCloudStatus
+      ? {
+          status: syncCloudStatus, ...(resolutionNote ? { resolutionNote } : {}),
+          ...(isTerminalWorkOrderStatus(wo.status) && status !== wo.status ? { reopen: true } : {}),
+        }
+      : status === 'deferred' && deferReason
+        ? { progressNote: `已搁置：${deferReason}` }
+        : undefined;
+    const workOrder = await changeAndSync(
+      () => applyReportedStatus(store, wo, status, 'manual_closed', resolutionNote, deferReason),
+      cloudPatch,
+    );
+    return c.json({ ok: true, workOrder });
+  });
+}

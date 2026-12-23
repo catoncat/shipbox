@@ -1,0 +1,414 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { parseAppId } from '@shipbox/core';
+import { DaemonUsageError, errMsg, isPlainObject, resolveHomeDir } from './env';
+import type { ExecutionResolveContext } from './execution';
+import { loadDaemonHooks } from './hooks';
+import { DEFAULT_HIGH_RISK_REVIEW_MODEL } from './risk-review';
+import { DEFAULT_SKILLS_BY_ROUTE } from './skills';
+import {
+  AGENT_RUNNERS, isAgentRunnerKind, isModelCompatibleWithRunner, isOpenAiModel, isPiModel,
+} from './runner-models';
+import {
+  TRIAGE_ROUTES, WORK_ORDER_TRACKS,
+  type AgentRunnerKind, type AppPolicyOverride, type DaemonLocalConfig, type DaemonLogger,
+  type DispatchPolicyConfig, type DispatchPolicyPatch,
+  type ResolvedDaemonPolicy, type RunnerModelProfile, type RunnerModelProfilePatch,
+  type SelfHealPolicyConfig, type SelfHealPolicyPatch,
+  type TriagePolicyConfig,
+  type WorkOrderTrack, type WorkOrderRecord,
+} from './types';
+
+export const DEFAULT_DAEMON_HTTP_PORT = 4195;
+export const DEFAULT_TRIAGE_MODEL = '';
+export const DEFAULT_WORKER_TIMEOUT_MS = 3_600_000;
+export const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 600_000;
+export const DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS = 30_000;
+export const MAX_WORKER_TIMEOUT_MS = 7_200_000;
+export const DEFAULT_MAX_CONCURRENT_WORKERS = 3;
+export const MAX_CONCURRENT_WORKERS_LIMIT = 10;
+export const DEFAULT_AGENT_RUNNER: AgentRunnerKind = 'claude';
+export const DEFAULT_AMP_ORB_MODEL = 'anthropic/claude-opus-5-5';
+export const DEFAULT_WORKER_MODELS: Readonly<Record<WorkOrderTrack, string>> = {
+  A: '',
+  B: '',
+  C: '',
+};
+
+const emptyRunnerProfile = (): RunnerModelProfile => ({
+  triageModel: '', economyWorkerModel: null, heavyWorkerModel: null,
+  workerModelByTrack: DEFAULT_WORKER_MODELS, highRiskReviewModel: '', selfHealModel: '',
+});
+export const DEFAULT_RUNNER_PROFILES: Readonly<Partial<Record<AgentRunnerKind, RunnerModelProfile>>> = {
+  pi: emptyRunnerProfile(),
+};
+
+export const DEFAULT_TRIAGE_POLICY: TriagePolicyConfig = {
+  enabled: true, engine: 'heuristic', model: DEFAULT_TRIAGE_MODEL, maxSessionTurns: 25, maxAttempts: 3,
+  includeScreenshot: true, autoCloseNoise: false, autoReplyNeedsInfo: false,
+  autoRunBugfix: false, autoAppendRex: false, autonomousDefault: false, promptAppend: '', injectSkills: [],
+};
+
+export const DEFAULT_SELF_HEAL_REUSE_WINDOW_MS = 2_700_000;
+
+export const DEFAULT_SELF_HEAL_POLICY: SelfHealPolicyConfig = {
+  enabled: false,
+  model: '',
+  shipboxRepoPath: null,
+  cooldownMs: 900_000,
+  reuseWindowMs: DEFAULT_SELF_HEAL_REUSE_WINDOW_MS,
+  maxLaunchesPerHour: 3,
+};
+
+export const DEFAULT_DISPATCH_POLICY: DispatchPolicyConfig = {
+  defaultTarget: 'acp-worker',
+  runner: DEFAULT_AGENT_RUNNER,
+  runnerCommand: null,
+  economyWorkerModel: null,
+  heavyWorkerModel: null,
+  workerModelByTrack: DEFAULT_WORKER_MODELS,
+  injectSkillsByRoute: DEFAULT_SKILLS_BY_ROUTE,
+  maxConcurrentWorkers: DEFAULT_MAX_CONCURRENT_WORKERS,
+  workerTimeoutMs: DEFAULT_WORKER_TIMEOUT_MS,
+  allowAutoShip: false,
+  shipCommand: null,
+  deploymentCheckCommand: null,
+  verifyCommand: null,
+  bootstrapCommand: null,
+  highRiskReview: true,
+  highRiskReviewModel: DEFAULT_HIGH_RISK_REVIEW_MODEL,
+  runnerProfiles: DEFAULT_RUNNER_PROFILES,
+};
+
+export { AGENT_RUNNERS, isAgentRunnerKind, isModelCompatibleWithRunner, isPiModel } from './runner-models';
+
+const runners = AGENT_RUNNERS;
+const oneOf = <const T extends string>(v: unknown, choices: readonly T[]) =>
+  choices.find(choice => choice === v);
+
+export function normalizeRunnerModel(runner: AgentRunnerKind, model: string | null | undefined): string {
+  const chosen = model?.trim() ?? '';
+  if (runner === 'amp-orb') return isModelCompatibleWithRunner('amp-orb', chosen) ? chosen : DEFAULT_AMP_ORB_MODEL;
+  return isModelCompatibleWithRunner(runner, chosen) ? chosen : '';
+}
+
+export function resolveOrderRunner(
+  wo: Pick<WorkOrderRecord, 'workerRunner' | 'workerModel'>,
+  fallback: AgentRunnerKind,
+): AgentRunnerKind {
+  if (wo.workerRunner && isAgentRunnerKind(wo.workerRunner)) return wo.workerRunner;
+  const model = wo.workerModel?.trim();
+  if (model) {
+    if (isPiModel(model)) return fallback === 'amp-orb' ? 'amp-orb' : 'pi';
+    if (!isModelCompatibleWithRunner(fallback, model)) {
+      if (isModelCompatibleWithRunner('agy-acp', model)) return 'agy-acp';
+      if (isOpenAiModel(model)) return 'codex';
+    }
+  }
+  return fallback;
+}
+
+const bool = (v: unknown) => typeof v === 'boolean' ? v : undefined;
+const text = (v: unknown) => typeof v === 'string' ? v : undefined;
+// An explicit empty model restores runner selection. An absent key leaves the current selection alone.
+const modelName = (v: unknown) => text(v)?.trim();
+const trimmed = (v: unknown) => text(v)?.trim() || undefined;
+const nullable = (v: unknown) => v === null ? null : trimmed(v);
+const strings = (v: unknown) => Array.isArray(v) ? [...new Set(v.map(trimmed).filter(x => x !== undefined))] : undefined;
+const integer = (v: unknown, min: number, max: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.trunc(v))) : undefined;
+
+// Missing settings inherit. Explicit false, null and empty lists override the parent.
+function defined<T extends object>(fields: T): T | undefined {
+  const pairs = Object.entries(fields).filter(([, value]) => value !== undefined);
+  return pairs.length ? Object.fromEntries(pairs) as T : undefined;
+}
+
+function entries<T>(raw: unknown, parse: (value: unknown) => T | undefined, keys?: readonly string[]) {
+  if (!isPlainObject(raw)) return;
+  const pairs = Object.entries(raw).map(([k, v]) => [k.trim(), parse(v)] as const)
+    .filter(([k, v]) => k && v !== undefined && (!keys || keys.includes(k)));
+  return pairs.length ? Object.fromEntries(pairs) as Record<string, T> : undefined;
+}
+
+function profilePatch(raw: unknown): RunnerModelProfilePatch | undefined {
+  if (!isPlainObject(raw)) return;
+  return defined({
+    triageModel: modelName(raw.triageModel),
+    economyWorkerModel: raw.economyWorkerModel === null ? null : modelName(raw.economyWorkerModel),
+    heavyWorkerModel: raw.heavyWorkerModel === null ? null : modelName(raw.heavyWorkerModel),
+    workerModelByTrack: entries(raw.workerModelByTrack, modelName, WORK_ORDER_TRACKS),
+    highRiskReviewModel: modelName(raw.highRiskReviewModel)?.slice(0, 120),
+    selfHealModel: modelName(raw.selfHealModel),
+  });
+}
+
+function mergeProfile(base: RunnerModelProfilePatch = {}, patch: RunnerModelProfilePatch = {}): RunnerModelProfilePatch {
+  return defined({
+    ...base, ...patch,
+    workerModelByTrack: defined({ ...base.workerModelByTrack, ...patch.workerModelByTrack }),
+  }) ?? {};
+}
+
+function mergeProfiles(
+  base: DispatchPolicyPatch['runnerProfiles'] = {},
+  patch: DispatchPolicyPatch['runnerProfiles'] = {},
+): DispatchPolicyPatch['runnerProfiles'] {
+  const merged: Record<string, RunnerModelProfilePatch> = {};
+  for (const runner of runners) {
+    const value = mergeProfile(base?.[runner], patch?.[runner]);
+    if (Object.keys(value).length) merged[runner] = value;
+  }
+  return defined(merged);
+}
+
+function appPatch(raw: unknown): AppPolicyOverride | undefined {
+  if (!isPlainObject(raw)) return;
+  const t = raw.triage, d = raw.dispatch;
+  const triage = isPlainObject(t) ? defined({
+    enabled: bool(t.enabled), engine: oneOf(t.engine, ['runner', 'agy-acp', 'heuristic']), model: modelName(t.model),
+    maxSessionTurns: integer(t.maxSessionTurns, 1, 200), maxAttempts: integer(t.maxAttempts, 1, 5),
+    includeScreenshot: bool(t.includeScreenshot), autoCloseNoise: bool(t.autoCloseNoise),
+    autoReplyNeedsInfo: bool(t.autoReplyNeedsInfo), autoRunBugfix: bool(t.autoRunBugfix),
+    autoAppendRex: bool(t.autoAppendRex), autonomousDefault: bool(t.autonomousDefault),
+    intakeMode: oneOf(t.intakeMode, ['legacy', 'shadow', 'live']),
+    projectEvidence: bool(t.projectEvidence), promptAppend: text(t.promptAppend), injectSkills: strings(t.injectSkills),
+  }) : undefined;
+  const dispatch = isPlainObject(d) ? defined({
+    defaultTarget: oneOf(d.defaultTarget, ['acp-worker', 'rex', 'manual']),
+    runner: oneOf(d.runner, runners), runnerCommand: nullable(d.runnerCommand),
+    economyWorkerModel: nullable(d.economyWorkerModel), heavyWorkerModel: nullable(d.heavyWorkerModel),
+    workerModelByTrack: entries(d.workerModelByTrack, modelName, WORK_ORDER_TRACKS),
+    runnerProfiles: entries(d.runnerProfiles, profilePatch, runners),
+    injectSkillsByRoute: entries(d.injectSkillsByRoute, strings, TRIAGE_ROUTES),
+    maxConcurrentWorkers: integer(d.maxConcurrentWorkers, 1, MAX_CONCURRENT_WORKERS_LIMIT),
+    workerTimeoutMs: integer(d.workerTimeoutMs, 60_000, MAX_WORKER_TIMEOUT_MS),
+    allowAutoShip: bool(d.allowAutoShip), shipCommand: nullable(d.shipCommand),
+    deploymentCheckCommand: nullable(d.deploymentCheckCommand),
+    verifyCommand: nullable(d.verifyCommand), bootstrapCommand: nullable(d.bootstrapCommand),
+    highRiskReview: bool(d.highRiskReview), highRiskReviewModel: trimmed(d.highRiskReviewModel)?.slice(0, 120),
+  }) : undefined;
+  return defined({
+    mode: oneOf(raw.mode, ['acp-triage', 'notify', 'direct-rex']), autoWakeRex: bool(raw.autoWakeRex),
+    hooksModule: text(raw.hooksModule ?? raw.policyModule)?.trim(), triage, dispatch,
+  });
+}
+
+function selfHealPatch(raw: unknown): SelfHealPolicyPatch | undefined {
+  if (!isPlainObject(raw)) return;
+  return defined({
+    enabled: bool(raw.enabled), model: trimmed(raw.model), shipboxRepoPath: nullable(raw.shipboxRepoPath),
+    cooldownMs: integer(raw.cooldownMs, 0, 86_400_000), reuseWindowMs: integer(raw.reuseWindowMs, 0, 86_400_000),
+    maxLaunchesPerHour: integer(raw.maxLaunchesPerHour, 1, 20),
+  });
+}
+
+export function sanitizeDaemonConfigPatch(raw: unknown): DaemonLocalConfig {
+  if (!isPlainObject(raw)) return {};
+  const splitRaw = isPlainObject(raw.splitLimits) ? raw.splitLimits : null;
+  const splitLimits = splitRaw ? defined({
+    maxTotalItems: integer(splitRaw.maxTotalItems, 1, 20),
+    maxSpawnTickets: integer(splitRaw.maxSpawnTickets, 0, 5),
+    maxNewBacklogItems: integer(splitRaw.maxNewBacklogItems, 0, 3),
+    maxScopePathsPerTicket: integer(splitRaw.maxScopePathsPerTicket, 1, 50),
+    maxSummaryLength: integer(splitRaw.maxSummaryLength, 200, 10000),
+  }) : undefined;
+  return defined({
+    ...appPatch(raw), httpPort: integer(raw.httpPort, 1024, 65535), selfHeal: selfHealPatch(raw.selfHeal),
+    repoPaths: entries(raw.repoPaths, trimmed), perApp: entries(raw.perApp, appPatch),
+    ...(splitLimits ? { splitLimits } : {}),
+  }) ?? {};
+}
+
+function mergeApp(base: AppPolicyOverride = {}, patch: AppPolicyOverride = {}): AppPolicyOverride {
+  const a = base.dispatch, b = patch.dispatch;
+  const dispatch: DispatchPolicyPatch | undefined = !a || !b ? b ?? a : defined({
+    ...a, ...b,
+    workerModelByTrack: defined({ ...a.workerModelByTrack, ...b.workerModelByTrack }),
+    runnerProfiles: mergeProfiles(a.runnerProfiles, b.runnerProfiles),
+    injectSkillsByRoute: defined({ ...a.injectSkillsByRoute, ...b.injectSkillsByRoute }),
+  });
+  return defined({
+    ...base, ...patch, triage: defined({ ...base.triage, ...patch.triage }), dispatch,
+  }) ?? {};
+}
+
+export function mergeDaemonConfig(base: DaemonLocalConfig, patch: DaemonLocalConfig): DaemonLocalConfig {
+  const perApp = { ...base.perApp };
+  for (const [id, app] of Object.entries(patch.perApp ?? {})) perApp[id] = mergeApp(perApp[id], app);
+  return defined({
+    ...mergeApp(base, patch), httpPort: patch.httpPort ?? base.httpPort, perApp: defined(perApp),
+    repoPaths: defined({ ...base.repoPaths, ...patch.repoPaths }), selfHeal: defined({ ...base.selfHeal, ...patch.selfHeal }),
+  }) ?? {};
+}
+
+function completeProfile(runner: AgentRunnerKind, patch?: RunnerModelProfilePatch): RunnerModelProfile {
+  const base = emptyRunnerProfile();
+  const normalize = (model: string | null | undefined): string =>
+    normalizeRunnerModel(runner, model ?? '');
+  const normalizeNullable = (model: string | null | undefined): string | null =>
+    model === null ? null : normalize(model) || null;
+  return {
+    triageModel: normalize(patch?.triageModel ?? base.triageModel),
+    economyWorkerModel: normalizeNullable(patch?.economyWorkerModel === undefined ? base.economyWorkerModel : patch.economyWorkerModel),
+    heavyWorkerModel: normalizeNullable(patch?.heavyWorkerModel === undefined ? base.heavyWorkerModel : patch.heavyWorkerModel),
+    workerModelByTrack: {
+      A: normalize(patch?.workerModelByTrack?.A ?? base.workerModelByTrack.A),
+      B: normalize(patch?.workerModelByTrack?.B ?? base.workerModelByTrack.B),
+      C: normalize(patch?.workerModelByTrack?.C ?? base.workerModelByTrack.C),
+    },
+    highRiskReviewModel: normalize(patch?.highRiskReviewModel ?? base.highRiskReviewModel),
+    selfHealModel: normalize(patch?.selfHealModel ?? base.selfHealModel),
+  };
+}
+
+export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): ResolvedDaemonPolicy {
+  const id = appId?.trim() || null;
+  const app = mergeApp(appPatch(cfg), id ? appPatch(cfg.perApp?.[id]) : undefined);
+  const triage = { ...DEFAULT_TRIAGE_POLICY, ...app.triage };
+  const dispatch = app.dispatch;
+  const runner = dispatch?.runner ?? (triage.engine === 'agy-acp' ? 'agy-acp' : DEFAULT_AGENT_RUNNER);
+  const legacySelfHeal = { ...DEFAULT_SELF_HEAL_POLICY, ...selfHealPatch(cfg.selfHeal) };
+  const legacyProfile: RunnerModelProfilePatch | undefined = dispatch?.runnerProfiles?.[runner]
+    ? undefined
+    : {
+      triageModel: triage.model,
+      economyWorkerModel: dispatch?.economyWorkerModel,
+      heavyWorkerModel: dispatch?.heavyWorkerModel,
+      workerModelByTrack: dispatch?.workerModelByTrack,
+      highRiskReviewModel: dispatch?.highRiskReviewModel,
+      selfHealModel: legacySelfHeal.model,
+    };
+  const profiles: Record<string, RunnerModelProfile> = {};
+  for (const candidate of runners) {
+    const explicit = dispatch?.runnerProfiles?.[candidate];
+    if (explicit || candidate === runner || candidate === 'pi') {
+      profiles[candidate] = completeProfile(candidate, explicit ?? (candidate === runner ? legacyProfile : undefined));
+    }
+  }
+  const activeProfile = profiles[runner] ?? completeProfile(runner, legacyProfile);
+  profiles[runner] = activeProfile;
+  const selfHealModel = activeProfile.selfHealModel || normalizeRunnerModel(runner, legacySelfHeal.model);
+  return {
+    appId: id, mode: app.mode ?? 'notify', autoWakeRex: app.autoWakeRex ?? false,
+    httpPort: integer(cfg.httpPort, 1024, 65535) ?? DEFAULT_DAEMON_HTTP_PORT,
+    hooksModule: app.hooksModule || null,
+    triage: { ...triage, model: activeProfile.triageModel },
+    dispatch: {
+      ...DEFAULT_DISPATCH_POLICY, ...dispatch, runner,
+      economyWorkerModel: activeProfile.economyWorkerModel,
+      heavyWorkerModel: activeProfile.heavyWorkerModel,
+      workerModelByTrack: activeProfile.workerModelByTrack,
+      highRiskReviewModel: activeProfile.highRiskReviewModel,
+      runnerProfiles: profiles,
+      injectSkillsByRoute: { ...DEFAULT_SKILLS_BY_ROUTE, ...dispatch?.injectSkillsByRoute },
+    },
+    selfHeal: { ...legacySelfHeal, model: selfHealModel },
+  };
+}
+
+export async function resolveHooksExecution(cfgPath: string, appId: string | null | undefined, ctx: ExecutionResolveContext, logger?: DaemonLogger) {
+  const policy = resolvePolicyForApp(loadDaemonLocalConfig(cfgPath), appId ?? undefined);
+  const hooksPath = policy.hooksModule;
+  if (!hooksPath) return null;
+  try {
+    const hooks = await loadDaemonHooks(hooksPath);
+    return hooks?.resolveExecution ? await hooks.resolveExecution(ctx) : null;
+  } catch (err) {
+    logger?.warn('Daemon hooks.resolveExecution failed; falling back to default execution', {
+      appId: appId ?? null, error: errMsg(err),
+    });
+    return null;
+  }
+}
+
+export type RexInteractiveRunner = 'pi' | 'agy-acp';
+
+export interface RexTakeoverTarget {
+  readonly rexRunner: RexInteractiveRunner;
+  readonly resumeSessionId: string | null;
+  readonly model: string;
+  readonly launcherModel: string;
+}
+
+type WorkerModelDispatch = Pick<
+  DispatchPolicyConfig,
+  'runner' | 'economyWorkerModel' | 'heavyWorkerModel' | 'workerModelByTrack' | 'runnerProfiles'
+>;
+
+export function selectWorkerModel(
+  dispatch: WorkerModelDispatch,
+  order: Pick<WorkOrderRecord, 'track' | 'workerTier'>,
+  runnerOverride?: AgentRunnerKind,
+): string {
+  const targetRunner = runnerOverride ?? dispatch.runner;
+  const overridden = targetRunner !== dispatch.runner;
+  const source = overridden ? (dispatch.runnerProfiles?.[targetRunner] ?? completeProfile(targetRunner)) : dispatch;
+  const picked = order.workerTier === 'economy' && source.economyWorkerModel
+    ? source.economyWorkerModel
+    : order.workerTier === 'heavy' && source.heavyWorkerModel
+      ? source.heavyWorkerModel
+      : source.workerModelByTrack[order.track];
+  return overridden ? normalizeRunnerModel(targetRunner, picked) : picked;
+}
+
+export function resolveRexTakeoverTarget(
+  wo: Pick<WorkOrderRecord, 'workerRunner' | 'workerModel' | 'acpSessionId' | 'track' | 'workerTier'>,
+  policyDispatch: WorkerModelDispatch,
+  forceNew = false,
+): RexTakeoverTarget {
+  const legacyUntypedSession = !wo.workerRunner && !wo.workerModel?.trim() && Boolean(wo.acpSessionId);
+  const orderRunner = legacyUntypedSession ? 'agy-acp' : resolveOrderRunner(wo, policyDispatch.runner);
+  const interactive = orderRunner === 'pi' || orderRunner === 'agy-acp';
+  const rexRunner: RexInteractiveRunner = interactive
+    ? orderRunner
+    : (policyDispatch.runner === 'pi' ? 'pi' : 'agy-acp');
+  const resumeSessionId = !forceNew && interactive && wo.acpSessionId ? wo.acpSessionId : null;
+  const model = interactive && isModelCompatibleWithRunner(rexRunner, wo.workerModel)
+    ? wo.workerModel!.trim()
+    : rexRunner === 'pi'
+      ? normalizeRunnerModel('pi', selectWorkerModel(policyDispatch, wo, 'pi'))
+      : '';
+  const launcherModel = model || (rexRunner === 'agy-acp'
+    ? normalizeRunnerModel('agy-acp', selectWorkerModel(policyDispatch, wo, 'agy-acp'))
+    : '');
+  return { rexRunner, resumeSessionId, model, launcherModel };
+}
+
+export function resolveDaemonConfigPath(homeDir = resolveHomeDir()): string {
+  const override = process.env.SHIPBOX_DAEMON_CONFIG_PATH?.trim();
+  return override ? path.resolve(override) : path.join(homeDir, '.config', 'shipbox', 'daemon.json');
+}
+
+export function loadDaemonLocalConfig(configPath = resolveDaemonConfigPath()): DaemonLocalConfig {
+  if (!existsSync(configPath)) return {};
+  try { return sanitizeDaemonConfigPatch(JSON.parse(readFileSync(configPath, 'utf8')) as unknown); } catch { return {}; }
+}
+
+export function saveDaemonLocalConfig(cfg: DaemonLocalConfig, configPath = resolveDaemonConfigPath()): void {
+  const dir = path.dirname(configPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { chmodSync(dir, 0o700); } catch {}
+  const tmpPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpPath, `${JSON.stringify(cfg, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  chmodSync(tmpPath, 0o600);
+  renameSync(tmpPath, configPath);
+  chmodSync(configPath, 0o600);
+}
+
+export function bindDaemonRepo(rawAppId: string, rawRepoPath: string, configPath = resolveDaemonConfigPath()) {
+  const [appId, repoPath] = [parseAppId(rawAppId), path.resolve(rawRepoPath.trim())];
+  let isDir = false;
+  try { isDir = statSync(repoPath).isDirectory(); } catch {}
+  if (!isDir) throw new DaemonUsageError(`Repository path does not exist or is not a directory: ${repoPath}`);
+  const current = loadDaemonLocalConfig(configPath);
+  saveDaemonLocalConfig({ ...current, repoPaths: { ...(current.repoPaths ?? {}), [appId]: repoPath } }, configPath);
+  return { appId, repoPath, configPath };
+}
+
+export function resolveDaemonHttpPort(homeDir = resolveHomeDir(), explicitPort?: number, appId?: string): number {
+  const validPort = (n: number): number | null => (Number.isInteger(n) && n >= 0 && n <= 65535 ? n : null);
+  if (explicitPort !== undefined && validPort(explicitPort) !== null) return explicitPort;
+  const envPort = process.env.SHIPBOX_DAEMON_HTTP_PORT?.trim() ? validPort(Number(process.env.SHIPBOX_DAEMON_HTTP_PORT.trim())) : null;
+  return envPort ?? resolvePolicyForApp(loadDaemonLocalConfig(resolveDaemonConfigPath(homeDir)), appId).httpPort;
+}

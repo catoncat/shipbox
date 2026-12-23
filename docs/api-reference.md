@@ -1,0 +1,174 @@
+# Shipbox API Reference
+
+Use these interfaces to connect an application or build a local console.
+1. Cloud Inbox HTTP & SSE API (`@shipbox/server`)
+2. Local MCP Tools (`shipbox mcp`)
+3. Daemon Loopback Control API (`shipboxd`, `127.0.0.1:4195`)
+4. Configuration Files (`.shipbox.json`, `~/.config/shipbox/config.json`, `~/.config/shipbox/daemon.json`)
+
+---
+
+## 1. Cloud Inbox HTTP & SSE API (`@shipbox/server`)
+
+### Public / Health Routes
+
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | None | Returns `{ ok: true, service: "shipbox-inbox", version, appsCount }` |
+| `GET` | `/guide` | None | In-app reporting guide |
+| `GET` | `/widget.js` | None | Serves compiled `@shipbox/widget` bundle (`widget.iife.js`) |
+
+### Ingest & Reporter Routes
+
+Browser credentials follow. Backend events use a separate signature.
+- `X-Shipbox-Key: <ingestKey>` (ingest POSTs also accept `ingestKey` in the body)
+- `Origin: <allowedOrigin>` (must match app's `allowedOrigins`)
+- `X-Shipbox-Assertion: sba1.<payload>.<sig>` (optional unless `app.requireAssertion === true`; signed with `signReporterAssertion` from `@shipbox/core`)
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `POST` | `/v1/assets` | Upload screenshot or attachment (`multipart/form-data` or JSON `dataUrl`), magic-byte verified, 4 MiB for screenshots, 5 MiB for other assets |
+| `POST` | `/v1/feedback` | Create feedback or requirement thread (`kind: "feedback" \| "requirement"`, items, annotation, anchors, context, diagnostics) |
+| `GET` | `/v1/me/feedback?appId=<id>&scope=self\|team&kind=feedback\|requirement` | List reporter's threads (respects `viewScope: "self" \| "group" \| "shop" \| "all"` from signed assertion) |
+| `GET` | `/v1/me/feedback/:id?appId=<id>` | Fetch messages and evidence. Add `&peek=1` to keep unread status |
+| `POST` | `/v1/me/feedback/:id/messages` | Append a follow-up or act on the latest suggestion with `actionFor` and `clientMessageId` |
+| `POST` | `/v1/me/feedback/:id/create-click` | Record a signed reporter’s create action |
+| `POST` | `/v1/me/feedback/:id/delivery` | Signed host callback for a personal application (`start`, `created`, `failed`) or a previously recorded observation (`claimFeedback`) |
+| `GET` | `/v1/me/assets/:assetId?appId=<id>` | Fetch an asset belonging to a visible thread |
+| `POST` | `/v1/errors` | Ingest a browser runtime error (`@shipbox/widget` error beacon) |
+| `POST` | `/v1/errors` | Backend event with `source: "backend"` and `X-Shipbox-Server-Auth` from `signServerErrorAuth(secret, appId, rawBody)` |
+
+### Admin Routes (`Authorization: Bearer <SHIPBOX_ADMIN_TOKEN>`)
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/v1/admin/apps` | List registered apps |
+| `POST` | `/v1/admin/apps` | Create or update an app (`appId`, `name`, `allowedOrigins`, optional `ingestKey`, `reporterSecret`, `requireAssertion`) |
+| `GET` | `/v1/admin/feedback?appId=<id>&status=<status>&kind=<kind>&source=<source>&limit=<n>` | List feedback and requirements. The default excludes unconfirmed assistant reports |
+| `GET` | `/v1/admin/feedback/:id` | Get full feedback detail with messages, evidences, diagnostics, and anchors |
+| `PATCH` | `/v1/admin/feedback/:id` | Update status, `kind`, `topic`, `priority`, `aiSummary`, `relatedIds`, `resolutionNote`, `resolvedCommit`, `releaseNoteId` |
+| `POST` | `/v1/admin/feedback/:id/messages` | Post a reply (`role`, `body`, optional `status`, `quickReplies[]`, `resolvedCommit`, `releaseNoteId`). Send the same `Idempotency-Key` header on retries |
+| `POST` | `/v1/admin/feedback/:id/review` | Accept an observation with `{"decision":"confirm"}` or dismiss it with `{"decision":"dismiss"}`. A conflicting decision returns HTTP 409 |
+| `GET` | `/v1/admin/feedback/:id/screenshot` | Download primary legacy screenshot binary |
+| `GET` | `/v1/admin/assets/:assetId` | Download uploaded asset binary |
+| `GET` | `/v1/admin/requirements/digest?appId=<id>` | Aggregated digest of active requirements, in-flight items, and recent history |
+| `GET` | `/v1/admin/errors?appId=<id>&status=open\|resolved\|ignored` | List deduplicated runtime error groups |
+| `GET` | `/v1/admin/errors/:key` | Look up by fingerprint or request ID. Get error group detail + recent occurrences |
+| `PATCH` | `/v1/admin/errors/:fingerprint` | Update error group status or resolution metadata |
+| `GET` | `/v1/admin/feedback/count` | Count matching threads |
+| `POST` | `/v1/admin/errors` | Submit an admin error event |
+| `GET` | `/v1/admin/events/poll?sinceId=<cursor>` | Poll a page and save lastEventId |
+| `GET` | `/v1/admin/events?sinceId=<cursor>` | Real-time SSE stream (`feedback.created`, `feedback.replied`, `feedback.updated`, `error.created`, etc.); supports `Last-Event-ID` |
+
+### From a report to a work order
+
+An agent can offer advice with `status: "needs_info"` and `confirmResolution: true`. The original reporter can confirm it by sending the displayed reply with `actionFor` set to that agent message ID. The server reads `replyAction` from the message. Confirmation closes the report without another triage call. Selecting the public feature option records an explicit request and continues the conversation. Plain text stays a normal reply. A stale selection returns HTTP 412.
+
+- Keep a draft in the conversation until the employee approves it. Then post the displayed body with `context.extra.source = "delegated"`, a signed reporter assertion and a stable `clientMessageId` for that confirmation.
+- Use `context.extra.source = "agent"` or `"external"` for unsolicited assistant findings. They stay out of the default inbox, requirements digest and `feedback.created` stream. `source=observations` lists unconfirmed findings still awaiting a decision, including unfinished work from earlier versions. `source=all` includes the archive. An exact source filter includes both confirmed and unconfirmed items.
+- Confirmation queues an open finding once. A legacy case already in progress keeps its status. Dismissal marks it `wontfix`. Host callbacks require `X-Shipbox-Delivery`, the hex HMAC-SHA256 of `JSON.stringify([id, reporterKey, body])` with the app reporter secret, plus the signed reporter assertion. `claimFeedback` requires the same app, reporter and conversation.
+- On admin updates and replies, `expectedMessageId` checks the latest message before writing. HTTP 412 means the thread changed. Read it before deciding what to send. An explicit `reopen: true` can restart a closed case.
+
+---
+
+## 2. Local MCP Server (`shipbox mcp`)
+
+Runs over stdio supporting both newline-delimited JSON-RPC and LSP-style `Content-Length` framing. List tools can use a project binding or explicit app ID. The admin credential can span apps. Use `tools/list` for full schemas.
+
+| Tool | Purpose | Key Arguments |
+| :--- | :--- | :--- |
+| `feedback_list` | List feedback/requirement summaries (no raw screenshot payloads) | `cwd?`, `appId?`, `status?`, `kind?`, `source?`, `q?`, `limit?` |
+| `feedback_get` | Fetch full thread detail & download screenshots/assets to local cache (`~/.cache/shipbox/`) | `id`, `cwd?`, `includeScreenshot?`, `includeEvidences?`, `maxAssets?` |
+| `feedback_update` | Update feedback/requirement status, triage metadata, or commit/release links | `id`, `status?`, `kind?`, `topic?`, `priority?`, `aiSummary?`, `relatedIds?`, `resolutionNote?`, `resolvedCommit?`, `releaseNoteId?` |
+| `feedback_reply` | Reply to the reporter with optional `quickReplies` and status transition | `id`, `body`, `status?`, `quickReplies?`, `resolvedCommit?`, `releaseNoteId?` |
+| `requirements_digest` | Fetch clustered requirements backlog + recent history for planning | `cwd?`, `appId?` |
+| `errors_list` | List deduplicated runtime error groups | `cwd?`, `appId?`, `status?`, `source?`, `since?`, `limit?` |
+| `error_get` | Fetch full error group stack trace & recent occurrences | `key`, `cwd?`, `appId?` |
+| `dev_cost_summary` | Calculate multi-agent (AGY / Claude Code / Codex) token & cost totals | `cwd?`, `sinceLast?`, `sinceDay?`, `untilDay?`, `convIds?`, `project?` |
+
+---
+
+## 3. Daemon Loopback Control API (`http://127.0.0.1:4195`)
+
+Strictly loopback-only (`127.0.0.1`). Mutating routes (`POST` / `PATCH`) enforce same-origin CSRF protection and `Content-Type: application/json`.
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status |
+| `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|done\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics |
+| `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |
+| `GET` | `/api/observations/:id` | Read a pending finding before taking action |
+| `POST` | `/api/observations/:id/review` | Forward the same `decision` as the admin review route |
+| `GET` | `/api/errors?app=<id>` | Open runtime errors, merged by cause across request ids, builds and pages. Excludes slow-interaction samples. `partial` marks incomplete counts |
+| `GET` | `/api/errors/:fingerprint` | Latest original message and stack |
+| `POST` | `/api/errors/:fingerprint/resolve` | Close every open group with the same cause |
+| `GET` | `/api/work-orders` | List all local work orders |
+| `GET` | `/api/work-orders/:id` | Detailed work order, screenshot URLs, rounds ledger, live progress, and cloud thread |
+| `GET` | `/api/work-orders/:id/activity` | Structured worker timeline (steps, milestones, subagents, changed files) |
+| `GET` | `/api/assets/:assetId` | Proxy/cache asset image for local UI clients |
+| `GET` / `PATCH` | `/api/policy?app=<id>` | Inspect or update `~/.config/shipbox/daemon.json` policy (deep-merged & clamped) |
+| `POST` | `/api/sync-inbox` | Pull open cloud feedback into local daemon store (optional `{ autoTriage: true }`) |
+| `POST` | `/api/work-orders/:id/triage` | Trigger manual triage (`{ model?, dispatch? }`) |
+| `POST` | `/api/work-orders/:id/run-acp` | Start a worker. For `manualControl: true`, close the interactive session first and pass `{ "handback": true }` (CLI: `shipbox daemon run-acp <id> --handback`). Returns `409` if the takeover session is still open or unverifiable. |
+| `POST` | `/api/work-orders/:id/cancel` | Cancel a queued/in-progress worker |
+| `POST` | `/api/work-orders/:id/ship` | Check the chosen revision, merge it and run the configured delivery command. See `resolutionKind` for the outcome |
+| `POST` | `/api/work-orders/:id/reply` | Reply to reporter from local console (`{ body, status?, quickReplies? }`) |
+| `POST` | `/api/work-orders/:id/status` | Transition local/cloud work-order status |
+| `POST` | `/api/work-orders/:id/attach-rex` | Stop the worker and take manual control until explicit handback or closure. Reading the activity timeline does not take control. |
+| `GET` | `/api/work-orders/:id/proof/:file` | Inspect internal capture evidence |
+| `GET` | `/api/feedback/:threadId/screenshot` | Retrieve a thread screenshot |
+| `POST` | `/api/work-orders/:id/notes` | Append an operator note |
+| `POST` | `/api/work-orders/:id/kind` | Change work order type |
+| `POST` | `/api/work-orders/:id/digest` | Edit the requirement digest |
+| `POST` | `/api/work-orders/:id/research` | Start requirement research |
+| `POST` | `/api/work-orders/:id/split/propose` | Validate a split proposal |
+| `POST` | `/api/work-orders/:id/split/apply` | Apply a reviewed plan |
+| `POST` | `/api/work-orders/:id/split/rollback` | Undo an eligible split |
+| `GET` | `/api/pricing` | Read pricing rules |
+| `PATCH` | `/api/pricing` | Change pricing rules |
+| `POST` | `/api/self-heal/focus` | Focus the investigation |
+| `POST` | `/api/self-heal/dismiss` | Dismiss an incident |
+| `POST` | `/api/backlog/analyze-rex` | Launch backlog analysis |
+| `POST` | `/api/requirements/analyze-rex` | Launch requirement analysis |
+| `GET` | `/api/self-heal` | Read recent incidents and active investigation |
+| `POST` | `/api/work-orders/:id/self-heal` | Explicitly request diagnosis and repair for one order |
+| `POST` | `/api/daemon/restart` | Pass `{"drain":true}` to wait for active workers, or `{"cancel":true}` to abort a pending drain |
+
+Queued workers report `liveProgress.queueReason` (`project_limit` | `global_limit`) when waiting on a concurrency cap; `counts.inProgress` includes workers already admitted to a slot.
+
+---
+
+## 4. Configuration Files
+
+### `.shipbox.json` (committed to target repository — NO secrets)
+
+```json
+{
+  "appId": "my-app",
+  "inboxUrl": "https://inbox.example.com",
+  "releaseNotes": {
+    "dir": "release-notes",
+    "watchPaths": ["src"]
+  }
+}
+```
+
+### `~/.config/shipbox/config.json` (`0600` local user config)
+
+```json
+{
+  "version": 1,
+  "currency": "USD",
+  "usdToCny": 7.1,
+  "inbox": {
+    "url": "https://inbox.example.com",
+    "adminToken": "your-admin-token"
+  },
+  "models": [],
+  "projects": {}
+}
+```
+
+### `~/.config/shipbox/daemon.json` (local daemon policy)
+
+See [`docs/hooks-and-runners.md`](hooks-and-runners.md) for CLI runners and hooks. [Policy defaults and parsing](../packages/daemon/src/policy.ts) define accepted settings.

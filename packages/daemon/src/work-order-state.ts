@@ -1,0 +1,183 @@
+import { randomUUID } from 'node:crypto';
+import { isClosedFeedbackStatus, isUnconfirmedObservation, type FeedbackKind } from '@shipbox/core';
+import { errMsg } from './env';
+import type { InboxAdminClient } from './inbox-client';
+import type { CloudFeedbackSummaryLite } from './http-api';
+import type {
+  DaemonLogger, DaemonStoreApi,
+  WorkOrderDelivery,
+  WorkOrderRecord,
+  WorkOrderStatus,
+} from './types';
+import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
+
+export { isTerminalWorkOrderStatus, TERMINAL_WORK_ORDER_STATUSES } from './work-order-transitions';
+
+export * from './cloud-outbox';
+
+/**
+ * Only pre-completion feedback work orders can safely accept newly merged threads.
+ * `verifying` and `ready_review` have already finished coding (or are mid-deploy),
+ * so silently attaching a new feedback there either drops it or races with ship closure.
+ */
+export const MERGEABLE_WORK_ORDER_STATUSES: ReadonlySet<WorkOrderStatus> = new Set<WorkOrderStatus>([
+  'queued',
+  'in_progress',
+  'needs_human',
+  'needs_info',
+]);
+
+export const isMergeableWorkOrder = (
+  wo: Pick<WorkOrderRecord, 'status' | 'kind' | 'manualControl'> & { readonly parentId?: string | null },
+): boolean => !wo.manualControl && !wo.parentId && wo.kind !== 'requirement' && MERGEABLE_WORK_ORDER_STATUSES.has(wo.status);
+
+export function canCloudStatusOverwriteLocal(
+  current: WorkOrderStatus,
+  target: WorkOrderStatus,
+  kind: FeedbackKind = 'feedback',
+): boolean {
+  if (isTerminalWorkOrderStatus(current)) return false;
+  if (isTerminalWorkOrderStatus(target)) return true;
+  if (current === 'deferred') return false;
+  if (kind === 'requirement' && current === 'collected' && target === 'needs_info') return false;
+  if (target === 'in_progress' && (current === 'coordinating' || current === 'verifying' || current === 'ready_review')) return false;
+  if (target === 'needs_info' && current === 'verifying') return false;
+  return true;
+}
+
+// A cloud read covers only the execution and reports that were present at its start.
+export function sameExecution(before: WorkOrderRecord, after: WorkOrderRecord | null): after is WorkOrderRecord {
+  return !!after && before.executionEpoch === after.executionEpoch && before.activeRunId === after.activeRunId
+    && before.status === after.status && before.sessionRef === after.sessionRef
+    && before.primaryThreadId === after.primaryThreadId && before.threadIds.length === after.threadIds.length
+    && before.threadIds.every((id, i) => id === after.threadIds[i]);
+}
+
+export function clusterResolution(statuses: readonly unknown[]): 'shipped' | 'dropped' | null {
+  if (!statuses.length || !statuses.every(isClosedFeedbackStatus)) return null;
+  return statuses.includes('resolved') ? 'shipped' : 'dropped';
+}
+
+export async function resolveCloudClosure(
+  threads: readonly string[], inbox: Pick<InboxAdminClient, 'getFeedback'> | null,
+  event?: { threadId: string; status: unknown },
+): Promise<'shipped' | 'dropped' | null> {
+  const statuses: string[] = [];
+  for (const id of threads) {
+    const status = id === event?.threadId ? event.status : (await inbox?.getFeedback(id).catch(() => null))?.status;
+    if (!isClosedFeedbackStatus(status)) return null;
+    statuses.push(status);
+  }
+  return clusterResolution(statuses);
+}
+
+export function importCloudFeedback(store: DaemonStoreApi, fb: CloudFeedbackSummaryLite): WorkOrderRecord {
+  const requirement = fb.kind === 'requirement';
+  return transitionWorkOrder(store, {
+    id: `wo_${fb.id}`, appId: fb.appId, title: fb.title || fb.messagePreview || fb.id,
+    kind: requirement ? 'requirement' : 'feedback', track: requirement ? 'C' : 'B',
+    status: requirement ? 'collected' : fb.status === 'needs_info' ? 'needs_info' : 'needs_human',
+    primaryThreadId: fb.id, threadIds: [fb.id], createdAt: fb.createdAt, updatedAt: fb.updatedAt,
+  });
+}
+
+export async function syncUntrackedFeedback(
+  store: DaemonStoreApi, feedbacks: Iterable<CloudFeedbackSummaryLite>,
+  triage?: (fb: CloudFeedbackSummaryLite) => Promise<unknown> | undefined, logger?: DaemonLogger,
+) {
+  let imported = 0, triaged = 0, skipped = 0;
+  for (const fb of feedbacks) {
+    if (isClosedFeedbackStatus(fb.status) || isUnconfirmedObservation(fb) || store.findWorkOrderForThread(fb.appId, fb.id)) {
+      skipped++;
+      continue;
+    }
+    imported++;
+    try {
+      const task = triage?.(fb);
+      if (task) {
+        await task;
+        triaged++;
+        continue;
+      }
+    } catch (err) {
+      logger?.warn('Auto-triage failed during cloud sync', { threadId: fb.id, error: errMsg(err) });
+      if (store.findWorkOrderForThread(fb.appId, fb.id)) continue;
+    }
+    importCloudFeedback(store, fb);
+  }
+  return { imported, triaged, skipped };
+}
+
+// Status echoes must never replace an existing delivery receipt or start another run.
+export function applyReportedStatus(
+  store: DaemonStoreApi, wo: WorkOrderRecord, status: WorkOrderStatus, source: 'manual_closed' | 'cloud_resolved',
+  resolutionNote?: string | null, deferReason?: string | null,
+): WorkOrderRecord {
+  if (wo.status === status && (status !== 'deferred' || deferReason === undefined)) return wo;
+  const closed = isTerminalWorkOrderStatus(wo.status);
+  return transitionWorkOrder(store, {
+    id: wo.id, appId: wo.appId, title: wo.title, track: wo.track, status,
+    deferReason: status === 'deferred' ? (deferReason ?? wo.deferReason ?? null) : null,
+    ...(status === 'shipped' ? { resolutionKind: source, workerError: null } : {}),
+  }, {
+    expectedEpoch: wo.executionEpoch, resolutionNote,
+    reopen: closed && !isTerminalWorkOrderStatus(status),
+    correctClosure: closed && isTerminalWorkOrderStatus(status) && source === 'manual_closed',
+  });
+}
+
+export interface WorkOrderCycleHistory {
+  readonly lastReopenedAt: string | null;
+  readonly currentCycleDeliveries: readonly WorkOrderDelivery[];
+  readonly priorShippedShas: ReadonlySet<string>;
+}
+
+export function readWorkOrderCycleHistory(store: DaemonStoreApi, workOrderId: string): WorkOrderCycleHistory {
+  const events = store.listWorkOrderEvents(workOrderId);
+  const deliveries = store.deliveries.list(workOrderId);
+  const lastReopen = events.findLast(e => e.kind === 'reopened') ?? null;
+  if (!lastReopen) {
+    return { lastReopenedAt: null, currentCycleDeliveries: deliveries, priorShippedShas: new Set() };
+  }
+  const postReopenRunIds = new Set(events.filter(e => e.id > lastReopen.id && e.runId).map(e => e.runId!));
+  const priorRunIds = new Set(events.filter(e => e.id < lastReopen.id && e.runId).map(e => e.runId!));
+  const currentCycleDeliveries: WorkOrderDelivery[] = [];
+  const priorShippedShas = new Set<string>();
+  for (const d of deliveries) {
+    const isCurrent = postReopenRunIds.has(d.runId) || (!priorRunIds.has(d.runId) && d.startedAt >= lastReopen.createdAt);
+    if (isCurrent) {
+      currentCycleDeliveries.push(d);
+    } else if (d.candidateSha && (d.merged || d.status === 'succeeded')) {
+      priorShippedShas.add(d.candidateSha);
+    }
+  }
+  return { lastReopenedAt: lastReopen.createdAt, currentCycleDeliveries, priorShippedShas };
+}
+
+export function recordMergedOnlyDelivery(
+  store: DaemonStoreApi, workOrder: WorkOrderRecord, candidateSha: string, baseRef: string,
+): void {
+  if (!workOrder.activeRunId || !candidateSha) return;
+  const run = store.runs.get(workOrder.activeRunId);
+  if (!run || run.workOrderId !== workOrder.id) return;
+  const now = new Date().toISOString();
+  store.deliveries.save({
+    deliveryId: randomUUID(),
+    workOrderId: workOrder.id,
+    runId: workOrder.activeRunId,
+    candidateSha,
+    baseRef,
+    requiredChecks: [],
+    proofCommitSha: null,
+    proofOutcome: null,
+    merged: true,
+    pushed: false,
+    deployed: false,
+    deployCommand: null,
+    receipt: null,
+    status: 'succeeded',
+    error: null,
+    startedAt: now,
+    endedAt: now,
+  });
+}

@@ -1,0 +1,580 @@
+import { afterEach, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { startDelivery } from '../src/delivery-attempt';
+import { readDeliveryGit } from '../src/delivery-git';
+import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
+import { shipWorkOrder } from '../src/ship';
+import { DaemonStore } from '../src/store';
+import type { WorkOrderDelivery } from '../src/types';
+import { cleanupWorkOrderWorktreeIfSafe, finalizeWorkerRun } from '../src/worker-result';
+import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
+import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
+import { createTestHarness } from './helpers';
+
+const harness = createTestHarness();
+const stores: DaemonStore[] = [];
+afterEach(() => {
+  while (stores.length) stores.pop()!.close();
+  harness.cleanupAll();
+});
+
+const order = {
+  id: 'wo_versioned', appId: 'test', track: 'A', title: 'Deliver the checked version',
+  primaryThreadId: 'thread', threadIds: ['thread'],
+} as const;
+
+function fixture(mode: 'local' | 'origin' | 'isolated') {
+  const homeDir = harness.makeTempDir('ship-version');
+  const repoRoot = path.join(homeDir, 'repo');
+  const origin = path.join(homeDir, 'origin.git');
+  const env = { HOME: homeDir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {
+    cwd, env: { ...process.env, ...env }, stdio: 'pipe', encoding: 'utf8',
+  }).trim();
+  const execCmd: ExecCmdFn = (cmd, args, opts) => defaultExecCmd(cmd, args, { ...opts, env });
+  const commit = (cwd: string, name: string, content = name) => {
+    writeFileSync(path.join(cwd, name), content);
+    git(cwd, 'add', name);
+    git(cwd, 'commit', '-m', name);
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+  mkdirSync(repoRoot);
+  git(repoRoot, 'init', '-b', 'main');
+  git(repoRoot, 'config', 'user.email', 'test@example.com');
+  git(repoRoot, 'config', 'user.name', 'Test');
+  const base = commit(repoRoot, 'base');
+  if (mode !== 'local') {
+    git(homeDir, 'init', '--bare', '-b', 'main', origin);
+    git(repoRoot, 'remote', 'add', 'origin', origin);
+    git(repoRoot, 'push', '-u', 'origin', 'main');
+  }
+  const branch = sanitizeWorktreeBranch(order.id);
+  const worktreePath = resolveWorktreePath(homeDir, order.appId, order.id);
+  mkdirSync(path.dirname(worktreePath), { recursive: true });
+  git(repoRoot, 'worktree', 'add', '-b', branch, worktreePath, 'main');
+  const candidate = commit(worktreePath, 'checked.ts');
+  if (mode === 'isolated') writeFileSync(path.join(repoRoot, 'busy'), 'keep');
+  const store = new DaemonStore(':memory:');
+  stores.push(store);
+  const workOrder = transitionWorkOrder(store, { ...order, status: 'ready_review', worktreePath });
+  const options = { store, repoRoot, homeDir, workOrder, execCmd };
+  const handoff = () => {
+    const worker = claimWorkOrderExecution(store, order.id, {
+      ownerKind: 'acp', trigger: 'initial', expectedEpoch: workOrder.executionEpoch, status: 'verifying',
+    });
+    const delivery = startDelivery(store, worker, candidate, 'main', ['proof']);
+    store.deliveries.save({ ...delivery, proofCommitSha: candidate, proofOutcome: 'passed' });
+    return { ...options, workOrder: worker, delivery };
+  };
+  const cancel = () => transitionWorkOrder(store, { ...order, status: 'needs_human', workerError: 'cancelled by user' },
+    { expectedEpoch: store.getWorkOrder(order.id)!.executionEpoch, cancelled: true });
+  const peer = () => {
+    const clone = path.join(homeDir, 'peer');
+    git(homeDir, 'clone', origin, clone);
+    git(clone, 'config', 'user.name', 'Peer');
+    git(clone, 'config', 'user.email', 'peer@example.com');
+    return clone;
+  };
+  const sibling = (id: string) => {
+    const wt = resolveWorktreePath(homeDir, order.appId, id);
+    git(repoRoot, 'worktree', 'add', '-b', sanitizeWorktreeBranch(id), wt, 'main');
+    commit(wt, id + '.ts');
+    return transitionWorkOrder(store, {
+      ...order, id, primaryThreadId: id, threadIds: [id], status: 'ready_review', worktreePath: wt,
+    });
+  };
+  return { ...options, options, base, branch, worktreePath, git, commit, origin, candidate, handoff, cancel, peer, sibling };
+}
+
+test('changing a frozen ref just as merge starts cannot sneak a later commit into main or deployment', async () => {
+  const f = fixture('local');
+  const opts = f.handoff();
+  let mergeArg: string | undefined;
+  let deployed = false;
+  const result = await shipWorkOrder({
+    ...opts, shipCommand: 'echo unexpected',
+    execCmd: async (cmd, args, options) => {
+      if (args[0] === 'merge' && args[1] === '--no-ff') {
+        mergeArg = args[2];
+        f.commit(f.worktreePath, 'unchecked.ts');
+      }
+      if (cmd === 'sh') deployed = true;
+      return f.execCmd(cmd, args, options);
+    },
+  });
+  expect(mergeArg).toBe(f.candidate);
+  expect(result.code).toBe('worktree_dirty');
+  expect(deployed).toBe(false);
+  expect(existsSync(path.join(f.repoRoot, 'unchecked.ts'))).toBe(false);
+  expect(existsSync(path.join(f.worktreePath, 'unchecked.ts'))).toBe(true);
+});
+
+for (const mode of ['origin', 'isolated'] as const) {
+  test(`${mode}: cancellation during a deployment records the actual push and receipt without closing`, async () => {
+    const f = fixture(mode);
+    const opts = f.handoff();
+    const inFlight: WorkOrderDelivery[] = [];
+    const result = await shipWorkOrder({
+      ...opts, shipCommand: 'git push origin main && echo DEPLOYED',
+      execCmd: async (cmd, args, options) => {
+        if (cmd !== 'sh') return f.execCmd(cmd, args, options);
+        inFlight.push(f.store.deliveries.get(opts.delivery.deliveryId)!);
+        if (mode === 'origin') {
+          const manual = await shipWorkOrder({ ...f.options, workOrder: f.sibling('parallel'), shipCommand: 'false' });
+          expect(manual.code).toBe('already_shipping');
+        }
+        const res = await f.execCmd(cmd, args, options);
+        f.cancel();
+        return res;
+      },
+    });
+    expect(inFlight).toHaveLength(1);
+    expect(inFlight[0]).toMatchObject({ status: 'deploying', merged: true, deployed: false, endedAt: null });
+    expect(result).toMatchObject({ code: 'work_order_closed', merged: true, deployed: true, worktreeCleaned: false });
+    expect(f.git(f.origin, 'rev-parse', 'main^2')).toBe(f.candidate);
+    expect(f.store.deliveries.list()[0]).toMatchObject({
+      status: 'cancelled', merged: true, pushed: true, deployed: true,
+      receipt: expect.stringContaining('DEPLOYED'), endedAt: expect.any(String),
+    });
+    expect(f.store.getWorkOrder(order.id)).toMatchObject({ status: 'needs_human', workerError: 'cancelled by user' });
+    expect(f.store.listOutbox()).toEqual([]);
+    expect(existsSync(f.worktreePath)).toBe(true);
+  });
+}
+
+test('a pushed failure ends only the manual run and a plain push retry does not claim deployment', async () => {
+  const f = fixture('origin');
+  const failed = await shipWorkOrder({ ...f.options, shipCommand: 'git push origin main && echo broken && exit 1' });
+  expect(failed).toMatchObject({ code: 'deploy_failed', merged: true, deployed: false, rolledBack: false });
+  expect(f.store.runs.list()[0]).toMatchObject({ status: 'failed', endedAt: expect.any(String) });
+  expect(f.store.deliveries.list()[0]).toMatchObject({
+    candidateSha: f.candidate, merged: true, pushed: true, deployed: false, status: 'failed',
+    receipt: expect.stringContaining('broken'), error: expect.stringContaining('已推送'),
+  });
+  expect(f.store.listWorkOrderEvents().map(e => e.kind)).toEqual(['created', 'run_started', 'ship_failed']);
+  const retry = await shipWorkOrder({ ...f.options, workOrder: failed.workOrder, shipCommand: 'git push origin main' });
+  expect(retry.workOrder.resolutionKind).toBe('merged_only');
+  expect(f.store.deliveries.list().map(d => [d.status, d.pushed, d.deployed])).toEqual([
+    ['failed', true, false], ['succeeded', true, false],
+  ]);
+});
+
+test('deployment of a sibling cannot close a reopened order with a receipt from a previous run', async () => {
+  const f = fixture('local');
+  const initial = await shipWorkOrder({ ...f.options, shipCommand: 'echo DEPLOYED' });
+  expect(initial.workOrder.resolutionKind).toBe('deployed');
+  const reopened = transitionWorkOrder(f.store, { ...order, status: 'in_progress' }, {
+    expectedEpoch: initial.workOrder.executionEpoch, reopen: true,
+  });
+  const newRun = claimWorkOrderExecution(f.store, order.id, {
+    ownerKind: 'acp', trigger: 'rework', expectedEpoch: reopened.executionEpoch,
+  });
+  const pending = transitionWorkOrder(f.store, { ...order, status: 'ready_review' }, { expectedEpoch: newRun.executionEpoch });
+  const sibling = f.sibling('second');
+  const result = await shipWorkOrder({ ...f.options, workOrder: sibling, shipCommand: 'echo DEPLOYED' });
+  expect(result.ok).toBe(true);
+  expect(f.store.getWorkOrder(order.id)).toEqual(pending);
+});
+
+test('a duplicate queued handoff cannot overwrite a finished receipt or deploy twice', async () => {
+  const f = fixture('local');
+  const opts = { ...f.handoff(), waitForLock: true, shipCommand: 'echo deployed' };
+  const [first, duplicate] = await Promise.all([shipWorkOrder(opts), shipWorkOrder(opts)]);
+  expect(first.code).toBe('shipped');
+  expect(duplicate.code).toBe('work_order_closed');
+  expect(f.store.deliveries.list()).toHaveLength(1);
+  expect(f.store.deliveries.list()[0]).toMatchObject({ status: 'succeeded', deployed: true, error: null });
+  expect(f.store.listOutbox()).toHaveLength(1);
+});
+
+test('cleanup stops if the reporter reopens the work order during the Git check', async () => {
+  const f = fixture('local');
+  f.git(f.repoRoot, 'merge', '--ff-only', f.branch);
+  const closed = transitionWorkOrder(f.store, { ...order, status: 'shipped', resolutionKind: 'merged_only' });
+  const result = await cleanupWorkOrderWorktreeIfSafe(closed, {
+    ...f.options,
+    execCmd: async (cmd, args, options) => {
+      const res = await f.execCmd(cmd, args, options);
+      if (args[0] === 'merge-base') {
+        const reopened = transitionWorkOrder(f.store, { ...order, status: 'in_progress' }, { reopen: true });
+        claimWorkOrderExecution(f.store, order.id, { ownerKind: 'acp', trigger: 'rework', expectedEpoch: reopened.executionEpoch });
+      }
+      return res;
+    },
+  });
+  expect(result.workOrder.status).toBe('in_progress');
+  expect(result.cleanup).toBeNull();
+  expect(existsSync(f.worktreePath)).toBe(true);
+});
+
+test('a Rex caller can verify its shipment before the closed worktree is reclaimed', async () => {
+  const f = fixture('local');
+  const bin = path.join(f.homeDir, '.local/bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, 'rex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  let live = true;
+  const execCmd: ExecCmdFn = (cmd, args, opts) => {
+    if (path.basename(cmd) !== 'rex') return f.execCmd(cmd, args, opts);
+    const response = args[0] === 'ls' ? { sessions: [{ session_id: 'session:1' }] }
+      : { blocks: live ? [{ block_id: 'block:1' }] : [] };
+    return Promise.resolve({ exitCode: 0, stdout: JSON.stringify(response), stderr: '' });
+  };
+  const workOrder = claimWorkOrderExecution(f.store, order.id, {
+    ownerKind: 'rex', trigger: 'rex', ownerRef: 'block:1', expectedEpoch: f.workOrder.executionEpoch,
+  });
+  const options = { ...f.options, workOrder, execCmd };
+  const result = await shipWorkOrder(options);
+  expect(result).toMatchObject({ ok: true, worktreeCleaned: false });
+  await cleanupWorkOrderWorktreeIfSafe(result.workOrder, options);
+  expect(existsSync(f.worktreePath)).toBe(true);
+  live = false;
+  await cleanupWorkOrderWorktreeIfSafe(result.workOrder, options);
+  expect(existsSync(f.worktreePath)).toBe(false);
+});
+
+test('a retry ships the order on published main without picking up a developer’s unpushed commits', async () => {
+  const f = fixture('origin');
+  const peer = f.peer();
+  const local = f.commit(f.repoRoot, 'local.ts');
+  const next = resolveWorktreePath(f.homeDir, order.appId, 'next');
+  const checkout = await ensureWorktree(f.repoRoot, next, sanitizeWorktreeBranch('next'), f.execCmd);
+  expect(checkout.baseHead).toBe(f.base);
+  expect(existsSync(path.join(next, 'local.ts'))).toBe(false);
+  const preview = await shipWorkOrder({ ...f.options, dryRun: true });
+  expect(preview.message).toContain('origin/main');
+  const remote = f.commit(peer, 'remote.ts');
+  f.git(peer, 'push');
+  const failed = await shipWorkOrder({ ...f.options, shipCommand: 'exit 1' });
+  expect(failed.code).toBe('deploy_failed');
+  expect(f.git(f.repoRoot, 'rev-parse', 'HEAD')).toBe(local);
+  expect(f.store.getDeliveryGit(order.appId, order.id)).toBeNull();
+  const retry = await shipWorkOrder({ ...f.options, workOrder: failed.workOrder, shipCommand: 'git push origin main' });
+  expect(retry.workOrder.resolutionKind).toBe('merged_only');
+  expect(f.git(f.repoRoot, 'rev-parse', 'HEAD')).toBe(local);
+  expect(f.git(f.origin, 'rev-parse', 'main^1')).toBe(remote);
+  expect(f.git(f.origin, 'rev-parse', 'main^2')).toBe(f.candidate);
+  expect(f.git(f.origin, 'ls-tree', '--name-only', 'main')).not.toContain('local.ts');
+  expect(f.store.getDeliveryGit(order.appId, order.id)).toContain('files=["checked.ts"]');
+});
+
+test('a concurrent edit survives deploy failure with or without an isolated fallback', async () => {
+  for (const mode of ['origin', 'local'] as const) {
+    const f = fixture(mode);
+    const dirty = 'echo wip >base && echo mine >draft && exit 1';
+    const result = await shipWorkOrder({
+      ...f.options, shipCommand: mode === 'local' ? dirty : `git push origin HEAD:main &&
+        if [ "$(pwd -P)" = "$(cd "${f.repoRoot}" && pwd -P)" ]; then ${dirty}; fi
+        test -z "$(git status --porcelain)"`,
+    });
+    expect(result.deployed).toBe(mode === 'origin');
+    expect(result.rolledBack).not.toBe(true);
+    expect(await Bun.file(path.join(f.repoRoot, 'base')).text()).toBe('wip\n');
+    expect(await Bun.file(path.join(f.repoRoot, 'draft')).text()).toBe('mine\n');
+    if (mode === 'origin') f.git(f.origin, 'merge-base', '--is-ancestor', f.candidate, 'main');
+  }
+});
+
+test('the release lock bounds retries while an intervening remote push is preserved', async () => {
+  const f = fixture('origin');
+  const peer = f.peer();
+  const lock = 'Another deploy-cloud.sh is already running (lock: /tmp/test-sync.lock, pid: 77777).';
+  let concurrent = '';
+  const result = await shipWorkOrder({
+    ...f.options, shipCommand: `git push origin main && (test -f concurrent.ts || { echo "${lock}" >&2; exit 1; })`,
+    deployRecoveryTiming: {
+      checkPidAlive: () => true, checkLockExists: () => !concurrent,
+      sleep: async () => {
+        if (concurrent) return;
+        f.git(peer, 'pull', '--ff-only');
+        concurrent = f.commit(peer, 'concurrent.ts');
+        f.git(peer, 'push');
+      },
+    },
+  });
+  expect(result.deployed).toBe(true);
+  expect(concurrent).not.toBe('');
+  for (const sha of [f.candidate, concurrent]) f.git(f.origin, 'merge-base', '--is-ancestor', sha, 'main');
+  const stuck = await shipWorkOrder({
+    ...f.options, workOrder: f.sibling('waiting'), shipCommand: `echo "${lock}" >&2 && exit 1`,
+    deployRecoveryTiming: { maxLockWaitMs: 10, checkPidAlive: () => true, checkLockExists: () => true, sleep: async () => {} },
+  });
+  expect(stuck).toMatchObject({ code: 'deploy_failed', deployed: false, message: expect.stringContaining('77777') });
+});
+
+test('a later deployment closes only the clean, previously pushed sibling', async () => {
+  const f = fixture('origin');
+  const failed = await shipWorkOrder({ ...f.options, shipCommand: 'git push origin main && exit 1' });
+  expect(failed).toMatchObject({ code: 'deploy_failed', merged: true, deployed: false });
+  const unmerged = f.sibling('unmerged');
+  const dirty = f.sibling('dirty');
+  f.git(f.repoRoot, 'merge', '--no-ff', sanitizeWorktreeBranch(dirty.id), '-m', 'merge(shipbox): dirty (dirty)');
+  writeFileSync(path.join(dirty.worktreePath!, 'draft'), 'wip');
+  const result = await shipWorkOrder({
+    ...f.options, workOrder: f.sibling('next'), shipCommand: 'git push origin main && echo published',
+  });
+  expect(result.convergedWorkOrderIds).toEqual([order.id]);
+  expect(f.store.getWorkOrder(order.id)).toMatchObject({ resolutionKind: 'deployed', worktreePath: null, workerError: null });
+  for (const other of [unmerged, dirty]) {
+    expect(f.store.getWorkOrder(other.id)?.status).toBe('ready_review');
+    expect(existsSync(other.worktreePath!)).toBe(true);
+  }
+  expect(f.store.listOutbox().map(r => r.threadId).sort()).toEqual(['next', 'thread']);
+});
+
+test('manual delivery requires a clean base and verifies the exact worker edits before merging', async () => {
+  const f = fixture('local');
+  const draft = path.join(f.repoRoot, 'draft');
+  writeFileSync(draft, 'draft');
+  expect((await shipWorkOrder(f.options)).code).toBe('repo_dirty');
+  f.git(f.repoRoot, 'add', 'draft');
+  f.git(f.repoRoot, 'commit', '-m', 'human draft');
+  writeFileSync(path.join(f.worktreePath, 'checked.ts'), 'new');
+  expect((await shipWorkOrder(f.options)).code).toBe('worktree_dirty');
+  const opts = { ...f.options, commitDirty: true, verifyCommand: 'grep -q approved checked.ts' };
+  const blocked = await shipWorkOrder(opts);
+  expect(blocked).toMatchObject({ code: 'deploy_failed', merged: false });
+  expect(existsSync(path.join(f.repoRoot, 'checked.ts'))).toBe(false);
+  writeFileSync(path.join(f.worktreePath, 'checked.ts'), 'approved');
+  const done = await shipWorkOrder({ ...opts, workOrder: f.store.getWorkOrder(order.id)! });
+  expect(done).toMatchObject({ ok: true, deployed: false, merged: true });
+  expect(f.git(f.repoRoot, 'show', 'main:checked.ts')).toBe('approved');
+});
+
+test('a pushed sibling fast-forwarded to its own merge commit still converges and can redeploy', async () => {
+  const f = fixture('origin');
+  const failed = await shipWorkOrder({ ...f.options, shipCommand: 'git push origin main && exit 1' });
+  expect(failed).toMatchObject({ code: 'deploy_failed', merged: true, deployed: false });
+  const mergeSha = f.git(f.repoRoot, 'rev-parse', 'origin/main');
+  f.git(f.worktreePath, 'merge', '--ff-only', mergeSha);
+  expect(f.git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(mergeSha);
+
+  // Manual dry-run recognizes the order's own merge commit rather than rejecting with no_commits.
+  const preview = await shipWorkOrder({ ...f.options, workOrder: failed.workOrder, dryRun: true, shipCommand: 'git push origin main && echo ok' });
+  expect(preview.ok).toBe(true);
+  expect(preview.code).toBe('dry_run');
+
+  // A subsequent sibling deployment converges and cleans up the fast-forwarded worktree.
+  const result = await shipWorkOrder({
+    ...f.options, workOrder: f.sibling('next'), shipCommand: 'git push origin main && echo published',
+  });
+  expect(result.convergedWorkOrderIds).toEqual([order.id]);
+  expect(f.store.getWorkOrder(order.id)).toMatchObject({ status: 'shipped', resolutionKind: 'deployed', worktreePath: null });
+  expect(existsSync(f.worktreePath)).toBe(false);
+});
+
+const fakeDeploymentProbe = '/test/observe-deployment';
+
+test('a green push stays open until a later ship reads a live revision containing the merge, without pushing twice', async () => {
+  const f = fixture('origin');
+  const actions: string[] = [];
+  let live = f.candidate;
+  const execCmd: ExecCmdFn = (cmd, args, opts) => {
+    if (cmd === fakeDeploymentProbe) {
+      actions.push('probe');
+      expect(opts?.cwd).toBe(f.homeDir);
+      expect(args).toEqual([]);
+      return Promise.resolve({ exitCode: 0, stdout: live + '\n', stderr: '' });
+    }
+    if (cmd === 'sh') actions.push('publish');
+    return f.execCmd(cmd, args, opts);
+  };
+  const opts = { ...f.options, execCmd, shipCommand: 'git push origin main', deploymentCheckCommand: fakeDeploymentProbe };
+  const first = await shipWorkOrder(opts);
+  const published = f.git(f.origin, 'rev-parse', 'main');
+  expect(first).toMatchObject({ code: 'deployment_unknown', merged: true, deployed: false, worktreeCleaned: false });
+  expect(f.store.deliveries.list(order.id)[0]).toMatchObject({
+    status: 'deployment_unknown', pushed: true, deployed: false, receipt: expect.stringContaining(published),
+  });
+  expect(f.store.listOutbox()).toEqual([]);
+  const worker = claimWorkOrderExecution(f.store, order.id, {
+    ownerKind: 'acp', trigger: 'retry', status: 'in_progress', expectedEpoch: first.workOrder.executionEpoch,
+  });
+  const retriedWorker = await finalizeWorkerRun({
+    ...opts, wo: worker, modelText: 'USER_SUMMARY: done', homeDir: f.homeDir, worktreePath: f.worktreePath,
+    branchName: f.branch, baseMainHead: f.base, acpSessionId: 'test', activeAccountSlot: null, activeModel: null,
+    costCny: null, allowAutoShip: true, canAutoShipNow: true, primaryThreadId: order.primaryThreadId, inbox: null,
+  });
+  expect(retriedWorker.workOrder.status).toBe('needs_human');
+  expect(f.store.listOutbox()).toEqual([]);
+  expect(existsSync(f.worktreePath)).toBe(true);
+  const dryRun = await shipWorkOrder({ ...opts, workOrder: retriedWorker.workOrder, dryRun: true });
+  expect(dryRun.message).toContain('只核对');
+  const stale = await shipWorkOrder({ ...opts, workOrder: retriedWorker.workOrder });
+  expect(stale.code).toBe('deployment_unknown');
+  expect(f.store.listOutbox()).toEqual([]);
+
+  f.git(f.repoRoot, 'revert', '--no-edit', '-m', '1', published);
+  const revertedHead = f.git(f.repoRoot, 'rev-parse', 'HEAD');
+  f.git(f.repoRoot, 'push', 'origin', 'main');
+  live = revertedHead;
+  const revertedCheck = await shipWorkOrder({ ...opts, workOrder: stale.workOrder });
+  expect(revertedCheck.code).toBe('deployment_unknown');
+  expect(revertedCheck.message).toContain('已被回退');
+  expect(f.store.listOutbox()).toEqual([]);
+
+  const changedFiles = f.git(f.repoRoot, 'diff', '--name-only', `${published}^1`, published).split('\n').filter(Boolean);
+  const overwrittenHead = f.commit(f.repoRoot, changedFiles[0]!, 'conflicting replacement after revert\n');
+  f.git(f.repoRoot, 'push', 'origin', 'main');
+  live = overwrittenHead;
+  const overwrittenCheck = await shipWorkOrder({ ...opts, workOrder: revertedCheck.workOrder });
+  expect(overwrittenCheck.code).toBe('deployment_unknown');
+  expect(overwrittenCheck.message).toContain('已被后续提交改写');
+  expect(f.store.listOutbox()).toEqual([]);
+
+  f.git(f.repoRoot, 'reset', '--hard', published);
+  live = f.commit(f.repoRoot, 'later-sibling.ts');
+  f.git(f.repoRoot, 'push', '-f', 'origin', 'main');
+  const verified = await shipWorkOrder({ ...opts, workOrder: overwrittenCheck.workOrder });
+  expect(verified).toMatchObject({ code: 'shipped', deployed: true, workOrder: { resolutionKind: 'deployed' } });
+  expect(verified.message).toContain(`后继版本 ${live.slice(0, 7)}`);
+  expect(verified.message).toContain(`含本次合入 ${published.slice(0, 7)}`);
+  expect(f.store.listOutbox()).toHaveLength(1);
+  expect(actions).toEqual(['publish', 'probe', 'probe', 'probe', 'probe', 'probe']);
+});
+
+test('a transport error after activation closes from readback, with a single deploy invocation', async () => {
+  const f = fixture('local');
+  const actions: string[] = [];
+  let live = '';
+  const opts = {
+    ...f.options, shipCommand: 'synthetic-publish', deploymentCheckCommand: fakeDeploymentProbe,
+    execCmd: (async (cmd, args, options) => {
+      if (cmd === 'sh') {
+        actions.push('publish');
+        live = f.git(f.repoRoot, 'rev-parse', 'HEAD');
+        return { exitCode: 1, stdout: '', stderr: 'ETIMEDOUT' };
+      }
+      if (cmd === fakeDeploymentProbe) {
+        actions.push('probe');
+        return { exitCode: 0, stdout: live, stderr: '' };
+      }
+      return f.execCmd(cmd, args, options);
+    }) satisfies ExecCmdFn,
+  };
+  const result = await shipWorkOrder(opts);
+  expect(result).toMatchObject({ code: 'shipped', deployed: true, workOrder: { resolutionKind: 'deployed' } });
+  expect(actions).toEqual(['publish', 'probe']);
+  const receipt = JSON.parse(f.store.deliveries.list(order.id)[0]!.receipt!);
+  expect(receipt).toMatchObject({ head: live, observedSha: live, exitCode: 1 });
+});
+
+test('an uncertain interrupted publish cannot be replayed by removing the configured probe', async () => {
+  const f = fixture('origin');
+  const actions: string[] = [];
+  const execCmd: ExecCmdFn = async (cmd, args, opts) => {
+    if (cmd === 'sh') {
+      actions.push('publish');
+      const pushed = await f.execCmd(cmd, args, opts);
+      f.cancel();
+      return pushed;
+    }
+    if (cmd === fakeDeploymentProbe) {
+      actions.push('probe');
+      return { exitCode: 0, stdout: f.git(f.origin, 'rev-parse', 'main'), stderr: '' };
+    }
+    return f.execCmd(cmd, args, opts);
+  };
+  const opts = { ...f.options, execCmd, shipCommand: 'git push origin main', deploymentCheckCommand: fakeDeploymentProbe };
+  const first = await shipWorkOrder(opts);
+  expect(first).toMatchObject({ code: 'work_order_closed', merged: true, deployed: false });
+  expect(f.store.listOutbox()).toEqual([]);
+  const withoutProbe = await shipWorkOrder({ ...opts, workOrder: first.workOrder, deploymentCheckCommand: null });
+  expect(withoutProbe.code).toBe('deployment_unknown');
+  const verified = await shipWorkOrder({ ...opts, workOrder: withoutProbe.workOrder });
+  expect(verified).toMatchObject({ code: 'shipped', deployed: true });
+  expect(actions).toEqual(['publish', 'probe']);
+});
+
+test('readDeliveryGit appends fileCount only when changed non-ignored files exceed the sample list', async () => {
+  const merge = 'a'.repeat(40);
+  const base = 'b'.repeat(40);
+  const tip = 'c'.repeat(40);
+  const logLine = `${merge} ${base} ${tip} merge(shipbox): demo (wo_files)`;
+  const stubExec = (diffFiles: readonly string[]): ExecCmdFn => async (_cmd, args) => {
+    if (args[0] === 'log') return { exitCode: 0, stdout: `${logLine}\n`, stderr: '' };
+    if (args[0] === 'diff') return { exitCode: 0, stdout: diffFiles.join('\0'), stderr: '' };
+    return { exitCode: 1, stdout: '', stderr: '' };
+  };
+
+  const short = await readDeliveryGit('/repo', 'main', 'wo_files', tip, stubExec([
+    'src/a.ts', 'src/b.ts', 'release-notes/2026-12-17.json', 'bun.lock',
+  ]));
+  expect(short).toBe(`merge=${merge} | workerCommit=${tip} | files=["src/a.ts","src/b.ts"]`);
+
+  const truncated = await readDeliveryGit('/repo', 'main', 'wo_files', tip, stubExec([
+    'src/1.ts', 'src/2.ts', 'src/3.ts', 'src/4.ts', 'src/5.ts',
+    'src/6.ts', 'src/7.ts', 'docs/readme.md', 'release-notes/2026-12-17.json', 'bun.lock',
+  ]));
+  expect(truncated).toBe(
+    `merge=${merge} | workerCommit=${tip} | files=["src/1.ts","src/2.ts","src/3.ts","src/4.ts","src/5.ts"] | fileCount=8`,
+  );
+});
+
+test('a reopened order cannot zero-commit re-ship an already-merged branch', async () => {
+  const f = fixture('local');
+  const initial = await shipWorkOrder({ ...f.options, shipCommand: 'echo DEPLOYED' });
+  expect(initial).toMatchObject({ ok: true, code: 'shipped' });
+
+  // Simulate the branch still pointing at the previously shipped commit.
+  f.git(f.repoRoot, 'branch', f.branch, f.candidate);
+  const reopened = transitionWorkOrder(f.store, { ...order, status: 'ready_review' }, {
+    expectedEpoch: initial.workOrder.executionEpoch, reopen: true,
+  });
+
+  const reship = await shipWorkOrder({ ...f.options, workOrder: reopened, shipCommand: 'echo DEPLOYED' });
+  expect(reship).toMatchObject({ ok: false, code: 'no_commits' });
+});
+
+test('a prior-cycle deployment_unknown receipt before reopen does not block shipping a new commit', async () => {
+  const f = fixture('origin');
+  let live = f.base;
+  const execCmd: ExecCmdFn = (cmd, args, opts) => {
+    if (cmd === fakeDeploymentProbe) {
+      return Promise.resolve({ exitCode: 0, stdout: `${live}\n`, stderr: '' });
+    }
+    return f.execCmd(cmd, args, opts);
+  };
+  const opts = { ...f.options, execCmd, shipCommand: 'git push origin main', deploymentCheckCommand: fakeDeploymentProbe };
+  const first = await shipWorkOrder(opts);
+  expect(first).toMatchObject({ ok: false, code: 'deployment_unknown', deployed: false });
+  const priorDelivery = f.store.deliveries.list(order.id).at(-1);
+  expect(priorDelivery).toMatchObject({ status: 'deployment_unknown', deployed: false });
+  expect(JSON.parse(priorDelivery!.receipt!).format).toBe('shipbox-deployment-v1');
+
+  const closed = transitionWorkOrder(f.store, {
+    ...order, status: 'shipped', resolutionKind: 'manual_closed',
+  }, { expectedEpoch: first.workOrder.executionEpoch });
+  const reopened = transitionWorkOrder(f.store, {
+    ...order, status: 'in_progress',
+  }, { expectedEpoch: closed.executionEpoch, reopen: true });
+
+  f.commit(f.worktreePath, 'reopened-fix.ts');
+  const ready = transitionWorkOrder(f.store, {
+    ...order, status: 'ready_review', worktreePath: f.worktreePath,
+  }, { expectedEpoch: reopened.executionEpoch });
+
+  const second = await shipWorkOrder({
+    ...opts,
+    workOrder: ready,
+    execCmd: (cmd, args, callOpts) => {
+      if (cmd === fakeDeploymentProbe) {
+        return Promise.resolve({ exitCode: 0, stdout: `${f.git(f.origin, 'rev-parse', 'main')}\n`, stderr: '' });
+      }
+      return f.execCmd(cmd, args, callOpts);
+    },
+  });
+  expect(second).toMatchObject({ ok: true, code: 'shipped', deployed: true });
+});
+
+test('ensureWorktree resets a clean already-merged managed worktree behind main to baseHead', async () => {
+  const f = fixture('local');
+  f.git(f.repoRoot, 'merge', '--no-ff', f.branch, '-m', 'merge prior work');
+  const mainHead = f.commit(f.repoRoot, 'later-on-main.ts');
+  expect(f.git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(f.candidate);
+
+  const ensured = await ensureWorktree(f.repoRoot, f.worktreePath, f.branch, f.execCmd);
+  expect(ensured.baseHead).toBe(mainHead);
+  expect(f.git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(mainHead);
+});

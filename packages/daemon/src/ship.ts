@@ -1,0 +1,263 @@
+import path from 'node:path';
+import { verifyCandidate } from './delivery-checks';
+import { DeliveryAttempt, startDelivery } from './delivery-attempt';
+import { deploymentToReconcile } from './deployment-receipt';
+import { resolveHomeDir } from './env';
+import { defaultExecCmd, type ExecCmdFn } from './exec';
+import type { InboxAdminClient } from './inbox-client';
+import { isRexHandoffRef } from './rex-live';
+import { resolveShipCommand, ShipFailure } from './ship-command';
+import { executeShip, pendingCommits } from './ship-execute';
+import { acquireCrossProcessRepoShipLock } from './ship-isolated';
+import { finishShipment, type DeployRecoveryTimingOptions } from './ship-recovery';
+import type { DaemonLogger, DaemonStoreApi, WorkOrderDelivery, WorkOrderRecord, WorkOrderStatus } from './types';
+import { changedBranch, prepareCheckout } from './ship-main';
+import { readWorkOrderCycleHistory } from './work-order-state';
+import {
+  assertExecutionOwner, claimWorkOrderExecution, ExecutionOwnershipError, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata,
+} from './work-order-transitions';
+import { Git } from './worktree';
+
+export { extractUserFacingResolutionNote, resolveShipCommand, summarizeDeployFailure } from './ship-command';
+
+export type ShipWorkOrderCode =
+  | 'shipped'
+  | 'dry_run'
+  | 'already_shipping'
+  | 'work_order_active'
+  | 'work_order_closed'
+  | 'not_git_repo'
+  | 'wrong_branch'
+  | 'repo_dirty'
+  | 'worktree_dirty'
+  | 'no_commits'
+  | 'nothing_to_ship'
+  | 'merge_conflict'
+  | 'deployment_unknown'
+  | 'deploy_failed';
+
+export interface ShipWorkOrderOptions {
+  readonly workOrder: WorkOrderRecord;
+  readonly repoRoot: string;
+  readonly store: DaemonStoreApi;
+  readonly homeDir?: string;
+  readonly shipCommand?: string | null;
+  readonly deploymentCheckCommand?: string | null;
+  readonly verifyCommand?: string | null;
+  readonly commitDirty?: boolean;
+  readonly dryRun?: boolean;
+  readonly waitForLock?: boolean;
+  readonly delivery?: WorkOrderDelivery;
+  readonly isAborted?: () => boolean;
+  readonly replyPrimaryThread?: boolean;
+  readonly resolutionNote?: string;
+  readonly inbox?: InboxAdminClient | null;
+  readonly execCmd?: ExecCmdFn;
+  readonly logger?: DaemonLogger;
+  readonly deployRecoveryTiming?: DeployRecoveryTimingOptions;
+}
+
+export interface ShipWorkOrderResult extends Pick<WorkOrderDelivery, 'merged' | 'deployed' | 'deployCommand'> {
+  readonly ok: boolean;
+  readonly code: ShipWorkOrderCode;
+  readonly message: string;
+  readonly workOrder: WorkOrderRecord;
+  readonly rolledBack?: boolean;
+  readonly worktreeCleaned: boolean;
+  readonly mainBranch: string | null;
+  readonly outputTail: string | null;
+  readonly conflictFiles?: readonly string[];
+  readonly conflictSource?: 'branch_merge' | 'origin_sync';
+  readonly conflictTargetRef?: string;
+  readonly convergedWorkOrderIds?: readonly string[];
+  readonly shippedHead?: string;
+  readonly shippedIsolated?: boolean;
+  readonly shippedBranchSha?: string;
+}
+
+const ACTIVE_SHIP_BLOCKED_STATUSES = new Set<WorkOrderStatus>(['in_progress', 'queued', 'verifying']);
+const isActiveBlockedForShip = (wo: WorkOrderRecord): boolean =>
+  ACTIVE_SHIP_BLOCKED_STATUSES.has(wo.status) && !(wo.status === 'in_progress' && (wo.manualControl || isRexHandoffRef(wo.sessionRef)));
+
+export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWorkOrderResult> {
+  const { repoRoot, store, workOrder: initial } = opts;
+  const { id } = initial;
+  const homeDir = opts.homeDir ?? resolveHomeDir();
+  const repo = new Git(repoRoot, opts.execCmd ?? defaultExecCmd);
+  let epoch = initial.executionEpoch;
+  let ownsRun = false;
+  let attempt: DeliveryAttempt | undefined;
+  let releaseLock: (() => void) | null = null;
+  let mainBranch: string | null = null;
+  let shippedInfo: Pick<ShipWorkOrderResult, 'shippedHead' | 'shippedIsolated' | 'shippedBranchSha' | 'conflictTargetRef'> = {};
+
+  const assertOwner = (): WorkOrderRecord => {
+    if (opts.isAborted?.()) throw new ExecutionOwnershipError(id, epoch);
+    const shippingStarted = Boolean(
+      attempt && (attempt.record.merged || attempt.record.pushed || attempt.record.deployed || attempt.record.status === 'deploying'),
+    );
+    if (opts.delivery && !shippingStarted && store.operatorNotes.pending(id).length) {
+      throw new ShipFailure('work_order_active', '交付期间收到新补充，请核对后继续。');
+    }
+    if (ownsRun || opts.delivery) return assertExecutionOwner(store, id, epoch);
+    const current = store.getWorkOrder(id);
+    if (!current || current.executionEpoch !== epoch || isTerminalWorkOrderStatus(current.status)) {
+      throw new ExecutionOwnershipError(id, epoch);
+    }
+    if (isActiveBlockedForShip(current)) {
+      throw new ShipFailure('work_order_active', `工单 ${id} 当前处于 ${current.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`);
+    }
+    return current;
+  };
+
+  const pendingDelivery = (current: WorkOrderRecord) => {
+    if (!opts.delivery) return null;
+    const saved = store.deliveries.get(opts.delivery.deliveryId);
+    if (!saved || saved.endedAt || saved.status !== 'checking' || saved.workOrderId !== id
+      || saved.runId !== current.activeRunId || saved.candidateSha !== opts.delivery.candidateSha
+      || store.runs.get(saved.runId)?.epoch !== epoch) return null;
+    return saved;
+  };
+
+  try {
+    releaseLock = await acquireCrossProcessRepoShipLock(repoRoot, homeDir, Boolean(opts.waitForLock), assertOwner);
+    const wo = assertOwner();
+    if (!releaseLock) {
+      throw new ShipFailure('already_shipping', `仓库 ${path.basename(repoRoot)} 正在执行另一次合入部署，请稍候。`);
+    }
+    // Bind only after waiting. Another queued call may already have finished the same delivery.
+    if (opts.delivery) {
+      const saved = pendingDelivery(wo);
+      if (!saved) throw new ExecutionOwnershipError(id, epoch);
+      if (!opts.dryRun) attempt = new DeliveryAttempt(store, saved);
+    }
+    const plan = await prepareCheckout(opts, repo, wo.worktreePath);
+    const { branch, base, worker, changes, isolated } = plan;
+    mainBranch = plan.main;
+    const current = assertOwner();
+    const probe = opts.deploymentCheckCommand?.trim();
+    const reconcile = deploymentToReconcile(readWorkOrderCycleHistory(store, id).currentCycleDeliveries, attempt?.record.deliveryId);
+    if (reconcile && (changes || !probe || reconcile.delivery.candidateSha !== plan.sha)) {
+      throw new ShipFailure('deployment_unknown', '候选提交或核对入口已变更，请先核对此前发布。');
+    }
+    if (probe && !path.isAbsolute(probe)) {
+      throw new ShipFailure('deploy_failed', '上线核对入口需配置为本机可信可执行文件的绝对路径。');
+    }
+    if (opts.dryRun) {
+      if (reconcile) {
+        return {
+          ok: true, code: 'dry_run', workOrder: assertOwner(), deployed: false, merged: reconcile.delivery.merged,
+          mainBranch, worktreeCleaned: false, deployCommand: null, outputTail: null,
+          message: `只核对此前发布 ${reconcile.receipt.head.slice(0, 7)} 的目标版本，不重复执行发布命令。`,
+        };
+      }
+      const count = changes ? 0 : await pendingCommits(plan, opts, repo, base);
+      const { cmd } = await resolveShipCommand(repoRoot, opts.shipCommand, mainBranch, Boolean(plan.origin));
+      if (!changes && !count && !cmd) throw new ShipFailure('nothing_to_ship', '没有待合入提交，也没有部署命令。');
+      const label = changes ? `将提交并合入 ${branch} 到 ${base}`
+        : count ? `将合入 ${branch} (${count} 提交) 到 ${base}` : `${base} 无需合并`;
+      return {
+        ok: true, code: 'dry_run', workOrder: assertOwner(), merged: false, deployed: false, worktreeCleaned: false,
+        message: `预检通过：${label}${isolated ? '（隔离 worktree，主目录未动）' : ''}${cmd ? '，并执行 ' + cmd : ''}${cmd && probe ? '，再核对目标版本' : ''}`,
+        deployCommand: cmd || null, mainBranch, outputTail: null,
+      };
+    }
+
+    if (!attempt) {
+      epoch = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: 'manual', expectedEpoch: epoch }).executionEpoch;
+      ownsRun = true;
+      if (changes && worker) {
+        for (const args of [['add', '-A'], ['commit', '-m', `chore(shipbox): commit worktree edits for ${id}`]]) {
+          assertOwner();
+          const res = await worker.run(...args);
+          if (res.exitCode) throw new ShipFailure('worktree_dirty', `提交 worktree 改动失败：${res.stderr || res.stdout}`);
+        }
+        const sha = await worker.rev();
+        if (!sha) throw changedBranch(branch);
+        plan.sha = sha;
+      }
+      const candidate = plan.sha;
+      if ((current.summaryCommitSha && current.summaryCommitSha !== candidate)
+        || (current.proof && current.proof.commitSha !== candidate)) {
+        updateWorkOrderMetadata(store, id, { proof: null, workerSummary: null }, epoch);
+      }
+      const verify = opts.verifyCommand?.trim();
+      attempt = new DeliveryAttempt(store, startDelivery(store, assertOwner(), candidate, base, verify ? ['verify'] : []));
+      if (verify) {
+        if (!worker || await worker.rev() !== candidate) {
+          throw new ShipFailure('worktree_dirty', '找不到对应的工单工作区，无法验证待合入提交。');
+        }
+        assertOwner();
+        const error = await verifyCandidate(worker.cwd, verify, repo.exec);
+        if (error) throw new ShipFailure('deploy_failed', error);
+      }
+    }
+
+    const result = await executeShip(
+      plan, opts, homeDir, attempt, assertOwner, probe,
+      reconcile && probe ? { ...reconcile, probe } : null,
+    );
+    const { deployed, merged, deployCommand } = attempt.record;
+    shippedInfo = {
+      conflictTargetRef: result.isolated ? `origin/${mainBranch}` : mainBranch,
+      shippedHead: result.head, shippedIsolated: result.isolated, shippedBranchSha: plan.sha,
+    };
+    if (opts.delivery && store.operatorNotes.pending(id).length) {
+      attempt.save({ status: deployed || merged ? 'succeeded' : 'cancelled', error: null, endedAt: new Date().toISOString() });
+      return {
+        ok: false, code: 'work_order_active', workOrder: assertOwner(),
+        merged, deployed, deployCommand, mainBranch, worktreeCleaned: false, outputTail: result.outputTail,
+        message: deployed ? '本次修改已部署上线，交付期间收到新补充，请核对后继续。' : '本次修改已合入主分支，交付期间收到新补充，请核对后继续。',
+        ...shippedInfo,
+      };
+    }
+    const { modeNote, ...closed } = await finishShipment(opts, repo, homeDir, result.head, result.isolated, deployed, plan.sha, assertOwner);
+    const target = result.isolated ? `origin/${mainBranch}` : mainBranch;
+    return {
+      ok: true, code: 'shipped', ...closed, merged, deployed, deployCommand, mainBranch, outputTail: result.outputTail,
+      message: 'observedSha' in result && result.match === 'descendant'
+        ? `已核对目标运行后继版本 ${result.observedSha.slice(0, 7)}（含本次合入 ${result.head.slice(0, 7)}），已结单。`
+        : 'reconciled' in result ? `已核对目标实际运行 ${result.head.slice(0, 7)}，已结单。`
+        : `已合入 ${target}${modeNote}${deployed ? ' 并执行 ' + deployCommand + ' 上线' : '（未配置部署命令）'}${closed.worktreeCleaned ? '，已自动清理 worktree' : ''}`,
+    };
+  } catch (err) {
+    const current = store.getWorkOrder(id) ?? initial;
+    const cancelled = err instanceof ExecutionOwnershipError || opts.isAborted?.()
+      || current.executionEpoch !== epoch || isTerminalWorkOrderStatus(current.status);
+    const failure = cancelled ? new ShipFailure('work_order_closed', `工单 ${id} 已取消、已结束或已被接管，已停止后续操作。`)
+      : err instanceof ShipFailure ? err : new ShipFailure('deploy_failed', err instanceof Error ? err.message : String(err));
+    const { code, message, details } = failure;
+    const error = [message, details.outputTail?.slice(-300)].filter(Boolean).join('\n').slice(0, 1000);
+    if (!attempt && (cancelled || code === 'work_order_active') && !opts.dryRun) {
+      const pending = pendingDelivery(current);
+      if (pending) attempt = new DeliveryAttempt(store, pending);
+    }
+    if (attempt && !attempt.record.endedAt) {
+      if (code === 'work_order_active' && (attempt.record.merged || attempt.record.deployed)) {
+        attempt.save({ status: 'succeeded', error: null, endedAt: new Date().toISOString() });
+      } else {
+        attempt.finish(cancelled || code === 'work_order_active' ? 'cancelled'
+          : code === 'deployment_unknown' && attempt.record.status === 'deployment_unknown' ? 'deployment_unknown' : 'failed', error);
+      }
+    }
+    let workOrder = current;
+    if (ownsRun && current.executionEpoch === epoch && !isTerminalWorkOrderStatus(current.status)) {
+      try {
+        workOrder = transitionWorkOrder(store, {
+          id, appId: current.appId, title: current.title, track: current.track,
+          status: cancelled ? 'needs_human' : 'ready_review', workerError: error,
+        }, cancelled ? { expectedEpoch: epoch, cancelled: true } : { expectedEpoch: epoch, eventKind: 'ship_failed' });
+      } catch (transitionError) {
+        if (!(transitionError instanceof ExecutionOwnershipError)) throw transitionError;
+        workOrder = store.getWorkOrder(id) ?? current;
+      }
+    }
+    return {
+      ok: false, code, message, workOrder, mainBranch, worktreeCleaned: false, outputTail: null,
+      merged: attempt?.record.merged ?? false, deployed: attempt?.record.deployed ?? false,
+      deployCommand: attempt?.record.deployCommand ?? null, ...shippedInfo, ...details,
+    };
+  } finally {
+    releaseLock?.();
+  }
+}

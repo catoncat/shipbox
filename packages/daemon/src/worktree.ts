@@ -1,0 +1,300 @@
+import { existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmdirSync, symlinkSync } from 'node:fs';
+import path from 'node:path';
+import { parseRepoShipboxConfig } from '@shipbox/core';
+import type { ExecCmdFn } from './exec';
+import { isRexHandoffRef, rexHandoffProbe } from './rex-live';
+import type { DaemonLogger } from './types';
+
+export const sanitizeWorktreeSeg = (raw: string) =>
+  raw.trim().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '') || 'item';
+export const sanitizeWorktreeBranch = (id: string) => `shipbox/${sanitizeWorktreeSeg(id)}`;
+export const resolveManagedWorktreesBase = (home: string) => path.resolve(home, '.local/state/shipbox/worktrees');
+export const resolveWorktreePath = (home: string, appId: string, id: string) =>
+  path.join(resolveManagedWorktreesBase(home), sanitizeWorktreeSeg(appId), sanitizeWorktreeSeg(id));
+export const isManagedWorktreePath = (home: string, dir: string) =>
+  path.resolve(dir).startsWith(resolveManagedWorktreesBase(home) + path.sep);
+
+export const mainBranches = ['main', 'master'];
+
+/** An empty result is meaningful (clean status). Only a failed command returns null. */
+export class Git {
+  constructor(readonly cwd: string, readonly exec: ExecCmdFn) {}
+
+  run(...args: string[]) {
+    return this.exec('git', args, { cwd: this.cwd })
+      .catch(error => ({ stdout: '', stderr: String(error), exitCode: 1 }));
+  }
+
+  async output(...args: string[]) {
+    const result = await this.run(...args);
+    return result.exitCode === 0 ? result.stdout.trimEnd() : null;
+  }
+
+  async rev(ref = 'HEAD'): Promise<string | null> {
+    return await this.output('rev-parse', '--verify', ref) || null;
+  }
+
+  status() { return this.output('status', '--porcelain', '--untracked-files=normal'); }
+
+  /** A single Git snapshot names the branch and commit, including otherwise hidden untracked work. */
+  async cleanHead(branch: string) {
+    const state = await this.output('status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--untracked-files=normal');
+    const lines = state?.split('\n');
+    if (!lines?.includes(`# branch.head ${branch}`) || lines.some(line => !line.startsWith('# '))) return null;
+    return lines[0].match(/^# branch\.oid ([a-f0-9]+)$/)?.[1] ?? null;
+  }
+
+  origin() { return this.output('remote', 'get-url', 'origin'); }
+  branch() { return this.output('rev-parse', '--abbrev-ref', 'HEAD'); }
+  fetch(branch: string) {
+    return this.run('fetch', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+  }
+
+  async contains(sha: string, ref = 'HEAD') {
+    return (await this.run('merge-base', '--is-ancestor', sha, ref)).exitCode === 0;
+  }
+
+  async conflicts() {
+    const names = await this.output('diff', '--name-only', '--diff-filter=U', '-z');
+    return names?.split('\0').filter(Boolean) ?? [];
+  }
+
+  async main(current: string) {
+    if (mainBranches.includes(current)) return current;
+    const remote = (await this.output('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'))?.replace(/^origin\//, '');
+    if (remote && mainBranches.includes(remote)) return remote;
+    for (const branch of mainBranches) if (await this.rev(`refs/remotes/origin/${branch}`)) return branch;
+    return 'main';
+  }
+}
+
+export const readGitHead = (cwd: string, exec: ExecCmdFn) => new Git(cwd, exec).rev();
+
+/** A clean local main can still contain somebody else's unpublished work. */
+export async function resolveLatestMainTarget(git: Git, main: string, refresh = true) {
+  if (await git.origin()) {
+    if (refresh) await git.fetch(main);
+    const ref = `origin/${main}`;
+    const sha = await git.rev(`refs/remotes/${ref}`);
+    if (sha) return { ref, sha };
+  }
+  const local = await git.rev(`refs/heads/${main}`);
+  return local ? { ref: main, sha: local } : null;
+}
+
+const worktreeOps = new Map<string, Promise<unknown>>();
+
+async function withRepoWorktreeLock<T>(root: string, fn: () => Promise<T>) {
+  const key = path.resolve(root);
+  const previous = worktreeOps.get(key) ?? Promise.resolve();
+  const current = previous.then(fn, fn);
+  worktreeOps.set(key, current);
+  try { return await current; }
+  finally { if (worktreeOps.get(key) === current) worktreeOps.delete(key); }
+}
+
+interface BootstrapWorktreeOptions {
+  readonly bootstrapCommand?: string | null;
+}
+
+function trustedLinks(root: string): readonly string[] {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(root, '.shipbox.json'), 'utf8'));
+    return parseRepoShipboxConfig(raw).worktree?.linkIgnoredPaths ?? [];
+  } catch { return []; }
+}
+
+async function linkIgnoredPaths(repoRoot: string, git: Git, links: string[]) {
+  const root = realpathSync(repoRoot);
+  const tree = realpathSync(git.cwd);
+  const database = /\.(?:sqlite3?|db)(?:-wal|-shm)?$/i;
+  for (const rel of new Set(links)) {
+    if (database.test(rel)) continue;
+    const src = path.resolve(root, rel);
+    const dst = path.resolve(tree, rel);
+    if (!src.startsWith(root + path.sep) || !dst.startsWith(tree + path.sep) || !existsSync(src) || existsSync(dst)) continue;
+    if ((await git.run('check-ignore', '-q', '--', rel)).exitCode !== 0) continue;
+    try {
+      const target = realpathSync(src);
+      if (!target.startsWith(root + path.sep) || database.test(target)) continue;
+      const parent = path.dirname(dst);
+      mkdirSync(parent, { recursive: true });
+      const actual = realpathSync(parent);
+      if (actual === tree || actual.startsWith(tree + path.sep)) symlinkSync(target, dst);
+    } catch { /* Optional local link. Never replace an existing entry. */ }
+  }
+}
+
+export async function bootstrapWorktreeDependencies(
+  repoRoot: string, cwd: string, exec: ExecCmdFn, logger?: DaemonLogger, opts?: BootstrapWorktreeOptions,
+): Promise<void> {
+  const links = ['.env', '.env.local', ...trustedLinks(repoRoot)];
+  const configured = opts?.bootstrapCommand?.trim();
+  const run = (cmd: string, ...args: string[]) => exec(cmd, args, { cwd })
+    .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
+  let result;
+  if (configured) {
+    result = await run('sh', '-lc', configured);
+  } else if (existsSync(path.join(cwd, 'pnpm-lock.yaml'))) {
+    // pnpm's links belong to the checkout which created them.
+    if (!existsSync(path.join(cwd, 'node_modules'))) {
+      const args = ['install', '--frozen-lockfile', '--prefer-offline'];
+      result = await run('pnpm', ...args);
+      if (result.exitCode && /not found|enoent/i.test(result.stderr + result.stdout)) {
+        result = await run('sh', '-lc', 'pnpm ' + args.join(' '));
+      }
+    }
+  } else {
+    const hook = 'scripts/ensure-worktree.ts';
+    if (existsSync(path.join(repoRoot, hook)) && existsSync(path.join(cwd, hook))) {
+      const bun = /bun/i.test(path.basename(process.execPath)) ? process.execPath : Bun.which('bun') ?? 'bun';
+      result = await run(bun, hook);
+    }
+    links.push(...globSync(['node_modules', '*/node_modules', '{apps,packages,services}/*/node_modules'], { cwd: repoRoot }));
+  }
+  if (result?.exitCode) logger?.warn('Worktree bootstrap failed', { cwd, detail: (result.stderr || result.stdout).slice(-300) });
+  await linkIgnoredPaths(repoRoot, new Git(cwd, exec), links);
+}
+
+export function ensureWorktree(
+  repoRoot: string, worktreePath: string, branchName: string, execCmd: ExecCmdFn,
+  logger?: DaemonLogger, opts?: BootstrapWorktreeOptions,
+) {
+  return withRepoWorktreeLock(repoRoot, async () => {
+    const repo = new Git(repoRoot, execCmd);
+    const wt = new Git(worktreePath, execCmd);
+    const created = !existsSync(path.join(worktreePath, '.git')) || !await wt.rev();
+    const main = await repo.main(await repo.branch() ?? '');
+    const baseHead = (await resolveLatestMainTarget(repo, main, created))?.sha ?? await repo.rev();
+    if (created) {
+      if (!baseHead) throw new Error('Cannot determine the worktree base commit');
+      mkdirSync(path.dirname(worktreePath), { recursive: true });
+      await repo.run('worktree', 'prune');
+      const existing = await repo.rev(`refs/heads/${branchName}`);
+      const add = existing && !await repo.contains(existing, baseHead)
+        ? await repo.run('worktree', 'add', worktreePath, branchName)
+        : await repo.run('worktree', 'add', '-B', branchName, worktreePath, baseHead);
+      if (add.exitCode) throw new Error(`git worktree add failed (${add.exitCode}): ${add.stderr.trim() || add.stdout.trim()}`);
+    } else if (baseHead && await wt.branch() === branchName && await wt.status() === '') {
+      const wtHead = await wt.rev();
+      if (wtHead && wtHead !== baseHead && await repo.contains(wtHead, baseHead)) {
+        await wt.run('reset', '--hard', baseHead);
+      }
+    }
+    await bootstrapWorktreeDependencies(repoRoot, worktreePath, execCmd, logger, opts);
+    return { created, baseHead };
+  });
+}
+
+export async function capturePartialWorktreeSummary(worktreePath: string, execCmd: ExecCmdFn) {
+  const status = await new Git(worktreePath, execCmd).status();
+  return status ? `[Partial worktree edits preserved at ${worktreePath}]\n\ngit status:\n${status.slice(0, 1000)}` : null;
+}
+
+type CleanupReason = 'outside_managed_root' | 'already_removed' | 'merged_and_cleaned' | 'empty_and_cleaned'
+  | 'kept_dirty' | 'kept_unmerged' | 'kept_in_use' | 'kept_error';
+
+export interface WorktreeCleanupResult {
+  readonly cleaned: boolean;
+  readonly reason: CleanupReason;
+  readonly mergedIntoHead: boolean;
+  readonly dirtyStatus?: string;
+}
+
+interface CleanupWorktreeOptions {
+  readonly homeDir: string;
+  readonly repoRoot: string;
+  readonly worktreePath: string;
+  readonly branchName?: string;
+  readonly baseHead?: string | null;
+  readonly expectedHead?: string | null;
+  readonly sessionRef?: string | null;
+  readonly assertOwner?: () => void;
+  readonly execCmd: ExecCmdFn;
+  readonly logger?: DaemonLogger;
+}
+
+/** A developer's current checkout may be a feature branch. Only a mainline ref proves delivery. */
+async function containingMain(repo: Git, head: string) {
+  for (const prefix of ['refs/heads/', 'refs/remotes/origin/']) {
+    for (const branch of mainBranches) {
+      const tip = await repo.rev(prefix + branch);
+      if (tip && await repo.contains(head, tip)) return { tip, remote: prefix === 'refs/remotes/origin/' };
+    }
+  }
+  return null;
+}
+
+export async function cleanupWorktreeIfSafe(opts: CleanupWorktreeOptions): Promise<WorktreeCleanupResult> {
+  const { homeDir, repoRoot, worktreePath, branchName, execCmd, expectedHead, assertOwner } = opts;
+  const keep = (reason: CleanupReason, mergedIntoHead = false) => ({ cleaned: false, reason, mergedIntoHead });
+  if (!isManagedWorktreePath(homeDir, worktreePath)) return keep('outside_managed_root');
+  // A Rex caller still needs its working directory after the ship command returns.
+  const ref = opts.sessionRef ?? null;
+  if (isRexHandoffRef(ref) && await rexHandoffProbe(homeDir, execCmd)(ref, null) !== 'closed') {
+    return keep('kept_in_use');
+  }
+  return withRepoWorktreeLock<WorktreeCleanupResult>(repoRoot, async () => {
+    const repo = new Git(repoRoot, execCmd);
+    let reason: CleanupReason = 'already_removed';
+    let remote = false;
+    if (existsSync(worktreePath)) {
+      const wt = new Git(worktreePath, execCmd);
+      const dirtyStatus = await wt.status();
+      if (dirtyStatus === null) return keep('kept_error');
+      if (dirtyStatus) return { ...keep('kept_dirty'), dirtyStatus };
+      if (branchName && await wt.branch() !== branchName) return keep('kept_error');
+      const head = await wt.rev();
+      if (!head || (expectedHead && head !== expectedHead)) return keep('kept_error');
+      const main = await containingMain(repo, head);
+      if (!main) return keep('kept_unmerged');
+      assertOwner?.();
+      await repo.run('worktree', 'remove', worktreePath);
+      if (existsSync(worktreePath)) return keep('kept_error', true);
+      reason = head === opts.baseHead || head === main.tip ? 'empty_and_cleaned' : 'merged_and_cleaned';
+      remote = main.remote;
+    } else {
+      assertOwner?.();
+      await repo.run('worktree', 'prune');
+    }
+    if (branchName && (!expectedHead || await repo.rev(`refs/heads/${branchName}`) === expectedHead)) {
+      assertOwner?.();
+      await repo.run('branch', remote ? '-D' : '-d', branchName);
+    }
+    assertOwner?.();
+    const parent = path.dirname(worktreePath);
+    if (isManagedWorktreePath(homeDir, parent)) {
+      try { rmdirSync(parent); } catch { /* Other worktrees still exist. */ }
+    }
+    return { cleaned: true, reason, mergedIntoHead: true };
+  });
+}
+
+export async function findBranchWorktree(repo: Git, branchName: string): Promise<string | null> {
+  const raw = await repo.output('worktree', 'list', '--porcelain');
+  if (!raw) return null;
+  const target = `branch refs/heads/${branchName}`;
+  for (const stanza of raw.split(/\r?\n\r?\n/)) {
+    const lines = stanza.split(/\r?\n/);
+    const wtLine = lines.find(line => line.startsWith('worktree '));
+    if (wtLine && lines.includes(target)) {
+      const wtPath = wtLine.slice('worktree '.length);
+      if (existsSync(wtPath)) return wtPath;
+    }
+  }
+  return null;
+}
+
+export async function findWorkOrderMergeCommit(
+  root: string, sha: string | null, exec: ExecCmdFn,
+): Promise<{ readonly mergeSha: string; readonly committedAtSec: number | null } | null> {
+  const git = new Git(root, exec);
+  if (!sha || !mainBranches.includes(await git.branch() ?? '')) return null;
+  const merges = await git.output('rev-list', '--merges', '--parents', '-n', '50', 'HEAD');
+  const match = merges?.split('\n').find(line => line.split(' ').slice(2).includes(sha));
+  if (!match) return null;
+  const mergeSha = match.split(' ')[0]!;
+  const rawTs = await git.output('show', '-s', '--format=%ct', mergeSha);
+  const parsed = rawTs && /^\d+$/.test(rawTs.trim()) ? Number(rawTs.trim()) : null;
+  return { mergeSha, committedAtSec: parsed };
+}

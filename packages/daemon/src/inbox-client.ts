@@ -1,0 +1,134 @@
+import type { ErrorGroupDetail, ErrorGroupSummary, FeedbackKind, FeedbackStatus, RequirementPriority, RequirementsDigestResponse } from '@shipbox/core';
+import type { ErrorInbox } from './error-families';
+import type { FeedbackDetail } from './triage-prompt';
+
+export const DAEMON_REPLY_AUTHOR = 'shipboxd';
+
+export class FeedbackChangedError extends Error {}
+
+export interface InboxReplyInput {
+  readonly onReceipt?: (id: string) => void;
+  readonly progressNote?: string | null;
+  readonly expectedMessageId?: string;
+  readonly idempotencyKey?: string;
+  readonly resolutionNote?: string | null;
+  readonly resolvedCommit?: string | null;
+  readonly releaseNoteId?: string | null;
+  readonly reopen?: boolean;
+  readonly confirmResolution?: boolean;
+  readonly plan?: import('@shipbox/core').AppPlan;
+  readonly body: string; readonly role?: 'agent' | 'system'; readonly author?: string;
+  readonly status?: FeedbackStatus; readonly quickReplies?: readonly string[];
+}
+export type InboxStatusUpdateInput = {
+  readonly expectedMessageId?: string;
+  readonly reopen?: boolean;
+  readonly followUp?: import('@shipbox/core').AppPlan;
+  readonly status?: FeedbackStatus;
+  readonly resolutionNote?: string | null;
+  readonly resolvedCommit?: string | null;
+  readonly releaseNoteId?: string | null;
+  readonly progressNote?: string | null;
+  readonly kind?: FeedbackKind;
+  readonly topic?: string | null;
+  readonly priority?: RequirementPriority | null;
+  readonly aiSummary?: string | null;
+  readonly relatedIds?: readonly string[] | null;
+  readonly digestUpdatedAt?: string | null;
+};
+export interface InboxAdminClient {
+  readonly errors?: ErrorInbox;
+  reviewObservation?(id: string, decision: 'confirm' | 'dismiss'): Promise<boolean>;
+  getBoundFeedback?(id: string): Promise<{feedback: FeedbackDetail; subject: string | null}>;
+  getFeedback(id: string): Promise<FeedbackDetail | null>;
+  downloadAssetBytes(assetId: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; mime: string } | null>;
+  downloadScreenshotBytes(threadId: string): Promise<{ bytes: Uint8Array; mime: string } | null>;
+  replyFeedback(id: string, input: InboxReplyInput): Promise<boolean>;
+  updateFeedbackStatus(id: string, input: InboxStatusUpdateInput): Promise<boolean>;
+  getRequirementsDigest?(opts?: {
+    readonly appId?: string; readonly limit?: number; readonly historyLimit?: number;
+  }): Promise<RequirementsDigestResponse | null>;
+}
+export function createInboxAdminClient(baseUrl: string, adminToken: string, fetchImpl: typeof fetch = fetch): InboxAdminClient {
+  const [root, token] = [baseUrl.trim().replace(/\/+$/, ''), adminToken.trim()];
+  const authed = (endpoint: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${token}`);
+    if (init.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    return fetchImpl(`${root}${endpoint}`, { ...init, headers });
+  };
+  const fetchBytes = async (endpoint: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; mime: string } | null> => {
+    const res = await authed(endpoint, { signal });
+    if (!res.ok) return null;
+    return { bytes: new Uint8Array(await res.arrayBuffer()), mime: (res.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() || 'image/png' };
+  };
+  const url = (id: string) => `/v1/admin/feedback/${encodeURIComponent(id)}`;
+  const write = async (path: string, method: 'PATCH' | 'POST', data: object, key?: string, onReceipt?: (id: string) => void) => {
+    const res = await authed(path, {
+      method, body: JSON.stringify(data), headers: key ? { 'Idempotency-Key': key } : undefined,
+    });
+    if (res.status === 412) throw new FeedbackChangedError('反馈已有更新，跳过过期回复');
+    if (res.ok && onReceipt) {
+      const result = await res.json() as {messageId?: string};
+      if (!result.messageId) throw new Error('Inbox did not acknowledge this message');
+      onReceipt(result.messageId);
+    }
+    return res.ok;
+  };
+  const errorUrl = (fingerprint: string) => `/v1/admin/errors/${encodeURIComponent(fingerprint)}`;
+  return {
+    errors: {
+      listErrors: async ({ appId, source, limit }) => {
+        const res = await authed('/v1/admin/errors?' + new URLSearchParams({ appId, source, status: 'open', limit: String(limit) }));
+        if (!res.ok) throw new Error('List errors failed with HTTP ' + res.status);
+        return (await res.json() as { items: ErrorGroupSummary[] }).items;
+      },
+      getError: async fingerprint => {
+        const res = await authed(errorUrl(fingerprint));
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error('Read error failed with HTTP ' + res.status);
+        return (await res.json() as { group: ErrorGroupDetail }).group;
+      },
+      resolveError: async fingerprint => {
+        if (!await write(errorUrl(fingerprint), 'PATCH', { status: 'resolved' })) throw new Error('Could not resolve error ' + fingerprint);
+      },
+    },
+    reviewObservation: async (id, decision) => {
+      const res = await authed(url(id) + '/review', {
+        method: 'POST', body: JSON.stringify({ decision }),
+      });
+      if (res.status === 409) return false;
+      if (!res.ok) throw new Error('Feedback review failed with HTTP ' + res.status);
+      return true;
+    },
+    getBoundFeedback: async id => {
+      const res = await authed(url(id), { headers: { 'X-Shipbox-Subject': '1' } });
+      if (!res.ok) throw new Error('Could not verify reporter');
+      return await res.json() as { feedback: FeedbackDetail; subject: string | null };
+    },
+    getFeedback: async id => {
+      const res = await authed(url(id));
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error('Read feedback failed with HTTP ' + res.status);
+      return (await res.json() as { feedback: FeedbackDetail }).feedback;
+    },
+    downloadAssetBytes: (id, signal) => fetchBytes(`/v1/admin/assets/${encodeURIComponent(id)}`, signal),
+    downloadScreenshotBytes: id => fetchBytes(url(id) + '/screenshot'),
+    replyFeedback: (id, { idempotencyKey, onReceipt, ...message }) =>
+      write(url(id) + '/messages', 'POST', { role: 'agent', author: DAEMON_REPLY_AUTHOR, ...message }, idempotencyKey, onReceipt),
+    updateFeedbackStatus: (id, patch) => write(url(id), 'PATCH', patch),
+    getRequirementsDigest: async (opts = {}) => {
+      try {
+        const params = new URLSearchParams();
+        if (opts.appId?.trim()) params.set('appId', opts.appId.trim());
+        if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+        if (opts.historyLimit !== undefined) params.set('historyLimit', String(opts.historyLimit));
+        const qs = params.toString();
+        const res = await authed(`/v1/admin/requirements/digest${qs ? `?${qs}` : ''}`);
+        return res.ok ? await res.json() as RequirementsDigestResponse : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}

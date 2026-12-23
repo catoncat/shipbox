@@ -1,0 +1,217 @@
+import { afterEach, expect, test } from 'bun:test';
+import type { CloudFeedbackSummaryLite, WorkerLiveProgress } from '../src/http-api';
+import type { DaemonLocalConfig } from '../src/types';
+import { createTestHarness, REAL_PNG_BYTES, runBin, SHIPBOX_BIN } from './helpers';
+import { controlApi, TestStore } from './worker-fixture';
+
+const harness = createTestHarness();
+afterEach(() => harness.cleanupAll());
+
+const makeCloudSummary = (id: string, extra: Partial<CloudFeedbackSummaryLite> = {}): CloudFeedbackSummaryLite => ({
+  id, appId: 'shop-web', status: 'open', title: id, route: '/home', author: 'user', messagePreview: 'preview',
+  hasScreenshot: false, primaryAssetId: null, createdAt: '2026-12-06T01:00:00Z', updatedAt: '2026-12-06T01:00:00Z', ...extra,
+});
+
+test('loopback rejects foreign mutations, invalid bodies and command overrides before invoking ship', async () => {
+  using store = new TestStore();
+  const order = store.seed('release', 'ready_review');
+  const calls: unknown[] = [];
+  using api = controlApi(store, {
+    onShipWorkOrder: async (id, options) => {
+      calls.push({ id, options });
+      return {
+        ok: true, code: 'shipped', message: 'Shipped', workOrder: order, merged: true, deployed: true,
+        deployCommand: 'bun run deploy', worktreeCleaned: true, mainBranch: 'main', outputTail: null,
+      };
+    },
+  });
+  const ship = 'work-orders/release/ship';
+  const forbidden = { status: 403, data: { code: 'forbidden_origin' } };
+  for (const Origin of ['null', 'https://evil.example', 'http://127.0.0.1.evil.example', 'https://127.0.0.1']) {
+    expect(await api.request(ship, 'POST', {}, { Origin })).toMatchObject(forbidden);
+  }
+  for (const site of ['same-site', 'cross-site', '']) {
+    expect(await api.request(ship, 'POST', {}, { 'Sec-Fetch-Site': site })).toMatchObject(forbidden);
+  }
+  expect(await api.request('policy', 'PATCH', {}, { Origin: 'https://evil.example' })).toMatchObject(forbidden);
+  expect((await api.request(ship, 'POST', {}, { 'Content-Type': 'text/plain' })).status).toBe(415);
+  expect((await api.post(ship, '{')).status).toBe(400);
+  expect((await api.post(ship, [])).status).toBe(400);
+  expect((await api.post(ship, { pad: 'x'.repeat(270 * 1024) })).status).toBe(413);
+  for (const shipCommand of ['id', '', null]) {
+    expect(await api.post(ship, { shipCommand })).toMatchObject({ status: 400, data: { code: 'ship_command_forbidden' } });
+  }
+  expect(calls).toEqual([]);
+  const options = { dryRun: true, commitDirty: false, resolutionNote: 'Verified release' };
+  const allowed = await api.request(ship, 'POST', options, { Origin: api.url, 'Sec-Fetch-Site': 'same-origin' });
+  expect(allowed.status).toBe(200);
+  expect(calls).toEqual([{ id: order.id, options }]);
+});
+
+test('policy updates preserve per-app overrides and clamp worker limits', async () => {
+  using store = new TestStore();
+  let config: DaemonLocalConfig = {
+    repoPaths: { shop: '/src/shop' },
+    dispatch: { workerModelByTrack: { A: 'base', B: 'shared' } },
+    perApp: { shop: { dispatch: { workerModelByTrack: { A: 'custom' } } }, admin: { mode: 'notify' } },
+  };
+  using api = controlApi(store, {
+    homeDir: harness.makeTempDir('policy'),
+    loadConfig: () => config,
+    saveConfig: next => { config = next; },
+  });
+  const patch = await api.request('policy?app=shop', 'PATCH', {
+    httpPort: 80, dispatch: { maxConcurrentWorkers: 99, workerModelByTrack: { C: 'new' } },
+    perApp: { shop: { triage: { maxSessionTurns: 999 } } }, unknownField: true,
+  });
+  expect(patch.status).toBe(200);
+  expect(config.repoPaths).toEqual({ shop: '/src/shop' });
+  expect(config.perApp?.admin).toEqual({ mode: 'notify' });
+  expect(config).not.toHaveProperty('unknownField');
+  expect((await api.get('policy?app=shop')).data.resolved).toMatchObject({
+    httpPort: 1024, triage: { maxSessionTurns: 200 },
+    dispatch: { maxConcurrentWorkers: 10, workerModelByTrack: { A: 'custom', B: 'shared', C: 'new' } },
+  });
+  const cleared = await api.request('policy', 'PATCH', { dispatch: { workerModelByTrack: { A: '' } } });
+  expect(cleared.data.resolved).toMatchObject({ dispatch: { workerModelByTrack: { A: '', B: 'shared', C: 'new' } } });
+});
+
+test('only unconfirmed assistant-only work leaves the actionable inbox, with its costs and history intact', async () => {
+  using store = new TestStore();
+  store.seed('legacy', 'ready_review', { threadIds: ['bot'], workerCostCny: 4.25 });
+  store.seed('mixed', 'needs_human', { threadIds: ['external', 'staff'] });
+  store.seed('verified', 'needs_human', { threadIds: ['confirmed'] });
+  const bot = makeCloudSummary('bot', { source: 'agent' });
+  using api = controlApi(store, {
+    listCloudFeedback: async filter => filter?.source === 'observations' ? [bot] : [
+      bot, makeCloudSummary('external', { source: 'external' }), makeCloudSummary('staff', { source: 'delegated' }),
+      makeCloudSummary('confirmed', { source: 'agent', confirmedAt: '2026-12-07T00:00:00Z' }),
+    ],
+  });
+  const inbox = (await api.get('inbox?bucket=actionable')).data;
+  expect(inbox.items).toHaveLength(2);
+  expect(inbox.items).toEqual(expect.arrayContaining(['mixed', 'verified'].map(workOrderId => expect.objectContaining({ workOrderId }))));
+  expect(inbox.counts).toMatchObject({ readyReview: 0, needsHuman: 2 });
+  expect(inbox.overview).toMatchObject({ totalCostCny: 4.25 });
+  expect((await api.get('observations')).data.items).toMatchObject([{ id: 'bot', workOrderId: 'legacy' }]);
+  expect(store.getWorkOrder('legacy')?.status).toBe('ready_review');
+});
+
+test('inbox and detail preserve local progress offline and CLI cancellation reaches the same worker', async () => {
+  using store = new TestStore();
+  store.seed('wo_run', 'in_progress', { threadIds: ['fb'], accountSlot: 3, workerModel: 'gemini-3.1-pro' });
+  store.seed('other', 'needs_human', { appId: 'admin' });
+  const live: WorkerLiveProgress = {
+    workOrderId: 'wo_run', phase: 'running', startedAt: '2026-12-07T04:00:00Z', updatedAt: '2026-12-07T04:01:24Z',
+    elapsedSec: 84, accountSlot: 3, model: 'gemini-3.1-pro', lastActivity: 'Running bun test packages/cli/test/',
+  };
+
+  const cloud = makeCloudSummary('fb', {
+    status: 'in_progress', hasScreenshot: true, primaryAssetId: 'shot', progressNote: '  feat/checkout  ',
+  });
+  let offline = false;
+  using api = controlApi(store, {
+    getWorkerProgress: id => id === live.workOrderId ? live : null,
+    listCloudFeedback: async () => {
+      if (offline) throw new Error('offline');
+      return [cloud];
+    },
+    getCloudFeedback: async () => {
+      if (offline) throw new Error('offline');
+      return { ...cloud, message: 'Broken cart' };
+    },
+    fetchCloudAsset: async id => id === 'shot' ? { bytes: REAL_PNG_BYTES, mime: 'image/png' } : null,
+    onCancelAcpWorker: async id => ({ cancelled: true, workOrder: store.seed(id, 'needs_human') }),
+  });
+  const provenance = { accountSlot: 3, workerModel: live.model, cloudStatus: 'in_progress', cloudProgressNote: 'feat/checkout' };
+  const inbox = await api.get('inbox?app=shop-web&bucket=active&q=checkout');
+  expect(inbox.data.items).toEqual([expect.objectContaining({ ...provenance, liveProgress: live })]);
+  const detail = await api.get('work-orders/wo_run');
+  expect(detail.data.workOrder).toMatchObject(provenance);
+  const url = api.url + '/api/assets/shot';
+  expect(detail.data.screenshotUrls).toMatchObject([{ url }]);
+  const asset = await fetch(url);
+  expect(asset.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(new Uint8Array(await asset.arrayBuffer())).toEqual(REAL_PNG_BYTES);
+
+  offline = true;
+  expect((await api.get('inbox?bucket=active')).data.items).toMatchObject([{ liveProgress: live, cloudStatus: null }]);
+  expect((await api.get('work-orders/wo_run')).data.workOrder).toMatchObject({
+    cloudStatus: null, cloudProgressNote: null, liveProgress: live,
+  });
+  const cancel = await runBin(SHIPBOX_BIN, ['daemon', 'cancel', 'wo_run', '--json'], {
+    homeDir: harness.makeTempDir('cancel'), extraEnv: { SHIPBOX_DAEMON_HTTP_PORT: String(api.port) },
+  });
+  expect(cancel.exitCode).toBe(0);
+  expect(JSON.parse(cancel.stdout)).toMatchObject({ cancelled: true, workOrder: { id: 'wo_run', status: 'needs_human' } });
+  expect(store.getWorkOrder('other')?.status).toBe('needs_human');
+});
+
+test('sync triages only new work and forwards the chosen runner and handoff options', async () => {
+  using store = new TestStore();
+  store.seed('old', 'needs_human', { threadIds: ['existing'] });
+  const calls: unknown[] = [];
+  using api = controlApi(store, {
+    listCloudFeedback: async () => [makeCloudSummary('fresh'), makeCloudSummary('existing'), makeCloudSummary('closed', { status: 'resolved' })],
+    onTriageWorkOrder: async (id, opts) => {
+      calls.push({ id, opts });
+      const verdict = { route: 'auto_acp', track: 'A', title: 'Crash', reason: 'Reproduced' } as const;
+      return { workOrder: store.seed(id, 'ready_review'), verdict, costCny: 0.14 };
+    },
+    onRunAcpWorker: async (id, opts) => {
+      calls.push({ id, opts });
+      return { started: true, workOrder: store.seed(id, 'in_progress') };
+    },
+    onAttachRex: async (id, opts) => {
+      calls.push({ id, opts });
+      return { outcome: 'resumed_acp', rexBlockId: 'blk', rexWindowId: 'win', acpSessionId: 'sess' };
+    },
+  });
+  expect((await api.post('sync-inbox', { autoTriage: true })).data).toMatchObject({ imported: 1, triaged: 1, skipped: 2 });
+  expect(calls).toMatchObject([{ id: 'wo_fresh' }]);
+  const triage = { model: 'gemini-3.1-pro', force: true };
+  const worker = { model: 'claude-opus-4-6', skills: ['auto-fix', 'unslop'] };
+  expect((await api.post('work-orders/old/triage', triage)).data.costCny).toBe(0.14);
+  expect((await api.post('work-orders/old/run-acp', worker)).data.started).toBe(true);
+  expect((await api.post('work-orders/old/attach-rex', { forceNew: true })).data.acpSessionId).toBe('sess');
+  expect(calls.slice(1)).toEqual([{ id: 'old', opts: triage }, { id: 'old', opts: worker }, { id: 'old', opts: { forceNew: true } }]);
+});
+
+test('closing a cluster syncs linked threads and reopening requires a consistent cloud status', async () => {
+  using store = new TestStore();
+  store.seed('cluster', 'ready_review', { threadIds: ['first', 'second'], primaryThreadId: 'first' });
+  const updates: unknown[] = [];
+  using api = controlApi(store, {
+    replyCloudFeedback: async (id, input) => {
+      updates.push({ id, input });
+      return true;
+    },
+    updateCloudFeedbackStatus: async (id, input) => {
+      updates.push({ id, input });
+      return true;
+    },
+  });
+  const reply = (body: string, status?: string) => api.post('work-orders/cluster/reply', { body, status });
+  expect((await reply('   ')).status).toBe(400);
+  expect((await reply('Cannot reproduce', 'dropped')).data.workOrder).toMatchObject({ status: 'dropped' });
+  expect(updates).toMatchObject([
+    { id: 'first', input: { status: 'wontfix' } },
+    { id: 'second', input: { status: 'wontfix', resolutionNote: 'Cannot reproduce' } },
+  ]);
+  expect((await reply('Acknowledged')).data.workOrder).toMatchObject({ status: 'dropped' });
+  updates.length = 0;
+  const change = (status: string, syncCloudStatus?: string) => api.post('work-orders/cluster/status', { status, syncCloudStatus });
+  expect((await change('verifying')).status).toBe(409);
+  expect((await change('shipped', 'wontfix')).status).toBe(400);
+  expect(store.getWorkOrder('cluster')?.status).toBe('dropped');
+  expect(updates).toEqual([]);
+  expect((await change('shipped', 'resolved')).data.workOrder).toMatchObject({ status: 'shipped', resolutionKind: 'manual_closed' });
+  expect(updates).toMatchObject([
+    { id: 'first', input: { status: 'resolved', reopen: true } },
+    { id: 'second', input: { status: 'resolved', reopen: true } },
+  ]);
+  const archived = (await api.get('inbox?bucket=archived')).data;
+  expect(archived.items).toMatchObject([{ workOrderId: 'cluster', status: 'shipped' }]);
+  expect(archived.overview).toMatchObject({ shippedCount: 1, deployedCount: 0 });
+  expect((await reply('Reopen', 'in_progress')).data.workOrder).toMatchObject({ status: 'needs_human' });
+});

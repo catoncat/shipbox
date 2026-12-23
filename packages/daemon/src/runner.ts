@@ -1,0 +1,366 @@
+import { createDaemonLogger, errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
+import { AcpTriageSessionPool } from './acp-client';
+import type { ExecCmdFn } from './exec';
+import type { ExecutionResolveContext } from './execution';
+import { createDaemonHooksPlugin } from './hooks';
+import { DEFAULT_AVAILABLE_MODELS, startDaemonHttpServer, type DaemonRestartResponse, type CloudFeedbackFilter } from './http-api';
+import { configureSplitLimits } from './work-order-split';
+import { createAcpTriagePlugin } from './plugin-acp-triage';
+import { createInboxAdminClient } from './inbox-client';
+import { cleanupWorkOrderWorktreeIfSafe } from './worker-result';
+import { AcpWorkerManager, createAcpWorkerPlugin } from './plugin-acp-worker';
+import { followIntake } from './intake-followup';
+import { PluginBus } from './plugin-bus';
+import { createRexAgyCodexPlugin } from './plugin-rex';
+import { createModelCatalog } from './model-discovery';
+import {
+  resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort,
+  resolvePolicyForApp, saveDaemonLocalConfig, selectWorkerModel,
+} from './policy';
+import { plistHasAbandonProcessGroup, readCurrentMacosGuiSessionId } from './launchd';
+import { DaemonReconciler, listCloudFeedbackSummaries, toCloudFeedbackDetailLite } from './reconciler';
+import { resolveRepoRootForApp } from './repo';
+import { transitionWorkOrder } from './work-order-transitions';
+import { evaluateSplitSchedule } from './work-order-split-schedule';
+import { ShipboxSelfHealer } from './self-heal';
+import {
+  dismissSelfHealSession, focusSelfHealSession, readSelfHealStatus, type SelfHealStatusSnapshot,
+} from './self-heal-status';
+import { createSseClient } from './sse-client';
+import { DaemonStore, resolveDaemonDbPath } from './store';
+import type { DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin, TriageEngine, WorkOrderRecord } from './types';
+import {
+  analyzeBacklogInRex, analyzeRequirementsInRex, applyTriageOverride, digestWorkOrderRequirement,
+  researchWorkOrderRequirement, resolveEngineOverride, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
+} from './inbox-actions';
+import {
+  attachWorkOrderRex, forwardOperatorNoteToRex, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, triggerWorkOrderAcpWorker,
+} from './work-order-actions';
+
+export {
+  analyzeBacklogInRex, analyzeRequirementsInRex, digestWorkOrderRequirement, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
+  type AnalyzeBacklogRexOptions, type SyncCloudFeedbacksOptions, type TriageWorkOrderOrFeedbackOptions,
+} from './inbox-actions';
+export * from './work-order-actions';
+
+export { createDaemonLogger };
+
+export interface RunShipboxDaemonOptions {
+  readonly baseUrl: string; readonly adminToken: string; readonly dbPath?: string; readonly homeDir?: string;
+  readonly appId?: string; readonly once?: boolean; readonly dryRun?: boolean; readonly noRex?: boolean;
+  readonly httpPort?: number; readonly triageEngine?: TriageEngine; readonly fetchImpl?: typeof fetch;
+  readonly execCmd?: ExecCmdFn; readonly extraPlugins?: readonly DaemonPlugin[];
+  readonly logger?: DaemonLogger; readonly signal?: AbortSignal;
+}
+
+export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
+  const { baseUrl, adminToken, appId, execCmd, fetchImpl, noRex, dryRun, once, signal } = options;
+  const homeDir = resolveHomeDir(options.homeDir);
+  const logger = options.logger ?? createDaemonLogger();
+  const dbPath = options.dbPath ?? resolveDaemonDbPath(homeDir);
+  const cfgPath = resolveDaemonConfigPath(homeDir);
+  const port = resolveDaemonHttpPort(homeDir, options.httpPort, appId);
+  const engine = resolveEngineOverride(options.triageEngine);
+  const loadGlobalConfig = () => loadDaemonGlobalConfig(false, homeDir);
+  const readConfig = () => applyTriageOverride(loadDaemonLocalConfig(cfgPath), { engine });
+  const resolvePolicy = (app = appId) => resolvePolicyForApp(readConfig(), app);
+  const resolveRepoRoot = (app: string) =>
+    resolveRepoRootForApp(app, { globalConfig: loadGlobalConfig(), daemonConfig: readConfig(), store, homeDir });
+  const executionResolver = (ctx: ExecutionResolveContext) => resolveHooksExecution(cfgPath, ctx.appId ?? appId, ctx, logger);
+  const modelCatalog = createModelCatalog({
+    homeDir, executionResolver, execCmd, fallbackModels: DEFAULT_AVAILABLE_MODELS,
+  });
+  const listCloudFeedback = (filter?: CloudFeedbackFilter) => listCloudFeedbackSummaries(baseUrl, adminToken, filter, fetchImpl);
+  const inbox = createInboxAdminClient(baseUrl, adminToken, fetchImpl);
+  const store = new DaemonStore(dbPath);
+  const local = { store, homeDir, logger, execCmd };
+  let http: ReturnType<typeof startDaemonHttpServer> | undefined;
+
+  const makeHealer = (app?: string) => new ShipboxSelfHealer({
+    ...local, executionResolver,
+    getPolicy: () => resolvePolicy(app).selfHeal,
+    getRunner: () => resolvePolicy(app).dispatch.runner,
+    getDaemonRepoPaths: () => readConfig().repoPaths,
+    getHttpPort: () => http?.port ?? port,
+  });
+  const healer = dryRun || noRex ? null : makeHealer();
+  const onIncident = healer?.reportIncident.bind(healer);
+  const triagePool = new AcpTriageSessionPool({ homeDir, logger, executionResolver });
+  const useDetachedWorkers = !once && !dryRun && !execCmd && !fetchImpl && dbPath !== ':memory:';
+  const guiSessionId = useDetachedWorkers ? await readCurrentMacosGuiSessionId() : null;
+  const workerManager = new AcpWorkerManager({
+    ...local, inbox, executionResolver, onIncident,
+    detachedWorkers: useDetachedWorkers && { noRex, dbPath, baseUrl, adminToken, guiSessionId },
+  });
+  function syncConcurrency(config: DaemonLocalConfig) {
+    configureSplitLimits(config.splitLimits ?? null);
+    workerManager.setMaxConcurrentWorkers(resolvePolicyForApp(config, appId).dispatch.maxConcurrentWorkers, config.perApp ?? {});
+    return config;
+  }
+  syncConcurrency(readConfig());
+  const shared = { loadGlobalConfig, loadDaemonConfig: () => syncConcurrency(readConfig()), homeDir, dryRun, inbox };
+  const bus = new PluginBus({
+    store, logger, dryRun, appIdFilter: appId, inbox, onIncident,
+    plugins: [
+      createDaemonHooksPlugin({ resolvePolicy, resolveRepoRoot, logger }),
+      createAcpTriagePlugin({ ...shared, triagePool, onIncident }),
+      createAcpWorkerPlugin({ ...shared, execCmd, executionResolver, workerManager, onIncident, awaitCompletion: !!once }),
+      createRexAgyCodexPlugin({ ...shared, executionResolver, execCmd, autoWakeRex: noRex ? false : undefined }),
+      ...(options.extraPlugins ?? []),
+    ],
+  });
+  const isWorkerActive = (id: string) => workerManager.isRunning(id);
+  const resumeQueuedWorkOrder = async (wo: WorkOrderRecord): Promise<boolean> => {
+    const { mode, triage, dispatch } = resolvePolicy(wo.appId);
+    const latest = store.getWorkOrder(wo.id);
+    if (!latest || latest.status !== 'queued' || latest.activeRunId || latest.manualControl || workerManager.isRunning(wo.id)) {
+      return false;
+    }
+    let operatorPrompt: string | undefined;
+    if (latest.parentId) {
+      const parent = store.getWorkOrder(latest.parentId);
+      if (!parent || parent.status !== 'coordinating' || parent.manualControl || !parent.splitPlan?.autoDispatch) return false;
+      const ev = evaluateSplitSchedule(store, parent).evaluations.get(latest.id);
+      if (!ev) return false;
+      if (ev.state === 'dependency_dropped') {
+        transitionWorkOrder(store, {
+          id: latest.id, appId: latest.appId, title: latest.title, track: latest.track,
+          status: 'needs_human', workerError: `前置子单 ${ev.blockingDepId ?? ev.blockingDepKey} 未交付或已忽略，无法开始`,
+        }, { expectedEpoch: latest.executionEpoch });
+        return false;
+      }
+      if (ev.state !== 'ready') return false;
+      operatorPrompt = splitChildPrompt(parent, latest);
+    }
+    const allowed = Boolean(latest.parentId && operatorPrompt) || (mode === 'acp-triage' && triage.enabled
+      && (latest.track === 'A' ? triage.autoRunBugfix : triage.autonomousDefault));
+    const repoRoot = allowed ? resolveRepoRoot(latest.appId) : null;
+    if (!allowed || !repoRoot) {
+      if (latest.parentId) {
+        transitionWorkOrder(store, {
+          id: latest.id, appId: latest.appId, title: latest.title, track: latest.track,
+          status: 'needs_human', workerError: !repoRoot
+            ? '拆分派发恢复失败：应用未绑定仓库或缺少仓库路径' : '拆分派发恢复失败：当前运行策略不允许自动执行',
+        }, { expectedEpoch: latest.executionEpoch });
+      }
+      return false;
+    }
+    const running = workerManager.runWorkOrder(latest, {
+      ...dispatch, repoRoot, trigger: 'initial',
+      workerModel: selectWorkerModel(dispatch, latest),
+      promptTimeoutMs: dispatch.workerTimeoutMs,
+      autoReplyNeedsInfo: triage.autoReplyNeedsInfo,
+      operatorPrompt,
+      homeDir, store, logger, inbox,
+    });
+    void running.catch(err => {
+      logger.error('Resumed queued ACP worker error', { workOrderId: wo.id, error: errMsg(err) });
+      if (!latest.parentId) return;
+      const current = store.getWorkOrder(latest.id);
+      if (current && current.status === 'queued' && !current.activeRunId) {
+        transitionWorkOrder(store, {
+          id: current.id, appId: current.appId, title: current.title, track: current.track,
+          status: 'needs_human', workerError: `拆分派发恢复失败：${errMsg(err).slice(0, 300)}`,
+        }, { expectedEpoch: current.executionEpoch });
+      }
+    });
+    return true;
+  };
+  const reconciler = new DaemonReconciler({
+    followIntake: () => followIntake({ ...shared, store, logger, appId, triagePool, resumeQueuedWorkOrder, onIncident }),
+    allowIntake: app => {
+      const p = resolvePolicy(app);
+      return p.mode === 'acp-triage' && p.triage.enabled && p.triage.intakeMode === 'live' && p.triage.autoReplyNeedsInfo;
+    },
+    ...local, inbox, appId, onIncident, isWorkerActive, resumeQueuedWorkOrder, currentGuiSessionId: guiSessionId, resolveRepoRoot,
+    listCloudFeedback: filter => listCloudFeedback({ ...filter, source: 'all' }),
+  });
+
+  const sse = createSseClient({ baseUrl, adminToken, fetchImpl, logger });
+  const startedAtMs = Date.now();
+  let sseConnected = false;
+  let lastEventAt: string | null = null;
+  let eventsSeen = 0;
+  let cursor = store.getCursor(appId);
+  const summary = () => ({ eventsSeen, cursor: store.getCursor(appId) });
+  async function receive(event: DaemonEvent) {
+    eventsSeen++;
+    lastEventAt = new Date().toISOString();
+    await bus.enqueue(event);
+    if (dryRun && !once) cursor = Math.max(cursor, event.id);
+  }
+
+  let stopping = signal?.aborted ?? false;
+  let stream = new AbortController();
+  let restart: { at: string; hot: boolean } | undefined;
+  function stop() {
+    stopping = true;
+    stream.abort();
+  }
+
+  function canPreserve(active: string[]) {
+    return !active.length || (!workerManager.getInProcessActiveWorkOrderIds().length && plistHasAbandonProcessGroup(homeDir));
+  }
+
+  function requestRestart({ drain, cancel }: { drain?: boolean; cancel?: boolean } = {}): DaemonRestartResponse {
+    const activeWorkers = workerManager.getActiveWorkOrderIds();
+    if (cancel) {
+      const state = restart ? 'cancelled' : 'idle';
+      restart = undefined;
+      return {
+        state, draining: false, requestedAt: null, activeWorkers,
+        message: state === 'cancelled' ? '已取消排空重启，恢复接收新反馈' : '当前未处于排空重启状态',
+      };
+    }
+    const requestedAt = restart?.at ?? new Date().toISOString();
+    restart = { at: requestedAt, hot: !drain && canPreserve(activeWorkers) };
+    stream.abort();
+    if (!restart.hot) {
+      return {
+        state: 'draining', draining: true, requestedAt, activeWorkers,
+        message: `已进入排空重启模式，等待 ${activeWorkers.length} 个运行中 ACP 任务完成后自动重启（期间不中断任务、暂停消费新事件）`,
+      };
+    }
+    return {
+      state: 'restarting', draining: true, requestedAt, activeWorkers: [],
+      preservedWorkers: activeWorkers.length ? activeWorkers : undefined,
+      message: activeWorkers.length
+        ? `正在热重启，保留 ${activeWorkers.length} 个独立运行中的 ACP 任务，新进程启动后自动接管`
+        : '当前无运行中 ACP 任务，正在优雅重启',
+    };
+  }
+
+  let cached: { at: number; snapshot: SelfHealStatusSnapshot } | undefined;
+  const actions = { ...local, inbox, workerManager };
+  const cloud = { baseUrl, adminToken, store, homeDir, logger, triagePool, inbox, fetchImpl, triageEngine: engine };
+  function serve() {
+    void modelCatalog.load({ wait: false }).catch(() => {});
+    return startDaemonHttpServer({
+      ...local, port, appId,
+      getRuntimeState: () => ({
+        sseConnected, startedAtMs, lastEventAt, draining: !!restart, drainRequestedAt: restart?.at,
+        activeWorkers: workerManager.getActiveWorkOrderIds(),
+      }),
+      loadAvailableModels: opts => modelCatalog.load(opts),
+      loadConfig: () => syncConcurrency(readConfig()),
+      saveConfig: next => {
+        saveDaemonLocalConfig(next, cfgPath);
+        syncConcurrency(next);
+      },
+      listCloudFeedback,
+      getCloudFeedback: async id => {
+        const feedback = await inbox.getFeedback(id);
+        return feedback && toCloudFeedbackDetailLite(feedback);
+      },
+      fetchCloudAsset: inbox.downloadAssetBytes,
+      fetchCloudScreenshot: inbox.downloadScreenshotBytes,
+      reviewObservation: inbox.reviewObservation,
+      errorInbox: inbox.errors,
+      replyCloudFeedback: inbox.replyFeedback,
+      updateCloudFeedbackStatus: inbox.updateFeedbackStatus,
+      isWorkerActive,
+      getWorkerProgress: id => workerManager.getProgress(id),
+      listWorkerProgress: () => workerManager.listProgress(),
+      onTriageWorkOrder: (id, opts) => triageWorkOrderOrFeedback({
+        ...cloud, id, model: opts?.model, allowAutoDispatch: opts?.dispatch, check:opts?.check, dryRun,
+      }),
+      onRunAcpWorker: (workOrderId, opts) => {
+        syncConcurrency(readConfig());
+        return triggerWorkOrderAcpWorker({ ...actions, ...opts, workOrderId, background: true });
+      },
+      onForwardOperatorNoteToRex: (workOrderId, body) => forwardOperatorNoteToRex({ ...actions, workOrderId, body }),
+      onCancelAcpWorker: id => workerManager.cancelWorkOrder(id, store),
+      onAttachRex: (workOrderId, opts) => attachWorkOrderRex({ ...actions, ...opts, workOrderId }),
+      onShipWorkOrder: (workOrderId, opts) => shipWorkOrderAction({ ...actions, ...opts, workOrderId }),
+      onSplitWorkOrder: (workOrderId, opts) => splitWorkOrderAction({ ...actions, ...opts, workOrderId }),
+      onSyncInbox: opts => syncCloudFeedbacksToStore({ ...cloud, ...opts, appId: opts?.appId ?? appId }),
+      onAnalyzeBacklogRex: opts => analyzeBacklogInRex({ ...local, appId: opts?.appId ?? appId }),
+      onDigestWorkOrder: workOrderId => digestWorkOrderRequirement({ ...cloud, workOrderId }),
+      onResearchWorkOrder: (workOrderId, opts) => researchWorkOrderRequirement({ ...cloud, ...opts, workOrderId }),
+      onAnalyzeRequirementsRex: opts => analyzeRequirementsInRex({ ...local, inbox, ...opts, appId: opts?.appId ?? appId }),
+      onWorkOrderClosed: async wo => {
+        const repoRoot = wo.worktreePath && resolveRepoRoot(wo.appId);
+        if (repoRoot) return (await cleanupWorkOrderWorktreeIfSafe(wo, { ...local, repoRoot })).workOrder;
+      },
+      onFocusSelfHeal: () => {
+        cached = undefined;
+        return focusSelfHealSession({ homeDir, execCmd });
+      },
+      onDismissSelfHeal: () => {
+        cached = undefined;
+        return dismissSelfHealSession({ homeDir });
+      },
+      getSelfHealStatus: async opts => {
+        const { enabled, reuseWindowMs } = resolvePolicy().selfHeal;
+        if (!opts?.fresh && cached && Date.now() - cached.at < 5000 && cached.snapshot.enabled === enabled) return cached.snapshot;
+        const snapshot = await readSelfHealStatus({ ...local, enabled, reuseWindowMs, checkLive: !noRex });
+        cached = { at: Date.now(), snapshot };
+        return snapshot;
+      },
+      onTriggerWorkOrderSelfHeal: async id => {
+        const wo = store.getWorkOrder(id);
+        if (!wo) throw new Error(`WorkOrder '${id}' not found`);
+        const result = await (healer ?? makeHealer(wo.appId)).reportIncident({
+          kind: wo.status === 'ready_review' ? 'auto_ship_failed' : 'worker_failed',
+          appId: wo.appId, workOrderId: id, threadId: wo.primaryThreadId ?? wo.threadIds[0] ?? null,
+          title: wo.title, targetRepoRoot: resolveRepoRoot(wo.appId), worktreePath: wo.worktreePath,
+          acpSessionId: wo.acpSessionId, accountSlot: wo.accountSlot, workerModel: wo.workerModel,
+          error: wo.workerError?.trim() || `手动发起自愈排查（当前状态：${wo.status}）`,
+        }, { manual: true, focus: true });
+        cached = undefined;
+        return result;
+      },
+      onRequestRestart: requestRestart,
+    });
+  }
+
+  try {
+    if (once) {
+      for (let page = 0; page < 50; page++) {
+        const batch = await sse.pollOnce(cursor, { appId, limit: 100, signal });
+        for (const event of batch.events) await receive(event);
+        if (batch.events.length < 100 || batch.lastEventId <= cursor) break;
+        cursor = batch.lastEventId;
+      }
+      return summary();
+    }
+
+    signal?.addEventListener('abort', stop, { once: true });
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    if (!dryRun) {
+      await reconciler.reconcileOrphanedWorkers(true);
+      reconciler.start();
+    }
+    if (port > 0) {
+      http = serve();
+      logger.info('shipboxd HTTP API listening', { url: http.url, port: http.port });
+    }
+    while (!stopping) {
+      if (restart) {
+        const active = workerManager.getActiveWorkOrderIds();
+        if (!active.length || (restart.hot && canPreserve(active))) break;
+        await Bun.sleep(250);
+        continue;
+      }
+      // Cancel can arrive while the previous stream is finishing an event.
+      stream = new AbortController();
+      await sse.connectStream({
+        getCursor: () => dryRun ? cursor : store.getCursor(appId),
+        appId, signal: stream.signal, onEvent: receive,
+        onStateChange: connected => { sseConnected = connected; },
+      });
+    }
+    return summary();
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    signal?.removeEventListener('abort', stop);
+    reconciler.stop();
+    // Preserve the restart acknowledgement while stopping new requests.
+    await http?.close(!restart);
+    await workerManager.dispose();
+    await triagePool.close();
+    store.close();
+  }
+}

@@ -1,0 +1,539 @@
+import path from 'node:path';
+import { intakeEnabled } from './intake-step';
+import { registerWorkOrderActions } from './http-work-orders';
+import { isClosedFeedbackStatus, isUnconfirmedObservation, parseGlobalConfig, saveGlobalConfig, type GlobalShipboxConfig } from '@shipbox/core';
+import { ExecutionOwnershipError } from './work-order-transitions';
+import type { DeliveryPeople, FeedbackDiagnostics, FeedbackMessageRecord, FeedbackSummaryItem } from '@shipbox/core';
+import { Hono } from 'hono';
+import { DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath, resolveHomeDir } from './env';
+import {
+  HttpApiError, buildDetailShots, buildProofShots, countOrders, computeMetricsFromBatch, computeSingleWorkOrderHistory,
+  loopbackMutationGuard, filterAndSortByBucket, loadBatchHistorySources, optBool, optString, proxyBinary,
+  readJsonObject, serializeWorkOrder, toInboxItem,
+} from './http-helpers';
+import { resolveWorkOrderProofsDir } from './proof-gate';
+import type { InboxAdminClient } from './inbox-client';
+import { listErrorFamilies, resolveErrorFamily } from './error-families';
+import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
+import { collectWorkOrderThreadIds, importCloudFeedback, syncUntrackedFeedback } from './work-order-state';
+import type { RunRequirementDigestResult } from './requirement-digest';
+import type { RunRequirementResearchResult } from './requirement-research';
+import type { RunSingleFeedbackTriageResult } from './plugin-acp-triage';
+import type { AttachWorkOrderInRexResult } from './plugin-rex';
+import type { OpenBacklogAnalysisResult } from './rex-live';
+import type { AnalyzeRequirementsRexResult } from './inbox-actions';
+import type { ShipWorkOrderResult } from './ship';
+import type { AttachWorkOrderRexOptions, ShipWorkOrderActionOptions, SplitWorkOrderActionResult, TriggerWorkOrderAcpWorkerOptions } from './work-order-actions';
+import type { SelfHealTriggerResult } from './self-heal';
+import type { SelfHealDismissResult, SelfHealFocusResult, SelfHealStatusSnapshot } from './self-heal-status';
+import { discoverInstalledSkills } from './skills';
+import type { AvailableModelsSnapshot } from './model-discovery';
+import { computeInboxOverviewStats } from './work-order-history';
+import { readWorkOrderActivityTimeline } from './worker-timeline';
+import {
+  WORK_ORDER_STATUSES, type DaemonLocalConfig, type DaemonLogger, type DaemonStoreApi,
+  type TriageDecision, type WorkerLiveProgress, type WorkOrderRecord,
+} from './types';
+
+export type { WorkerLiveProgress } from './types';
+
+export const DEFAULT_AVAILABLE_MODELS: readonly string[] = [
+  'claude-sonnet-4-6',
+  'claude-opus-4-6',
+  'claude-haiku-4-5',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash',
+  'gpt-5',
+] as const;
+
+export interface CloudFeedbackFilter {
+  readonly appId?: string;
+  readonly status?: string;
+  readonly kind?: string;
+  readonly source?: string;
+  readonly limit?: number;
+  readonly onPeople?: (counts: DeliveryPeople) => void;
+}
+
+export interface CloudFeedbackSummaryLite extends Omit<FeedbackSummaryItem,
+  'pageTitle' | 'annotationKind' | 'source' | 'status' | 'route' | 'author' | 'primaryAssetId'> {
+  readonly source?: string | null;
+  readonly status: string;
+  readonly route: string | null;
+  readonly author: string | null;
+  readonly primaryAssetId: string | null;
+}
+
+interface CloudMessage extends Pick<FeedbackMessageRecord, 'id' | 'body' | 'createdAt'> {
+  readonly role: string;
+  readonly author: string | null;
+  readonly quickReplies?: readonly string[];
+  readonly evidences?: readonly {
+    readonly id?: string; readonly kind?: string; readonly assetId?: string | null;
+    readonly ext?: string | null; readonly originalName?: string | null; readonly sizeBytes?: number | null;
+    readonly route?: string | null; readonly note?: string | null;
+  }[];
+}
+
+export interface CloudFeedbackDetailLite extends CloudFeedbackSummaryLite {
+  readonly message: string;
+  readonly pageTitle?: string | null;
+  readonly resolutionNote?: string | null;
+  readonly diagnostics?: Partial<FeedbackDiagnostics> | null;
+  readonly messages?: readonly CloudMessage[];
+}
+
+export interface DaemonRestartResponse {
+  readonly state: 'restarting' | 'draining' | 'cancelled' | 'idle';
+  readonly draining: boolean;
+  readonly activeWorkers: readonly string[];
+  readonly preservedWorkers?: readonly string[];
+  readonly requestedAt: string | null;
+  readonly message: string;
+}
+
+type RunOptions = Pick<TriggerWorkOrderAcpWorkerOptions, 'model' | 'runner' | 'skills' | 'prompt' | 'replyOnShip' | 'handback'>;
+type AttachOptions = Pick<AttachWorkOrderRexOptions, 'forceNew' | 'prompt' | 'autoContinue'>;
+type ShipOptions = Pick<ShipWorkOrderActionOptions, 'commitDirty' | 'dryRun' | 'waitForLock' | 'resolutionNote'>;
+type TriageResult = Omit<RunSingleFeedbackTriageResult, 'decision'> & { readonly decision?: TriageDecision };
+
+export interface DaemonHttpServerDeps {
+  readonly store: DaemonStoreApi; readonly port: number; readonly homeDir?: string; readonly version?: string;
+  readonly appId?: string;
+  readonly getRuntimeState: () => {
+    readonly sseConnected: boolean; readonly startedAtMs: number; readonly lastEventAt: string | null;
+    readonly draining?: boolean; readonly drainRequestedAt?: string | null; readonly activeWorkers?: readonly string[];
+  };
+  readonly loadConfig: () => DaemonLocalConfig; readonly saveConfig: (cfg: DaemonLocalConfig) => void;
+  readonly loadPricing?: () => GlobalShipboxConfig;
+  readonly savePricing?: (cfg: GlobalShipboxConfig) => void;
+  readonly listAvailableModels?: () => readonly string[];
+  readonly loadAvailableModels?: (opts?: { refresh?: boolean; wait?: boolean }) => Promise<AvailableModelsSnapshot>;
+  readonly isWorkerActive?: (workOrderId: string) => boolean;
+  readonly getWorkerProgress?: (workOrderId: string) => WorkerLiveProgress | null;
+  readonly listWorkerProgress?: () => Readonly<Record<string, WorkerLiveProgress>>;
+  readonly listCloudFeedback?: (filter?: CloudFeedbackFilter) => Promise<CloudFeedbackSummaryLite[]>;
+  readonly getCloudFeedback?: (id: string) => Promise<CloudFeedbackDetailLite | null>;
+  readonly fetchCloudAsset?: InboxAdminClient['downloadAssetBytes'];
+  readonly fetchCloudScreenshot?: InboxAdminClient['downloadScreenshotBytes'];
+  readonly reviewObservation?: InboxAdminClient['reviewObservation'];
+  readonly errorInbox?: InboxAdminClient['errors'];
+  readonly replyCloudFeedback?: InboxAdminClient['replyFeedback'];
+  readonly updateCloudFeedbackStatus?: InboxAdminClient['updateFeedbackStatus'];
+  readonly onTriageWorkOrder: (id: string, opts?: { model?: string; force?: boolean; dispatch?: boolean; check?: boolean }) => Promise<TriageResult>;
+  readonly onRunAcpWorker: (id: string, opts?: RunOptions) => Promise<{ started: boolean; workOrder: WorkOrderRecord }>;
+  readonly onForwardOperatorNoteToRex?: (workOrderId: string, body: string) => Promise<{ readonly delivered: boolean; readonly workOrder?: WorkOrderRecord }>;
+  readonly onCancelAcpWorker?: (workOrderId: string) => Promise<{ readonly cancelled: boolean; readonly workOrder: WorkOrderRecord | null; readonly message?: string }>;
+  readonly onAttachRex: (id: string, opts?: AttachOptions) => Promise<AttachWorkOrderInRexResult>;
+  readonly onShipWorkOrder?: (id: string, opts?: ShipOptions) => Promise<ShipWorkOrderResult>;
+  readonly onSplitWorkOrder?: (id: string, opts: {
+    action: 'propose' | 'apply' | 'rollback'; plan?: import('./types').SplitProposal;
+    mode?: import('./types').SplitMode; idempotencyKey?: string; expectedPlanHash?: string; dispatch?: boolean;
+  }) => Promise<SplitWorkOrderActionResult>;
+  readonly onSyncInbox?: (opts?: { readonly autoTriage?: boolean; readonly appId?: string }) => Promise<{ readonly imported: number; readonly triaged: number; readonly skipped: number }>;
+  readonly onAnalyzeBacklogRex?: (opts?: { appId?: string }) => Promise<OpenBacklogAnalysisResult>;
+  readonly onDigestWorkOrder?: (id: string) => Promise<Omit<RunRequirementDigestResult, 'ok'>>;
+  readonly onResearchWorkOrder?: (id: string, opts?: { readonly model?: string; readonly prompt?: string }) => Promise<Omit<RunRequirementResearchResult, 'ok'>>;
+  readonly onAnalyzeRequirementsRex?: (opts?: { appId?: string; workOrderId?: string; forceNew?: boolean }) => Promise<AnalyzeRequirementsRexResult>;
+  readonly onWorkOrderClosed?: (wo: WorkOrderRecord) => Promise<WorkOrderRecord | void>;
+  readonly onRequestRestart?: (opts?: { readonly cancel?: boolean; readonly drain?: boolean }) => Promise<DaemonRestartResponse> | DaemonRestartResponse;
+  readonly getSelfHealStatus?: (opts?: { readonly fresh?: boolean }) => Promise<SelfHealStatusSnapshot>;
+  readonly onFocusSelfHeal?: () => Promise<SelfHealFocusResult>;
+  readonly onDismissSelfHeal?: () => Promise<SelfHealDismissResult> | SelfHealDismissResult;
+  readonly onTriggerWorkOrderSelfHeal?: (workOrderId: string) => Promise<SelfHealTriggerResult>;
+  readonly logger?: DaemonLogger;
+}
+
+export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: () => number): Hono {
+  const app = new Hono();
+  const resolvePort = () => getActualPort?.() ?? deps.port;
+  const localBaseUrl = () => `http://127.0.0.1:${resolvePort()}`;
+
+  const requireWorkOrder = (id: string): WorkOrderRecord => {
+    const wo = deps.store.getWorkOrder(id);
+    if (!wo) throw new HttpApiError(404, 'not_found', `WorkOrder '${id}' not found`);
+    return wo;
+  };
+
+  type FeedbackIndexEntry = { feedback: Map<string, CloudFeedbackSummaryLite>; people?: DeliveryPeople; fetchedAt: number };
+  const feedbackIndexCache = new Map<string, FeedbackIndexEntry>();
+  const feedbackIndexInFlight = new Map<string, Promise<FeedbackIndexEntry>>();
+  const FEEDBACK_INDEX_TTL_MS = 3_000;
+
+  async function feedbackIndex(appId?: string, onPeople?: CloudFeedbackFilter['onPeople']) {
+    const key = appId ?? '';
+    const now = Date.now();
+    const cached = feedbackIndexCache.get(key);
+    if (cached && now - cached.fetchedAt < FEEDBACK_INDEX_TTL_MS) {
+      if (cached.people && onPeople) onPeople(cached.people);
+      return cached.feedback;
+    }
+
+    let pending = feedbackIndexInFlight.get(key);
+    if (!pending) {
+      pending = (async (): Promise<FeedbackIndexEntry> => {
+        const feedback = new Map<string, CloudFeedbackSummaryLite>();
+        let people: DeliveryPeople | undefined;
+        try {
+          const summaries = await deps.listCloudFeedback?.({
+            appId,
+            source: 'all',
+            limit: 200,
+            onPeople: p => { people = p; },
+          });
+          for (const item of summaries ?? []) feedback.set(item.id, item);
+          const entry: FeedbackIndexEntry = { feedback, people, fetchedAt: Date.now() };
+          feedbackIndexCache.set(key, entry);
+          return entry;
+        } catch (err) {
+          deps.logger?.warn('cloud feedback list unavailable; serving local data', { error: errMsg(err) });
+          return { feedback, people, fetchedAt: 0 };
+        } finally {
+          feedbackIndexInFlight.delete(key);
+        }
+      })();
+      feedbackIndexInFlight.set(key, pending);
+    }
+
+    const result = await pending;
+    if (result.people && onPeople) onPeople(result.people);
+    return result.feedback;
+  }
+
+  // Read orders, activity and costs together after the network request completes.
+  function orderList(
+    orders: WorkOrderRecord[], feedback: Map<string, CloudFeedbackSummaryLite>, bucket?: string, progress = deps.listWorkerProgress?.(),
+  ) {
+    const history = loadBatchHistorySources(deps.store);
+    const entries = orders.map(wo => {
+      const cloud = collectWorkOrderThreadIds(wo).map(id => feedback.get(id)).find(Boolean) ?? null;
+      const metrics = computeMetricsFromBatch(wo, cloud, history);
+      const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
+      const workOrder = serializeWorkOrder(wo, cloud, live ?? null, metrics, history.runs.get(wo.id));
+      return { workOrder, cloud, metrics };
+    });
+    return { entries, page: filterAndSortByBucket(entries, bucket) };
+  }
+
+  const safeCloudDetail = async (threadId: string): Promise<CloudFeedbackDetailLite | null> => {
+    try { return await deps.getCloudFeedback?.(threadId) ?? null; } catch (err) {
+      deps.logger?.warn('cloud feedback detail unavailable', { threadId, error: errMsg(err) });
+      return null;
+    }
+  };
+
+  app.onError((err, c) => {
+    if (err instanceof ExecutionOwnershipError) return c.json({ ok: false, code: 'work_order_changed', error: '工单已变化，请刷新后重试。' }, 409);
+    if (err instanceof HttpApiError) return c.json({ ok: false, code: err.code, error: err.message }, err.status);
+    deps.logger?.error('daemon http api error', { path: c.req.path, error: errMsg(err) });
+    return c.json({ ok: false, code: 'internal_error', error: errMsg(err) || 'Internal server error' }, 500);
+  });
+  app.notFound(c => c.json({ ok: false, code: 'not_found', error: 'Not found' }, 404));
+  app.use('*', loopbackMutationGuard);
+
+  app.get('/api/health', async c => {
+    const rt = deps.getRuntimeState();
+    const sh = await deps.getSelfHealStatus?.({ fresh: false }).catch(() => null);
+    const progress = deps.listWorkerProgress?.();
+    const activeWorkers = rt.activeWorkers ?? Object.keys(progress ?? {});
+    const counts = countOrders(deps.store.listWorkOrders(), Object.keys(deps.loadConfig().repoPaths ?? {}), undefined, progress);
+    return c.json({
+      ok: true, service: 'shipboxd', version: deps.version ?? DAEMON_VERSION, port: resolvePort(),
+      sseConnected: rt.sseConnected, cursor: deps.store.getCursor(deps.appId),
+      uptimeSec: Math.max(0, Math.floor((Date.now() - rt.startedAtMs) / 1000)),
+      lastEventAt: rt.lastEventAt, ...counts,
+      draining: Boolean(rt.draining),
+      drainRequestedAt: rt.drainRequestedAt || undefined, activeWorkers,
+      selfHeal: sh ? { enabled: sh.enabled, activeSession: sh.activeSession, recentIncidentCount: sh.recentIncidentCount } : undefined,
+    });
+  });
+
+  app.get('/api/self-heal', async c => {
+    if (!deps.getSelfHealStatus) {
+      return c.json({ ok: true, enabled: false, activeSession: null, recentIncidents: [], recentIncidentCount: 0 });
+    }
+    const status = await deps.getSelfHealStatus({ fresh: true });
+    return c.json({ ok: true, ...status });
+  });
+
+  app.post('/api/self-heal/focus', async c => {
+    if (!deps.onFocusSelfHeal) throw new HttpApiError(503, 'self_heal_unavailable', 'Self-heal focus is not configured');
+    await readJsonObject(c);
+    const res = await deps.onFocusSelfHeal();
+    if (!res.ok) throw new HttpApiError(404, 'no_active_self_heal', res.message);
+    return c.json({ ...res, ok: true });
+  });
+
+  app.post('/api/self-heal/dismiss', async c => {
+    if (!deps.onDismissSelfHeal) throw new HttpApiError(503, 'self_heal_unavailable', 'Self-heal dismiss is not configured');
+    await readJsonObject(c);
+    const res = await deps.onDismissSelfHeal();
+    if (!res.ok) throw new HttpApiError(500, 'self_heal_dismiss_failed', res.message);
+    return c.json({ ...res, ok: true });
+  });
+
+  app.post('/api/daemon/restart', async c => {
+    if (!deps.onRequestRestart) throw new HttpApiError(503, 'restart_unavailable', 'Graceful restart is not configured');
+    const body = await readJsonObject(c);
+    const cancel = optBool(body.cancel, 'cancel') ?? false;
+    const drain = optBool(body.drain, 'drain') ?? false;
+    const res = await deps.onRequestRestart({ cancel, drain });
+    return c.json({ ok: true, ...res });
+  });
+
+  app.get('/api/inbox', async c => {
+    const appId = c.req.query('app')?.trim() || undefined;
+    const needle = c.req.query('q')?.trim().toLowerCase() ?? '';
+    let deliveryPeople: DeliveryPeople | undefined;
+    const feedback = await feedbackIndex(appId, people => { deliveryPeople = people; });
+    const orders = deps.store.listWorkOrders();
+    // Legacy assistant reports can also have local orders. Preserve their history and costs,
+    // but don't offer an unconfirmed observation a second time as an employee task.
+    const pending = new Set<string>();
+    for (const wo of orders) {
+      if (wo.status !== 'needs_human' && wo.status !== 'ready_review') continue;
+      const ids = collectWorkOrderThreadIds(wo);
+      if (ids.length && ids.every(id => {
+        const item = feedback.get(id);
+        return item && !isClosedFeedbackStatus(item.status) && isUnconfirmedObservation(item);
+      })) pending.add(wo.id);
+    }
+    const progress = deps.listWorkerProgress?.();
+    const counts = countOrders(orders.filter(wo => !pending.has(wo.id)), Object.keys(deps.loadConfig().repoPaths ?? {}), appId, progress);
+    const scoped = appId ? orders.filter(w => w.appId === appId) : orders;
+    const bucket = c.req.query('bucket')?.trim().toLowerCase();
+    const { entries, page } = orderList(scoped, feedback, bucket, progress);
+    const overview = { ...computeInboxOverviewStats(entries), deliveryPeople };
+    const baseUrl = localBaseUrl();
+    const items = page
+      .filter(({ workOrder }) => bucket !== 'actionable' || !pending.has(workOrder.id))
+      .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl))
+      .filter(it => {
+        if (!needle) return true;
+        const fields: Array<string | null | undefined> = [
+          it.title, it.appId, it.triageReason, it.triageSummary, it.route, it.author, it.cloudProgressNote, it.workerModel,
+          it.workOrderId, it.topic, it.aiSummary, ...it.contributors, ...it.threadIds,
+        ];
+        for (const tid of it.threadIds) {
+          const linked = feedback.get(tid);
+          if (linked) fields.push(linked.title, linked.messagePreview, linked.author, linked.route);
+        }
+        return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(needle));
+      });
+    return c.json({ ok: true, items, ...counts, overview });
+  });
+
+  app.get('/api/work-orders', async c => {
+    const appId = c.req.query('app')?.trim() || undefined;
+    const raw = c.req.query('status')?.trim();
+    const status = WORK_ORDER_STATUSES.find(s => s === raw);
+    const feedback = await feedbackIndex(appId);
+    const orders = deps.store.listWorkOrders({ appId, status });
+    const { page } = orderList(orders, feedback, c.req.query('bucket'));
+    const items = page.map(entry => entry.workOrder);
+    return c.json({ ok: true, items, cursor: deps.store.getCursor(deps.appId) });
+  });
+
+  app.get('/api/work-orders/:id', async c => {
+    const wo = requireWorkOrder(c.req.param('id'));
+    const threads = collectWorkOrderThreadIds(wo).slice(0, 11);
+    const [primaryThread = null, ...others] = await Promise.all(threads.map(safeCloudDetail));
+    const linkedThreads = others.filter(t => t !== null);
+    const matchedCloud = primaryThread ?? linkedThreads[0] ?? null;
+    const liveProgress = deps.getWorkerProgress ? deps.getWorkerProgress(wo.id) : deps.listWorkerProgress?.()[wo.id] ?? null;
+    const { metrics, rounds } = computeSingleWorkOrderHistory(deps.store, wo, matchedCloud);
+    const baseUrl = localBaseUrl();
+    const feedbackShots = buildDetailShots(baseUrl, primaryThread, threads[0] ?? null);
+    const proofShots = buildProofShots(baseUrl, wo);
+    return c.json({
+      ok: true, workOrder: {
+        ...serializeWorkOrder(wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id)),
+        canCheck: wo.status === 'collected' && wo.kind === 'requirement' && !wo.manualControl && !wo.activeRunId
+          && !wo.nextStep && wo.threadIds.length === 1 && intakeEnabled(resolvePolicyForApp(deps.loadConfig(),wo.appId)),
+      }, liveProgress,
+      metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
+      primaryThread, linkedThreads,
+      splitChildren: deps.store.listChildWorkOrders(wo.id),
+      parentWorkOrder: wo.parentId ? deps.store.getWorkOrder(wo.parentId) : null,
+      screenshotUrls: [...feedbackShots, ...proofShots],
+      proofScreenshots: proofShots,
+    });
+  });
+
+  app.get('/api/work-orders/:id/proof/:file', async c => {
+    const { id, file } = c.req.param();
+    if (!/^[a-zA-Z0-9._-]+\.png$/i.test(file)) throw new HttpApiError(400, 'invalid_proof_file', 'Invalid proof screenshot filename');
+    const { proof } = requireWorkOrder(id);
+    if (!proof?.screenshots.some(s => path.basename(s.file) === file)) {
+      throw new HttpApiError(404, 'not_found', 'Proof screenshot not in current proof record');
+    }
+    const dir = resolveWorkOrderProofsDir(deps.homeDir ?? resolveHomeDir(), id);
+    const image = Bun.file(path.join(dir, file));
+    if (!await image.exists()) throw new HttpApiError(404, 'not_found', 'Proof screenshot not found');
+    return new Response(image, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
+  });
+
+  app.get('/api/assets/:assetId', c => proxyBinary(c, deps.fetchCloudAsset, c.req.param('assetId'), 'Asset', deps.logger));
+  app.get('/api/feedback/:threadId/screenshot', c =>
+    proxyBinary(c, deps.fetchCloudScreenshot, c.req.param('threadId'), 'Screenshot', deps.logger));
+
+  app.get('/api/observations', async c => {
+    if (!deps.listCloudFeedback) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
+    const appId = c.req.query('app')?.trim() || undefined;
+    const items = await deps.listCloudFeedback({ appId, source: 'observations', limit: 200 });
+    return c.json({ ok: true, items: items.map(item => ({
+      ...item, workOrderId: deps.store.findWorkOrderForThread(item.appId, item.id)?.id,
+    })) });
+  });
+
+  app.get('/api/observations/:id', async c => {
+    const item = await safeCloudDetail(c.req.param('id'));
+    if (!item || !isUnconfirmedObservation(item) || isClosedFeedbackStatus(item.status)) throw new HttpApiError(404, 'not_found', '未找到待核实的线索');
+    return c.json({ ok: true, item });
+  });
+
+  app.post('/api/observations/:id/review', async c => {
+    if (!deps.reviewObservation) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
+    const { decision } = await readJsonObject(c, false);
+    if (decision !== 'confirm' && decision !== 'dismiss') throw new HttpApiError(400, 'invalid_decision', 'Expected confirm or dismiss');
+    if (!await deps.reviewObservation(c.req.param('id'), decision)) throw new HttpApiError(409, 'not_pending', '线索已处理，请刷新');
+    return c.json({ ok: true, decision });
+  });
+
+  const errorInbox = () => {
+    if (!deps.errorInbox) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
+    return deps.errorInbox;
+  };
+  app.get('/api/errors', async c => {
+    const appId = c.req.query('app')?.trim();
+    const appIds = appId ? [appId] : Object.keys(deps.loadConfig().repoPaths ?? {});
+    return c.json({ ok: true, ...await listErrorFamilies(errorInbox(), appIds) });
+  });
+
+  app.get('/api/errors/:fingerprint', async c => {
+    const sample = (await errorInbox().getError(c.req.param('fingerprint')))?.samples[0];
+    if (!sample) throw new HttpApiError(404, 'not_found', '未找到这条报错');
+    return c.json({ ok: true, item: sample });
+  });
+
+  app.post('/api/errors/:fingerprint/resolve', async c => {
+    const resolved = await resolveErrorFamily(errorInbox(), c.req.param('fingerprint'));
+    if (resolved === null) throw new HttpApiError(404, 'not_found', '未找到这条报错');
+    return c.json({ ok: true, resolved });
+  });
+
+  app.post('/api/sync-inbox', async c => {
+    const body = await readJsonObject(c);
+    const autoTriage = optBool(body.autoTriage, 'autoTriage'), appId = optString(body.appId, 'appId');
+    if (deps.onSyncInbox) return c.json({ ok: true, ...await deps.onSyncInbox({ autoTriage, appId }) });
+    const feedbacks = await deps.listCloudFeedback?.({ appId, limit: 200 }) ?? [];
+    const triage = (fb: CloudFeedbackSummaryLite) => fb.kind === 'requirement'
+      ? undefined : deps.onTriageWorkOrder(importCloudFeedback(deps.store, fb).id);
+    const result = await syncUntrackedFeedback(deps.store, feedbacks, autoTriage ? triage : undefined, deps.logger);
+    return c.json({ ok: true, ...result });
+  });
+
+  app.post('/api/backlog/analyze-rex', async c => {
+    if (!deps.onAnalyzeBacklogRex) throw new HttpApiError(503, 'analyze_unavailable', 'Backlog Rex analysis is not configured');
+    const body = await readJsonObject(c);
+    const appId = optString(body.appId, 'appId');
+    return c.json({ ok: true, ...await deps.onAnalyzeBacklogRex({ appId }) });
+  });
+
+  app.post('/api/requirements/analyze-rex', async c => {
+    if (!deps.onAnalyzeRequirementsRex) throw new HttpApiError(503, 'analyze_unavailable', 'Requirements Rex analysis is not configured');
+    const body = await readJsonObject(c);
+    const appId = optString(body.appId, 'appId');
+    const workOrderId = optString(body.workOrderId, 'workOrderId');
+    const forceNew = optBool(body.forceNew, 'forceNew');
+    if (workOrderId) requireWorkOrder(workOrderId);
+    return c.json({ ok: true, ...await deps.onAnalyzeRequirementsRex({ appId, workOrderId, forceNew }) });
+  });
+
+  app.get('/api/work-orders/:id/activity', async c => {
+    const wo = requireWorkOrder(c.req.param('id'));
+    const rawLimit = Number.parseInt(c.req.query('limit') ?? '', 10);
+    const maxMilestones = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(20, rawLimit) : 8;
+    const timeline = await readWorkOrderActivityTimeline({
+      workOrder: wo, run: deps.store.runs.list(wo.id).at(-1), homeDir: deps.homeDir, maxMilestones,
+    });
+    return c.json({ ok: true, ...timeline });
+  });
+
+  registerWorkOrderActions(app, deps, requireWorkOrder);
+
+  const loadPricing = () => (deps.loadPricing ?? (() => loadDaemonGlobalConfig(false, deps.homeDir)))();
+  const savePricing = (cfg: GlobalShipboxConfig) => {
+    if (deps.savePricing) deps.savePricing(cfg);
+    else saveGlobalConfig(cfg, resolveGlobalConfigPath(deps.homeDir));
+  };
+  const pricingSnapshot = (cfg: GlobalShipboxConfig) => ({
+    models: cfg.models,
+    fallbackModel: cfg.fallbackModel,
+    usdToCny: cfg.usdToCny,
+  });
+
+  app.get('/api/policy', async c => {
+    const appId = c.req.query('app')?.trim() || undefined, config = deps.loadConfig();
+    const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
+    const pricing = pricingSnapshot(loadPricing());
+    const catalog = deps.loadAvailableModels ? await deps.loadAvailableModels({ refresh, wait: refresh }) : null;
+    return c.json({
+      ok: true, config, resolved: resolvePolicyForApp(config, appId),
+      availableSkills: discoverInstalledSkills(deps.homeDir),
+      availableModels: catalog?.availableModels ?? deps.listAvailableModels?.() ?? DEFAULT_AVAILABLE_MODELS,
+      ...(catalog ? {
+        modelLabels: catalog.modelLabels,
+        modelsByRunner: catalog.modelsByRunner,
+        modelDiscovery: catalog.modelDiscovery,
+      } : {}),
+      pricing,
+    });
+  });
+
+  app.get('/api/pricing', c => c.json({ ok: true, pricing: pricingSnapshot(loadPricing()) }));
+
+  app.patch('/api/pricing', async c => {
+    const body = await readJsonObject(c, false);
+    const current = loadPricing();
+    const rawModels = body.models;
+    if (rawModels !== undefined && !Array.isArray(rawModels)) {
+      throw new HttpApiError(400, 'invalid_pricing', 'models must be an array');
+    }
+    if (rawModels && rawModels.length > 200) {
+      throw new HttpApiError(400, 'invalid_pricing', 'models has too many entries');
+    }
+    const nextRaw: Record<string, unknown> = { ...current };
+    if (rawModels !== undefined) nextRaw.models = rawModels;
+    if (body.fallbackModel !== undefined) nextRaw.fallbackModel = body.fallbackModel;
+    if (body.usdToCny !== undefined) nextRaw.usdToCny = body.usdToCny;
+    let parsed: GlobalShipboxConfig;
+    try {
+      parsed = parseGlobalConfig(nextRaw);
+    } catch (err) {
+      throw new HttpApiError(400, 'invalid_pricing', errMsg(err));
+    }
+    if (Array.isArray(rawModels) && rawModels.length > 0 && parsed.models.length !== rawModels.length) {
+      throw new HttpApiError(400, 'invalid_pricing', 'Each model rule needs match, input, cacheRead and output prices');
+    }
+    savePricing(parsed);
+    return c.json({ ok: true, pricing: pricingSnapshot(parsed) });
+  });
+
+  app.patch('/api/policy', async c => {
+    const appId = c.req.query('app')?.trim() || undefined;
+    const merged = mergeDaemonConfig(deps.loadConfig(), sanitizeDaemonConfigPatch(await readJsonObject(c, false)));
+    deps.saveConfig(merged);
+    return c.json({ ok: true, config: merged, resolved: resolvePolicyForApp(merged, appId) });
+  });
+
+  return app;
+}
+
+export function startDaemonHttpServer(deps: DaemonHttpServerDeps) {
+  let actualPort = deps.port;
+  const app = createDaemonHttpApp(deps, () => actualPort);
+  const server = Bun.serve({ hostname: '127.0.0.1', port: deps.port, fetch: app.fetch });
+  actualPort = server.port ?? deps.port;
+  return { server, port: actualPort, url: `http://127.0.0.1:${actualPort}`, close: (force = true) => server.stop(force) };
+}

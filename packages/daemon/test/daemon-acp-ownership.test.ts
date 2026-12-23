@@ -1,0 +1,302 @@
+import { PluginBus } from '../src/plugin-bus';
+import { createInboxAdminClient } from '../src/inbox-client';
+import { flushCloudOutbox } from '../src/work-order-state';
+import { afterEach, expect, test } from 'bun:test';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
+import { AcpWorkerManager } from '../src/plugin-acp-worker';
+import { DaemonStore } from '../src/store';
+import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
+import { isPidAlive } from '../src/process-lock';
+import { startDelivery } from '../src/delivery-attempt';
+import { finalizeWorkerRun, persistWorkerFailure } from '../src/worker-result';
+import {
+  getLiveSidecarWorker, matchesSidecarOwner, runWorkerSidecarFromSpec, writeSidecarWorkerRecord,
+} from '../src/worker-sidecar';
+import { resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
+import { createTestHarness } from './helpers';
+import { git as runGit, initGitRepo, silentLogger as logger } from './worker-fixture';
+
+const harness = createTestHarness();
+const stores: DaemonStore[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close();
+  harness.cleanupAll();
+});
+
+function fixture() {
+  const homeDir = harness.makeTempDir('owner');
+  const dbPath = path.join(homeDir, 'sandbox.db');
+  const repoRoot = path.join(homeDir, 'repo');
+  initGitRepo(repoRoot);
+  const git = (...args: string[]) => runGit(repoRoot, ...args);
+  const store = new DaemonStore(dbPath);
+  stores.push(store);
+  const wo = transitionWorkOrder(store, {
+    id: 'wo_test', appId: 'app', title: 'Test', track: 'A', status: 'queued', primaryThreadId: 'fb_test', threadIds: ['fb_test'],
+  });
+  const opts = { repoRoot, store, homeDir, logger, runner: 'command' as const };
+  return { wo, store, dbPath, opts, git };
+}
+
+function result(action: string, fields: object) {
+  return ['\x60\x60\x60shipbox-worker', JSON.stringify({ version: 1, action, ...fields }), '\x60\x60\x60'].join('\n');
+}
+
+function command(text: string, edit = '') {
+  const response = JSON.stringify({ text, sessionId: 'session', costUsd: 0.25 });
+  return ["cat >/dev/null", edit, "printf '%s\\n' '" + response + "'"].filter(Boolean).join(' && ');
+}
+
+const noCode = result('no_code', { userSummary: '点开筛选即可查看全部记录。' });
+const deliver = result('deliver', { userSummary: '已更新列表。' });
+const commit = 'echo tested > feature.txt && git add feature.txt && git commit -qm tested';
+
+for (const status of ['resolved', 'needs_info'] as const) {
+  test('an early reply event cannot finish the worker before its HTTP receipt: ' + status, async () => {
+    const { wo, store, opts } = fixture();
+    const manager = new AcpWorkerManager(opts);
+    const bus = new PluginBus({ store, logger, plugins: [] });
+    const inbox = createInboxAdminClient('https://example.invalid', 'test', (async (_url, init) => {
+      if (init?.method === 'POST') await bus.enqueue({
+        id: 1, eventType: 'feedback.replied', appId: wo.appId, threadId: wo.primaryThreadId!,
+        createdAt: new Date().toISOString(), payload: JSON.parse(String(init.body)),
+      });
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch);
+    const text = status === 'resolved' ? noCode : result('needs_info', { needsInfo: { body: '用了哪个筛选？' } });
+    try {
+      const { workOrder } = await manager.runWorkOrder(wo, { ...opts, inbox, allowAutoShip: true, autoReplyNeedsInfo: true, runnerCommand: command(text) });
+      expect(workOrder.status).toBe(status === 'resolved' ? 'shipped' : 'needs_info');
+      expect(workOrder.resolutionKind).toBe(status === 'resolved' ? 'answered_no_code' : null);
+      expect(workOrder.workerSummary).toContain('筛选');
+      expect(store.runs.list(wo.id)).toMatchObject([{ status: workOrder.status, acpSessionId: 'session' }]);
+    } finally {
+      await manager.dispose();
+    }
+  });
+}
+
+test('an actual detached command shares its parent run and cannot be re-claimed by a second manager', async () => {
+  const { wo, store, opts, dbPath } = fixture();
+  const config = { ...opts, detachedWorkers: { dbPath } };
+  const manager = new AcpWorkerManager(config);
+  const restart = new AcpWorkerManager(config);
+  const done = manager.runWorkOrder(wo, {
+    ...opts, trigger: 'manual', allowAutoShip: true,
+    runnerCommand: command('QUESTION: obsolete\nUSER_SUMMARY: obsolete\n' + noCode),
+  });
+  try {
+    const active = store.getWorkOrder(wo.id)!;
+    const sidecar = getLiveSidecarWorker(opts.homeDir, wo.id)!;
+    expect(matchesSidecarOwner(sidecar, active)).toBe(true);
+    expect(sidecar.runId).toBe(active.activeRunId!);
+    expect(restart.isRunning(wo.id)).toBe(true);
+    expect((await restart.runWorkOrder(active, opts)).outcome).toBe('already_running');
+    const { workOrder } = await done;
+    // This sidecar has no inbox client. An enqueued attempt is not a delivery receipt.
+    expect(workOrder).toMatchObject({ status: 'ready_review', resolutionKind: null, activeRunId: null });
+    expect(workOrder.workerSummary).toContain('USER_SUMMARY: 点开筛选即可查看全部记录。');
+    expect(workOrder.workerSummary).not.toMatch(/obsolete|shipbox-worker/);
+    expect(store.runs.list(wo.id)).toMatchObject([{
+      runId: active.activeRunId, epoch: active.executionEpoch, trigger: 'manual', ownerKind: 'sidecar',
+      status: 'ready_review', acpSessionId: 'session', costCny: workOrder.workerCostCny,
+    }]);
+    const replies: string[] = [];
+    const inbox = createInboxAdminClient('https://example.invalid', 'test', (async (_url, init) => {
+      if (init?.method === 'POST') replies.push(JSON.parse(String(init.body)).body);
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch);
+    await flushCloudOutbox(store.listDueOutbox(), { store, inbox });
+    expect(replies).toEqual(['点开筛选即可查看全部记录。']);
+    expect(store.getWorkOrder(wo.id)).toMatchObject({ status: 'shipped', resolutionKind: 'answered_no_code' });
+    expect(store.runs.list(wo.id)).toMatchObject([{ runId: active.activeRunId, status: 'shipped' }]);
+    expect(store.listWorkOrderEvents(wo.id).find(e => e.kind === 'shipped')?.runId).toBe(active.activeRunId);
+    expect(workOrder.workerCostCny).toBeGreaterThan(0);
+    expect(restart.isRunning(wo.id)).toBe(false);
+    expect(store.listWorkOrderEvents(wo.id).filter(event => event.kind === 'run_started')).toHaveLength(1);
+  } finally {
+    await done;
+    await manager.dispose();
+    await restart.dispose();
+  }
+});
+
+test('a restarted daemon can stop a live command for cancellation or takeover', async () => {
+  for (const action of ['cancel', 'handoff']) {
+    const { wo, store, opts, dbPath } = fixture();
+    const config = { ...opts, detachedWorkers: { dbPath, noRex: true } };
+    const manager = new AcpWorkerManager(config);
+    const restart = new AcpWorkerManager(config);
+    const pidFile = path.join(resolveWorktreePath(opts.homeDir, wo.appId, wo.id), 'worker.pid');
+    const done = manager.runWorkOrder(wo, { ...opts, runnerCommand: 'echo $$ > worker.tmp && mv worker.tmp worker.pid && exec sleep 15' });
+    try {
+      for (let i = 0; i < 200 && !existsSync(pidFile); i++) await Bun.sleep(10);
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      await manager.dispose();
+      await done;
+      expect(isPidAlive(pid)).toBeTrue();
+      expect(restart.isRunning(wo.id)).toBeTrue();
+      if (action === 'cancel') {
+        const stopped = await restart.cancelWorkOrder(wo.id, store);
+        expect(stopped.workOrder).toMatchObject({ status: 'needs_human', activeRunId: null });
+        expect(stopped.workOrder?.workerSummary).toContain('worker.pid');
+      } else {
+        const active = store.getWorkOrder(wo.id)!;
+        expect(await restart.handoffWorkOrderToRex(wo.id)).toBeTrue();
+        expect(store.getWorkOrder(wo.id)?.activeRunId).toBe(active.activeRunId);
+        expect(store.getWorkOrder(wo.id)?.workerError).toBeNull();
+      }
+      expect(isPidAlive(pid)).toBeFalse();
+      expect(restart.isRunning(wo.id)).toBeFalse();
+    } finally {
+      await manager.dispose();
+      if (restart.isRunning(wo.id)) await restart.cancelWorkOrder(wo.id, store);
+      await restart.dispose();
+    }
+  }
+});
+
+test('old spec, old sidecar record and late finalization cannot supersede the next execution', async () => {
+  const { wo, store, opts, dbPath } = fixture();
+  const old = claimWorkOrderExecution(store, wo.id, { ownerKind: 'sidecar', trigger: 'initial', expectedEpoch: wo.executionEpoch });
+  const next = claimWorkOrderExecution(store, wo.id, { ownerKind: 'sidecar', trigger: 'retry', expectedEpoch: old.executionEpoch });
+  const now = new Date().toISOString();
+  const oldRecord = {
+    workOrderId: wo.id, executionEpoch: old.executionEpoch, runId: old.activeRunId!, pid: process.pid,
+    startedAt: now, updatedAt: now, phase: 'running' as const,
+    accountSlot: null, model: 'sandbox', lastActivity: null,
+  };
+  const { homeDir, repoRoot } = opts;
+  const manager = new AcpWorkerManager({ ...opts, detachedWorkers: { dbPath } });
+  writeSidecarWorkerRecord(homeDir, oldRecord);
+  expect(manager.isRunning(wo.id)).toBe(false);
+  expect(manager.getProgress(wo.id)).toBeNull();
+  const record = { ...oldRecord, executionEpoch: next.executionEpoch, runId: next.activeRunId! };
+  writeSidecarWorkerRecord(homeDir, record);
+  const specPath = path.join(homeDir, 'old-spec.json');
+  writeFileSync(specPath, JSON.stringify({ ...oldRecord, homeDir, dbPath, repoRoot, runner: 'command', runnerCommand: 'exit 8' }));
+  expect(await runWorkerSidecarFromSpec(specPath)).toBe(1);
+  expect(getLiveSidecarWorker(homeDir, wo.id)).toEqual(record);
+  expect(manager.isRunning(wo.id)).toBe(true);
+  const late = await finalizeWorkerRun({
+    ...opts, wo: old, modelText: noCode, activeModel: null, activeAccountSlot: null,
+    worktreePath: resolveWorktreePath(homeDir, wo.appId, wo.id), branchName: sanitizeWorktreeBranch(wo.id),
+    baseMainHead: null, acpSessionId: null, costCny: 2, shipCommand: null,
+    primaryThreadId: 'fb_test', allowAutoShip: true, canAutoShipNow: true, inbox: null,
+    execCmd: () => { throw new Error('old workers must not run commands'); },
+  });
+  expect(late.workOrder).toEqual(next);
+  expect(store.getWorkOrder(wo.id)).toEqual(next);
+  expect(store.runs.list(wo.id)).toHaveLength(2);
+  await manager.dispose();
+});
+
+test('malformed and contradictory structured results park without falling back to legacy replies or shipping edits', async () => {
+  const { wo, store, opts, git } = fixture();
+  const manager = new AcpWorkerManager(opts);
+  const base = git('rev-parse', 'HEAD');
+  const invalid = 'NO_CODE_CHANGE: true\nUSER_SUMMARY: 已经解决了这个问题。\n' + result('no_code', {});
+  const first = await manager.runWorkOrder(wo, { ...opts, allowAutoShip: true, runnerCommand: command(invalid) });
+  expect(first.workOrder).toMatchObject({ status: 'needs_human', activeRunId: null, resolutionKind: null });
+  expect(first.workOrder.workerError).toContain('userSummary');
+  const queued = transitionWorkOrder(store, {
+    id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track,
+  }, { expectedEpoch: first.workOrder.executionEpoch });
+  const second = await manager.runWorkOrder(queued, {
+    ...opts, trigger: 'retry', runnerCommand: command(noCode, commit), allowAutoShip: true,
+  });
+  expect(second.workOrder.status).toBe('needs_human');
+  expect(existsSync(path.join(second.worktreePath!, 'feature.txt'))).toBe(true);
+  expect(git('rev-parse', 'HEAD')).toBe(base);
+  expect(store.deliveries.list(wo.id)).toHaveLength(0);
+  expect(store.runs.list(wo.id).map(r => r.status)).toEqual(['failed', 'failed']);
+  expect(second.workOrder.workerCostCny).toBeCloseTo(first.workOrder.workerCostCny! * 2);
+  await manager.dispose();
+});
+
+test('cancelling an in-flight deployment revokes ownership synchronously and keeps the late receipt', async () => {
+  const { wo, store, opts } = fixture();
+  const manager = new AcpWorkerManager(opts);
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let calls = 0;
+  const execCmd: ExecCmdFn = async (cmd, args, options) => {
+    if (cmd !== 'sh' || args.at(-1) !== 'sandbox-deploy') return defaultExecCmd(cmd, args, options);
+    calls++;
+    started.resolve();
+    await finish.promise;
+    return { exitCode: 0, stdout: 'sandbox receipt', stderr: '' };
+  };
+  const done = manager.runWorkOrder(wo, {
+    ...opts, runnerCommand: command(deliver, commit), allowAutoShip: true,
+    execCmd, highRiskReview: false, shipCommand: 'sandbox-deploy',
+  });
+  try {
+    await Promise.race([started.promise, done.then(r => { throw new Error(r.error || r.workOrder.workerError || r.workOrder.status); })]);
+    const cancel = manager.cancelWorkOrder(wo.id, store);
+    expect(store.getWorkOrder(wo.id)).toMatchObject({ status: 'needs_human', activeRunId: null });
+    expect(store.runs.list(wo.id)[0].status).toBe('cancelled');
+    expect((await cancel).message).toContain('无法撤回');
+    finish.resolve();
+    await done;
+    expect(calls).toBe(1);
+    expect(store.deliveries.list(wo.id)[0].receipt).toContain('sandbox receipt');
+    expect(store.getWorkOrder(wo.id)).toMatchObject({ status: 'needs_human', resolutionKind: null });
+  } finally {
+    finish.resolve();
+    await manager.dispose();
+  }
+});
+
+test('an unrelated commit after worktree removal is not evidence that this order merged', async () => {
+  const { wo, opts, git } = fixture();
+  const baseMainHead = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'another order');
+  const res = await finalizeWorkerRun({
+    ...opts, wo, modelText: deliver, activeModel: null, activeAccountSlot: null,
+    worktreePath: resolveWorktreePath(opts.homeDir, wo.appId, wo.id), branchName: sanitizeWorktreeBranch(wo.id),
+    baseMainHead, acpSessionId: null, costCny: 1, shipCommand: null,
+    primaryThreadId: 'fb_test', allowAutoShip: true, canAutoShipNow: true, inbox: null, execCmd: defaultExecCmd,
+  });
+  expect(res.workOrder).toMatchObject({ status: 'ready_review', activeRunId: null, resolutionKind: null });
+});
+
+test('a detached worker crash during deployment closes only that attempt and preserves the push receipt', async () => {
+  const { wo, store } = fixture();
+  const active = claimWorkOrderExecution(store, wo.id, {
+    ownerKind: 'sidecar', trigger: 'initial', expectedEpoch: wo.executionEpoch, status: 'in_progress',
+  });
+  const delivery = startDelivery(store, active, 'candidate', 'main', []);
+  store.deliveries.save({ ...delivery, status: 'deploying', merged: true, pushed: true, receipt: 'head=origin' });
+  const result = await persistWorkerFailure({
+    wo: active, store, execCmd: defaultExecCmd, worktreePath: null, wasCancelled: false, errorMsg: 'sidecar stopped',
+  });
+  expect(result.workOrder).toMatchObject({ status: 'needs_human', resolutionKind: null, activeRunId: null });
+  expect(store.listWorkOrderEvents(active.id).at(-1)?.kind).toBe('ship_failed');
+  expect(result.workOrder.workerError).toContain('核实合入和部署结果');
+  expect(store.deliveries.get(delivery.deliveryId)).toMatchObject({
+    status: 'failed', endedAt: expect.any(String), merged: true, pushed: true, deployed: false, receipt: 'head=origin',
+  });
+  expect(store.listOutbox()).toEqual([]);
+});
+
+test('a detached worker recovers a deployment receipt, but does not close over a new instruction', async () => {
+  for (const pending of [false, true]) {
+    const { wo, store } = fixture();
+    const active = claimWorkOrderExecution(store, wo.id, {
+      ownerKind: 'sidecar', trigger: 'initial', expectedEpoch: wo.executionEpoch, status: 'in_progress',
+    });
+    const delivery = startDelivery(store, active, 'candidate', 'main', []);
+    store.deliveries.save({ ...delivery, status: 'deploying', merged: true, pushed: true, deployed: true, receipt: 'exit 0' });
+    if (pending) store.operatorNotes.add(wo.id, '再确认其他门店');
+    const result = await persistWorkerFailure({
+      wo: active, store, execCmd: defaultExecCmd, worktreePath: null, wasCancelled: false, errorMsg: 'sidecar stopped',
+    });
+    expect(result.workOrder.status).toBe(pending ? 'needs_human' : 'shipped');
+    expect(result.workOrder.resolutionKind).toBe(pending ? null : 'deployed');
+    expect(store.deliveries.get(delivery.deliveryId)).toMatchObject({ receipt: 'exit 0', deployed: true });
+    expect(store.listOutbox()).toHaveLength(pending ? 0 : 1);
+  }
+});

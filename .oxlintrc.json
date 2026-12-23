@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "oxc"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "oxc/no-accumulating-spread": "error",
+    "no-unused-vars": "error",
+    // Intentional: boundary validation strips C0 control characters.
+    "no-control-regex": "off",
+    // Intentional: the DOM test shim aliases `this` for fake element closures.
+    "typescript/no-this-alias": "off"
+  },
+  "overrides": [
+    {
+      "files": ["packages/core/**/*.ts", "packages/widget/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", {
+          "patterns": [{
+            "regex": "(?:^@shipbox/|(?:^|/)(?:packages|\\.\\.)/)(?:server|cli|daemon)(?:/|$)|(?:^|/)integrations/",
+            "message": "Keep the MIT layer independent. Put shared contracts in core and test the adapter from its owning package."
+          }]
+        }]
+      }
+    },
+    {
+      "files": ["packages/*/src/**/*.ts", "integrations/*/src/**/*.ts"],
+      "excludeFiles": ["packages/daemon/src/work-order-transitions.ts"],
+      "rules": {
+        "no-restricted-properties": ["error", {
+          "property": "upsertWorkOrder",
+          "message": "Use transitionWorkOrder, claimWorkOrderExecution or updateWorkOrderMetadata. Keep the owner, receipt and event atomic."
+        }]
+      }
+    },
+    {
+      "files": ["packages/daemon/src/**/*.ts"],
+      "rules": {
+        "max-lines": ["warn", { "max": 450, "skipBlankLines": true, "skipComments": true }]
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/node_modules/**",
+    "dashboards/**"
+  ]
+}

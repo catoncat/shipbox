@@ -1,0 +1,88 @@
+# Agent Runners & Lifecycle Hooks (`@shipbox/daemon`)
+
+`shipboxd` is designed so you never need to fork Shipbox to adapt it to your coding agent, multi-account setup, model router, or notification pipeline.
+
+## Safe-by-Default Policy
+
+Inspect `shipbox daemon policy --app demo-web --json` locally before making changes. A fresh profile uses `mode: notify`, `triage.engine: heuristic` and disables automatic bug fixes, replies and shipping. [Policy source](../packages/daemon/src/policy.ts) defines defaults and per-app overrides.
+
+`dispatch.maxConcurrentWorkers` (`--max-workers N`) caps total concurrent workers; set `perApp.<appId>.dispatch.maxConcurrentWorkers` (`--app <appId> --max-workers N`) to cap one project further while waiting projects share remaining slots round-robin.
+
+## Start with one project
+
+After [connecting the inbox](getting-started.md), choose an installed runner. The example enables model triage on a new test app. It can incur fees and send report content to a provider. Existing policies may also include automation. Inspect the resolved settings before starting the daemon.
+
+```sh
+shipbox daemon policy --app demo-web --mode acp-triage --engine runner --runner claude --include-screenshot false --auto-bugfix false --auto-ship false
+shipbox daemon policy --app demo-web --json
+```
+
+Use `--triage-model` and `--worker-model` with model IDs available to the selected runner. `--economy-worker-model` and `--heavy-worker-model` override the track model when triage selects a tier. An explicit `run-acp --model` takes precedence. Check a single authorized run before enabling automation. [Delivery receipts](architecture.md#what-a-result-means) distinguish a merge from a deployment.
+
+## Built-in Agent Runners
+
+Set `triage.engine` (`heuristic | runner | agy-acp`) and `dispatch.runner` (`claude | codex | agy-acp | command | amp-orb | pi`):
+
+| Runner | Binary / Invocation | Notes |
+| :--- | :--- | :--- |
+| `claude` | `claude -p --output-format stream-json --verbose` | Write-enabled runs add `--dangerously-skip-permissions` |
+| `codex` | `codex exec -C <cwd> [-m <model>] [--full-auto] -` | OpenAI Codex CLI |
+| `agy-acp` | `agy acp --disable-telemetry` (JSON-RPC 2.0 over stdio) | Persistent streaming ACP session with soft-failure detection & live progress |
+| `amp-orb` | `amp -ox --stream-json --no-archive-after-execute [--model <provider/name>]` | Runs the fix in an [Amp orb](https://ampcode.com/docs/orbs) of the Amp project matching the repo's Git remote. The orb pushes its commits to the work order branch; the daemon fetches it into the worktree and verifies, ships, and bills it (by Amp thread ID) like any other worker. Models without a `/` fall back to `anthropic/claude-opus-5-5`. Pick it per app with `dispatch.runner`, or per work order with `POST /api/work-orders/:id/run-acp {"runner":"amp-orb"}` or `shipbox daemon run-acp <id> --runner amp-orb`. |
+| `pi` | `pi --mode json --model <model> --thinking <level> [--session <id>] [--approve]` | Pi coding agent (JSON event stream). Set a provider/model ID or use the Pi installation’s own default. See [defaults](../packages/daemon/src/policy.ts); triage uses `--thinking low`, workers/reviews use `high`. |
+| `command` | Custom shell template via `dispatch.runnerCommand` / `--runner-command` | Runs via `sh -lc` in the working directory. Read `SHIPBOX_PROMPT_FILE`, `SHIPBOX_CWD` and optional `SHIPBOX_MODEL` |
+
+Initial triage prompts have a four-minute deadline. ACP, Pi, Claude and Amp also stop after 90 seconds without activity. For an eligible reporter message, the daemon retries a timeout once in the background using the current app policy. A previous worker run prevents automatic redispatch or closure during recovery. A second failure goes to manual review. Notify-only and shadow modes do not launch recovery.
+
+Detached workers publish their selected account before the next worker calls `resolveExecution`. Use `ctx.activeSlotCounts` to prefer less busy accounts among those eligible for the requested model. When a provider interrupts work, the next account receives the original task and instructions to resume from the existing checkout, not the previous account’s private session.
+
+Example custom runner command:
+
+```bash
+shipbox daemon policy \
+  --app demo-web --engine runner \
+  --runner command \
+  --runner-command 'my-agent < "$SHIPBOX_PROMPT_FILE"'
+```
+
+---
+
+## Single-File Lifecycle Hooks (`~/.config/shipbox/hooks.ts`)
+
+Register a local TypeScript or JavaScript module:
+
+```bash
+shipbox daemon policy --app demo-web --hooks-module ~/.config/shipbox/hooks.ts
+```
+
+Or set `"hooksModule": "~/.config/shipbox/hooks.ts"` in `~/.config/shipbox/daemon.json`.
+
+### Hook Reference (`ShipboxDaemonHooks`)
+
+All hooks are optional. Without a hook, Shipbox uses built-in behavior.
+
+| Hook | Triggered When | Return Value |
+| :--- | :--- | :--- |
+| `verifyFeedback(ctx)` | Check a structured follow-up query | `Promise<CheckResult \| null>` |
+| `onFeedbackReceived(ctx)` | Cloud SSE delivers a feedback/error event | `void` (ideal for Slack/Discord/desktop alerts) |
+| `beforeTriage(ctx)` | Before LLM triage runs | `{ skipTriage?: boolean; promptAppend?: string; model?: string; verdict?: AcpTriageVerdict } \| void` |
+| `afterTriage(ctx)` | After LLM triage returns a verdict | `AcpTriageVerdict \| null \| void` (override route, track, reason, skills) |
+| `selectSkills(ctx)` | Before building the worker/handoff prompt | `readonly string[] \| void` (receives `{ event, route, track, verdict, policy, defaultSkills, availableSkillIds }`) |
+| `resolveExecution(ctx)` | Before spawning a triage/worker/handoff process | `ExecutionOverride \| ResolvedExecution \| null \| void` (`bin`, `env`, `model`, `slot`, `launcherPath`, `exhausted`, `exhaustedReason`) |
+| `onHandoff(ctx)` | User requests interactive terminal handoff | `{ handled: boolean; targetRef?: string \| null; message?: string } \| null \| void` |
+| `onHandoffStatus(ctx)` | User requests handback from a custom terminal | `'open' \| 'closed' \| 'unknown' \| null \| void` |
+| `onShipped(ctx)` | After a work order merges and ships | `void` (receives `{ workOrder, policy, dryRun }`) |
+
+For custom terminals, return `targetRef` from `onHandoff` and implement `onHandoffStatus` to return `'closed'` only after verifying that target has exited (`'unknown'` if unverifiable).
+
+### Local logging example
+
+Hooks are trusted code. Keep credentials and feedback text out of logs. Check [hook signatures](../packages/daemon/src/hooks.ts) and [execution overrides](../packages/daemon/src/execution.ts) before changing a runner or sending data to another service.
+
+```js
+export default {
+  onFeedbackReceived({ dryRun }) {
+    if (!dryRun) console.info('Shipbox received a report');
+  },
+};
+```

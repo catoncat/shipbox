@@ -1,0 +1,116 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import type { RepoProofConfig } from '@shipbox/core';
+import type { ExecCmdFn } from './exec';
+import type { DeliveryPipelineInput } from './delivery-pipeline';
+import { classifyDeployFailure } from './deploy-classifier';
+import { preflightReleaseNote, type DeployGateRepairInput } from './deploy-repair';
+import {
+  inspectProofDiff, resolveWorkOrderProofsDir, runHarnessProofGate,
+  type ProofScope,
+} from './proof-gate';
+import type { ProofTarget } from './worker-protocol';
+import { runHighRiskDiffReview, type HighRiskReviewResult } from './risk-review';
+import type { ShipWorkOrderResult } from './ship';
+import type { DeliveryCheck, WorkOrderDelivery, WorkOrderProofRecord } from './types';
+import { WorkOrderCancelledError, WorkOrderHandedOffError } from './worker-runtime';
+import { ExecutionOwnershipError } from './work-order-transitions';
+
+export const isDeliveryInterrupted = (error: unknown): boolean =>
+  error instanceof WorkOrderCancelledError || error instanceof WorkOrderHandedOffError || error instanceof ExecutionOwnershipError;
+
+export type DeliveryFailure =
+  | { readonly source: 'check'; readonly message: string }
+  | { readonly source: 'preflight'; readonly message: string; readonly gate: DeployGateRepairInput }
+  | { readonly source: 'ship'; readonly message: string; readonly ship: ShipWorkOrderResult };
+
+export interface CheckPlan {
+  readonly config: RepoProofConfig;
+  readonly target: ProofTarget;
+  readonly scope: ProofScope;
+  readonly requiredChecks: readonly DeliveryCheck[];
+  readonly reviewRisk?: string;
+}
+
+export async function planChecks(
+  input: DeliveryPipelineInput, config: RepoProofConfig, target: ProofTarget, sha: string, reviewRisk?: string,
+): Promise<CheckPlan> {
+  const scope = await inspectProofDiff(input.worktreePath, input.execCmd, config, input.baseMainHead, sha);
+  const requiredChecks: DeliveryCheck[] = [];
+  if (input.repairDeployGate) requiredChecks.push('release_note');
+  if (input.verifyCommand?.trim()) requiredChecks.push('verify');
+  if (input.reviewHighRisk) requiredChecks.push('high_risk');
+  return { config, target, scope, requiredChecks, reviewRisk };
+}
+
+export interface CheckResults {
+  readonly review?: HighRiskReviewResult;
+  readonly proof?: WorkOrderProofRecord;
+  readonly failure?: DeliveryFailure;
+}
+
+/** Compare with the actual capture, even if several no-UI repairs have happened since then. */
+async function canReuseProof(
+  input: DeliveryPipelineInput, plan: CheckPlan, sha: string, record: WorkOrderProofRecord,
+): Promise<boolean> {
+  if (!record.commitSha || plan.scope.error || record.tier !== plan.scope.tier) return false;
+  const directory = resolveWorkOrderProofsDir(input.homeDir, input.wo.id);
+  if (!record.screenshots.every(shot => existsSync(path.join(directory, shot.file)))) return false;
+  const diff = await inspectProofDiff(input.worktreePath, input.execCmd, plan.config, record.commitSha, sha);
+  return diff.tier === 'L0' && !diff.error;
+}
+
+export async function verifyCandidate(cwd: string, command: string, execCmd: ExecCmdFn): Promise<string | null> {
+  const result = await execCmd('sh', ['-lc', command], { cwd });
+  if (result.exitCode === 0) return null;
+  const tail = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n').slice(-600);
+  return `项目验证失败（退出码 ${result.exitCode}）${tail ? '\n' + tail : ''}`;
+}
+
+export async function checkCandidate(
+  input: DeliveryPipelineInput, delivery: WorkOrderDelivery, plan: CheckPlan,
+  previousProof: WorkOrderProofRecord | undefined, charge: (amount: number | null) => void,
+): Promise<CheckResults> {
+  const { worktreePath, execCmd, wo: workOrder, logger, reviewHighRisk } = input;
+  const { candidateSha: sha, baseRef } = delivery;
+  if (input.repairDeployGate) {
+    const gate = await preflightReleaseNote(worktreePath, execCmd);
+    if (gate) return { failure: { source: 'preflight', gate, message: gate.message } };
+  }
+
+  const verify = input.verifyCommand?.trim();
+  if (verify) {
+    input.onPhaseChange?.('shipping', '正在运行项目验证命令');
+    const message = await verifyCandidate(worktreePath, verify, execCmd);
+    if (message) {
+      if (input.repairDeployGate && classifyDeployFailure({ message }).recovery === 'repair_deploy_gate') {
+        const gate = { message, mainBranch: null, merged: false, deployCommand: verify, outputTail: null };
+        return { failure: { source: 'preflight', message, gate } };
+      }
+      return { failure: { source: 'check', message } };
+    }
+  }
+
+  let proof: WorkOrderProofRecord | undefined;
+  if (plan.scope.tier !== 'L0') {
+    input.onPhaseChange?.('shipping', '正在保存内部参考图');
+    proof = previousProof && await canReuseProof(input, plan, sha, previousProof)
+      ? previousProof
+      : await runHarnessProofGate({
+        workOrder, worktreePath, execCmd, plan, commitSha: sha, homeDir: input.homeDir, isFatalError: isDeliveryInterrupted,
+      });
+  }
+  if (!reviewHighRisk) return { proof };
+  const review = await runHighRiskDiffReview({
+    workOrder, worktreePath, baseRef, candidateSha: sha, execCmd, logger, runPrompt: reviewHighRisk,
+    model: input.highRiskReviewModel, reviewRisk: plan.reviewRisk, isFatalError: isDeliveryInterrupted,
+  });
+  charge(review.costCny);
+  if (review.outcome === 'blocked') {
+    return { proof, review, failure: { source: 'check', message: `高风险语义审查拦截，待人工复核：${review.reason}` } };
+  }
+  if (review.outcome === 'incomplete') {
+    return { proof, review, failure: { source: 'check', message: `高风险语义审查未完成，已暂停自动交付：${review.reason ?? 'unknown'}` } };
+  }
+  return { proof, review };
+}

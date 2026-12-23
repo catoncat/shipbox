@@ -1,0 +1,263 @@
+import { afterEach, expect, test } from 'bun:test';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { defaultExecCmd } from '../src/exec';
+import { QuotaExhaustedError } from '../src/execution';
+import { AcpWorkerManager } from '../src/plugin-acp-worker';
+import { createTestHarness } from './helpers';
+import { mockAcp } from './mock-acp';
+import { git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
+
+const { makeTempDir, cleanupAll } = createTestHarness();
+afterEach(cleanupAll);
+const executionResolver = () => ({ slot: 1, bin: 'agy' });
+const deliver = (userSummary: string) => ['```shipbox-worker', JSON.stringify({ version: 1, action: 'deliver', userSummary }), '```'].join('\n');
+
+function commit(dir: string, file: string, content: string, merge = false) {
+  writeFileSync(path.join(dir, file), content);
+  git(dir, 'add', file);
+  git(dir, 'commit', ...merge ? ['--no-edit'] : ['-m', file]);
+}
+
+test.each(['local', 'isolated', 'unresolved'])('one session owns conflict and release repairs on %s main', async mode => {
+  using store = new TestStore();
+  const homeDir = makeTempDir('convergence-');
+  const repoRoot = path.join(homeDir, 'repo');
+  const origin = path.join(homeDir, 'origin.git');
+  const isolated = mode === 'isolated';
+  const peer = isolated ? path.join(homeDir, 'peer') : repoRoot;
+  initGitRepo(repoRoot);
+  if (isolated) {
+    git(homeDir, 'init', '--bare', '-b', 'main', origin);
+    git(repoRoot, 'remote', 'add', 'origin', origin);
+    git(repoRoot, 'push', '-u', 'origin', 'main');
+    git(homeDir, 'clone', origin, peer);
+    git(peer, 'config', 'user.email', 'peer@example.com');
+    git(peer, 'config', 'user.name', 'Peer');
+    writeFileSync(path.join(repoRoot, 'wip'), 'human draft');
+  }
+  const fake = mockAcp(({ cwd, turn }) => {
+    if (turn === 1) {
+      commit(cwd, 'index.ts', 'worker');
+      commit(peer, 'index.ts', 'peer');
+      if (isolated) git(peer, 'push', 'origin', 'main');
+    } else if (turn === 2) {
+      expect(readFileSync(path.join(cwd, 'index.ts'), 'utf8')).toContain('<<<<<<<');
+      if (mode === 'unresolved') return { text: 'CONFLICT_UNRESOLVED: ask a human to choose' };
+      commit(cwd, 'index.ts', 'resolved', true);
+    } else {
+      commit(cwd, 'release-note.ok', 'ok');
+    }
+    return { text: deliver('已完成修改。') };
+  });
+  const mgr = new AcpWorkerManager({
+    homeDir, logger: silentLogger, execCmd: defaultExecCmd, spawnImpl: fake.spawnImpl, executionResolver,
+    highRiskReview: false, shipCommand: isolated ? 'git push origin main'
+      : 'test -f release-note.ok || { echo "FAIL: without a release note"; exit 1; }',
+  });
+  const order = store.seed('wo_conv', 'queued', { triageRoute: 'auto_acp' });
+  const { workOrder } = await mgr.runWorkOrder(order, { repoRoot, store, logger: silentLogger, allowAutoShip: true });
+  expect(fake.spawns).toHaveLength(1);
+  expect(fake.sessions).toHaveLength(1);
+  expect(fake.prompts.map(p => p.sessionId)).toEqual(Array(mode === 'local' ? 3 : 2).fill(fake.sessions[0]));
+  if (mode === 'unresolved') {
+    expect(workOrder.status).toBe('ready_review');
+    expect(workOrder.workerError).toContain('文件冲突');
+    expect(existsSync(workOrder.worktreePath!)).toBeTrue();
+    expect(git(repoRoot, 'status', '--porcelain')).toBe('');
+    expect(git(repoRoot, 'show', 'main:index.ts')).toBe('peer');
+    return;
+  }
+  expect(workOrder).toMatchObject({ status: 'shipped', resolutionKind: isolated ? 'merged_only' : 'deployed' });
+  expect(git(isolated ? origin : repoRoot, 'show', 'main:index.ts')).toBe('resolved');
+  if (isolated) expect(readFileSync(path.join(repoRoot, 'wip'), 'utf8')).toBe('human draft');
+  else expect(git(repoRoot, 'show', 'main:release-note.ok')).toBe('ok');
+});
+
+test('raising the worker cap wakes queued jobs but never allows concurrent deployments', async () => {
+  using store = new TestStore();
+  const homeDir = makeTempDir('concurrency-');
+  const repoRoot = path.join(homeDir, 'repo');
+  initGitRepo(repoRoot);
+  const first = Promise.withResolvers<void>(), all = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
+  const fake = mockAcp(async ({ cwd, turn, promptText }) => {
+    if (turn === 1) first.resolve();
+    if (turn === 3) all.resolve();
+    await gate.promise;
+    for (const name of ['a', 'b']) {
+      if (promptText.includes('workOrder=wo_par_' + name + ' ')) commit(cwd, name, name);
+    }
+    return { text: deliver('已完成修改。') };
+  });
+  let active = 0, peak = 0, deployments = 0;
+  const accountLoads: number[] = [];
+  const mgr = new AcpWorkerManager({
+    homeDir, logger: silentLogger, highRiskReview: false, maxConcurrentWorkers: 1,
+    executionResolver({ activeSlotCounts }) {
+      accountLoads.push(activeSlotCounts?.get(1) ?? 0);
+      return executionResolver();
+    },
+    spawnImpl: fake.spawnImpl, shipCommand: 'mock-deploy',
+    execCmd: async (cmd, args, opts) => {
+      if (cmd !== 'sh' || args[1] !== 'mock-deploy') return defaultExecCmd(cmd, args, opts);
+      peak = Math.max(peak, ++active);
+      deployments++;
+      await Bun.sleep(40);
+      active--;
+      return { exitCode: 0, stdout: 'deployed', stderr: '' };
+    },
+  });
+  const jobs = ['a', 'b', 'noop'].map(name => mgr.runWorkOrder(
+    store.seed('wo_par_' + name, 'queued', { triageRoute: 'auto_acp' }),
+    { repoRoot, store, logger: silentLogger, allowAutoShip: true },
+  ));
+  await first.promise;
+  expect(store.getWorkOrder('wo_par_b')?.status).toBe('queued');
+  mgr.setMaxConcurrentWorkers(3);
+  await all.promise;
+  mgr.setMaxConcurrentWorkers(1);
+  gate.resolve();
+  const orders = (await Promise.all(jobs)).map(r => r.workOrder);
+  expect(orders.map(o => o.status)).toEqual(['shipped', 'shipped', 'ready_review']);
+  expect(orders.every(o => !o.worktreePath)).toBeTrue();
+  expect(accountLoads).toEqual([0, 1, 2]);
+  expect([peak, deployments]).toEqual([1, 2]);
+  for (const name of ['a', 'b']) expect(git(repoRoot, 'show', 'main:' + name)).toBe(name);
+});
+
+test('a quota failure retries only the independent review and its verdict still gates shipping', async () => {
+  using store = new TestStore();
+  const homeDir = makeTempDir('review-');
+  const repoRoot = path.join(homeDir, 'repo');
+  const original = initGitRepo(repoRoot);
+  const fake = mockAcp(({ cwd, turn }) => {
+    if (turn === 1) {
+      commit(cwd, 'schema.sql', 'ALTER TABLE orders ADD COLUMN note TEXT;');
+      return { text: deliver('已新增备注字段。') };
+    }
+    if (turn === 2) return { text: '⚠ Third-party quota reached. Please switch to Gemini models.' };
+    return { text: 'RISK_REVIEW_VERDICT: BLOCK: missing tenant check' };
+  });
+  const models: string[] = [];
+  const mgr = new AcpWorkerManager({
+    homeDir, logger: silentLogger, spawnImpl: fake.spawnImpl, highRiskReviewModel: 'claude-sonnet-test',
+    executionResolver({ purpose, model }) { models.push(purpose + ':' + model); return executionResolver(); },
+  });
+  const order = store.seed('review', 'queued', { triageRoute: 'auto_acp' });
+  const { workOrder } = await mgr.runWorkOrder(order, {
+    repoRoot, store, logger: silentLogger, allowAutoShip: true, workerModel: 'gemini-test',
+  });
+  expect(models).toEqual(['worker:gemini-test', 'review:claude-sonnet-test', 'review:gemini-test']);
+  expect(fake.spawns.map(s => s.cmd.includes('--dangerously-skip-permissions'))).toEqual([true, false, false]);
+  expect(new Set(fake.sessions).size).toBe(3);
+  expect(fake.prompts[2].promptText).toBe(fake.prompts[1].promptText);
+  expect(workOrder.workerError).toContain('missing tenant check');
+  expect(git(repoRoot, 'rev-parse', 'HEAD')).toBe(original);
+});
+
+test('high-risk review fails over across disabled Gemini slots and falls back on quota without re-running worker', async () => {
+  const tosDisabled = '⚠ This service has been disabled in this account for violation of Terms of Service.';
+  // Case 1: slot 4 disabled for Gemini review model -> retries review on slot 5 and ships cleanly
+  {
+    using store = new TestStore();
+    const homeDir = makeTempDir('review-slot-failover-');
+    const repoRoot = path.join(homeDir, 'repo');
+    initGitRepo(repoRoot);
+    const fake = mockAcp(({ cwd, turn }) => {
+      if (turn === 1) {
+        commit(cwd, 'schema.sql', 'ALTER TABLE orders ADD COLUMN tag TEXT;');
+        return { text: deliver('已新增标签字段。') };
+      }
+      if (turn === 2) return { text: tosDisabled };
+      return { text: 'RISK_REVIEW_VERDICT: PASS' };
+    });
+    const resolved: string[] = [];
+    const mgr = new AcpWorkerManager({
+      homeDir, logger: silentLogger, spawnImpl: fake.spawnImpl, highRiskReviewModel: 'gemini-4-carbon-high',
+      executionResolver({ purpose, model, excludeSlots }) {
+        const candidates = purpose === 'review' ? [4, 5] : [1];
+        const slot = candidates.find(s => !excludeSlots?.has(s));
+        if (!slot) return { exhausted: true, exhaustedReason: new QuotaExhaustedError(model, null).message };
+        resolved.push(`${purpose}:${model}@${slot}`);
+        return { slot, bin: 'agy', env: { AGY_ACCOUNT_SLOT: String(slot) } };
+      },
+    });
+    const order = store.seed('review-failover', 'queued', { triageRoute: 'auto_acp' });
+    const { workOrder } = await mgr.runWorkOrder(order, {
+      repoRoot, store, logger: silentLogger, allowAutoShip: true, workerModel: 'gemini-example-medium',
+    });
+    expect(resolved).toEqual([
+      'worker:gemini-example-medium@1',
+      'review:gemini-4-carbon-high@4',
+      'review:gemini-4-carbon-high@5',
+    ]);
+    expect(fake.spawns.map(s => s.cmd.includes('--dangerously-skip-permissions'))).toEqual([true, false, false]);
+    expect(workOrder.status).toBe('shipped');
+    await mgr.dispose();
+  }
+
+  // Case 2: all review slots disabled -> leaves order in ready_review without re-running worker
+  {
+    using store = new TestStore();
+    const homeDir = makeTempDir('review-all-disabled-');
+    const repoRoot = path.join(homeDir, 'repo');
+    initGitRepo(repoRoot);
+    const fake = mockAcp(({ cwd, turn }) => {
+      if (turn === 1) {
+        commit(cwd, 'schema.sql', 'ALTER TABLE orders ADD COLUMN tag TEXT;');
+        return { text: deliver('已新增标签字段。') };
+      }
+      return { text: tosDisabled };
+    });
+    const mgr = new AcpWorkerManager({
+      homeDir, logger: silentLogger, spawnImpl: fake.spawnImpl, highRiskReviewModel: 'gemini-4-carbon-high',
+      executionResolver({ purpose, model, excludeSlots }) {
+        const candidates = purpose === 'review' ? [4] : [1];
+        const slot = candidates.find(s => !excludeSlots?.has(s));
+        if (!slot) return { exhausted: true, exhaustedReason: new QuotaExhaustedError(model, null).message };
+        return { slot, bin: 'agy', env: { AGY_ACCOUNT_SLOT: String(slot) } };
+      },
+    });
+    const order = store.seed('review-all-disabled', 'queued', { triageRoute: 'auto_acp' });
+    const { workOrder } = await mgr.runWorkOrder(order, {
+      repoRoot, store, logger: silentLogger, allowAutoShip: true, workerModel: 'gemini-example-medium',
+    });
+    expect(fake.spawns.map(s => s.cmd.includes('--dangerously-skip-permissions'))).toEqual([true, false]);
+    expect(workOrder.status).toBe('ready_review');
+    expect(workOrder.workerSummary).toContain('service has been disabled');
+    await mgr.dispose();
+  }
+
+  // Case 3: Gemini review model quota exhaustion on single slotless resolver falls back to session model
+  {
+    using store = new TestStore();
+    const homeDir = makeTempDir('review-gemini-quota-fallback-');
+    const repoRoot = path.join(homeDir, 'repo');
+    initGitRepo(repoRoot);
+    const fake = mockAcp(({ cwd, turn }) => {
+      if (turn === 1) {
+        commit(cwd, 'schema.sql', 'ALTER TABLE orders ADD COLUMN tag TEXT;');
+        return { text: deliver('已新增标签字段。') };
+      }
+      if (turn === 2) return { text: '⚠ Quota exceeded for model.' };
+      return { text: 'RISK_REVIEW_VERDICT: PASS' };
+    });
+    const models: string[] = [];
+    const mgr = new AcpWorkerManager({
+      homeDir, logger: silentLogger, spawnImpl: fake.spawnImpl, highRiskReviewModel: 'gemini-4-carbon-high',
+      executionResolver({ purpose, model }) { models.push(`${purpose}:${model}`); return { slot: null, bin: 'agy' }; },
+    });
+    const order = store.seed('review-gemini-fallback', 'queued', { triageRoute: 'auto_acp' });
+    const { workOrder } = await mgr.runWorkOrder(order, {
+      repoRoot, store, logger: silentLogger, allowAutoShip: true, workerModel: 'gemini-test',
+    });
+    expect(models).toEqual([
+      'worker:gemini-test',
+      'review:gemini-4-carbon-high',
+      'review:gemini-4-carbon-high',
+      'review:gemini-test',
+    ]);
+    expect(workOrder.status).toBe('shipped');
+    await mgr.dispose();
+  }
+});

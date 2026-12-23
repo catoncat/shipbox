@@ -1,0 +1,116 @@
+import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createInboxApp } from '../../server/src/app';
+import { createDaemonHttpApp } from '../src/http-api';
+import { createInboxAdminClient } from '../src/inbox-client';
+import { triageWorkOrderOrFeedback } from '../src/inbox-actions';
+import { PluginBus } from '../src/plugin-bus';
+import { listCloudFeedbackSummaries, toCloudFeedbackDetailLite } from '../src/reconciler';
+import { DaemonStore } from '../src/store';
+import type { DaemonEvent } from '../src/types';
+import { syncUntrackedFeedback } from '../src/work-order-state';
+
+test('legacy observations, inbox sync and review share one path into dispatch', async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), 'intake-'));
+  const appId = 'demo', origin = 'https://example.test', adminToken = 'local-observations-admin';
+  const cloud = createInboxApp({ dataDir: homeDir, adminToken, initialApps: [{ appId, name: appId, allowedOrigins: [origin] }] });
+  const store = new DaemonStore(':memory:');
+  let unavailable = false;
+  const fetchImpl = ((url: string, init?: RequestInit) => unavailable
+    ? Promise.resolve(new Response(null, { status: 503 })) : cloud.app.request(url, init)) as typeof fetch;
+  const inbox = createInboxAdminClient(origin, adminToken, fetchImpl);
+  const logger = { info() {}, warn() {}, error() {} };
+  const calls: string[] = [];
+  const bus = new PluginBus({ store, logger, inbox, plugins: [{
+    name: 'probe',
+    async onFeedbackReceived() { calls.push('hook'); },
+    async triage(ev) {
+      calls.push('triage');
+      return { action: 'dispatch', workOrderId: 'wo_' + ev.threadId, title: 'issue', track: 'A', status: 'queued', repoRoot: null };
+    },
+    async dispatch() { calls.push('dispatch'); },
+  }] });
+  const events: DaemonEvent[] = [];
+  cloud.store.subscribeEvents(e => events.push(e));
+  const unused = async () => { throw new Error('unexpected work order action'); };
+  const app = createDaemonHttpApp({
+    store, port: 0, homeDir, logger, getRuntimeState: () => ({ sseConnected: true, startedAtMs: 0, lastEventAt: null }),
+    loadConfig: () => ({}), saveConfig() {}, onTriageWorkOrder: unused, onRunAcpWorker: unused, onAttachRex: unused,
+    listCloudFeedback: filter => listCloudFeedbackSummaries(origin, adminToken, filter, fetchImpl),
+    getCloudFeedback: async id => toCloudFeedbackDetailLite((await inbox.getFeedback(id))!),
+    reviewObservation: inbox.reviewObservation,
+  });
+  try {
+    const reports = [];
+    for (const [source, level, message] of [
+      ['agent', 'blocked', 'Import table and warehouse totals differ'],
+      ['agent', 'blocked', 'Widget argument rejected by console'],
+      ['agent', 'awkward', 'Age validation looks at both siblings'],
+      ['external', 'blocked', 'External assistant hit a tool error'],
+    ]) {
+      const response = await cloud.app.request('/v1/feedback', {
+        method: 'POST', headers: { Origin: origin, 'X-Shipbox-Key': cloud.store.getApp(appId)!.ingestKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appId, route: '/page', message, items: [{ kind: 'text', route: '/page', note: message }],
+          context: { extra: { source, level } } }),
+      });
+      const { id } = await response.json() as { id: string };
+      const item = (await inbox.getFeedback(id))!;
+      reports.push(toCloudFeedbackDetailLite(item));
+      const event: DaemonEvent = { id: reports.length + 100, eventType: 'feedback.created', appId, threadId: id,
+        payload: {}, createdAt: item.createdAt };
+      if (reports.length === 1) {
+        unavailable = true;
+        await expect(bus.enqueue(event)).rejects.toThrow('503');
+        expect(store.hasProcessedEvent(event.id)).toBe(false);
+        expect(calls).toEqual([]);
+        unavailable = false;
+      }
+      await bus.enqueue(event);
+    }
+    expect(calls).toEqual([]);
+    expect(await syncUntrackedFeedback(store, reports, unused)).toEqual({ imported: 0, triaged: 0, skipped: 4 });
+    expect(store.listWorkOrders()).toHaveLength(0);
+    const id = reports[2]!.id;
+    await expect(triageWorkOrderOrFeedback({ store, inbox, homeDir, logger, adminToken, baseUrl: origin, id,
+      allowAutoDispatch: true, triageEngine: 'heuristic' })).rejects.toMatchObject({ code: 'observation_unconfirmed' });
+    const list = await app.request('/api/observations?app=demo');
+    expect((await list.json() as { items: unknown[] }).items).toHaveLength(4);
+    const detail = await app.request('/api/observations/' + id);
+    expect(await detail.json()).toMatchObject({ item: { message: 'Age validation looks at both siblings' } });
+    const review = (decision: string) => app.request('/api/observations/' + id + '/review', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }),
+    });
+    expect((await review('confirm')).ok).toBe(true);
+    expect((await review('confirm')).ok).toBe(true);
+    expect(events).toHaveLength(1);
+    await bus.enqueue(events[0]!);
+    await bus.enqueue(events[0]!);
+    expect(calls).toEqual(['hook', 'triage', 'dispatch']);
+    const accepted = await listCloudFeedbackSummaries(origin, adminToken, {}, fetchImpl);
+    expect(accepted).toMatchObject([{ id, source: 'agent', confirmedAt: expect.any(String) }]);
+    expect((await syncUntrackedFeedback(store, accepted)).imported).toBe(1);
+
+    // Old daemons already started some reports. Review must neither hide nor re-dispatch them.
+    const legacy = reports[0]!, waiting = reports[1]!;
+    cloud.store.updateFeedback(legacy.id, { status: 'in_progress' });
+    cloud.store.updateFeedback(waiting.id, { status: 'needs_info' });
+    cloud.store.updateFeedback(reports[3]!.id, { status: 'resolved' });
+    const pending = await app.request('/api/observations?app=demo');
+    expect((await pending.json() as { items: unknown[] }).items).toHaveLength(2);
+    expect((await app.request('/api/observations/' + legacy.id)).ok).toBe(true);
+    expect(await inbox.reviewObservation!(waiting.id, 'confirm')).toBe(true);
+    expect(cloud.store.getFeedback(waiting.id)).toMatchObject({ status: 'needs_info', confirmedAt: expect.any(String) });
+    expect(events.filter(e => e.eventType === 'feedback.created')).toHaveLength(1);
+    store.upsertWorkOrder({ id: 'wo_' + legacy.id, appId, title: legacy.title, primaryThreadId: legacy.id, track: 'A', status: 'ready_review' });
+    expect(await inbox.reviewObservation!(legacy.id, 'dismiss')).toBe(true);
+    await bus.enqueue(events.at(-1)!);
+    expect(store.getWorkOrder('wo_' + legacy.id)?.status).toBe('dropped');
+    expect(calls).toEqual(['hook', 'triage', 'dispatch']);
+  } finally {
+    store.close();
+    cloud.close();
+    rmSync(homeDir, { recursive: true, force: true });
+  }
+});

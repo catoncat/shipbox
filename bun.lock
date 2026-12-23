@@ -15,6 +15,13 @@
         "typescript": "^5.8.3",
       },
     },
+    "integrations/example-console": {
+      "name": "@shipbox/example-console",
+      "version": "0.5.0",
+      "dependencies": {
+        "@shipbox/daemon": "workspace:*",
+      },
+    },
     "integrations/metrix-bar": {
       "name": "@shipbox/metrix-bar",
       "version": "0.5.0",
@@ -106,6 +113,8 @@
     "@shipbox/core": ["@shipbox/core@workspace:packages/core"],
 
     "@shipbox/daemon": ["@shipbox/daemon@workspace:packages/daemon"],
+
+    "@shipbox/example-console": ["@shipbox/example-console@workspace:integrations/example-console"],
 
     "@shipbox/metrix-bar": ["@shipbox/metrix-bar@workspace:integrations/metrix-bar"],
 

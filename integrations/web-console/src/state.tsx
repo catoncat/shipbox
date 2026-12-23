@@ -1,4 +1,4 @@
-import { action, createContext, createMemo, createOptimisticStore, createSignal, onSettled, refresh, untrack, useContext, type ParentProps } from 'solid-js'
+import { action, createContext, createEffect, createMemo, createOptimisticStore, createSignal, onSettled, refresh, untrack, useContext, type ParentProps } from 'solid-js'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import * as api from './api'
 import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Place, Rules, Snapshot, Stage, State, Tone } from './types'
@@ -115,6 +115,8 @@ function createConsole() {
   }, nothing, { key: 'id' })
   const [place, setPlace] = createSignal<Place>('live')
   const [app, setApp] = createSignal('')
+  /** 替你切到某个项目之前选的是什么。离开流程页就还原，不然别处会少看到东西。 */
+  let chosen: string | undefined
   const [picked, setPicked] = createSignal('')
   const [notice, setNotice] = createSignal<Notice>()
   const [look, setLook] = createSignal<Look>(looked())
@@ -123,6 +125,7 @@ function createConsole() {
   const [node, setNode] = createSignal('fix')
   /** 手机上环节设置盖在流程图上面。 */
   const [nodeOpen, setNodeOpen] = createSignal(false)
+  /** 右边摊开的那一条，空着就先摊开等你回答的。它走了也不换成别的，免得接着点到另一条。 */
   const [needId, setNeedId] = createSignal('')
   const [needOpen, setNeedOpen] = createSignal(false)
   /** 要等 AI 一会儿的操作，做完才有结果。 */
@@ -134,7 +137,8 @@ function createConsole() {
   const needs = createMemo(() => mine(board.needs))
   const current = createMemo(() => board.orders.find((o) => o.id === picked()))
   const currentId = createMemo(() => current()?.id)
-  const need = createMemo(() => needs().find((n) => n.id === needId()) ?? needs().find((n) => n.state === 'ask') ?? needs()[0])
+  const need = createMemo(() => needId() ? needs().find((n) => n.id === needId()) : needs().find((n) => n.state === 'ask') ?? needs()[0])
+  createEffect(() => (place() === 'needs' ? need()?.id : undefined), (id) => { if (id) setNeedId(id) })
   const nameOf = (id: string) => (last.orders.find((o) => o.id === id) ?? last.needs.find((n) => n.id === id))?.title
   // 详情要问远端收件箱，所以只在单子变了的时候重新读。
   const version = createMemo(() => current()?.stamp)
@@ -213,18 +217,23 @@ function createConsole() {
     return was ? attempt(() => save(patch, untrack(app), was).then(() => undefined), { text: said }) : Promise.resolve(false)
   }
 
+  const pickApp = (name: string) => { chosen = undefined; setApp(name); setNeedId('') }
   function visit(to: Place) {
+    if (to !== 'flow' && chosen !== undefined) pickApp(chosen)
     setPlace(to)
     setPicked('')
     setNodeOpen(false)
     setNeedOpen(false)
+    setNeedId('')
   }
   /** 需求和工单共用编号，谁那里有就去谁那里。 */
   function open(id: string) {
     if (last.needs.some((n) => n.id === id)) { visit('needs'); setNeedId(id); setNeedOpen(true) } else setPicked(id)
   }
-  function inspect(id: string) {
+  /** 说得出是哪个项目，就打开那个项目的设置：它可能单独改过。 */
+  function inspect(id: string, of: readonly string[] = []) {
     if (untrack(place) !== 'flow') visit('flow')
+    if (new Set(of).size === 1 && of[0] !== untrack(app)) { chosen ??= untrack(app); setApp(of[0]!) }
     setNode(id)
     if (phone.matches) setNodeOpen(true)
   }
@@ -249,7 +258,7 @@ function createConsole() {
   })
 
   return {
-    place, visit, app, setApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, need, needOpen, start, leads, review,
+    place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.needs.filter((n) => n.state === 'ask').length, need, needOpen, start, leads, review,
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
     open, close: () => { setPicked(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, runAll, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now

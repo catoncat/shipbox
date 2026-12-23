@@ -1,9 +1,9 @@
-import { createEffect, createSignal, For, Loading, onFlush, Show } from 'solid-js'
+import { createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import { Gallery } from './shots'
 import { clock, menuForNeed, money, since, useConsole, verbs } from './state'
 import { AppMenu, SettingsButton } from './shell'
 import type { Need, NeedDetail } from './types'
-import { Icon, Menu } from './ui'
+import { Icon, Menu, onSwitch } from './ui'
 
 const groups: { id: Need['state']; name: string }[] = [{ id: 'ask', name: '等你回答' }, { id: 'ready', name: '可以开工' }, { id: 'raw', name: '还没整理' }]
 
@@ -43,7 +43,7 @@ function List() {
 function Say(props: { need: Need; id: string; hint: string; button?: string }) {
   const c = useConsole()
   const [text, setText] = createSignal('')
-  createEffect(() => props.need.id, () => { setText('') }, { defer: true })
+  onSwitch(() => props.need.id, () => setText(''))
   return (
     <form class="composer" onSubmit={async (e) => {
       e.preventDefault()
@@ -109,7 +109,7 @@ function Paper(props: { need: Need }) {
 function Desk(props: { need: Need }) {
   const c = useConsole()
   let scroller: HTMLDivElement | undefined
-  createEffect(() => props.need.id, () => { scroller?.scrollTo(0, 0) }, { defer: true })
+  onSwitch(() => props.need.id, () => scroller?.scrollTo(0, 0))
   const ready = () => props.need.can.includes('develop') && !c.busy()[props.need.id]
   return (
     <main class="need">
@@ -139,7 +139,7 @@ export function NeedsPage() {
   return (
     <div class="needs" data-open={c.needOpen() ? '' : undefined}>
       <List />
-      <Loading><Show when={c.need()} fallback={<main class="need"><div class="empty"><Icon name="layers" size={34} /></div></main>}>{(n) => <Desk need={n()} />}</Show></Loading>
+      <Loading><Show when={c.need()} fallback={<main class="need"><div class="empty"><Icon name="layers" size={34} /><Show when={c.needs().length}><p>左边选一条</p></Show></div></main>}>{(n) => <Desk need={n()} />}</Show></Loading>
     </div>
   )
 }

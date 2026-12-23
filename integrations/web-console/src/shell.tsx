@@ -53,7 +53,7 @@ export const Board = (props: { name: string; class?: string; title: JSX.Element;
 /** 只有需求池会显示数字：那里是唯一等你的地方。 */
 function Badge(props: { place: Place }) {
   const c = useConsole()
-  const count = () => (props.place === 'needs' ? c.needs().filter((n) => n.state === 'ask').length : 0)
+  const count = () => (props.place === 'needs' ? c.asking() : 0)
   return <Loading><Show when={count()}><small class="hot">{count()}</small></Show></Loading>
 }
 

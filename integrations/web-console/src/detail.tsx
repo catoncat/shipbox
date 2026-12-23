@@ -1,11 +1,11 @@
-import { createEffect, createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
+import { createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { Resume } from './live'
 import { clock, menuFor, money, railOf, span, stages, toneOf, until, useConsole, verbFor, verbs } from './state'
 import { Gallery } from './shots'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Stage } from './types'
-import { Icon, Menu } from './ui'
+import { Icon, Menu, onSwitch } from './ui'
 
 const stageName: Record<Stage, string> = { done: '完成', now: '进行中', fail: '停在这里', todo: '还没开始', skip: '不需要' }
 const Rail = (props: { at: Stage[] }) => (
@@ -36,7 +36,7 @@ function Now(props: { order: Order }) {
           <div class="acts">
             <button type="button" class="primary" onClick={() => c.run(props.order.id, next()!)}>{verbFor(props.order, next()!)}</button>
             <Show when={props.order.state === 'hand' && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>跳到窗口</button></Show>
-            <Show when={props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate())}>看这一环的设置</button>}</Show>
+            <Show when={props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>看这一环的设置</button>}</Show>
           </div>
         </Show>
       </>}>
@@ -46,7 +46,7 @@ function Now(props: { order: Order }) {
             <p>{why() ?? f().text}<Show when={f().due}> 下一次在 {until(f().due!, c.now())}。</Show><Show when={others()}> 还有 {others()} 单也停在这里。</Show></p>
             <Show when={f().error}><code class="error">{f().error}</code></Show>
             <div class="acts">
-              <Show when={f().fix}>{(fix) => <button type="button" class="primary" onClick={() => c.inspect(fix().node)}>{fix().name}</button>}</Show>
+              <Show when={f().fix}>{(fix) => <button type="button" class="primary" onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
               <Resume fault={f()} class={f().fix ? 'plain' : 'primary'} />
             </div>
           </>
@@ -152,7 +152,7 @@ function Composer(props: { order: Order }) {
   const c = useConsole()
   const [text, setText] = createSignal('')
   const [to, setTo] = createSignal<'note' | 'reply'>('note')
-  createEffect(() => props.order.id, () => { setText(''); setTo('note') }, { defer: true })
+  onSwitch(() => props.order.id, () => { setText(''); setTo('note') })
   const hint = () => (to() === 'reply' ? `回复${props.order.person}` : props.order.live ? '边做边补充要求' : props.order.state === 'done' ? '哪里还不对，发出去就返工' : props.order.state === 'hand' ? '交还以后 AI 会看到' : props.order.state === 'later' ? '放回来做时 AI 会看到' : '告诉 AI 怎么做，发出去就接着做')
   return (
     <form class="composer" onSubmit={async (e) => {
@@ -179,7 +179,7 @@ function Composer(props: { order: Order }) {
 export function DetailPane() {
   const c = useConsole()
   let scroller: HTMLDivElement | undefined
-  createEffect(() => c.currentId(), () => { scroller?.scrollTo(0, 0) }, { defer: true })
+  onSwitch(() => c.currentId(), () => scroller?.scrollTo(0, 0))
   const parent = createMemo(() => c.orders().find((o) => o.id === c.current()?.parent))
   return (
     <aside class="detail" aria-label="工单详情" data-open={c.currentId() ? '' : undefined}>

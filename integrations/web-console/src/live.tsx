@@ -56,7 +56,7 @@ function Trouble(props: { fault: Fault; on: boolean; onPick: () => void }) {
         <span class="hit">{f().orders.length} 单<Show when={f().due}><small>{until(f().due!, c.now())}去试</small></Show></span>
       </button>
       <span class="acts">
-        <Show when={f().fix}>{(fix) => <button type="button" class="primary" onClick={() => c.inspect(fix().node)}>{fix().name}</button>}</Show>
+        <Show when={f().fix}>{(fix) => <button type="button" class="primary" onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
         <Resume fault={f()} class={f().fix || f().state !== 'stopped' ? 'plain' : 'primary'} />
       </span>
     </li>
@@ -70,7 +70,7 @@ function Now() {
   const stage = () => { const f = filter(); return f && 'stage' in f ? f.stage : undefined }
   const fault = () => { const f = filter(); const id = f && 'fault' in f ? f.fault : undefined; return c.faults().find((x) => x.id === id) }
   const gate = () => { const f = filter(); return f && 'gate' in f ? f.gate : undefined }
-  const held = createMemo(() => (Object.keys(gates) as Gate[]).map((id) => ({ id, count: c.inApp().filter((o) => o.gate === id).length })).filter((g) => g.count))
+  const held = createMemo(() => (Object.keys(gates) as Gate[]).map((id) => ({ id, apps: c.inApp().filter((o) => o.gate === id).map((o) => o.app) })).filter((g) => g.apps.length))
   const list = createMemo(() => c.sorted(c.inApp().filter((o) => going(o)
     && (stage() === undefined || (o.stage === stage() && !o.split)) && (!fault() || o.fault === fault()!.id) && (!gate() || o.gate === gate()))))
   const title = () => (fault() ? '受影响的单' : gate() ? gates[gate()!].title : stage() !== undefined ? `在「${stages[stage()!]}」的单` : '在途')
@@ -88,9 +88,9 @@ function Now() {
             {(g) => (
               <li class={['held', { on: gate() === g().id }]}>
                 <button type="button" class="about" aria-pressed={gate() === g().id ? 'true' : 'false'} onClick={() => toggle({ gate: g().id })}>
-                  <Icon name="pause" size={18} /><span><strong>{gates[g().id].title}</strong></span><span class="hit">{g().count} 单</span>
+                  <Icon name="pause" size={18} /><span><strong>{gates[g().id].title}</strong></span><span class="hit">{g().apps.length} 单</span>
                 </button>
-                <span class="acts"><button type="button" class="plain" onClick={() => c.inspect(g().id)}>看「{gates[g().id].node}」的设置</button></span>
+                <span class="acts"><button type="button" class="plain" onClick={() => c.inspect(g().id, g().apps)}>看「{gates[g().id].node}」的设置</button></span>
               </li>
             )}
           </For></ul>

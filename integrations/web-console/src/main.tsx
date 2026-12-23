@@ -20,7 +20,7 @@ function App() {
     else root.dataset.look = look
   })
   // 装成应用后，图标上显示等你回答的需求数。
-  createEffect(() => c.needs().filter((n) => n.state === 'ask').length, (n) => { void navigator.setAppBadge?.(n).catch(() => {}) })
+  createEffect(() => c.asking(), (n) => { void navigator.setAppBadge?.(n).catch(() => {}) })
   useKey((e) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest('input, textarea, dialog, [popover]')) return
     if (e.key === 'Escape') return c.close()

@@ -23,7 +23,7 @@ Choose who starts the work. You can use both.
 - **You ask an AI.** Open the project in your coding agent and say "check the new feedback". The agent reads the screenshot and errors, changes the code and replies when you ask it to.
 - **Shipbox assigns an AI.** A background program on your computer, the daemon, receives new reports and starts an agent in a separate copy of the code. It only notifies you until you turn that on.
 
-**CLI and MCP are for the agent.** They are two ways to reach the same inbox. An agent that can run terminal commands uses the `shipbox` command. An agent that supports MCP can use `shipbox mcp` instead. Either one can read and answer feedback. While the daemon runs, either one can also do what the web console does with a work order: start, defer, ship or close it. Tell the agent once which to use, with a line in your `AGENTS.md` or an entry in its MCP settings.
+**CLI and MCP are for the agent.** They are two ways to reach the same inbox. An agent that can run terminal commands uses the `shipbox` command. An agent that supports MCP can use `shipbox mcp` instead. Either one can read and answer feedback. While the daemon runs, either one can also do what you do in the web console: start, split, ship or close a work order, review findings, and change settings. Tell the agent once which to use, with a line in your `AGENTS.md` or an entry in its MCP settings.
 
 ## Try a report locally
 

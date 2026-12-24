@@ -79,7 +79,8 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     const { id, appId, title, track } = owner();
     const updated = transitionWorkOrder(store, {
       id, appId, title, track, status, ...details, worktreePath: keptPath(), workerSummary, summaryCommitSha: commit,
-      workerError: error ?? null, ...(splitPlan ? { splitPlan } : {}),
+      // A run that did not propose a split replaces an older plan nobody applied.
+      workerError: error ?? null, splitPlan: splitPlan ?? null,
       ...(pendingQuestion !== undefined ? { pendingQuestion } : {}),
     }, { expectedEpoch, eventKind: error ? 'run_failed' : undefined });
     return workerResult(updated, error ? 'failed' : 'completed', costCny, error);

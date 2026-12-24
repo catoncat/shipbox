@@ -286,7 +286,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .line-row strong { font-weight: 500; }
 .line-row > small { flex: none; }
 .none { padding: 14px; color: var(--label-2); } .none.flat { padding: 0; }
-.kids li { align-items: flex-start; padding: 11px 14px; }
+.group.kids li { align-items: flex-start; padding: 11px 14px; }
 .kids :is(li, button) > span { flex: 1; display: grid; gap: 3px; } .kids strong { font-weight: 500; }
 .kids em { display: grid; justify-items: end; flex: none; font-size: var(--note); color: var(--label-2); }
 .kids .paths { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; } .paths code { padding: 0 6px; border-radius: 5px; background: var(--fill); font-size: 11.5px; }
@@ -295,6 +295,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .chain button { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 11px 14px; text-align: left; }
 .chain li + li::after { content: ''; position: absolute; top: 0; left: 23px; width: 1.5px; height: 11px; background: var(--press); }
 .chain li:not(:last-child)::before { content: ''; position: absolute; top: 31px; bottom: 0; left: 23px; width: 1.5px; background: var(--press); }
+.chain.apart li::before, .chain.apart li::after { display: none; }
 .chain .done .no { background: var(--label); color: var(--ground); } .chain .done .no .icon { stroke-width: 3; }
 .chain li { color: var(--label); } .chain .now .no { background: var(--tint-fill); color: #fff; } .chain .now em { color: var(--tint); }
 

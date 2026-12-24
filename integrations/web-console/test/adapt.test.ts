@@ -25,6 +25,14 @@ test('an order that Shipbox checks by itself does not wait for a person', () => 
   expect(next('stopped', null)).toMatchObject({ state: 'held', gate: 'owner' });
 });
 
+test('a proposed split waits for a person unless Shipbox applies it by itself', () => {
+  const splitPlan: InboxItem['splitPlan'] = { version: 1, items: [{ localKey: 'a', action: 'spawn_ticket', title: 'A' }] };
+  const parked = { triageRoute: 'auto_acp', splitPlan } as const;
+  expect(toOrder(item(parked))).toMatchObject({ state: 'held', gate: 'owner', label: '待拆分' });
+  expect(toOrder(item({ ...parked, recovery: { state: 'scheduled', action: 'split', cause: 'split_plan', attempt: 0, nextAt: null } }))).toMatchObject({ state: 'queue' });
+  expect(toOrder(item({ ...parked, splitPlan: { ...splitPlan, appliedKey: 'k' } }))).toMatchObject({ gate: 'fix' });
+});
+
 test('a requirement that nobody has read yet is not ready to start', () => {
   const need = (triageReason: string) => toNeed(item({ status: 'collected', triageReason }));
   expect(need('Triage disabled; parked for human review')).toMatchObject({ state: 'raw', goal: '' });

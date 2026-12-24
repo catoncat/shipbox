@@ -3,8 +3,8 @@ import {
   extractConciseResolution, type CloudFeedbackDetailLite, type ErrorFamily, type InboxItem, type OperatorNote, type PipelineFault,
   type WorkOrderActionInfo, type WorkOrderActivityTimeline, type WorkOrderRound,
 } from '@shipbox/daemon/client';
-import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Need, NeedDetail, Order, Shot, Source, Stage, State, Tone } from './types';
-import { causes, deliveryOf, gates, gaveUp, outcomes, phases, recovering, refusalOf, resolutionOf, stageAt, triggers } from './words';
+import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Need, NeedDetail, Order, Part, Shot, Source, Stage, State, Tone } from './types';
+import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, stageAt, triggers } from './words';
 
 /** GET /api/work-orders/:id 里用到的部分。 */
 export interface OrderResponse {
@@ -41,6 +41,9 @@ function sourceOf(i: InboxItem): Source {
   return i.source === 'agent' || i.source === 'external' || i.source === 'audit' ? '线索' : '反馈';
 }
 
+/** 还没有执行的拆分方案。 */
+const planOf = (i: InboxItem) => i.splitPlan && !i.splitPlan.appliedKey ? i.splitPlan.items : [];
+
 /** note 是 AI 或系统留下的原文，只在详情里显示。 */
 interface Standing { state: State; label: string; now?: string; gate?: Gate; note?: string }
 /** 先看有没有人或 Agent 在处理，再看为什么停。 */
@@ -66,6 +69,8 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   if (next?.state === 'checking') return { state: 'run', label: '核实中' };
   if (next?.action === 'check') return { state: 'queue', label: '等待核实' };
   if (next?.action === 'start') return { state: 'queue', label: '排队中', now: '核实通过' };
+  if (next?.action === 'split') return { state: 'queue', label: '等待拆分' };
+  if (planOf(i).length) return { state: 'held', label: '待拆分', now: '确认后创建子工单', gate: 'owner' };
   if (i.nextStep) return held(i.nextStep.kind === 'verify' ? 'check' : 'owner', original(i.nextStep.issue));
   if (i.stage === 'intake' || unjudged(i.triageReason)) return held('judge', '');
   // 分诊的结论就是要人看，打开自动开发也不会开始。
@@ -174,6 +179,13 @@ const childState = (c: OrderResponse['splitChildren'][number]): [Stage, string] 
   c.status === 'shipped' ? ['done', resolutionOf(c.resolutionKind)] : c.status === 'dropped' ? ['skip', '已关闭']
     : c.status === 'in_progress' || c.status === 'verifying' ? ['now', '开发中'] : c.status === 'ready_review' ? ['fail', '待上线'] : ['todo', '未开始'];
 
+function partsOf(i: InboxItem): Part[] {
+  const items = planOf(i), titles = new Map(items.map(p => [p.localKey, p.title]));
+  return items.map(p => ({
+    title: p.title, kind: partKinds[p.action], accept: text(p.acceptance ?? p.brief), paths: [...p.scopePaths ?? []], after: (p.dependsOn ?? []).map(k => titles.get(k) ?? k),
+  }));
+}
+
 export function toDetail(r: OrderResponse): Detail {
   const { workOrder: wo, metrics: m, primaryThread: thread } = r;
   const model = [...new Set([wo.workerRunner, wo.workerModel])].filter(Boolean).join(' · ');
@@ -184,6 +196,7 @@ export function toDetail(r: OrderResponse): Detail {
     story: storyOf(r),
     blocked: r.actions.flatMap(a => a.blocked && a.blocked.code !== 'not_applicable' ? [{ name: a.action, why: refusalOf(a.blocked) }] : []),
     children: r.splitChildren.map((c): Child => { const [state, label] = childState(c); return { id: c.id, seq: c.childSeq ?? 0, title: c.title, state, label, paths: [...c.scopePaths ?? []] }; }).sort((a, b) => a.seq - b.seq),
+    parallel: wo.splitMode === 'parallel', plan: partsOf(wo),
     facts: [
       ...(thread?.route ? [{ name: '页面', value: thread.route }] : []), ...(model ? [{ name: 'Agent', value: model }] : []), { name: '工单编号', value: id, copy: true },
       ...(wo.worktreePath ? [{ name: '代码目录', value: wo.worktreePath, short: '…/' + wo.worktreePath.split('/').slice(-2).join('/'), copy: true }] : []), ...(wo.acpSessionId ? [{ name: '会话编号', value: wo.acpSessionId, copy: true }] : []),

@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import type { WorkOrderActionInfo } from '../src/client';
 import { isTerminalWorkOrderStatus, WORK_ORDER_STATUSES, type DaemonLocalConfig, type WorkOrderRecord } from '../src/types';
-import { controlApi, TestStore } from './worker-fixture';
+import { parseSplitProposal } from '../src/work-order-split';
+import { splitWorkOrderAction } from '../src/work-order-actions';
+import { controlApi, silentLogger, TestStore } from './worker-fixture';
 
-const relations = ['standalone', 'open_child', 'closed_parent', 'waiting_child'] as const;
+const relations = ['standalone', 'open_child', 'closed_parent', 'waiting_child', 'planned'] as const;
 
 // Every order gets its own row per action so one request cannot affect the next.
 function seedOrder(store: TestStore, id: string, status: WorkOrderRecord['status'], relation: typeof relations[number], fields: Partial<WorkOrderRecord>) {
@@ -16,6 +18,9 @@ function seedOrder(store: TestStore, id: string, status: WorkOrderRecord['status
   store.seed(id, status, {
     threadIds: child ? [] : [id + '-thread'], parentId: child ? id + '-parent' : null,
     resolutionKind: status === 'shipped' ? 'deployed' : null, ...fields,
+    ...(relation === 'planned' && { splitPlan: parseSplitProposal(['a', 'b'].map(key => ({
+      localKey: key, action: 'spawn_ticket', title: id + key, acceptance: key, scopePaths: [key], mergeRejectionReason: key,
+    }))) }),
   });
   if (relation === 'open_child') store.seed(id + '-child', 'queued', { parentId: id });
 }
@@ -39,6 +44,7 @@ test('every published action gets the answer the order advertised', async () => 
       ok: true, code: 'shipped', message: 'Shipped', workOrder: order(id), merged: true, deployed: true,
       deployCommand: null, worktreeCleaned: false, mainBranch: 'main', outputTail: null,
     }),
+    onSplitWorkOrder: (id, opts) => splitWorkOrderAction({ ...opts, workOrderId: id, store, logger: silentLogger }),
     onDigestWorkOrder: async id => ({ workOrder: order(id), digest: null, costCny: null }),
     onResearchWorkOrder: async id => ({ workOrder: order(id), researchPath: null, summary: '', costCny: null }),
     replyCloudFeedback: async () => true, updateCloudFeedbackStatus: async () => true,

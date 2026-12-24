@@ -75,6 +75,8 @@ export type Entry = { at: number } & (
   | { kind: 'gap'; text: string }
 );
 export interface Child { id: string; seq: number; title: string; state: Stage; label: string; paths: string[] }
+/** 拆分方案里的一项。 */
+export interface Part { title: string; kind: string; accept: string; paths: string[]; after: string[] }
 export interface Shot { url: string; label: string; note?: string }
 
 /** 打开后才取的内容。 */
@@ -87,6 +89,10 @@ export interface Detail {
   spent: { total?: number; work?: number; wait?: number };
   story: Entry[];
   children: Child[];
+  /** 子工单同时处理，不依次处理。 */
+  parallel: boolean;
+  /** 还没有执行的拆分方案，执行后为空。 */
+  plan: Part[];
   /** 哪些操作现在不能做，以及为什么。 */
   blocked: { name: WorkOrderAction; why: string }[];
   facts: { name: string; value: string; short?: string; copy?: boolean }[];

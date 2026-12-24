@@ -1,5 +1,7 @@
 import { resolveDaemonHttpPort, resolveHomeDir } from '@shipbox/daemon';
-import type { InboxItem, OperatorNote, PipelineFault, PipelineFaultResumed, WorkOrderActionInfo } from '@shipbox/daemon/client';
+import type {
+  DaemonLocalConfig, InboxItem, OperatorNote, PipelineFault, PipelineFaultResumed, ResolvedDaemonPolicy, WorkOrderActionInfo,
+} from '@shipbox/daemon/client';
 import { CliUsageError } from './shared';
 
 interface OrderResponse {
@@ -9,13 +11,13 @@ interface OrderResponse {
 }
 
 /** Only the running daemon knows what an order can do right now, so there is no offline fallback. */
-async function api<T>(route: string, body?: object, options: { key?: string; timeoutMs?: number } = {}): Promise<T> {
+async function api<T>(route: string, body?: object, options: { method?: 'PATCH'; key?: string; timeoutMs?: number } = {}): Promise<T> {
   const port = resolveDaemonHttpPort(resolveHomeDir());
   if (port <= 0) throw new CliUsageError('Daemon HTTP API is disabled (httpPort <= 0).');
   const res = await fetch(`http://127.0.0.1:${port}${route}`, {
     signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
     ...(body && {
-      method: 'POST', body: JSON.stringify(body),
+      method: options.method ?? 'POST', body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json', ...(options.key && { 'Idempotency-Key': options.key }) },
     }),
   }).catch((error: NodeJS.ErrnoException) => {
@@ -63,16 +65,57 @@ export async function runOrderAction(id: string, name: string, text?: string, ke
   const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));
   // Shipping runs the project's checks and deployment before it answers.
   const { message } = await api<{ message?: string }>(info.path, { ...info.body, ...input }, { key, timeoutMs: 600_000 });
-  // The action is done. A failed read here must not look like a failed action.
+  return { ok: true, action: name, message, order: await orderAfter(id) };
+}
+
+/** The write is done. A failed read here must not look like a failed write. */
+async function orderAfter(id: string) {
   const after = await getOrder(id).catch(() => null);
-  return {
-    ok: true, action: name, message,
-    order: after && {
-      id, title: after.order.title, status: after.order.status, resolutionKind: after.order.resolutionKind, issue: after.order.issue,
-      availableActions: after.actions.filter(a => !a.blocked).map(a => a.action),
-    },
+  return after && {
+    id, title: after.order.title, status: after.order.status, resolutionKind: after.order.resolutionKind, issue: after.order.issue,
+    availableActions: after.actions.filter(a => !a.blocked).map(a => a.action),
   };
+}
+
+/** The daemon validates the plan twice: when it is saved and, bound to its hash, when the orders are created. */
+export async function splitOrder(id: string, items: unknown, mode?: string) {
+  const { parent } = await api<{ parent: InboxItem }>(`${orderPath(id)}/split/propose`, { items });
+  const { children, requirements } = await api<{ children: { id: string; title: string }[]; requirements: { id: string; title: string }[] }>(
+    `${orderPath(id)}/split/apply`, { expectedPlanHash: parent.splitPlan?.planHash, mode });
+  const brief = (o: { id: string; title: string }) => ({ id: o.id, title: o.title });
+  return { ok: true, children: children.map(brief), requirements: requirements.map(brief), order: await orderAfter(id) };
 }
 
 export const listFaults = (appId?: string) => api<{ items: PipelineFault[] }>(`/api/faults?${query({ app: appId })}`);
 export const resumeFault = (id: string) => api<PipelineFaultResumed>(`/api/faults/${encodeURIComponent(id)}/resume`, {});
+
+export const reviewLead = (id: string, decision: string) => api(`/api/observations/${encodeURIComponent(id)}/review`, { decision });
+export const resolveError = (fingerprint: string) => api<{ resolved: number }>(`/api/errors/${encodeURIComponent(fingerprint)}/resolve`, {});
+
+interface PolicyResponse {
+  readonly config: DaemonLocalConfig;
+  readonly resolved: ResolvedDaemonPolicy;
+  readonly availableModels: readonly string[];
+  readonly modelsByRunner?: Readonly<Record<string, readonly string[]>>;
+}
+
+export async function getSettings(appId?: string) {
+  const { config, resolved, availableModels, modelsByRunner } = await api<PolicyResponse>(`/api/policy?${query({ app: appId })}`);
+  return { appId: appId ?? null, resolved, stored: appId ? config.perApp?.[appId] ?? {} : config, models: modelsByRunner ?? availableModels };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** The daemon ignores names it does not know and keeps numbers within limits, so compare what it saved with the request. */
+function differences(asked: unknown, saved: unknown, setting = ''): { setting: string; asked: unknown; saved: unknown }[] {
+  if (isObject(asked)) {
+    return Object.entries(asked).flatMap(([key, value]) => differences(value, isObject(saved) ? saved[key] : undefined, setting ? `${setting}.${key}` : key));
+  }
+  return Bun.deepEquals(asked, saved) ? [] : [{ setting, asked, saved: saved ?? null }];
+}
+
+export async function changeSettings(change: Record<string, unknown>, appId?: string) {
+  const { config, resolved } = await api<PolicyResponse>(
+    `/api/policy?${query({ app: appId })}`, appId ? { perApp: { [appId]: change } } : change, { method: 'PATCH' });
+  const notSaved = differences(change, appId ? config.perApp?.[appId] : config);
+  return { ok: !notSaved.length, appId: appId ?? null, notSaved, resolved };
+}

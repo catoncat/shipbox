@@ -14,7 +14,7 @@ Shipbox is a Bun + TypeScript monorepo organized into three composable Unix laye
   - `packages/widget/` (**MIT**): Embeddable Shadow DOM feedback/annotation widget + zero-token error beacon (`widget.iife.js`).
   - `packages/server/` (**AGPL-3.0**): Self-hosted Hono + SQLite (`bun:sqlite`) inbox API & SSE event stream (`/v1/admin/events`).
 - **L2 — CLI & MCP**:
-  - `packages/cli/` (**AGPL-3.0**): `shipbox` and `dev-cost` CLIs plus the local MCP stdio server (13 tools: `feedback_list`, `feedback_get`, `feedback_update`, `feedback_reply`, `requirements_digest`, `errors_list`, `error_get`, `dev_cost_summary`, `orders_list`, `order_get`, `order_act`, `faults_list`, `fault_resume`).
+  - `packages/cli/` (**AGPL-3.0**): `shipbox` and `dev-cost` CLIs plus the local MCP stdio server (18 tools: `feedback_list`, `feedback_get`, `feedback_update`, `feedback_reply`, `requirements_digest`, `errors_list`, `error_get`, `dev_cost_summary`, `orders_list`, `order_get`, `order_act`, `faults_list`, `fault_resume`, `order_split`, `lead_review`, `error_resolve`, `settings_get`, `settings_update`).
 - **L3 — Autonomous Daemon & Optional Integrations**:
   - `packages/daemon/` (**AGPL-3.0**): `shipboxd` SSE consumer, triage engine (`heuristic` / `runner` / `agy-acp`), isolated git-worktree worker runner, single-file lifecycle hooks (`~/.config/shipbox/hooks.ts`), and loopback HTTP control API (`127.0.0.1:4195`).
   - `integrations/metrix-bar/` (**AGPL-3.0**): Optional macOS Metrix.Bar console compiled to `dashboards/shipbox-inbox.bar`.

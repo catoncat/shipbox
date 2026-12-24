@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  DaemonStore, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonDbPath,
+  applySplit, proposeSplit, rollbackSplit, DaemonStore, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveWorktreePath, createDaemonLogger, runShipboxDaemon, saveDaemonLocalConfig, startDaemonHttpServer,
 } from '@shipbox/daemon';
 import { runDaemonCommand } from '../src/cmd-daemon';
@@ -210,12 +210,21 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
   add('wo_ship', 'ready_review');
   add('wo_busy', 'in_progress');
   add('wo_digest', 'collected');
+  add('wo_split', 'needs_human');
+  const cfgPath = resolveDaemonConfigPath(ctx.homeDir);
+  const reviewed: string[] = [];
   const shipped: string[] = [];
   const unused = async () => { throw new Error('unexpected dispatch'); };
   const srv = startDaemonHttpServer({
     store, port: 0, homeDir: ctx.homeDir, version: 'test',
     getRuntimeState: () => ({ sseConnected: true, startedAtMs: Date.now(), lastEventAt: null }),
-    loadConfig: () => ({}), saveConfig() {}, onTriageWorkOrder: unused, onAttachRex: unused,
+    loadConfig: () => loadDaemonLocalConfig(cfgPath), saveConfig: config => saveDaemonLocalConfig(config, cfgPath), onTriageWorkOrder: unused, onAttachRex: unused,
+    reviewObservation: async (id, decision) => { reviewed.push(id + ' ' + decision); return true; },
+    onSplitWorkOrder: async (workOrderId, { action, plan, dispatch, ...opts }) => ({
+      children: [], requirements: [], linked: [], dropped: [], alreadyApplied: false, dispatched: [],
+      ...(action === 'propose' ? { parent: proposeSplit(store, { workOrderId, plan: plan! }) }
+        : action === 'apply' ? applySplit(store, { workOrderId, autoDispatch: dispatch, ...opts }) : rollbackSplit(store, { workOrderId })),
+    }),
     onRunAcpWorker: async id => ({ started: true, workOrder: store.getWorkOrder(id)! }),
     onDigestWorkOrder: async id => ({ workOrder: store.getWorkOrder(id)!, digest: null, costCny: null, error: 'model offline' }),
     onShipWorkOrder: async id => {
@@ -235,7 +244,7 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
     });
   };
   try {
-    saveDaemonLocalConfig({ httpPort: srv.port }, resolveDaemonConfigPath(ctx.homeDir));
+    saveDaemonLocalConfig({ httpPort: srv.port }, cfgPath);
     const [list, ship, close, note, busy, digest, typo, stray] = await mcp(
       ['orders_list', { q: 'wo_ship' }],
       ['order_act', { id: 'wo_ship', action: 'ship' }],
@@ -258,6 +267,30 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
     // Text that an action cannot carry is refused, not dropped.
     expect(stray.error).toContain('takes no text');
     expect(store.getWorkOrder('wo_note')!.status).not.toBe('deferred');
+
+    const part = (key: string, more = {}) => ({
+      localKey: key, action: 'spawn_ticket', title: 'Part ' + key, acceptance: key + ' works', scopePaths: ['src/' + key], mergeRejectionReason: 'ships alone', ...more,
+    });
+    const [alone, split, again, undo, set, global] = await mcp(
+      ['order_split', { id: 'wo_split', items: [part('a')] }],
+      ['order_split', { id: 'wo_split', items: [part('a'), part('b', { dependsOn: ['a'] })] }],
+      ['order_split', { id: 'wo_split', items: [part('c'), part('d')] }],
+      ['order_act', { id: 'wo_split', action: 'unsplit' }],
+      ['settings_update', { appId: 'demo', change: { dispatch: { maxConcurrentWorkers: 99, autoRecover: true, autoRecovr: true } } }],
+      ['settings_get', {}],
+      ['lead_review', { id: 'fb_1', decision: 'confirm' }],
+    );
+    expect(alone.error).toContain('trivial_split');
+    expect(split).toMatchObject({ ok: true, children: [{ title: 'Part a' }, { title: 'Part b' }], order: { status: 'coordinating' } });
+    expect(split.order.availableActions).toContain('unsplit');
+    expect(again.error).toContain('already_split');
+    expect(undo).toMatchObject({ ok: true, order: { status: 'ready_review' } });
+    expect(store.listChildWorkOrders('wo_split')).toEqual([]);
+    // A misspelt name and a number over the limit must not look saved.
+    expect(set).toMatchObject({ ok: false, resolved: { dispatch: { autoRecover: true } } });
+    expect(set.notSaved.map((n: { setting: string }) => n.setting)).toEqual(['dispatch.maxConcurrentWorkers', 'dispatch.autoRecovr']);
+    expect(global).toMatchObject({ resolved: { dispatch: { autoRecover: false } }, stored: { httpPort: srv.port } });
+    expect(reviewed).toEqual(['fb_1 confirm']);
 
     expect(await ctx.json(['daemon', 'do', 'wo_defer', 'defer'])).toMatchObject({ ok: true, order: { status: 'deferred' } });
     expect((await ctx.run(['daemon', 'do', 'wo_defer'])).stdout).toContain('+ wake');

@@ -5,7 +5,7 @@ import { clock, menuFor, money, railOf, span, toneOf, until, useConsole, verbFor
 import { stages, verbs } from './words'
 import { Gallery } from './shots'
 import { Story } from './story'
-import type { Child, Detail, Live, Order, Stage } from './types'
+import type { Child, Detail, Live, Order, Part, Stage } from './types'
 import { Guard, Icon, Long, Menu, onSwitch } from './ui'
 
 const stageName: Record<Stage, string> = { done: '完成', now: '进行中', fail: '异常', todo: '未开始', skip: '跳过' }
@@ -37,14 +37,14 @@ function Now(props: { order: Order }) {
   /** 待确认的工单先回答问题。上线收在菜单里，不放在问题旁边。 */
   const asks = () => props.order.gate === 'owner'
   /** 没有异常但需要处理的工单，主要操作是什么。 */
-  const next = createMemo((): WorkOrderAction | undefined => { const name = ({ held: (['ship', 'run', 'triage'] as const).find((name) => !(asks() && name === 'ship') && props.order.can.includes(name)), later: 'wake' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]; return name && props.order.can.includes(name) ? name : undefined })
+  const next = createMemo((): WorkOrderAction | undefined => { const name = ({ held: (['split', 'ship', 'run', 'triage'] as const).find((name) => !(asks() && name === 'ship') && props.order.can.includes(name)), later: 'wake' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]; return name && props.order.can.includes(name) ? name : undefined })
   return (
     <section class={['now', toneOf(props.order)]}>
       <Show when={fault()} fallback={<>
         <strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show><Note order={props.order} />
         <Show when={next()} keyed>
           {(name) => <div class="acts">
-            <button type="button" class={asks() ? 'plain' : 'primary'} disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name)}>{verbFor(props.order, name)}</button>
+            <button type="button" class={asks() && name !== 'split' ? 'plain' : 'primary'} disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name)}>{verbFor(props.order, name)}</button>
             <Show when={props.order.state === 'hand' && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>切换到窗口</button></Show>
             <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>自动化设置</button>}</Show>
           </div>}
@@ -86,11 +86,32 @@ function Running(props: { order: Order }) {
 
 const added = (mark: string) => mark === 'A' || mark === '??'
 
-function Children(props: { kids: Child[] }) {
+/** 拆分后有哪些子工单，确认前先看这里。 */
+const Plan = (props: { parts: Part[] }) => (
+  <section><h2>拆分方案</h2>
+    <ol class="group kids">
+      <For each={props.parts} keyed={false}>
+        {(part, i) => (
+          <li>
+            <i class="no">{i + 1}</i>
+            <span>
+              <strong>{part().title}</strong><Show when={part().accept}><small>{part().accept}</small></Show>
+              <Show when={part().after.length}><small>「{part().after.join('」「')}」完成后开始</small></Show>
+              <small class="paths"><For each={part().paths}>{(p) => <code>{p}</code>}</For></small>
+            </span>
+            <em>{part().kind}</em>
+          </li>
+        )}
+      </For>
+    </ol>
+  </section>
+)
+
+function Children(props: { kids: Child[]; parallel: boolean }) {
   const c = useConsole()
   return (
-    <section><h2>子工单</h2>
-      <ol class="group kids chain">
+    <section><h2>子工单<span>{props.parallel ? '同时处理' : '依次处理'}</span></h2>
+      <ol class={['group kids chain', { apart: props.parallel }]}>
         <For each={props.kids} keyed={(k) => k.id}>
           {(kid) => (
             <li class={kid().state}>
@@ -145,7 +166,8 @@ function Body(props: { order: Order }) {
             <Rail at={railOf(props.order)} />
             <Show when={props.order.live} fallback={<Now order={props.order} />}><Running order={props.order} /></Show>
             <Meters order={props.order} detail={d()} />
-            <Show when={d().children.length}><Children kids={d().children} /></Show>
+            <Show when={d().plan.length}><Plan parts={d().plan} /></Show>
+            <Show when={d().children.length}><Children kids={d().children} parallel={d().parallel} /></Show>
             <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
             <Show when={d().story.length}><Story entries={d().story} /></Show>
           </div>
@@ -186,6 +208,8 @@ function Composer(props: { order: Order }) {
   )
 }
 
+const askToSplit = '拆分成多个子工单，先查看代码，不做修改，只给出拆分方案'
+
 /** 工单详情从右边滑出来，盖住一部分页面，左边的表还能点。 */
 export function DetailPane() {
   const c = useConsole()
@@ -203,7 +227,12 @@ export function DetailPane() {
                 <p class="crumb"><Show when={parent()} fallback={`${order().app} · ${order().source}`}>{(p) => <button type="button" onClick={() => c.open(p().id)}><Icon name="split" size={14} />{p().title}</button>}</Show></p>
                 <Menu label="更多操作" class="round" trigger={<Icon name="more" size={20} />}>
                   <For each={menuFor(order())}>
-                    {(name) => <button type="button" class={['item', { danger: name === 'drop' || name === 'cancel' }]} data-close onClick={() => c.run(order().id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbFor(order(), name)}</span></button>}
+                    {(name) => <>
+                      <button type="button" class={['item', { danger: name === 'drop' || name === 'cancel' }]} data-close onClick={() => c.run(order().id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbFor(order(), name)}</span></button>
+                      <Show when={name === 'run' && !order().can.includes('split') && !order().round && !order().parent}>
+                        <button type="button" class="item" data-close onClick={() => c.run(order().id, 'note', askToSplit)}><Icon name="split" size={17} /><span>生成拆分方案</span></button>
+                      </Show>
+                    </>}
                   </For>
                   <Loading><Show when={c.detail()?.id === order().id && c.detail()!.blocked.find((b) => b.name === 'run')}>{(b) => <p class="menu-note">{b().why}</p>}</Show></Loading>
                 </Menu>

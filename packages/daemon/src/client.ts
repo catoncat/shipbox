@@ -11,13 +11,15 @@ export type { SelfHealSessionState, SelfHealStatusSnapshot } from './self-heal-s
 export type { WorkOrderActivityTimeline } from './worker-timeline';
 export type {
   AgentRunnerKind, AppPolicyOverride, DaemonLocalConfig, DaemonMode, InboxLeadBucket, InboxOverviewHighlight, InboxOverviewStats, IntakeStep,
-  ResolutionKind, ResolvedDaemonPolicy, TriageRoute, WorkerLivePhase, WorkerLiveProgress, WorkOrderMetrics, WorkOrderProofRecord,
+  ResolutionKind, ResolvedDaemonPolicy, SplitProposal, SplitProposalItem, TriageRoute, WorkerLivePhase, WorkerLiveProgress, WorkOrderMetrics, WorkOrderProofRecord,
   WorkOrderProofScreenshot, WorkOrderRound, WorkOrderRoundOutcome, WorkOrderRoundTrigger, WorkOrderStatus,
 } from './types';
 
 export type WorkOrderAction =
   | 'triage' | 'check' | 'run' | 'handback' | 'cancel' | 'takeover' | 'follow_up' | 'ship' | 'reply' | 'note' | 'close' | 'drop'
-  | 'defer' | 'wake' | 'to_requirement' | 'to_feedback' | 'develop' | 'digest' | 'research';
+  | 'defer' | 'wake' | 'to_requirement' | 'to_feedback' | 'develop' | 'digest' | 'research'
+  /** Create the orders of the plan in `splitPlan`, or remove them again while none has started. */
+  | 'split' | 'unsplit';
 
 /** POST `body` plus the `input` fields as JSON to `path` when `blocked` is null. */
 export interface WorkOrderActionInfo {

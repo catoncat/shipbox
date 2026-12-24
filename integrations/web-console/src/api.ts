@@ -60,6 +60,7 @@ export function effect(name: WorkOrderAction): Partial<Order> | undefined {
     case 'handback':
     case 'develop': return { ...idle, state: 'queue', label: '排队中', now: '', at };
     case 'ship': return { ...idle, state: 'run', label: '上线中', now: '', at };
+    case 'split': return { ...idle, state: 'run', label: '子工单处理中', now: '', at };
     case 'takeover': return { ...idle, state: 'hand', label: '人工处理中', now: '', at };
     case 'defer': return { ...idle, state: 'later', label: '已搁置', now: '', at };
     case 'close': return { ...idle, state: 'done', label: '已解决', now: '', at };

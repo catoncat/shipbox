@@ -23,7 +23,7 @@ function printMainHelp(): void {
       '  cost        Aggregate official-API costs (USD/CNY) across Claude Code, Codex, and AGY',
       '  release     Check watched-path release note gate, write notes, and list history',
       '  feedback    List, inspect, update feedback items, and register apps on the inbox',
-      '  errors      List runtime error groups and read their messages and stacks',
+      '  errors      List, read and resolve runtime error groups',
       '  requirements  Inspect active requirement pool digest, list requirements, and pick next topic',
       '  split       Propose or apply a work-order split into child orders and backlog items',
       '  mcp         Start the stdio JSON-RPC 2.0 MCP server for coding agents',

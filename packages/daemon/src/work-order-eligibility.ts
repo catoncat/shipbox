@@ -4,6 +4,7 @@ import type {
 import { detectAcpSoftFailure, NETWORK_ERR_RE, QUOTA_ERR_RE, terminalAcpError } from './execution';
 import { isHandoffRef } from './handoff-window';
 import { resolvePrimaryThreadId } from './work-order-state';
+import { SplitError, validateSplitApply, validateSplitRollback } from './work-order-split';
 import {
   closedParentBlocker, deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker, type Blocker,
 } from './work-order-split-schedule';
@@ -40,6 +41,16 @@ export function shipBlocker(store: DaemonStoreApi, wo: WorkOrderRecord) {
   const takenOver = wo.status === 'in_progress' && (wo.manualControl || isHandoffRef(wo.sessionRef));
   return ['in_progress', 'queued', 'verifying'].includes(wo.status) && !takenOver
     ? block('work_order_active', `工单 ${wo.id} 当前处于 ${wo.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`) : splitExecutionBlocker(store, wo);
+}
+
+function splitBlocker(validate: () => unknown) {
+  try {
+    validate();
+    return null;
+  } catch (error) {
+    if (error instanceof SplitError) return block(error.code, error.message);
+    throw error;
+  }
 }
 
 const statusAfter = (wo: WorkOrderRecord, action: 'close' | 'drop' | 'defer' | 'wake') =>
@@ -79,6 +90,10 @@ export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: W
       return ctx.workerActive(wo.id) ? block('worker_active', '该工单正在后台执行，不能同时发起预研') : null;
     case 'wake': return repeats(wo, action) ? null : closedParentBlocker(store, wo);
     case 'to_feedback': return closedParentBlocker(store, wo);
+    case 'split':
+      return drainBlocker(ctx.draining)
+        ?? splitBlocker(() => validateSplitApply(store, { workOrderId: wo.id, expectedPlanHash: wo.splitPlan?.planHash }));
+    case 'unsplit': return splitBlocker(() => validateSplitRollback(store, wo.id));
     case 'cancel':
     case 'note':
     case 'digest': return null;
@@ -96,6 +111,7 @@ function notApplicable(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrde
     case 'drop': return repeats(wo, action);
     case 'defer': return repeats(wo, action) || isTerminalWorkOrderStatus(wo.status);
     case 'wake': return wo.status !== 'deferred';
+    case 'split': return Boolean(wo.splitPlan?.appliedKey);
     case 'to_requirement': return isRequirement(wo);
     case 'ship': return !wo.worktreePath && !ctx.store.deliveries.list(wo.id).length;
     case 'check':
@@ -125,6 +141,8 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
     case 'to_requirement': return at('kind', { kind: 'requirement' });
     case 'to_feedback': return at('kind', { kind: 'feedback', dispatch: false });
     case 'develop': return at('kind', { kind: 'feedback', dispatch: true });
+    case 'split': return at('split/apply', { expectedPlanHash: wo.splitPlan?.planHash });
+    case 'unsplit': return at('split/rollback');
     case 'triage':
     case 'cancel':
     case 'ship':
@@ -135,7 +153,7 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
 
 const ACTIONS = Object.keys({
   triage: 1, check: 1, run: 1, handback: 1, cancel: 1, takeover: 1, follow_up: 1, ship: 1, reply: 1, note: 1, close: 1, drop: 1,
-  defer: 1, wake: 1, to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1,
+  defer: 1, wake: 1, to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1, split: 1, unsplit: 1,
 } satisfies Record<WorkOrderAction, 1>) as WorkOrderAction[];
 
 export function workOrderActions(ctx: ActionContext, wo: WorkOrderRecord): WorkOrderActionInfo[] {

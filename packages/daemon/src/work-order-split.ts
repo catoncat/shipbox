@@ -492,49 +492,55 @@ export function applySplit(store: DaemonStoreApi, opts: ApplySplitOptions): Appl
   });
 }
 
+/** Everything that undoing this split would remove. Throws when work on any of it has started. */
+export function validateSplitRollback(store: DaemonStoreApi, workOrderId: string) {
+  const parent = store.getWorkOrder(workOrderId);
+  if (!parent) throw new SplitError('not_found', `WorkOrder '${workOrderId}' not found`);
+  if (parent.parentId) throw new SplitError('child_order', '子工单不能回滚拆分');
+  if (isTerminalWorkOrderStatus(parent.status)) throw new SplitError('invalid_state', '已结单工单不能回滚拆分');
+  const children = store.listChildWorkOrders(parent.id);
+  const storedPlan = parent.splitPlan;
+  const rawItems = (Array.isArray(storedPlan?.items) ? storedPlan.items : []) as SplitProposalItem[];
+  if (!children.length && !storedPlan?.appliedKey) throw new SplitError('not_split', '工单尚未拆分');
+  for (const child of children) {
+    const deliveries = store.deliveries.list(child.id);
+    const events = store.listWorkOrderEvents(child.id);
+    const irreversible = child.status === 'shipped' || child.status === 'dropped' || child.activeRunId || child.worktreePath
+      || child.status === 'in_progress' || child.status === 'verifying'
+      || store.runs.list(child.id).length > 0 || store.operatorNotes.hasAny(child.id)
+      || events.some(e => e.kind === 'shipped' || e.kind === 'dropped' || e.kind === 'reopened' || e.resolutionKind)
+      || deliveries.some(d => d.pushed || d.deployed || d.merged || d.status === 'deploying'
+        || d.status === 'deployment_unknown' || d.status === 'succeeded');
+    if (irreversible) throw new SplitError('rollback_blocked', `子单 ${child.id} 已有执行、备注或交付记录，不能回滚；请改用人工忽略子单`);
+  }
+  const removeIds = new Set(children.map(child => child.id));
+  for (const entry of storedPlan?.applied ?? []) {
+    const item = rawItems.find(i => i.localKey === entry.localKey);
+    if (item?.action !== 'route_to_backlog') continue;
+    const requirement = store.getWorkOrder(entry.workOrderId);
+    if (!requirement) continue;
+    const events = store.listWorkOrderEvents(requirement.id);
+    if (requirement.status !== 'collected' || requirement.manualControl || requirement.activeRunId
+      || requirement.worktreePath || store.runs.list(requirement.id).length > 0
+      || store.deliveries.list(requirement.id).length > 0 || store.operatorNotes.hasAny(requirement.id)
+      || Boolean(requirement.triageModel) || requirement.triageCostCny != null
+      || events.some(e => e.kind !== 'created')) {
+      throw new SplitError('rollback_blocked', `拆分生成的需求单 ${requirement.id} 已开始处理，不能回滚`);
+    }
+    const referenced = store.listWorkOrders({ appId: parent.appId }).some(order => order.id !== parent.id && order.splitPlan
+      && (order.splitPlan.applied ?? []).some(entry => entry.workOrderId === requirement.id)
+      || order.id !== parent.id && order.splitPlan?.items?.some(item => item.targetWorkOrderId === requirement.id));
+    if (referenced) throw new SplitError('rollback_blocked', `拆分生成的需求单 ${requirement.id} 已被其他工单引用，不能回滚`);
+    removeIds.add(requirement.id);
+  }
+  return { parent, removeIds };
+}
+
 export function rollbackSplit(store: DaemonStoreApi, opts: { workOrderId: string }): {
   parent: WorkOrderRecord; removed: readonly string[];
 } {
   return store.atomic(() => {
-    const parent = store.getWorkOrder(opts.workOrderId);
-    if (!parent) throw new SplitError('not_found', `WorkOrder '${opts.workOrderId}' not found`);
-    if (parent.parentId) throw new SplitError('child_order', '子工单不能回滚拆分');
-    if (isTerminalWorkOrderStatus(parent.status)) throw new SplitError('invalid_state', '已结单工单不能回滚拆分');
-    const children = store.listChildWorkOrders(parent.id);
-    const storedPlan = parent.splitPlan;
-    const rawItems = (Array.isArray(storedPlan?.items) ? storedPlan.items : []) as SplitProposalItem[];
-    if (!children.length && !storedPlan?.appliedKey) throw new SplitError('not_split', '工单尚未拆分');
-    for (const child of children) {
-      const deliveries = store.deliveries.list(child.id);
-      const events = store.listWorkOrderEvents(child.id);
-      const irreversible = child.status === 'shipped' || child.status === 'dropped' || child.activeRunId || child.worktreePath
-        || child.status === 'in_progress' || child.status === 'verifying'
-        || store.runs.list(child.id).length > 0 || store.operatorNotes.hasAny(child.id)
-        || events.some(e => e.kind === 'shipped' || e.kind === 'dropped' || e.kind === 'reopened' || e.resolutionKind)
-        || deliveries.some(d => d.pushed || d.deployed || d.merged || d.status === 'deploying'
-          || d.status === 'deployment_unknown' || d.status === 'succeeded');
-      if (irreversible) throw new SplitError('rollback_blocked', `子单 ${child.id} 已有执行、备注或交付记录，不能回滚；请改用人工忽略子单`);
-    }
-    const removeIds = new Set(children.map(child => child.id));
-    for (const entry of storedPlan?.applied ?? []) {
-      const item = rawItems.find(i => i.localKey === entry.localKey);
-      if (item?.action !== 'route_to_backlog') continue;
-      const requirement = store.getWorkOrder(entry.workOrderId);
-      if (!requirement) continue;
-      const events = store.listWorkOrderEvents(requirement.id);
-      if (requirement.status !== 'collected' || requirement.manualControl || requirement.activeRunId
-        || requirement.worktreePath || store.runs.list(requirement.id).length > 0
-        || store.deliveries.list(requirement.id).length > 0 || store.operatorNotes.hasAny(requirement.id)
-        || Boolean(requirement.triageModel) || requirement.triageCostCny != null
-        || events.some(e => e.kind !== 'created')) {
-        throw new SplitError('rollback_blocked', `拆分生成的需求单 ${requirement.id} 已开始处理，不能回滚`);
-      }
-      const referenced = store.listWorkOrders({ appId: parent.appId }).some(order => order.id !== parent.id && order.splitPlan
-        && (order.splitPlan.applied ?? []).some(entry => entry.workOrderId === requirement.id)
-        || order.id !== parent.id && order.splitPlan?.items?.some(item => item.targetWorkOrderId === requirement.id));
-      if (referenced) throw new SplitError('rollback_blocked', `拆分生成的需求单 ${requirement.id} 已被其他工单引用，不能回滚`);
-      removeIds.add(requirement.id);
-    }
+    const { parent, removeIds } = validateSplitRollback(store, opts.workOrderId);
     for (const id of removeIds) store.deleteWorkOrder(id);
     const updatedParent = transitionWorkOrder(store, {
       id: parent.id, appId: parent.appId, title: parent.title, track: parent.track,

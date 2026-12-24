@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseAppId, parseFeedbackKind } from '@shipbox/core';
-import { doCommand, faultsCommand, resumeCommand } from './cmd-daemon-faults';
+import { doCommand, faultsCommand, resumeCommand, settingsCommand } from './cmd-daemon-faults';
 import { adoptRepairCommand } from './cmd-daemon-repair';
 import {
   AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, bindDaemonRepo, buildSystemdUserUnit, createDaemonLogger,
@@ -100,6 +100,7 @@ export function printDaemonHelp(): void {
       '  ship <workOrderId>        Merge worktree branch into main and deploy via shipboxd lock (--commit-dirty, --dry-run, --resolution-note, --no-wait, --json)',
       '  analyze                   Open focused AGY Rex session to cluster & plan open backlog (--app, --json)',
       '  policy                    Inspect or update daemon triage/dispatch policy (--app, --max-workers, --triage-model, --economy-worker-model, --heavy-worker-model, --json)',
+      '  settings [json]           Read every pipeline setting through the running daemon, or change some (--app)',
       `  install                   Install background service (macOS ${LAUNCH_AGENT_LABEL} LaunchAgent, or print Linux systemd unit) (--dry-run, --no-rex)`,
       '  uninstall                 Bootout and remove the LaunchAgent plist',
       '  start | stop | status     Manage LaunchAgent service state and probe local HTTP health',
@@ -600,7 +601,7 @@ const DAEMON_SUBCOMMANDS: Readonly<Record<string, (argv: readonly string[]) => n
   ship: runDaemonShipSubcommand, analyze: runDaemonAnalyzeSubcommand, policy: runDaemonPolicySubcommand,
   install: runDaemonInstallSubcommand, 'work-orders': runDaemonWorkOrdersSubcommand,
   'bind-repo': runDaemonBindRepoSubcommand, logs: runDaemonLogsSubcommand, 'adopt-repair': adoptRepairCommand,
-  faults: faultsCommand, resume: resumeCommand, do: doCommand,
+  faults: faultsCommand, resume: resumeCommand, do: doCommand, settings: settingsCommand,
 };
 
 async function dispatchDaemonSubcommand(argv: readonly string[]): Promise<number> {

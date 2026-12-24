@@ -17,7 +17,7 @@ const tones: Record<State, Tone> = { run: 'run', hand: 'run', queue: 'quiet', he
 export const shipped = (o: Order) => o.label === '已上线'
 export const toneOf = (o: Order): Tone => (shipped(o) ? 'done' : tones[o.state])
 
-const orderMenu: WorkOrderAction[] = ['run', 'handback', 'ship', 'triage', 'takeover', 'to_requirement', 'wake', 'defer', 'close', 'cancel', 'drop']
+const orderMenu: WorkOrderAction[] = ['split', 'run', 'handback', 'ship', 'triage', 'takeover', 'unsplit', 'to_requirement', 'wake', 'defer', 'close', 'cancel', 'drop']
 const needMenu: WorkOrderAction[] = ['digest', 'research', 'check', 'follow_up', 'to_feedback', 'wake', 'defer', 'drop']
 /** 能做什么由守护进程说了算，这里只排顺序。说话另有输入框。 */
 export const menuFor = (o: Order) => orderMenu.filter((name) => o.can.includes(name))

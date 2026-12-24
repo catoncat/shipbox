@@ -18,7 +18,9 @@ import {
 } from '@shipbox/core';
 import { buildRequirementsDigestView } from './cmd-requirements';
 import { computeProjectCostReport } from './cost-report';
-import { getOrder, listFaults, listOrders, resumeFault, runOrderAction } from './daemon-client';
+import {
+  changeSettings, getOrder, getSettings, listFaults, listOrders, resolveError, resumeFault, reviewLead, runOrderAction, splitOrder,
+} from './daemon-client';
 import { MAX_QUICK_REPLIES, readOptionalNullableString, readOptionalString, readReply } from './feedback-input';
 import {
   createInboxClient,
@@ -277,6 +279,85 @@ const TOOL_DEFINITIONS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'order_split',
+    description:
+      'Split one work order into child orders and start them. Read the code first: split only parts that can be reviewed and shipped on their own. Refused while the order runs. If the plan is saved but not applied, it stays on the order: run the split action once the reason is gone. The unsplit action removes children that have not started. To apply a plan a worker proposed, use order_act split.',
+    inputSchema: {
+      type: 'object', required: ['id', 'items'],
+      properties: {
+        id: { type: 'string', description: 'Work order ID.' },
+        items: {
+          type: 'array', minItems: 1, description: 'At most 3 child orders by default. A single child order alone is refused.',
+          items: {
+            type: 'object', required: ['localKey', 'action', 'title'],
+            properties: {
+              localKey: { type: 'string', description: 'Short name for dependsOn, such as export.' },
+              action: {
+                type: 'string', enum: ['spawn_ticket', 'route_to_backlog', 'link_existing', 'drop'],
+                description: 'spawn_ticket creates a child order and needs acceptance, scopePaths and mergeRejectionReason. route_to_backlog creates a requirement and needs brief. link_existing needs targetWorkOrderId. drop only records the decision.',
+              },
+              title: { type: 'string', maxLength: 200 },
+              acceptance: { type: 'string', maxLength: 2000, description: 'How to tell that this part is done.' },
+              scopePaths: { type: 'array', items: { type: 'string' }, description: 'Repository paths this part may change. Overlapping parts need dependsOn.' },
+              mergeRejectionReason: { type: 'string', maxLength: 400, description: 'Why this part cannot stay in the same order.' },
+              dependsOn: { type: 'array', items: { type: 'string' }, description: 'localKeys that must ship first.' },
+              brief: { type: 'string', maxLength: 1600 },
+              targetWorkOrderId: { type: 'string' },
+            },
+          },
+        },
+        mode: { type: 'string', enum: ['sequential', 'parallel'], description: 'Default sequential. parallel is refused when a part has dependsOn.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'lead_review',
+    description: 'Decide on a finding that has no work order yet. confirm opens one, dismiss closes the finding. List findings with feedback_list and source observations.',
+    inputSchema: {
+      type: 'object', required: ['id', 'decision'],
+      properties: {
+        id: { type: 'string', description: 'Feedback thread ID of the finding.' },
+        decision: { type: 'string', enum: ['confirm', 'dismiss'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'error_resolve',
+    description: 'Mark a runtime error as handled. Closes every open group with the same cause. Changes no code.',
+    inputSchema: {
+      type: 'object', required: ['fingerprint'],
+      properties: { fingerprint: { type: 'string', description: 'Fingerprint from errors_list.' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'settings_get',
+    description: 'Read the pipeline settings: what runs automatically, models, limits and project commands. resolved is in effect, stored is what daemon.json sets, models lists the choices.',
+    inputSchema: {
+      type: 'object',
+      properties: { appId: { type: 'string', description: 'Read the settings of one app. Omit for the defaults of every app.' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'settings_update',
+    description:
+      'Change pipeline settings. Takes effect for the next work order. Switches such as dispatch.allowAutoShip, dispatch.autoRecover and triage.autoRunBugfix let Shipbox spend money or deploy without asking. notSaved lists what the daemon ignored or adjusted.',
+    inputSchema: {
+      type: 'object', required: ['change'],
+      properties: {
+        change: {
+          type: 'object',
+          description: 'Only the fields to change, shaped like stored from settings_get, such as {"dispatch":{"maxConcurrentWorkers":2}}. Models are in dispatch.runnerProfiles.<runner>. When stored has no entry for that runner, send the whole entry from resolved, because missing fields return to their defaults.',
+        },
+        appId: { type: 'string', description: 'Change one app only. Omit to change the defaults. selfHeal has no per-app value.' },
+      },
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -508,12 +589,25 @@ async function callTool(name: string, rawArgs: unknown): Promise<unknown> {
       q: readOptionalString(args.q, 'q'), limit: readOptionalIntInRange(args.limit, 'limit', 1, 200),
     });
   }
+  if (name === 'settings_get' || name === 'settings_update') {
+    const appId = args.appId !== undefined ? parseAppId(args.appId) : undefined;
+    if (name === 'settings_get') return getSettings(appId);
+    if (!isRecord(args.change)) throw new Error('change must be an object');
+    return changeSettings(args.change, appId);
+  }
+  if (name === 'error_resolve') {
+    const fingerprint = readOptionalString(args.fingerprint, 'fingerprint');
+    if (!fingerprint) throw new Error('fingerprint is required');
+    return resolveError(fingerprint);
+  }
   if (name === 'faults_list') return listFaults(args.appId !== undefined ? parseAppId(args.appId) : undefined);
-  if (name === 'order_get' || name === 'order_act' || name === 'fault_resume') {
+  if (name === 'order_get' || name === 'order_act' || name === 'order_split' || name === 'fault_resume' || name === 'lead_review') {
     const id = readOptionalString(args.id, 'id');
     if (!id) throw new Error('id is required');
     if (name === 'order_get') return getOrder(id);
     if (name === 'fault_resume') return resumeFault(id);
+    if (name === 'order_split') return splitOrder(id, args.items, readOptionalString(args.mode, 'mode'));
+    if (name === 'lead_review') return reviewLead(id, readOptionalString(args.decision, 'decision') ?? '');
     const action = readOptionalString(args.action, 'action');
     if (!action) throw new Error('action is required');
     return runOrderAction(id, action, readOptionalString(args.text, 'text'), readOptionalString(args.idempotencyKey, 'idempotencyKey'));

@@ -13,7 +13,7 @@ flowchart LR
   end
 
   subgraph L2["Layer 2: Local CLI & MCP"]
-    CLI["@shipbox/cli (AGPL-3.0)<br/>shipbox · dev-cost · shipbox mcp (13 tools)"]
+    CLI["@shipbox/cli (AGPL-3.0)<br/>shipbox · dev-cost · shipbox mcp (18 tools)"]
     S <-->|HTTPS Admin API| CLI
     CLI <-->|stdio JSON-RPC| AGENT["Any Coding Agent<br/>(Claude Code / Codex / Cursor / AGY)"]
   end

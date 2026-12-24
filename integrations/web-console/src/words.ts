@@ -1,6 +1,6 @@
 // 守护进程的每个代码在界面上叫什么。用词规则见 ../GLOSSARY.md，`bun run lint` 会检查。
 import type {
-  PipelineFault, ResolutionKind, WorkerLivePhase, WorkOrderAction, WorkOrderIssueCode, WorkOrderRecoveryStop, WorkOrderRound, WorkOrderRoundOutcome,
+  PipelineFault, ResolutionKind, SplitProposalItem, WorkerLivePhase, WorkOrderAction, WorkOrderIssueCode, WorkOrderRecoveryStop, WorkOrderRound, WorkOrderRoundOutcome,
   WorkOrderRoundTrigger, WorkOrderStage,
 } from '@shipbox/daemon/client';
 import type { Gate, State } from './types';
@@ -38,8 +38,12 @@ export const verbs: Record<WorkOrderAction, { name: string; icon: string; said: 
   close: { name: '标为已解决', icon: 'check', said: '已标为已解决' },
   defer: { name: '搁置', icon: 'pause', said: '已搁置' },
   cancel: { name: '中止', icon: 'x', said: '已中止' },
+  split: { name: '按方案拆分', icon: 'split', said: '已拆分' },
+  unsplit: { name: '撤销拆分', icon: 'redo', said: '已撤销拆分' },
   drop: { name: '关闭', icon: 'ban', said: '已关闭' },
 };
+
+export const partKinds: Record<SplitProposalItem['action'], string> = { spawn_ticket: '子工单', route_to_backlog: '移至需求池', link_existing: '关联已有工单', drop: '已关闭' };
 
 export const phases: Record<Exclude<WorkerLivePhase, 'queued'>, string> = {
   worktree: '准备中', resolving_account: '准备中', starting_acp: '准备中', running: '开发中', resolving_conflict: '解决冲突', shipping: '检查中',
@@ -94,6 +98,8 @@ const refusals: Record<string, string> = {
   check_unavailable: '该需求不支持自动核实', not_taken_over: '工单未被接管', not_applicable: '当前状态不支持此操作', no_linked_thread: '工单没有关联反馈',
   child_order: '请在父工单中操作', split_parent: '已拆分的工单不支持此操作', open_children: '子工单尚未全部完成', parent_closed: '父工单已结束',
   dependency_not_shipped: '前置子工单尚未完成', child_concurrency: '前一个子工单尚未完成',
+  active_run: '工单处理中，请先中止', already_split: '工单已拆分', plan_changed: '拆分方案已更新，请重试', plan_hash_mismatch: '拆分方案已更新，请重试',
+  duplicate_split_title: '已有同名工单，请先处理', duplicate_split_item: '已有相同的工单，请先处理', invalid_link_target: '方案关联的工单已结束', rollback_blocked: '子工单已开始处理，无法撤销',
   rex_session_open: '对话窗口已打开，请在窗口中继续', rex_session_unknown: '无法确认窗口状态，请稍后重试', requirement_in_progress: '需求已在处理中',
   not_pending: '线索已处理', cloud_unavailable: '收件箱未连接', cloud_reply_failed: '回复发送失败，请重试', feedback_changed: '反馈有新消息，请查看后重试',
   local_only_setting: '命令和路径仅支持在本机修改', forbidden_user: '当前账号无访问权限', forbidden_device: '当前设备无访问权限', no_active_self_heal: '自检已结束',

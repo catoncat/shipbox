@@ -238,8 +238,10 @@ test('reused worktree behind advancing base still accepts zero-commit split/defe
     version: 1, action: 'deliver', userSummary: '查看后未产生任何提交。',
   }) + '\n```';
   const emptyDeliverSetup = await setupBehindBase('stale_deliver_empty');
+  // The run did not repeat this older proposal, so nobody may still apply it.
+  store.upsertWorkOrder({ ...emptyDeliverSetup.wo, splitPlan: splitOk.workOrder.splitPlan });
   const emptyDeliver = await runFinalize(emptyDeliverSetup, deliverBlock);
-  expect(emptyDeliver.workOrder).toMatchObject({ status: 'ready_review', resolutionKind: null, workerError: null });
+  expect(emptyDeliver.workOrder).toMatchObject({ status: 'ready_review', resolutionKind: null, workerError: null, splitPlan: null });
 });
 
 test('requirements can be reviewed in Rex without dispatch until explicitly converted back', async () => {

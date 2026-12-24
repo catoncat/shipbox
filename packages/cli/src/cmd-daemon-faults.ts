@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { getOrder, listFaults, resumeFault, runOrderAction } from './daemon-client';
+import { changeSettings, getOrder, getSettings, listFaults, resumeFault, runOrderAction } from './daemon-client';
 import { CliUsageError, writeJson } from './shared';
 
 export async function faultsCommand(argv: readonly string[]): Promise<number> {
@@ -32,6 +32,26 @@ export async function resumeCommand(argv: readonly string[]): Promise<number> {
     for (const order of data.blocked) process.stdout.write(`Left out ${order.id}: ${order.message}\n`);
   }
   return 0;
+}
+
+/** Every setting the web console can change, in the shape of daemon.json. */
+export async function settingsCommand(argv: readonly string[]): Promise<number> {
+  const { values, positionals: [raw, ...extra] } = parseArgs({ args: [...argv], allowPositionals: true, strict: true, options: { app: { type: 'string' }, json: { type: 'boolean' } } });
+  if (extra.length) throw new CliUsageError("Usage: shipbox daemon settings [--app <appId>] ['<json change>']");
+  let change: unknown;
+  try {
+    change = raw === undefined ? undefined : JSON.parse(raw);
+  } catch {
+    throw new CliUsageError('The change must be JSON, such as \'{"dispatch":{"maxConcurrentWorkers":2}}\'');
+  }
+  if (change === undefined) {
+    writeJson(await getSettings(values.app));
+    return 0;
+  }
+  if (typeof change !== 'object' || change === null || Array.isArray(change)) throw new CliUsageError('The change must be a JSON object');
+  const result = await changeSettings(change as Record<string, unknown>, values.app);
+  writeJson(result);
+  return result.ok ? 0 : 1;
 }
 
 /** The same actions as the web console, read from the daemon so that a new one needs no change here. */

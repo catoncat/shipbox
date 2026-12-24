@@ -36,7 +36,7 @@ Structural validation runs at parse time and store validation runs before propos
 ## Lifecycle
 
 1. A worker may return `split_proposal` with zero code changes. The parent parks in `needs_human` with the structured plan.
-2. Confirmation calls `apply`: parent enters `coordinating`, children enter `queued`, requirements enter `collected`, links remain attached to existing orders.
+2. The published `split` action, or [automatic recovery](auto-recovery.md) when it is on, calls `apply`: parent enters `coordinating`, children enter `queued`, requirements enter `collected`, links remain attached to existing orders.
 3. Parent convergence is derived from children in the same transition path: active children keep/restore `coordinating`; any blocked child moves the parent to `needs_human`; all children terminal (`shipped` or `dropped`) moves the parent to `ready_review` for final human review. Phase 1 does not auto-close or auto-reply from the parent.
 4. Manual control freezes parent convergence. Reconciler never reclaims `coordinating` parents; for auto-dispatch splits it resumes unstarted queued children after a crash, respecting dependencies and available worker slots.
 5. A parent with unfinished children cannot be terminalized directly. Manual closure and cloud closure are rejected until children finish or are dropped.
@@ -51,12 +51,16 @@ Structural validation runs at parse time and store validation runs before propos
 
 Workers default to implementing the request in the current work order. `split_proposal` is only for genuinely independent delivery units and carries the same fields validated by `parseSplitProposal`. Store-level duplicate checks, plan hashing, and clean-worktree checks also apply before a worker proposal is stored. Prompts include nearby open work orders and collected requirements ranked by title overlap so the worker can choose `link_existing` or avoid duplicates.
 
-## API and CLI
+## API, CLI, MCP and console
 
 - `POST /api/work-orders/:id/split/propose`
 - `POST /api/work-orders/:id/split/apply` with optional `expectedPlanHash`
 - `POST /api/work-orders/:id/split/rollback`
 - `shipbox split <id> --propose <file|-> | --plan <file|-> [--apply] [--plan-hash <hash>] | --rollback`
+- MCP `order_split` saves and applies a plan in one call. `order_act` runs the published `split` and `unsplit` actions.
+- The web console shows a waiting plan with its parts, order and paths, and offers the same two actions. It can also ask the agent for a plan.
+
+The published actions use the validation of `apply` and `rollback`, so a client sees the reason before it asks. A later run that does not propose a split replaces a plan nobody applied.
 
 ## Scheduling and clarification
 

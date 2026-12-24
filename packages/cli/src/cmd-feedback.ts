@@ -10,6 +10,7 @@ import {
   parseRequirementPriority,
   resolveProjectBinding,
 } from '@shipbox/core';
+import { reviewLead } from './daemon-client';
 import { formatFeedbackDetailLines, formatFeedbackListLine } from './feedback-format';
 import { readReply } from './feedback-input';
 import {
@@ -433,6 +434,7 @@ export function printFeedbackHelp(): void {
       '  update <id>   Update status/curation metadata (--status, --kind, --topic|--clear-topic, --priority, --ai-summary, --related-ids, --progress-note, --resolution-note|--note, --commit, --release-note)',
       '  reply <id>    Post an agent/system reply (--body, --role, --status, --progress-note, --quick-reply, --commit, --release-note)',
       '                Retry with the same --idempotency-key. Use --expected-message-id for the last non-system message.',
+      '  review <id> confirm|dismiss  Open a work order for a pending AI report or close it, through the local daemon (--json)',
       '  register-app  Register or update an app on the inbox server (--name, --origin, --key, --reporter-secret)',
       '',
     ].join('\n'),
@@ -449,6 +451,16 @@ export async function runFeedbackCommand(argv: readonly string[]): Promise<numbe
   if (sub === 'get') return runFeedbackGet(rest);
   if (sub === 'update') return runFeedbackUpdate(rest);
   if (sub === 'reply') return runFeedbackReply(rest);
+  if (sub === 'review') {
+    const { values, positionals: [id, decision, ...extra] } = parseArgs({
+      args: rest, allowPositionals: true, strict: true, options: { json: { type: 'boolean', default: false } },
+    });
+    if (!id || !decision || extra.length) throw new CliUsageError('Usage: shipbox feedback review <id> confirm|dismiss [--json]');
+    const data = await reviewLead(id, decision);
+    if (values.json) writeJson(data);
+    else process.stdout.write(`${decision} ${id}\n`);
+    return 0;
+  }
   if (sub === 'register-app') return runFeedbackRegisterApp(rest);
   throw new CliUsageError(`Unknown feedback subcommand '${sub}'. Run 'shipbox feedback --help'.`);
 }

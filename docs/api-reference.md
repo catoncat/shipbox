@@ -92,8 +92,15 @@ Runs over stdio supporting both newline-delimited JSON-RPC and LSP-style `Conten
 | `order_act` | Run any published action, including `ship` and `close`. There is no extra confirmation | `id`, `action`, `text?`, `idempotencyKey?` |
 | `faults_list` | List stopped work orders by cause | `appId?` |
 | `fault_resume` | Resume every work order with one cause | `id` |
+| `order_split` | Split one work order into child orders and start them | `id`, `items`, `mode?` |
+| `lead_review` | Open a work order for a pending assistant finding, or close the finding | `id`, `decision` |
+| `error_resolve` | Mark a runtime error with the same cause as handled | `fingerprint` |
+| `settings_get` | Read the settings in effect, those stored and the available models | `appId?` |
+| `settings_update` | Change pipeline settings and list what the daemon ignored or adjusted | `change`, `appId?` |
 
-The last five tools need a running daemon on the same computer. They read the [published actions](#build-a-console), so an action added to the daemon needs no change here. The CLI equivalents are `shipbox daemon do <id> [action] [text]`, `shipbox daemon faults` and `shipbox daemon resume <faultId>`. `shipbox errors list` and `shipbox errors get <key>` match `errors_list` and `error_get`.
+The last ten tools need a running daemon on the same computer. They read the [published actions](#build-a-console), so an action added to the daemon needs no change here. The CLI equivalents are `shipbox daemon do <id> [action] [text]`, `shipbox daemon faults` and `shipbox daemon resume <faultId>`. `shipbox errors list` and `shipbox errors get <key>` match `errors_list` and `error_get`. The other commands are `shipbox split <id>`, `shipbox feedback review <id> confirm|dismiss`, `shipbox errors resolve <fingerprint>` and `shipbox daemon settings [--app <id>] ['<json change>']`.
+
+`settings_update` has the same reach as the web console, including project commands and automatic shipping. The daemon ignores unknown names and keeps numbers within limits, so read `notSaved`.
 
 ---
 
@@ -153,6 +160,7 @@ Import the types from `@shipbox/daemon/client`. The [example console](../integra
 
 - `GET /api/work-orders/:id` returns `actions`. Each entry has `action`, `path`, `body`, optional `input` and `blocked`. When `blocked` is null, POST `body` plus the `input` fields to `path`. Otherwise show `blocked.message`.
 - Every listed order carries `availableActions`, the names of its unblocked actions. The daemon checks again on execution and refuses with `409` if the order changed.
+- `split` creates the orders of the plan in `workOrder.splitPlan`. `unsplit` removes them while none has started. See [split and merge](split-merge-design.md).
 - `not_applicable` marks an action with nothing to do now. The daemon may still accept a harmless repeat.
 - `issue` classifies the current problem as `{ code, message, providerStatus? }`. `takeover` is `open`, `closed` or null. Do not parse `workerError` or `workerSummary`.
 - `recovery` is the daemon's next automatic step, or null when [automatic recovery](auto-recovery.md) and [automatic checks](auto-check.md) are off or do not apply. A joint request does not change it. `state` is `scheduled`, `checking`, `waiting_main` or `stopped`. `action` is `check` or `start` before a worker ran, then `resume`, `rebuild`, `ship` or `split`, and null once stopped. `cause` is an `issue` code, `unchecked`, `confirmed`, `new_note` or `split_plan`. `attempt` counts automatic runs since a person last acted. `nextAt` is the earliest time. `reason` says why it stopped: `attempts`, `budget`, `stale`, `environment`, `unverifiable`, `edited` or `reverted`.

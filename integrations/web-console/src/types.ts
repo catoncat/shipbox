@@ -23,8 +23,10 @@ export interface Order {
   stage: number;
   state: State;
   label: string;
-  /** 正在做什么、为什么停、接下来会怎样，一句话。 */
+  /** 为什么是这个状态，一个短语。没有要说的就空着。 */
   now: string;
+  /** AI 或系统留下的原文，只在详情里显示。 */
+  note?: string;
   /** 最近一次有动静的时刻。在跑的单是这一轮的开始。 */
   at: number;
   round: number;

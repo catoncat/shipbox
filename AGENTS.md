@@ -50,7 +50,7 @@ Daemon-owned worktrees live under the shipbox state dir (`~/.local/state/shipbox
 Run the gates corresponding to your changes:
 
 ```bash
-bun run lint        # oxlint across packages/, integrations/, scripts/
+bun run lint        # oxlint, then web console text against its glossary
 bun run typecheck   # tsc --noEmit
 bun run build       # builds widget.iife.js, both dashboards, and runs typecheck
 bun run docs:check  # links, skills and public interfaces
@@ -61,5 +61,5 @@ bun run verify:state
 Additional targeted checks:
 - **Widget screenshot capture (`packages/widget/src/capture.ts`)**: `bun run build:widget && bun run test:widget:chrome` (add `-- --allow-missing-chrome` in environments without Chrome).
 - **Metrix.Bar console (`integrations/metrix-bar/`)**: `bun run build:bar && bun test packages/cli/test/metrix-bar-dashboard.test.ts`. **Always reload the live local Metrix.Bar dashboard afterward** via `bun run reload:bar` (uses `$METRIX_BAR_URL` and `$METRIX_BAR_TOKEN` from the environment; never skip reloading or print the token).
-- **Web console (`integrations/web-console/`)**: `bun run build:web && bun test integrations/web-console`. Commit `dashboards/web/` with the source.
+- **Web console (`integrations/web-console/`)**: `bun run build:web && bun test integrations/web-console`. Commit `dashboards/web/` with the source. Before adding or changing any text on the page, read [the glossary](integrations/web-console/GLOSSARY.md) and update it in the same commit when a concept is new or renamed.
 - **Local daemon reload**: Use `shipbox daemon restart --drain` to wait for active work. The default restart can preserve detached workers. Check `/api/health` for the event connection and active workers after restart.

@@ -2,58 +2,28 @@ import { action, createContext, createEffect, createMemo, createOptimisticStore,
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import * as api from './api'
 import { play } from './sound'
+import { stages, verbs, views } from './words'
 import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Place, Rules, Snapshot, Stage, State, Tone } from './types'
 
 export const places: { id: Place; name: string; icon: string }[] = [
-  { id: 'live', name: '现场', icon: 'activity' },
+  { id: 'live', name: '概览', icon: 'activity' },
   { id: 'orders', name: '工单', icon: 'inbox' },
   { id: 'needs', name: '需求池', icon: 'layers' },
-  { id: 'stats', name: '交付', icon: 'chart' },
+  { id: 'stats', name: '统计', icon: 'chart' },
   { id: 'flow', name: '流程', icon: 'flow' }
-]
-export const stages = ['收到', '核实', '判断', '修改', '检查', '并入', '上线']
-export const views: { id: string; name: string; has: State[] }[] = [
-  { id: 'going', name: '在途', has: ['run', 'hand', 'queue', 'heal', 'stuck', 'held'] },
-  { id: 'broken', name: '有故障', has: ['heal', 'stuck'] },
-  { id: 'held', name: '停着', has: ['held'] },
-  { id: 'reply', name: '等回复', has: ['reply'] },
-  { id: 'later', name: '搁置', has: ['later'] },
-  { id: 'done', name: '做完', has: ['done'] },
-  { id: 'all', name: '全部', has: ['run', 'hand', 'queue', 'heal', 'stuck', 'held', 'reply', 'later', 'done'] }
 ]
 export const going = (o: Order) => views[0]!.has.includes(o.state)
 const tones: Record<State, Tone> = { run: 'run', hand: 'run', queue: 'quiet', heal: 'wait', stuck: 'fail', held: 'wait', reply: 'quiet', later: 'quiet', done: 'quiet' }
 export const shipped = (o: Order) => o.label === '已上线'
 export const toneOf = (o: Order): Tone => (shipped(o) ? 'done' : tones[o.state])
 
-export const verbs: Record<WorkOrderAction, { name: string; icon: string; said: string }> = {
-  run: { name: '接着做', icon: 'play', said: '已经接着做了' },
-  handback: { name: '交还给 AI', icon: 'play', said: '已交还，AI 接着做' },
-  ship: { name: '上线', icon: 'up', said: '已经上线' },
-  develop: { name: '按这个做', icon: 'play', said: '已交给流水线' },
-  triage: { name: '重新判断', icon: 'bulb', said: '重新判断过了' },
-  check: { name: '先核实', icon: 'search', said: '核实过了' },
-  digest: { name: '重新整理', icon: 'redo', said: '整理好了' },
-  research: { name: '先查清楚怎么做', icon: 'search', said: '查清楚了' },
-  note: { name: '告诉 AI 怎么做', icon: 'message', said: '已转告 AI' },
-  reply: { name: '回复', icon: 'message', said: '已回复' },
-  takeover: { name: '我来接手', icon: 'user', said: '已打开接手窗口' },
-  follow_up: { name: '到窗口里聊', icon: 'user', said: '已打开窗口' },
-  to_requirement: { name: '转进需求池', icon: 'layers', said: '已转进需求池' },
-  to_feedback: { name: '转回工单', icon: 'inbox', said: '已转回工单' },
-  wake: { name: '放回来做', icon: 'redo', said: '已放回来' },
-  close: { name: '标为已解决', icon: 'check', said: '已标为解决' },
-  defer: { name: '先搁置', icon: 'pause', said: '已搁置' },
-  cancel: { name: '中止', icon: 'x', said: '已中止' },
-  drop: { name: '不处理', icon: 'ban', said: '已关闭' }
-}
 const orderMenu: WorkOrderAction[] = ['run', 'handback', 'ship', 'triage', 'takeover', 'to_requirement', 'wake', 'defer', 'close', 'cancel', 'drop']
 const needMenu: WorkOrderAction[] = ['digest', 'research', 'check', 'follow_up', 'to_feedback', 'wake', 'defer', 'drop']
 /** 能做什么由守护进程说了算，这里只排顺序。说话另有输入框。 */
 export const menuFor = (o: Order) => orderMenu.filter((name) => o.can.includes(name))
 export const menuForNeed = (n: Need) => needMenu.filter((name) => n.can.includes(name))
 export const verbFor = (o: Order, name: WorkOrderAction) =>
-  name !== 'run' ? verbs[name].name : o.state === 'done' ? '返工' : o.state === 'reply' ? '不等了，直接做' : o.state === 'held' ? '开始做' : o.fault ? '只试这一单' : verbs.run.name
+  name !== 'run' ? verbs[name].name : o.state === 'done' ? '返工' : o.state === 'reply' ? '直接开始' : o.state === 'held' ? '开始处理' : o.fault ? '重试此工单' : verbs.run.name
 
 /** 走到哪一步，由所在环节和状态推出来。没有单独核实过的单，核实那一格空着。 */
 export function railOf(o: Order): Stage[] {
@@ -76,9 +46,9 @@ export function span(sec: number) {
 }
 export function since(at: number, now: number) {
   const min = Math.floor(Math.max(0, now - at) / 60_000)
-  return min < 1 ? '刚刚' : min < 60 ? `${min} 分前` : min < 1440 ? `${Math.floor(min / 60)} 小时前` : `${Math.floor(min / 1440)} 天前`
+  return min < 1 ? '刚刚' : min < 60 ? `${min} 分钟前` : min < 1440 ? `${Math.floor(min / 60)} 小时前` : `${Math.floor(min / 1440)} 天前`
 }
-export const until = (at: number, now: number) => (at <= now ? '马上' : at - now < 60_000 ? `${Math.ceil((at - now) / 1000)} 秒后` : at - now < 7_200_000 ? `${Math.ceil((at - now) / 60_000)} 分后` : `${Math.round((at - now) / 3_600_000)} 小时后`)
+export const until = (at: number, now: number) => (at <= now ? '即将' : at - now < 60_000 ? `${Math.ceil((at - now) / 1000)} 秒后` : at - now < 7_200_000 ? `${Math.ceil((at - now) / 60_000)} 分钟后` : `${Math.round((at - now) / 3_600_000)} 小时后`)
 /** 今天只写钟点，再早就带上日期。 */
 export function clock(at: number) {
   const d = new Date(at)
@@ -91,7 +61,7 @@ interface Read<T> { item?: T; error?: string }
 const phone = matchMedia('(width < 44rem)')
 const urgency: State[] = ['run', 'hand', 'queue', 'stuck', 'heal', 'held', 'reply', 'later', 'done']
 const slow = new Set<WorkOrderAction>(['digest', 'research', 'check', 'triage', 'ship'])
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : '没有完成，请重试')
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
 const read = async <T,>(work: Promise<T>): Promise<Read<T>> => { try { return { item: await work } } catch (error) { return { error: messageOf(error) } } }
 const nothing: Snapshot = { orders: [], faults: [], needs: [], apps: [], health: { version: '', connected: false, draining: false, healing: false } }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -179,7 +149,7 @@ function createConsole() {
   }
   const reload = () => { void refresh(board); void refresh(opening); void refresh(needing) }
   /** 执行一次写操作，点下去就说正在做，失败时说清原因。守护进程有话要说，就用它的话。 */
-  async function attempt(work: () => Promise<unknown>, done?: Notice, doing = '正在处理') {
+  async function attempt(work: () => Promise<unknown>, done?: Notice, doing = '处理中') {
     if (done) say({ text: doing, busy: true })
     try {
       const told = await work()
@@ -203,7 +173,7 @@ function createConsole() {
   })
   async function run(id: string, name: WorkOrderAction, text?: string) {
     setBusy((b) => ({ ...b, [id]: name }))
-    const ok = await attempt(() => send(id, name, text), { text: verbs[name].said }, name === 'ship' ? '正在上线，要一会儿' : slow.has(name) ? '交给 AI 了，要一会儿' : undefined)
+    const ok = await attempt(() => send(id, name, text), { text: verbs[name].said }, name === 'ship' ? '上线中' : slow.has(name) ? 'AI 处理中' : undefined)
     setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }
@@ -211,12 +181,12 @@ function createConsole() {
   const runAll = (ids: string[], name: WorkOrderAction) => attempt(async () => {
     const failed: string[] = []
     for (const id of ids) await send(id, name).catch((error: unknown) => { failed.push(messageOf(error)) })
-    if (failed.length) throw new Error(`${failed.length} 单没有完成：${failed[0]}`)
-  }, { text: `${ids.length} 单${verbs[name].said}` })
-  const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: '已经接着做了' })
+    if (failed.length) throw new Error(`${failed.length} 个工单操作失败：${failed[0]}`)
+  }, { text: `${ids.length} 个工单${verbs[name].said}` })
+  const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: '已开始恢复' })
   const start = (n: Need) => { const { id } = n; setNeedOpen(false); return attempt(() => api.act(id, 'develop'), { text: verbs.develop.said, follow: id }) }
   const review = async (lead: Lead, decision: 'confirm' | 'dismiss') => {
-    const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? '已开单' : '已关掉' })
+    const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? '已创建工单' : '已关闭' })
     void refresh(waiting)
     return ok
   }
@@ -226,7 +196,7 @@ function createConsole() {
     yield api.save(where, patch, was)
     void refresh(ruling)
   })
-  const change = (patch: Patch, said = '已保存，下一单生效') => {
+  const change = (patch: Patch, said = '已保存') => {
     const was = untrack(() => ruling.item)
     return was ? attempt(() => save(patch, untrack(app), was).then(() => undefined), { text: said }) : Promise.resolve(false)
   }

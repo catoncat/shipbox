@@ -52,6 +52,7 @@ export interface RequirementsBriefInput {
 
 const DIGEST_INSTRUCTIONS = `整理需求，NEVER invoke tools。只读反馈和附件，不写代码、不派单、不追问。仅返回 JSON。
 {"topic":"最多30字的分类，不明填null","priority":"high|medium|low","aiSummary":"400字内概括诉求、各人补充（署名）、附件线索、待决策点与已有方案","relatedIds":[]}
+aiSummary 直接显示给负责人，用来做决定：先写诉求，再逐条写待决策点。用产品里的说法，不写文件名、字段名、提交号、工单编号和查证过程。
 阻碍工作或多人共识为 high，一般改进 medium，初步想法 low。最多关联下文其他工单的10个 ID。`;
 
 function related(digest: RequirementsDigestResponse | null | undefined, selfId?: string) {

@@ -10,13 +10,13 @@ export function Settings() {
   return (
     <>
       <p class="menu-title">Shipbox</p>
-      <div class="cell"><span>Shipbox</span><b class={c.offline() ? 'fail' : 'ok'}>{c.offline() ? '没有连上' : c.health().draining ? '等在跑的单做完' : c.health().version}</b></div>
-      <div class="cell"><span>收件箱</span><b class={c.offline() ? '' : c.health().connected ? 'ok' : 'fail'}>{c.offline() ? '—' : c.health().connected ? '实时连接' : '没有连上'}</b></div>
+      <div class="cell"><span>Shipbox</span><b class={c.offline() ? 'fail' : 'ok'}>{c.offline() ? '未连接' : c.health().draining ? '等待重启' : c.health().version}</b></div>
+      <div class="cell"><span>收件箱</span><b class={c.offline() ? '' : c.health().connected ? 'ok' : 'fail'}>{c.offline() ? '—' : c.health().connected ? '已连接' : '未连接'}</b></div>
       <div class="cell"><span>外观</span>
-        <Segments<Look> label="外观" value={c.look()} options={[['auto', '自动'], ['light', '浅色'], ['dark', '深色']]} onPick={c.setLook} />
+        <Segments<Look> label="外观" value={c.look()} options={[['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onPick={c.setLook} />
       </div>
-      <Show when={c.installer()}><button type="button" class="item" data-close onClick={c.install}><Icon name="install" size={17} /><span>装成应用<small>单独一个窗口，图标上有数字</small></span></button></Show>
-      <button type="button" class="item" data-close disabled={!!c.offline() || c.health().draining} onClick={() => c.attempt(api.restart, { text: '会等在跑的单做完再重启' })}><Icon name="redo" size={17} /><span>重启<small>等在跑的单做完</small></span></button>
+      <Show when={c.installer()}><button type="button" class="item" data-close onClick={c.install}><Icon name="install" size={17} /><span>安装应用</span></button></Show>
+      <button type="button" class="item" data-close disabled={!!c.offline() || c.health().draining} onClick={() => c.attempt(api.restart, { text: '当前任务完成后重启' })}><Icon name="redo" size={17} /><span>重启 Shipbox<small>当前任务完成后执行</small></span></button>
     </>
   )
 }
@@ -47,11 +47,11 @@ export const Board = (props: { name: string; class?: string; title: JSX.Element;
       <Loading><AppMenu /></Loading>
       <SettingsButton />
     </header>
-    <div class="scroll"><Loading fallback={<div class="empty slow">正在读取</div>}>{props.children}</Loading></div>
+    <div class="scroll"><Loading fallback={<div class="empty slow">加载中</div>}>{props.children}</Loading></div>
   </section>
 )
 
-/** 只有需求池会显示数字：那里是唯一等你的地方。 */
+/** 只有需求池显示数字：那里的问题需要负责人回答。 */
 function Badge(props: { place: Place }) {
   const c = useConsole()
   const count = () => (props.place === 'needs' ? c.asking() : 0)
@@ -70,7 +70,7 @@ export function Sidebar() {
         </button>
       ))}
       <span class="grow" />
-      <Menu label="连接和外观" class="link" side="up" trigger={<><span class={['pulse', { off: lost() }]} /><span>{c.offline() ? '没有连上' : c.health().connected ? '已连接' : '收件箱断了'}</span></>}><Settings /></Menu>
+      <Menu label="连接和外观" class="link" side="up" trigger={<><span class={['pulse', { off: lost() }]} /><span>{c.offline() ? '未连接' : c.health().connected ? '已连接' : '收件箱未连接'}</span></>}><Settings /></Menu>
     </nav>
   )
 }
@@ -96,7 +96,7 @@ export function Offline() {
     <Show when={c.offline()}>
       <div class="offline" role="alert">
         <Icon name="alert" size={18} />
-        <p><b>{c.offline()}</b><small>{c.loaded() ? '现在看到的是断开前的内容，连上会自己更新' : '启动以后会自己连上'}</small></p>
+        <p><b>{c.offline()}</b><small>{c.loaded() ? '显示的是断开前的内容' : '启动后自动连接'}</small></p>
         <button type="button" class="plain" onClick={() => { void navigator.clipboard?.writeText(command); c.say({ text: '已复制启动命令' }) }}><code>{command}</code></button>
         <button type="button" class="primary" onClick={c.reload}>重新连接</button>
       </div>

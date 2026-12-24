@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
-import { useConsole, verbs, views } from './state'
+import { useConsole } from './state'
+import { verbs, views } from './words'
 import { Board } from './shell'
 import { Table } from './table'
 import type { Order, Source } from './types'
@@ -8,7 +9,7 @@ import { Icon, Menu } from './ui'
 
 const sources: Source[] = ['反馈', '报错', '线索', '拆分', '需求']
 const sorts: [string, string, (a: Order, b: Order) => number][] = [
-  ['', '按进展', () => 0], ['at', '最近有动静', (a, b) => b.at - a.at], ['cost', '花费最多', (a, b) => b.cost - a.cost], ['round', '轮次最多', (a, b) => b.round - a.round]
+  ['', '按进度', () => 0], ['at', '最近更新', (a, b) => b.at - a.at], ['cost', '费用最高', (a, b) => b.cost - a.cost], ['round', '轮次最多', (a, b) => b.round - a.round]
 ]
 
 function Desk() {
@@ -30,7 +31,7 @@ function Desk() {
   return (
     <>
       <div class="tools">
-        <label class="search"><Icon name="search" size={16} /><input id="search" type="search" placeholder="标题、提交人、编号" aria-label="搜索工单" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} /></label>
+        <label class="search"><Icon name="search" size={16} /><input id="search" type="search" placeholder="搜索标题、提交人、编号" aria-label="搜索工单" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} /></label>
         <div class="buckets" role="group" aria-label="状态">
           <For each={views}>{(v) => <button type="button" aria-pressed={!query() && view() === v.id ? 'true' : 'false'} onClick={() => { setQuery(''); setPicks([]); setView(v.id) }}>{v.name}<small>{inView(v.id).filter((o) => !o.split).length}</small></button>}</For>
         </div>
@@ -42,12 +43,12 @@ function Desk() {
           <For each={sorts}>{(s) => <button type="button" class="item" data-close onClick={() => setSort(s[0])}><span>{s[1]}</span><Show when={sort() === s[0]}><Icon name="check" size={16} /></Show></button>}</For>
         </Menu>
       </div>
-      <Show when={list().length} fallback={<div class="empty"><Icon name={query() ? 'search' : 'check'} size={30} /><b>{query() ? '没有找到' : '没有这样的单'}</b></div>}>
+      <Show when={list().length} fallback={<div class="empty"><Icon name={query() ? 'search' : 'check'} size={30} /><b>{query() ? '无搜索结果' : '暂无工单'}</b></div>}>
         <Table orders={list()} picks={picks()} onPick={flip} />
       </Show>
       <Show when={picks().length}>
         <div class="bulk" role="group" aria-label="批量操作">
-          <b>选了 {picks().length} 单</b>
+          <b>已选 {picks().length} 个</b>
           <For each={['run', 'defer', 'drop'] as WorkOrderAction[]}>{(name) => <button type="button" class="plain" disabled={!able(name).length} onClick={() => all(name)}>{verbs[name].name}<Show when={able(name).length && able(name).length < picks().length}> {able(name).length}</Show></button>}</For>
           <button type="button" class="round" aria-label="取消选择" onClick={() => setPicks([])}><Icon name="x" size={16} /></button>
         </div>

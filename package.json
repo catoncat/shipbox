@@ -31,7 +31,7 @@
     "build": "bun run build:widget && bun run build:bar && bun run build:web && bun run typecheck",
     "dev:server": "bun --watch packages/server/src/main.ts",
     "install:local": "bun run scripts/install-local.ts",
-    "lint": "oxlint -c .oxlintrc.json packages integrations scripts",
+    "lint": "oxlint -c .oxlintrc.json packages integrations scripts && bun scripts/check-copy.ts",
     "test:widget:chrome": "node scripts/test-widget-chrome.mjs"
   },
   "dependencies": {

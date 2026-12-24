@@ -8,7 +8,7 @@ The page has no rights of its own. It calls the same [daemon control API](../../
 
 ## Install it as an app
 
-Chrome and Edge offer **装成应用** in the connection menu at the bottom of the sidebar. In Safari on a Mac, choose File › Add to Dock. The app has its own window, and its icon shows how many requirements wait for an answer.
+Chrome and Edge offer **安装应用** in the connection menu at the bottom of the sidebar. In Safari on a Mac, choose File › Add to Dock. The app has its own window, and its icon shows how many requirements wait for an answer.
 
 The page opens even while Shipbox is stopped and shows how to start it. Only the files of the page are kept in the browser. Orders and feedback are never stored there.
 
@@ -36,7 +36,9 @@ Set `SHIPBOX_DAEMON_URL` to use a daemon on another port. The stack is Solid 2 w
 | File | Purpose |
 | --- | --- |
 | `src/api.ts` | HTTP requests |
-| `src/adapt.ts` | Turns daemon facts into the words and states on the page |
+| `src/adapt.ts` | Turns daemon facts into the states on the page |
+| `src/words.ts` | Names every daemon code on the page |
+| `GLOSSARY.md` | One term per concept, checked by `bun run lint` |
 | `src/rules.ts` | Converts between the flow chart and `daemon.json` |
 | `src/state.tsx` | One shared poll, the open order and the actions |
 | `public/sw.js` | Opens the page while the daemon is stopped |

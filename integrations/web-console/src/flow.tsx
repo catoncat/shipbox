@@ -12,57 +12,57 @@ type Field =
   | { kind: 'text'; key: Text; name: string; note: string; hint: string; must?: boolean }
 interface Node { id: string; name: string; icon: string; stage?: number; small?: boolean; about: string; line: (r: Rules) => string; off?: (r: Rules) => boolean; fields: Field[]; fix: [string, string][] }
 
-const agents: Record<Rules['runner'], string> = { claude: 'Claude Code', codex: 'Codex', 'agy-acp': 'agy', command: '自己的命令', 'amp-orb': 'Amp', pi: 'pi' }
+const agents: Record<Rules['runner'], string> = { claude: 'Claude Code', codex: 'Codex', 'agy-acp': 'agy', command: '自定义命令', 'amp-orb': 'Amp', pi: 'pi' }
 const nameOf = (r: Rules, model: string) => r.models.find((m) => m.id === model)?.name ?? model
 const nodes: Node[] = [
-  { id: 'in', name: '收到', icon: 'inbox', stage: 0, about: '反馈从这里进来，同一件事只开一张单。', line: () => '同一件事只开一单',
-    fields: [{ kind: 'flip', key: 'append', name: '接着原来的窗口做', on: '同一件事的新反馈，交给已经开着的窗口', off: '每次都从头判断' }], fix: [['收件箱断线', '连上后从上次读到的地方接着收，不会漏']] },
-  { id: 'check', name: '核实', icon: 'search', stage: 1, about: '报错、AI 自己发现的线索和判断不了的单，先看是不是真的，再往下走。', line: (r) => (r.checking ? '自动对照代码' : r.on.autoCheck ? '要先打开判断' : '等你确认'), off: (r) => !r.checking,
-    fields: [{ kind: 'flip', key: 'autoCheck', name: '自动核实', on: '属实就开工，不属实附上依据关掉，牵涉权限或金额的进需求池。要同时打开「让 AI 判断」', off: '线索、报错和判断不了的单都等你看' }],
-    fix: [['核实三次都没做成', '停下来等你'], ['额度用完或断线', '等一会儿再核实，不算次数'], ['说不属实，但拿不出代码依据', '不关掉，交给 AI 先复现']] },
-  { id: 'judge', name: '判断', icon: 'bulb', stage: 2, about: '看懂这件事，写清做到什么算好，再决定往哪走。', line: (r) => (r.on.judge ? nameOf(r, r.pick.triage) : '停在这里等你'), off: (r) => !r.on.judge,
+  { id: 'in', name: '接收', icon: 'inbox', stage: 0, about: '接收反馈，合并重复内容', line: () => '自动合并重复反馈',
+    fields: [{ kind: 'flip', key: 'append', name: '沿用已有会话', on: '相同问题的新反馈发送到已打开的会话', off: '每条反馈单独分诊' }], fix: [['收件箱断开', '重新连接后继续接收']] },
+  { id: 'check', name: '核实', icon: 'search', stage: 1, about: '对照代码核实报错和线索', line: (r) => (r.checking ? '自动核实' : r.on.autoCheck ? '需开启自动分诊' : '手动核实'), off: (r) => !r.checking,
+    fields: [{ kind: 'flip', key: 'autoCheck', name: '自动核实', on: '属实则开发，不属实则关闭，涉及权限或金额则移至需求池', off: '手动核实' }],
+    fix: [['核实失败 3 次', '停止，等待处理'], ['额度不足或网络异常', '稍后重试，不计次数'], ['不属实但缺少代码依据', '由 AI 复现后处理']] },
+  { id: 'judge', name: '分诊', icon: 'bulb', stage: 2, about: '确定处理方式和验收标准', line: (r) => (r.on.judge ? nameOf(r, r.pick.triage) : '手动分诊'), off: (r) => !r.on.judge,
     fields: [
-      { kind: 'flip', key: 'judge', name: '让 AI 判断', on: '收到就判断，决定修、回复还是关掉', off: '只记下来通知你，不花模型的钱' },
-      { kind: 'pick', key: 'triage', name: '用哪个模型' },
-      { kind: 'flip', key: 'answer', name: '直接回复提交人', on: '问用法的直接答，缺信息的去追问', off: '需要回复的都留着' },
-      { kind: 'flip', key: 'noise', name: '关掉无效反馈', on: '误触和测试直接关', off: '都留着，等你看' },
-      { kind: 'flip', key: 'shots', name: '看截图', on: '判断时一起看截图', off: '只看文字，省一点钱' },
-      { kind: 'text', key: 'extra', name: '额外嘱咐', note: '每次判断都会带上这句话', hint: '比如：金额相关的一律进需求池' }], fix: [['判断超时或没答出来', '隔一会儿再判断一次']] },
-  { id: 'fix', name: '修改', icon: 'wrench', stage: 3, about: '每张单在自己的一份代码里改，互不影响。', line: (r) => `${agents[r.runner]} · 同时 ${r.num.workers} 单`, off: (r) => !r.on.fixBugs && !r.on.improve,
+      { kind: 'flip', key: 'judge', name: '自动分诊', on: '收到反馈后自动分诊', off: '仅通知，不调用模型' },
+      { kind: 'pick', key: 'triage', name: '分诊模型' },
+      { kind: 'flip', key: 'answer', name: '自动回复', on: '自动解答用法、追问缺失信息', off: '手动回复' },
+      { kind: 'flip', key: 'noise', name: '自动关闭无效反馈', on: '自动关闭误触和测试反馈', off: '手动关闭' },
+      { kind: 'flip', key: 'shots', name: '识别截图', on: '分诊时识别截图', off: '仅使用文字' },
+      { kind: 'text', key: 'extra', name: '附加提示词', note: '每次分诊时附加', hint: '例如：金额相关的反馈移至需求池' }], fix: [['分诊超时或无结果', '自动重试 1 次']] },
+  { id: 'fix', name: '开发', icon: 'wrench', stage: 3, about: '在独立的代码目录中开发', line: (r) => `${agents[r.runner]} · 并行 ${r.num.workers}`, off: (r) => !r.on.fixBugs && !r.on.improve,
     fields: [
-      { kind: 'flip', key: 'fixBugs', name: '自动修故障', on: '判断清楚的故障直接改', off: '故障停在这里，等你点开始' },
-      { kind: 'flip', key: 'improve', name: '自动做小改进', on: '说得清楚的改进直接做', off: '改进停在这里，等你点开始' },
-      { kind: 'pick', key: 'runner', name: '用哪个 Agent' },
-      { kind: 'pick', key: 'bug', name: '修故障的模型' }, { kind: 'pick', key: 'improve', name: '做改进的模型' },
-      { kind: 'pick', key: 'light', name: '简单的单', none: '和其他单一样' }, { kind: 'pick', key: 'heavy', name: '难的单和重做', none: '和其他单一样' },
-      { kind: 'num', key: 'workers', name: '同时做几单', unit: '单', min: 1, max: 10 }, { kind: 'num', key: 'timeout', name: '一轮最多多久', unit: '分', min: 5, max: 120, step: 5 },
-      { kind: 'text', key: 'setup', name: '装依赖的命令', note: '每份代码开始前先跑', hint: '例如 bun install' }],
-    fix: [['额度用完', '等着，到点先放一单去试，通了再放其余的'], ['连接断了', '等一会儿在原处接着做，每多断一次就等得更久'], ['装不上依赖', '网络问题就等着再装；缺命令或要登录就停下来告诉你'], ['试了几次还不行', '留底后从最新主线重做一次，换难单的模型']] },
-  { id: 'test', name: '检查', icon: 'check', stage: 4, about: '跑项目自己的检查，再决定能不能交付。', line: (r) => (!r.text.verify ? '没有检查命令' : r.on.review ? '检查 + 复查' : '只跑检查'),
+      { kind: 'flip', key: 'fixBugs', name: '自动修复缺陷', on: '分诊后自动开始', off: '手动开始' },
+      { kind: 'flip', key: 'improve', name: '自动开发小改进', on: '分诊后自动开始', off: '手动开始' },
+      { kind: 'pick', key: 'runner', name: 'Agent' },
+      { kind: 'pick', key: 'bug', name: '缺陷修复模型' }, { kind: 'pick', key: 'improve', name: '小改进模型' },
+      { kind: 'pick', key: 'light', name: '简单工单模型', none: '默认' }, { kind: 'pick', key: 'heavy', name: '复杂工单模型', none: '默认' },
+      { kind: 'num', key: 'workers', name: '并行工单数', unit: '个', min: 1, max: 10 }, { kind: 'num', key: 'timeout', name: '单轮时限', unit: '分钟', min: 5, max: 120, step: 5 },
+      { kind: 'text', key: 'setup', name: '依赖安装命令', note: '开发前执行', hint: '例如 bun install' }],
+    fix: [['额度不足', '等待后重试 1 个工单，成功后恢复其余'], ['模型响应中断', '稍后从中断处继续'], ['依赖安装失败', '网络问题自动重试，其余停止并提示'], ['多次失败', '基于最新主分支重做，使用复杂工单模型']] },
+  { id: 'test', name: '检查', icon: 'check', stage: 4, about: '执行项目检查和 AI 复查', line: (r) => (!r.text.verify ? '未设置检查命令' : r.on.review ? '检查和 AI 复查' : '仅检查'),
     fields: [
-      { kind: 'text', key: 'verify', name: '检查命令', note: '不通过就不会往下走', hint: '例如 bun run check', must: true },
-      { kind: 'flip', key: 'review', name: '换个 AI 复查', on: '改到权限、数据库或依赖时，另一个 AI 再看一遍', off: '不复查，只看检查结果' }, { kind: 'pick', key: 'review', name: '复查的模型' }],
-    fix: [['复查发现问题', '退回原来的会话改，改完重新检查'], ['复查没跑完', '对同一份改动再查，最多 3 次']] },
-  { id: 'merge', name: '并入', icon: 'merge', stage: 5, about: '把改动并进主线。并入和上线用同一个开关。', line: (r) => (r.on.autoShip ? '通过就并入' : '停在这里等你'), off: (r) => !r.on.autoShip,
-    fields: [{ kind: 'flip', key: 'autoShip', name: '自动并入和上线', on: '检查通过就直接并入并发布', off: '改好的单停在这里，等你点上线' }], fix: [['和别人的改动冲突', '先在原会话里解，解不开就从最新主线重做'], ['主线自己坏了', '等主线修好，先放一单去试']] },
-  { id: 'ship', name: '上线', icon: 'up', stage: 6, about: '发布，然后确认线上真的是新版。', line: (r) => (r.text.live ? '发布后确认版本' : '没法确认版本'),
+      { kind: 'text', key: 'verify', name: '检查命令', note: '通过后才能合并', hint: '例如 bun run check', must: true },
+      { kind: 'flip', key: 'review', name: 'AI 复查', on: '改动涉及权限、数据库或依赖时复查', off: '仅执行检查命令' }, { kind: 'pick', key: 'review', name: '复查模型' }],
+    fix: [['复查未通过', '在原会话中修改后重新检查'], ['复查未完成', '自动重试，最多 3 次']] },
+  { id: 'merge', name: '合并', icon: 'merge', stage: 5, about: '合并到主分支', line: (r) => (r.on.autoShip ? '自动合并' : '手动上线'), off: (r) => !r.on.autoShip,
+    fields: [{ kind: 'flip', key: 'autoShip', name: '自动合并和上线', on: '检查通过后自动合并和上线', off: '手动上线' }], fix: [['代码合并冲突', '在原会话中解决，失败则基于最新主分支重做'], ['主分支检查未通过', '主分支恢复后自动重试']] },
+  { id: 'ship', name: '上线', icon: 'up', stage: 6, about: '部署并确认线上版本', line: (r) => (r.text.live ? '部署后确认版本' : '未设置版本查询'),
     fields: [
-      { kind: 'text', key: 'ship', name: '发布命令', note: '并入后运行。空着就用项目里的 deploy 脚本，都没有就只推送代码', hint: '例如 bun run deploy' },
-      { kind: 'text', key: 'live', name: '查线上版本的命令', note: '发布中断时，靠它确认有没有发出去', hint: '例如 curl -s https://example.com/version', must: true }],
-    fix: [['发布命令报错', '网络问题就重试；看不懂的再发一次，还不行让 AI 读日志'], ['发到一半断了', '先查线上版本，确认没发出去才重发。查不了就停下来告诉你']] },
-  { id: 'need', name: '需求池', icon: 'layers', small: true, about: '牵涉取舍、权限或收钱的事，由你来定。', line: () => '要你定的事', fields: [], fix: [] },
-  { id: 'split', name: '拆单', icon: 'split', small: true, about: '一张单里有几件能分开验收的事，就拆成几张，按先后顺序做。', line: (r) => (r.on.recover ? '大单自动拆' : '拆法等你点头'), off: (r) => !r.on.recover, fields: [], fix: [['拆完后前一单没做成', '后面的单先等着，不会硬做']] },
-  { id: 'reply', name: '回复', icon: 'message', small: true, about: '用法直接答，缺信息就追问。提交人补充后重新判断。', line: (r) => (r.on.answer ? '答用法、追问' : '等你回复'), off: (r) => !r.on.answer, fields: [], fix: [] },
-  { id: 'close', name: '关闭', icon: 'ban', small: true, about: '误触和测试不开工，直接关掉。关掉的单在「做完」里还能找到。', line: (r) => (r.on.noise ? '误触和测试' : '等你关'), off: (r) => !r.on.noise, fields: [], fix: [] },
-  { id: 'tell', name: '通知', icon: 'bell', small: true, about: '上线后告诉提交人。他说还不对，这张单会重新打开。', line: () => '告诉提交人', fields: [], fix: [] },
-  { id: 'heal', name: '出错时自己恢复', icon: 'redo', small: true, about: '哪一环停下，就按那一环的办法接着做。次数和花费都有上限，不会一直花钱。', line: (r) => (r.on.recover ? `每单最多自动花 ¥${r.num.budget}` : '停下的单都等你'), off: (r) => !r.on.recover,
+      { kind: 'text', key: 'ship', name: '部署命令', note: '合并后执行，留空则使用项目的 deploy 脚本', hint: '例如 bun run deploy' },
+      { kind: 'text', key: 'live', name: '版本查询命令', note: '用于确认部署结果', hint: '例如 curl -s https://example.com/version', must: true }],
+    fix: [['部署失败', '自动重试，仍失败则由 AI 分析日志'], ['部署中断', '确认未上线后重新部署，无法确认则停止']] },
+  { id: 'need', name: '需求池', icon: 'layers', small: true, about: '需要负责人决定的需求', line: () => '待确认的需求', fields: [], fix: [] },
+  { id: 'split', name: '拆分', icon: 'split', small: true, about: '将可独立验收的内容拆为子工单，按顺序处理', line: (r) => (r.on.recover ? '自动拆分' : '确认后拆分'), off: (r) => !r.on.recover, fields: [], fix: [['前置子工单未完成', '后续子工单等待']] },
+  { id: 'reply', name: '回复', icon: 'message', small: true, about: '解答用法，追问缺失信息', line: (r) => (r.on.answer ? '自动回复' : '手动回复'), off: (r) => !r.on.answer, fields: [], fix: [] },
+  { id: 'close', name: '关闭', icon: 'ban', small: true, about: '关闭误触和测试反馈', line: (r) => (r.on.noise ? '自动关闭' : '手动关闭'), off: (r) => !r.on.noise, fields: [], fix: [] },
+  { id: 'tell', name: '通知', icon: 'bell', small: true, about: '上线后通知提交人，提交人可重新打开工单', line: () => '通知提交人', fields: [], fix: [] },
+  { id: 'heal', name: '自动恢复', icon: 'redo', small: true, about: '在次数和费用上限内自动恢复异常工单', line: (r) => (r.on.recover ? `单个工单上限 ¥${r.num.budget}` : '手动恢复'), off: (r) => !r.on.recover,
     fields: [
-      { kind: 'flip', key: 'recover', name: '停下的单自动接着做', on: '等一会儿、换个办法或从头重做，直到做完或到上限', off: '停下的单都等你来点' },
-      { kind: 'num', key: 'budget', name: '每单最多自动花', note: '所有单一天合计最多花它的 5 倍', unit: '元', min: 5, max: 100, step: 5 },
-      { kind: 'flip', key: 'heal', name: '查 Shipbox 自己的问题', on: '恢复不了时，开一个窗口查是不是 Shipbox 坏了', off: '不查，只在现场标出来' },
-      { kind: 'flip', key: 'repair', name: '修好 Shipbox 并重启', on: '改 Shipbox 自己的代码，全部检查通过才换上，不行就退回', off: '只查原因，不改 Shipbox' },
-      { kind: 'num', key: 'launches', name: '一小时最多查几次', unit: '次', min: 1, max: 10 }],
-    fix: [['改动已被撤回，或者你改过代码', '不自动动它，停下来告诉你'], ['说不清有没有上线', '不重复发布']] }
+      { kind: 'flip', key: 'recover', name: '自动恢复', on: '自动重试或重做', off: '手动恢复' },
+      { kind: 'num', key: 'budget', name: '单个工单费用上限', note: '每日总上限为该值的 5 倍', unit: '元', min: 5, max: 100, step: 5 },
+      { kind: 'flip', key: 'heal', name: 'Shipbox 自检', on: '无法恢复时检查 Shipbox 自身问题', off: '仅显示异常' },
+      { kind: 'flip', key: 'repair', name: '自动修复 Shipbox', on: '检查通过后更新并重启，失败则回退', off: '仅分析原因' },
+      { kind: 'num', key: 'launches', name: '每小时自检上限', unit: '次', min: 1, max: 10 }],
+    fix: [['改动已回退或代码被修改', '停止，等待处理'], ['上线结果未确认', '不重复部署']] }
 ]
 /** 这几项写给所有项目，不能只改一个项目。 */
 const shared: string[] = ['heal', 'repair', 'launches']
@@ -138,7 +138,7 @@ function Chart(props: { rules: Rules }) {
   const place = ([left, top, w, h]: Box) => ({ left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` })
   const here = (n: Node) => (n.stage === undefined ? [] : c.sorted(c.inApp().filter((o) => going(o) && !o.split && o.stage === n.stage)))
   const count = (n: Node) => (n.id === 'check' ? c.leads().length : n.id === 'need' ? c.needs().length : n.id === 'reply' ? c.inApp().filter((o) => o.state === 'reply').length : 0)
-  /** 停住的故障排在前面。 */
+  /** 已停止的异常排在前面。 */
   const fault = (n: Node) => c.faults().filter((f) => n.stage !== undefined && f.stage === n.stage).sort((a, b) => Number(b.state === 'stopped') - Number(a.state === 'stopped'))[0]
   const tone = (n: Node) => { const f = fault(n); return f ? (f.state === 'stopped' ? 'fail' : 'wait') : '' }
   const moving = (id: string) => here(byId(id)).some((o) => o.live)
@@ -172,11 +172,11 @@ function Row(props: { field: Field; rules: Rules }) {
   const mark = f.kind === 'pick' && (f.key === 'improve' || f.key === 'review') ? `${f.key}-model` : f.key
   const own = () => !!c.app() && r().own.includes(mark)
   const locked = () => !!c.app() && shared.includes(f.key)
-  const Name = () => <strong>{f.name}<Show when={own()}><em class="own">这个项目单独设置</em></Show><Show when={locked()}><em class="own">所有项目共用</em></Show></strong>
-  if (f.kind === 'flip') return <div class="line-row"><span><Name /><small>{r().on[f.key] ? f.on : f.off}</small></span><Switch label={f.name} on={r().on[f.key]} onFlip={(on) => c.change({ on: { [f.key]: on } }, on ? '已打开' : '已关掉')} /></div>
+  const Name = () => <strong>{f.name}<Show when={own()}><em class="own">项目设置</em></Show><Show when={locked()}><em class="own">全局设置</em></Show></strong>
+  if (f.kind === 'flip') return <div class="line-row"><span><Name /><small>{r().on[f.key] ? f.on : f.off}</small></span><Switch label={f.name} on={r().on[f.key]} onFlip={(on) => c.change({ on: { [f.key]: on } }, on ? '已开启' : '已关闭')} /></div>
   if (f.kind === 'pick') {
     const from = () => (f.key === 'runner' ? Object.entries(agents).map(([id, name]) => ({ id, name })) : [...(f.none ? [{ id: '', name: f.none }] : []), ...r().models])
-    const shown = () => (f.key === 'runner' ? agents[r().runner] : r().pick[f.key] ? nameOf(r(), r().pick[f.key]) : f.none ?? '没有设置')
+    const shown = () => (f.key === 'runner' ? agents[r().runner] : r().pick[f.key] ? nameOf(r(), r().pick[f.key]) : f.none ?? '未设置')
     return (
       <div class="line-row"><span><Name /></span>
         <Menu label={f.name} class="filter" trigger={<><span class="value">{shown()}</span><Icon name="updown" size={13} /></>}>
@@ -200,23 +200,23 @@ function Row(props: { field: Field; rules: Rules }) {
   const lacks = () => f.must && !r().text[f.key]
   return (
     <form class={['line-row text', { lacks: lacks() }]} onSubmit={(e) => { e.preventDefault(); void c.change({ text: { [f.key]: e.currentTarget.querySelector('input')!.value.trim() } }) }}>
-      <label for={`set-${f.key}`}><Name /><small>{lacks() ? `还没设置。${f.note}` : f.note}</small></label>
+      <label for={`set-${f.key}`}><Name /><small>{lacks() ? `未设置 · ${f.note}` : f.note}</small></label>
       <span><input id={`set-${f.key}`} autocomplete="off" spellcheck={false} placeholder={f.hint} value={r().text[f.key]} /><button type="submit" class="plain">保存</button></span>
     </form>
   )
 }
 
-/** 还没开单的线索和报错。线索确认了就开单；报错处理好了就标掉，再出现会重新冒出来。 */
+/** 待核实的线索和报错。线索确认后创建工单；报错标为已处理后，再次出现会重新显示。 */
 function Leads() {
   const c = useConsole()
   return (
-    <section><h2>还没开单的<span>{c.leads().length} 条</span></h2>
+    <section><h2>待核实<span>{c.leads().length} 条</span></h2>
       <div class="group"><For each={c.leads()} keyed={(l) => l.kind + l.id}>
         {(l) => (
           <div class="line-row lead">
             <span><strong>{l().title}</strong><small>{[l().kind, l().app, l().count > 1 && `出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small></span>
-            <Show when={l().kind === '线索'}><button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>开单</button></Show>
-            <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{l().kind === '线索' ? '不成立' : '已处理'}</button>
+            <Show when={l().kind === '线索'}><button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>创建工单</button></Show>
+            <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{l().kind === '线索' ? '关闭' : '标为已处理'}</button>
           </div>
         )}
       </For></div>
@@ -241,10 +241,10 @@ function Inspector(props: { rules: Rules }) {
               <Show when={n.id === 'check' && c.leads().length}><Leads /></Show>
               <Show when={n.id === 'need'}><button type="button" class="primary" onClick={() => c.visit('needs')}>打开需求池</button></Show>
               <div class="halves">
-                <Show when={n.fields.length}><section><h2>怎么做</h2><div class="group"><For each={n.fields}>{(f) => <Show when={f.kind !== 'pick' || f.key === 'runner' || props.rules.models.length}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
-                <Show when={n.fix.length}><section><h2>出问题时<Show when={!props.rules.on.recover && !['in', 'judge', 'split'].includes(n.id)}><span>「自动接着做」没打开，多数会停下来等你</span></Show></h2><dl class="group fixes"><For each={n.fix}>{([when, then]) => <div><dt>{when}</dt><dd>{then}</dd></div>}</For></dl></section></Show>
+                <Show when={n.fields.length}><section><h2>设置</h2><div class="group"><For each={n.fields}>{(f) => <Show when={f.kind !== 'pick' || f.key === 'runner' || props.rules.models.length}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
+                <Show when={n.fix.length}><section><h2>异常处理<Show when={!props.rules.on.recover && !['in', 'judge', 'split'].includes(n.id)}><span>自动恢复未开启</span></Show></h2><dl class="group fixes"><For each={n.fix}>{([when, then]) => <div><dt>{when}</dt><dd>{then}</dd></div>}</For></dl></section></Show>
               </div>
-              <Show when={list().length}><section><h2>现在在这里<span>{list().length} 单</span></h2><Table orders={list()} /></section></Show>
+              <Show when={list().length}><section><h2>当前工单<span>{list().length} 个</span></h2><Table orders={list()} /></section></Show>
             </div>
           </>
         )}

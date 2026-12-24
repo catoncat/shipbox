@@ -119,7 +119,7 @@ h2 b { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 .board > header h1 small { display: block; text-wrap: balance; margin-top: 3px; font-size: var(--body); font-weight: 400; letter-spacing: 0; }
 .board > .scroll { padding: 0 32px 40px; container-type: inline-size; }
 .board section { display: grid; gap: 8px; align-content: start; }
-h2 .more { color: var(--tint); }
+h2 .more, .prose + .more { color: var(--tint); } .prose + .more { justify-self: start; }
 .now-page { display: grid; gap: 28px; }
 
 /* 流水线：七环连成一条，一个点是一张单 */
@@ -131,7 +131,7 @@ h2 .more { color: var(--tint); }
 .line .out span { border-radius: 0 16px 16px 0; }
 .line b { font-size: 17px; line-height: 1.2; }
 .line .out b { color: var(--green); grid-column: 1; }
-.line button:disabled { color: var(--label-2); }
+.line button:disabled { color: var(--label-2); } .line button > span { white-space: nowrap; }
 .line button[aria-pressed='true'] { background: var(--tint-soft); }
 .line .fail button { background: var(--red-soft); } .line .fail b { color: var(--red); }
 .line button:active:enabled { scale: 1; }
@@ -255,9 +255,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .say:not(.person) { justify-self: end; justify-items: end; }
 .say:not(.person) p { border-radius: 18px 18px 6px; background: var(--tint-soft); }
 
-/* 判断：给 AI 定的验收标准 */
-.judge { padding: 2px 0 2px 14px; border-left: 2px solid var(--press); gap: 6px !important; }
-.judge p { line-height: 1.6; text-wrap: pretty; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+/* 分诊记录里的验收标准 */
 .judge li { display: flex; align-items: baseline; gap: 7px; color: var(--label-2); } .judge li .icon { translate: 0 2px; }
 .gap { padding: 4px 0; text-align: center; font-size: var(--note); color: var(--label-2); }
 .round-card { border-radius: 14px; background: var(--card); interpolate-size: allow-keywords; }

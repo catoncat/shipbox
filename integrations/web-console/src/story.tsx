@@ -34,20 +34,24 @@ function Round(props: { entry: Of<'round'>; open: boolean }) {
   )
 }
 
+/** 分诊是 AI 写给 AI 的记录，默认收起。 */
 const Judge = (props: { entry: Of<'judge'> }) => (
-  <section class="judge">
-    <p>{props.entry.text}</p>
-    <Show when={props.entry.accept.length}><ul><For each={props.entry.accept}>{(line) => <li><Icon name="check" size={13} />{line}</li>}</For></ul></Show>
-    <small>{['判断', props.entry.model, props.entry.cost ? money(props.entry.cost) : ''].filter(Boolean).join(' · ')}</small>
-  </section>
+  <details class="round-card">
+    <summary><i class="dot quiet" /><strong>分诊</strong><small>{props.entry.cost ? money(props.entry.cost) : ''}</small><Icon name="down" size={15} /></summary>
+    <div class="judge">
+      <p>{props.entry.text}</p>
+      <Show when={props.entry.accept.length}><h3>验收标准</h3><ul><For each={props.entry.accept}>{(line) => <li><Icon name="check" size={13} />{line}</li>}</For></ul></Show>
+      <small>{props.entry.model}</small>
+    </div>
+  </details>
 )
 
-/** 对话、判断和每一轮处理按时间排在一起，看得出为什么又做了一轮。 */
+/** 对话、分诊和每一轮处理按时间排在一起。 */
 export function Story(props: { entries: Entry[] }) {
   const last = () => props.entries.findLastIndex((e) => e.kind === 'round')
   return (
     <section class="talk">
-      <h2>经过</h2>
+      <h2>处理记录</h2>
       <For each={props.entries} keyed={false}>
         {(e, i) => (
           <>

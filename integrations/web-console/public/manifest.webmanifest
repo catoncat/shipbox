@@ -1,7 +1,7 @@
 {
   "id": "/console/",
   "name": "Shipbox",
-  "description": "看流水线走到哪，让停下的单接着做。",
+  "description": "查看工单进度，处理异常和需求",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",

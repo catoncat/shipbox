@@ -3,6 +3,7 @@ import type {
 } from '@shipbox/daemon/client';
 import { isNeed, toDetail, toFault, toLeads, toLive, toNeed, toNeedDetail, toOrder, type OrderResponse } from './adapt';
 import { readRules, writeRules, type PolicyResponse } from './rules';
+import { refusalOf } from './words';
 import type { Detail, Lead, Live, NeedDetail, Order, Patch, Rules, Snapshot, Stats } from './types';
 
 /** 连不上 Shipbox，和它拒绝了某个操作是两回事。 */
@@ -10,10 +11,10 @@ export class Unreachable extends Error {}
 
 async function call<T>(path: string, init?: { method: string; body: object; headers?: Record<string, string> }): Promise<T> {
   const res = await fetch(path, init && { method: init.method, headers: { 'Content-Type': 'application/json', ...init.headers }, body: JSON.stringify(init.body) })
-    .catch(() => { throw new Unreachable('Shipbox 没在运行'); });
-  const data = await res.json().catch(() => null) as (T & { error?: string }) | null;
-  if (!data) throw new Unreachable('Shipbox 没有回应');
-  if (!res.ok) throw new Error(data.error ?? `没有完成（${res.status}）`);
+    .catch(() => { throw new Unreachable('Shipbox 未运行'); });
+  const data = await res.json().catch(() => null) as (T & { error?: string; code?: string }) | null;
+  if (!data) throw new Unreachable('Shipbox 无响应');
+  if (!res.ok) throw new Error(refusalOf({ code: data.code, message: data.error ?? `操作失败（${res.status}）` }));
   return data;
 }
 const post = <T>(path: string, body: object = {}, headers?: Record<string, string>) => call<T>(path, { method: 'POST', body, headers });
@@ -57,37 +58,38 @@ export function effect(name: WorkOrderAction): Partial<Order> | undefined {
   switch (name) {
     case 'run':
     case 'handback':
-    case 'develop': return { ...idle, state: 'queue', label: '排队', now: '等位置', at };
-    case 'ship': return { ...idle, state: 'run', label: '上线中', now: '正在并入和发布', at };
-    case 'takeover': return { ...idle, state: 'hand', label: '你在处理', now: '正在打开接手窗口', at };
-    case 'defer': return { ...idle, state: 'later', label: '已搁置', now: '你先放着', at };
-    case 'close': return { ...idle, state: 'done', label: '人工已结单', now: '你标为已解决', at };
-    case 'drop': return { ...idle, state: 'done', label: '不处理', now: '你关掉了', at };
+    case 'develop': return { ...idle, state: 'queue', label: '排队中', now: '', at };
+    case 'ship': return { ...idle, state: 'run', label: '上线中', now: '', at };
+    case 'takeover': return { ...idle, state: 'hand', label: '人工处理中', now: '', at };
+    case 'defer': return { ...idle, state: 'later', label: '已搁置', now: '', at };
+    case 'close': return { ...idle, state: 'done', label: '已解决', now: '', at };
+    case 'drop': return { ...idle, state: 'done', label: '已关闭', now: '', at };
   }
 }
 
 /** 同一条回复失败后再发，用同一个编号，提交人不会收到两遍。 */
 const sending = new Map<string, string>();
-/** 能不能做、发到哪里，都以守护进程当时给的为准。返回它想说的话。 */
+/** 能不能做、发到哪里，都以守护进程当时给的为准。返回值代替默认提示。 */
 export async function act(id: string, name: WorkOrderAction, text = ''): Promise<string | undefined> {
   const info = (await call<OrderResponse>(order(id))).actions.find(a => a.action === name);
-  if (!info) throw new Error('这个版本的 Shipbox 还不支持');
-  if (info.blocked) throw new Error(info.blocked.message);
+  if (!info) throw new Error('当前版本不支持此操作');
+  if (info.blocked) throw new Error(refusalOf(info.blocked));
   const reply = name === 'reply' ? `${id}\n${text}` : '';
   if (reply && !sending.has(reply)) sending.set(reply, crypto.randomUUID());
   const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));
   const result = await post<{ message?: string }>(info.path, { ...info.body, ...input }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
   sending.delete(reply);
-  return result.message;
+  // 守护进程只在说明已保存、但工单暂时不能开始时才附带说明。
+  return result.message && name === 'note' ? '已保存，工单暂未开始' : undefined;
 }
 
 export async function resume(fault: string): Promise<string> {
   const { resumed, blocked } = await post<PipelineFaultResumed>(`/api/faults/${encodeURIComponent(fault)}/resume`);
-  const left = blocked.length ? `，另有 ${blocked.length} 单要单独处理` : '';
-  return (resumed.length > 1 ? `先放一单去试，通了就放其余 ${resumed.length - 1} 单` : '有空位就接着做') + left;
+  const left = blocked.length ? `，${blocked.length} 个需单独处理` : '';
+  return `${resumed.length} 个工单已开始恢复${left}`;
 }
 
 export const rules = async (app: string): Promise<Rules> => readRules(await call<PolicyResponse>(inApp('/api/policy', app)), app);
 export const save = (app: string, patch: Patch, now: Rules) => call<{ config: DaemonLocalConfig }>(inApp('/api/policy', app), { method: 'PATCH', body: writeRules(patch, now, app) });
-export const restart = async () => (await post<{ message: string }>('/api/daemon/restart', { drain: true })).message;
+export const restart = async () => { await post('/api/daemon/restart', { drain: true }); };
 export const watchHealing = () => post('/api/self-heal/focus');

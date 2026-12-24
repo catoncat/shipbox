@@ -1,4 +1,4 @@
-import { createEffect, createUniqueId, Errored, onSettled, type ParentProps } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, Errored, onSettled, Show, type ParentProps } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
 /** 换了一条才做，刷新时不做。`defer` 只跳过第一次，之后值没变也会触发。 */
@@ -51,7 +51,7 @@ export const Guard = (props: ParentProps<{ back?: () => void }>) => (
   <Errored fallback={(error, reset) => {
     console.error(error())
     const again = () => { props.back?.(); reset() }
-    return <div class="empty" role="alert"><Icon name="alert" size={30} /><b>这一块没有显示出来</b><button type="button" class="plain" onClick={again}>{props.back ? '返回' : '再试一次'}</button></div>
+    return <div class="empty" role="alert"><Icon name="alert" size={30} /><b>内容加载失败</b><button type="button" class="plain" onClick={again}>{props.back ? '返回' : '重试'}</button></div>
   }}>{props.children}</Errored>
 )
 
@@ -75,6 +75,19 @@ function sheet(el: HTMLElement) {
   }
   el.addEventListener('touchend', end)
   el.addEventListener('touchcancel', end)
+}
+
+/** AI 写的长文先显示几行，展开后看全文。 */
+export function Long(props: { text: string }) {
+  const [open, setOpen] = createSignal(false)
+  onSwitch(() => props.text, () => setOpen(false))
+  const long = () => props.text.length > 160
+  return (
+    <>
+      <p class={['prose lines', { clamp: long() && !open() }]}>{props.text}</p>
+      <Show when={long()}><button type="button" class="more" aria-expanded={open() ? 'true' : 'false'} onClick={() => setOpen(!open())}>{open() ? '收起' : '展开全文'}</button></Show>
+    </>
+  )
 }
 
 /** 菜单。电脑上贴着按钮弹出，手机上是底部面板。层级、点外面关闭和 Esc 都由浏览器的 Popover 负责。 */

@@ -22,6 +22,8 @@ The daemon accepts connections from its own computer only. [Tailscale Serve](htt
 
 A listed login can do everything on the page except change commands and paths, which stay with the computer that runs Shipbox. It can still start AI work and ship, so list only yourself. Devices with a tag have no login and are refused.
 
+To allow only some devices of a login, add `"remoteDevices"` with every Tailscale address of each device, both IPv4 and IPv6. `tailscale status --json` lists them.
+
 ## Develop
 
 ```bash

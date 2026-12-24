@@ -251,7 +251,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({ ok: false, code: 'internal_error', error: errMsg(err) || 'Internal server error' }, 500);
   });
   app.notFound(c => c.json({ ok: false, code: 'not_found', error: 'Not found' }, 404));
-  app.use('*', accessGuard(() => deps.loadConfig().remoteUsers));
+  app.use('*', accessGuard(deps.loadConfig));
   registerWebConsole(app);
 
   app.get('/api/health', async c => {

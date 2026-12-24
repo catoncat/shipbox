@@ -72,19 +72,23 @@ export function isRemoteRequest(c: Context) {
 /** Paths and commands decide what runs on this computer, so only this computer may change them. */
 export function assertRemotePolicyPatch(patch: DaemonLocalConfig) {
   JSON.stringify(patch, (key, value: unknown) => {
-    if (/Command$|^(hooksModule|repoPaths|shipboxRepoPath|httpPort|remoteUsers)$/.test(key)) {
+    if (/Command$|^(hooksModule|repoPaths|shipboxRepoPath|httpPort|remoteUsers|remoteDevices)$/.test(key)) {
       throw new HttpApiError(403, 'local_only_setting', '命令和路径只能在运行 Shipbox 的电脑上改。');
     }
     return value;
   });
 }
 
-export const accessGuard = (remoteUsers: () => readonly string[] | undefined): MiddlewareHandler => async (c, next) => {
+export const accessGuard = (access: () => Pick<DaemonLocalConfig, 'remoteUsers' | 'remoteDevices'>): MiddlewareHandler => async (c, next) => {
   const remote = isRemoteRequest(c);
   if (remote) {
     const login = c.req.header('tailscale-user-login')?.trim().toLowerCase();
-    if (!login || !remoteUsers()?.some(user => user.toLowerCase() === login)) {
+    const { remoteUsers, remoteDevices } = access();
+    if (!login || !remoteUsers?.some(user => user.toLowerCase() === login)) {
       throw new HttpApiError(403, 'forbidden_user', '这个账号不能打开这里的 Shipbox。');
+    }
+    if (remoteDevices && !remoteDevices.includes(c.req.header('x-forwarded-for')?.trim() ?? '')) {
+      throw new HttpApiError(403, 'forbidden_device', '这台设备不能打开这里的 Shipbox。');
     }
   }
   if (SAFE_HTTP_METHODS.has(c.req.method)) return next();

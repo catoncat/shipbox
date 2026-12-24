@@ -83,11 +83,20 @@ test('only a listed Tailscale login may use the console from another device, and
       { dispatch: { [name]: 'id' } }, { perApp: { shop: { dispatch: { [name]: null } } } },
     ]),
     { hooksModule: '/tmp/x.ts' }, { policyModule: '/tmp/x.ts' }, { perApp: { shop: { hooksModule: '/tmp/x.ts' } } },
-    { repoPaths: { shop: '/tmp' } }, { selfHeal: { shipboxRepoPath: '/tmp' } }, { httpPort: 5000 }, { remoteUsers: ['other@example.com'] },
+    { repoPaths: { shop: '/tmp' } }, { selfHeal: { shipboxRepoPath: '/tmp' } }, { httpPort: 5000 }, { remoteUsers: ['other@example.com'] }, { remoteDevices: ['100.64.0.9'] },
   ]) {
     expect([body, await patch(body)]).toMatchObject([body, { status: 403, data: { code: 'local_only_setting' } }]);
   }
   expect(config).toBe(saved);
+
+  config = { ...saved, remoteDevices: ['100.64.0.1', 'fd7a:115c:a1e0::1'] };
+  expect(await read(owner)).toBe(200);
+  expect(await read({ ...owner, 'X-Forwarded-For': 'fd7a:115c:a1e0::1' })).toBe(200);
+  expect(await read({ ...owner, 'X-Forwarded-For': '100.64.0.10' })).toBe(403);
+  expect(await read({ Host, 'Tailscale-User-Login': 'owner@example.com' })).toBe(403);
+  expect(await read({ ...owner, 'Tailscale-User-Login': 'other@example.com' })).toBe(403);
+  expect((await patch(workers, { ...here, 'X-Forwarded-For': '100.64.0.10' })).status).toBe(403);
+  expect(await read({})).toBe(200);
 });
 
 test('policy updates preserve per-app overrides and clamp worker limits', async () => {

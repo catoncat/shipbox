@@ -2,11 +2,28 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-Collect annotated feedback inside a web app, investigate it from your editor and reply in the same thread. Shipbox stores reports in a self-hosted Bun + SQLite inbox. You can use it without an AI account.
+Someone marks a problem on your web page. You or a coding agent fix it, and the answer comes back to the same spot. Shipbox keeps every report in an inbox on your own server. You can collect and answer reports without an AI account.
 
-![A report goes from the widget in your web app to a self-hosted inbox. You read the evidence and reply from your editor through the CLI or MCP. An optional local daemon can start a coding agent in a separate Git worktree.](docs/images/how-shipbox-works.svg)
+| 1. Mark the problem | 2. Read the answer in the same place |
+| --- | --- |
+| ![A person draws a red box around the Amount column of an orders page, types a note and can send it.](docs/images/widget-report.webp) | ![The same page later. The report is marked resolved and the reply sits under the original screenshot.](docs/images/widget-reply.webp) |
 
-The web app, inbox and editor are enough to collect and answer feedback. The daemon and coding agent on the right are optional.
+If you let Shipbox start the agent, the web console shows what each one is doing, what stopped and what needs your decision. The console is in Chinese for now.
+
+![The web console. A line of stages from received to live, two orders waiting for a model quota that Shipbox will retry, two orders waiting for the owner, and a table with the status and cost of each order.](docs/images/web-console.webp)
+
+The screenshots show the real interface with sample data.
+
+## How it works
+
+![A report goes from your web app to an inbox on your own server, and the reply goes back the same way. From the inbox there are two ways to handle it. You ask an AI in Claude Code, Codex or Cursor, which uses the CLI or MCP. Or, optionally, a program on your computer starts the AI by itself while you watch and decide in the browser.](docs/images/how-shipbox-works.svg)
+
+Choose who starts the work. You can use both.
+
+- **You ask an AI.** Open the project in your coding agent and say "check the new feedback". The agent reads the screenshot and errors, changes the code and replies when you ask it to.
+- **Shipbox assigns an AI.** A background program on your computer, the daemon, receives new reports and starts an agent in a separate copy of the code. It only notifies you until you turn that on.
+
+**CLI and MCP are for the agent.** They are two ways to reach the same inbox. An agent that can run terminal commands uses the `shipbox` command. An agent that supports MCP can use `shipbox mcp` instead. Either one can read and answer feedback. Tell the agent once which to use, with a line in your `AGENTS.md` or an entry in its MCP settings.
 
 ## Try a report locally
 
@@ -26,7 +43,7 @@ Open [the demo](http://127.0.0.1:4199), simulate a failed request, then open the
 | Goal | Start here |
 | --- | --- |
 | Collect feedback and runtime errors | [Set up an inbox and widget](docs/getting-started.md) · [Appearance](docs/widget-theming.md) |
-| Read evidence, reply or plan features in an editor | [CLI and MCP](docs/getting-started.md#inspect-a-report) · [API reference](docs/api-reference.md) |
+| Let your coding agent read and answer feedback | [CLI and MCP](docs/getting-started.md#inspect-a-report) · [API reference](docs/api-reference.md) |
 | Run a coding agent in a separate Git worktree | [Workers, hooks and permissions](docs/hooks-and-runners.md) · [Automatic checks](docs/auto-check.md) · [Automatic recovery](docs/auto-recovery.md) · [Split a work order](docs/split-merge-design.md) |
 | Watch the pipeline and resume stopped orders in a browser | [Web console](integrations/web-console/README.md) at `http://127.0.0.1:4195/console/` |
 | Review findings and monitor delivery on macOS | [Metrix.Bar setup](dashboards/README.md) · [Dashboard file](dashboards/shipbox-inbox.bar) |

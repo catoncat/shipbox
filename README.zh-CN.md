@@ -2,11 +2,28 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-用户在网页上圈出问题，开发者在编辑器里查看截图和报错，再把处理结果回复到同一条对话。反馈保存在你自己托管的 Bun + SQLite 收件箱里。收集和查看反馈无需 AI 账号。
+用户在网页上圈出问题，你或 AI 把它改好，结果回到用户提问的地方。所有反馈都存在你自己服务器上的收件箱里。只收集和回复反馈，不需要 AI 账号。
 
-![反馈从网页里的组件进入自己托管的收件箱，开发者在编辑器里通过 CLI 或 MCP 查看证据并回复。可选的本地守护进程能在独立 Git 工作区启动编码助手。](docs/images/how-shipbox-works.zh-CN.svg)
+| 1. 圈出问题 | 2. 在原处看到结果 |
+| --- | --- |
+| ![用户在订单页上用红框圈出金额一列，写了一句说明，可以直接发送。](docs/images/widget-report.zh-CN.webp) | ![同一个页面，反馈已标为解决，处理结果就在原来的截图下面。](docs/images/widget-reply.zh-CN.webp) |
 
-有网页、收件箱和编辑器就能收集并回复反馈。右侧的守护进程和编码助手都是可选的。
+让 Shipbox 自己派 AI 干活时，可以在网页控制台里看到每个 AI 在做什么、哪里停了、什么事要你拍板。
+
+![网页控制台。上方是从收到到上线的各个环节，中间是两张等模型额度、到点会自己重试的工单，以及两张等负责人处理的工单，下方列出每张工单的状态和花费。](docs/images/web-console.webp)
+
+截图是真实界面，内容是示例数据。
+
+## 它怎么工作
+
+![反馈从你的网页进入你自己服务器上的收件箱，回复原路返回。收件箱里的反馈有两种处理方式：你在 Claude Code、Codex 或 Cursor 里叫 AI 处理，AI 通过 CLI 或 MCP 读取；或者由你电脑上的后台程序自动启动 AI，你在浏览器里查看和拍板，这一种是可选的。](docs/images/how-shipbox-works.zh-CN.svg)
+
+由谁来开工，有两种方式，也可以同时用。
+
+- **你叫 AI 处理。** 在编码助手里打开项目，说一句“看看新反馈”。它会读截图和报错、改代码，你让它回复时再回复用户。
+- **Shipbox 派给 AI。** 你电脑上的后台程序（守护进程）收到新反馈后，在一份独立的代码里启动 AI。你打开这个功能之前，它只通知你。
+
+**CLI 和 MCP 是给 AI 用的**，两条路通向同一个收件箱。能运行终端命令的 AI 用 `shipbox` 命令，支持 MCP 的 AI 也可以改用 `shipbox mcp`。读反馈和回复，用哪个都行。第一次要告诉它用哪个：在项目的 `AGENTS.md` 里写一句，或者在它的 MCP 设置里加上 Shipbox。
 
 ## 本地试一条反馈
 
@@ -26,8 +43,9 @@ bun run demo
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 在网页里收集反馈和运行错误 | [接入指南](docs/getting-started.zh-CN.md) · [外观和语言](docs/widget-theming.md) |
-| 在编辑器里看证据、回复或整理需求 | [CLI 和 MCP](docs/getting-started.zh-CN.md#查看反馈) · [接口参考](docs/api-reference.md) |
+| 让编码助手读取和回复反馈 | [CLI 和 MCP](docs/getting-started.zh-CN.md#查看反馈) · [接口参考](docs/api-reference.md) |
 | 让编码助手在独立 Git 工作区处理工单 | [执行器、钩子和权限](docs/hooks-and-runners.md) · [自动核查](docs/auto-check.md) · [自动恢复](docs/auto-recovery.md) · [拆分工单](docs/split-merge-design.md) |
+| 在浏览器里看进度、恢复停下的工单 | [网页控制台](integrations/web-console/README.md)，地址是 `http://127.0.0.1:4195/console/` |
 | 在 Mac 上审核助手发现的问题、查看交付情况 | [Metrix.Bar 安装说明](dashboards/README.md) · [看板文件](dashboards/shipbox-inbox.bar) |
 | 让助手协助接入、部署或配置 | [按任务选择 Skill](skills/README.md) |
 

@@ -1,6 +1,19 @@
+# Built dashboards
+
+**The files here are build output. Do not edit them: the next build overwrites them.** They are committed so that Shipbox works without a build step.
+
+**这里是构建产物，不是源码，请勿直接修改。** 提交它们是为了装好 Shipbox 就能用，源码位置见下表。
+
+| Built file | Source | Rebuild |
+| --- | --- | --- |
+| `web/` | [Web console](../integrations/web-console/README.md), code in [`src/`](../integrations/web-console/src) | `bun run build:web` |
+| `shipbox-inbox.bar` | [Metrix.Bar dashboard](../integrations/metrix-bar), code in [`src/`](../integrations/metrix-bar/src) | `bun run build:bar` |
+
+Commit the rebuilt files with their source. CI fails when they differ.
+
 # Shipbox Inbox for Metrix.Bar
 
-For a browser instead of the menu bar, use the [web console](../integrations/web-console/README.md). `web/` is its built page.
+For a browser instead of the menu bar, use the [web console](../integrations/web-console/README.md).
 
 [Download the dashboard](shipbox-inbox.bar) · [Source template](../integrations/metrix-bar/template.xml) · [Local API](../docs/api-reference.md) · [Metrix.Bar](https://metrix.bar)
 

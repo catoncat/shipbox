@@ -1,28 +1,12 @@
 import { parseArgs } from 'node:util';
-import { resolveDaemonHttpPort, resolveHomeDir } from '@shipbox/daemon';
-import type { PipelineFault, PipelineFaultResumed } from '@shipbox/daemon/client';
+import { getOrder, listFaults, resumeFault, runOrderAction } from './daemon-client';
 import { CliUsageError, writeJson } from './shared';
-
-/** Only the running daemon knows which order is trying a cause right now, so there is no offline fallback. */
-async function api<T>(route: string, method: 'GET' | 'POST'): Promise<T> {
-  const port = resolveDaemonHttpPort(resolveHomeDir());
-  if (port <= 0) throw new CliUsageError('Daemon HTTP API is disabled (httpPort <= 0).');
-  const res = await fetch(`http://127.0.0.1:${port}${route}`, {
-    method, signal: AbortSignal.timeout(30_000),
-    ...(method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: '{}' } : {}),
-  }).catch((error: NodeJS.ErrnoException) => {
-    throw error.code === 'ECONNREFUSED' ? new CliUsageError(`shipboxd is not running on port ${port}.`, 1) : error;
-  });
-  const data = await res.json().catch(() => ({})) as T & { error?: string };
-  if (!res.ok) throw new CliUsageError(data.error ?? res.statusText, 1);
-  return data;
-}
 
 export async function faultsCommand(argv: readonly string[]): Promise<number> {
   const { values } = parseArgs({
     args: [...argv], strict: true, options: { app: { type: 'string' }, json: { type: 'boolean', default: false } },
   });
-  const data = await api<{ items: PipelineFault[] }>(`/api/faults${values.app ? '?app=' + encodeURIComponent(values.app) : ''}`, 'GET');
+  const data = await listFaults(values.app);
   if (values.json) writeJson(data);
   else if (!data.items.length) process.stdout.write('No stopped work orders.\n');
   for (const fault of values.json ? [] : data.items) {
@@ -41,11 +25,36 @@ export async function resumeCommand(argv: readonly string[]): Promise<number> {
   });
   const [id, ...extra] = positionals;
   if (!id || extra.length) throw new CliUsageError("Usage: shipbox daemon resume <faultId> [--json]. 'shipbox daemon faults' lists the ids.");
-  const data = await api<PipelineFaultResumed>(`/api/faults/${encodeURIComponent(id)}/resume`, 'POST');
+  const data = await resumeFault(id);
   if (values.json) writeJson(data);
   else {
     process.stdout.write(`Resuming ${data.resumed.length} work order(s). One goes first, the others follow once it gets past the cause.\n`);
     for (const order of data.blocked) process.stdout.write(`Left out ${order.id}: ${order.message}\n`);
   }
+  return 0;
+}
+
+/** The same actions as the web console, read from the daemon so that a new one needs no change here. */
+export async function doCommand(argv: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...argv], allowPositionals: true, strict: true,
+    options: { 'idempotency-key': { type: 'string' }, json: { type: 'boolean', default: false } },
+  });
+  const [id, action, ...words] = positionals;
+  if (!id) throw new CliUsageError('Usage: shipbox daemon do <workOrderId> [action] [text] [--idempotency-key <key>] [--json]. Without an action, list what the order allows.');
+  if (!action) {
+    const data = await getOrder(id);
+    if (values.json) writeJson(data);
+    else {
+      process.stdout.write(`${data.order.id}  ${data.order.status}  ${data.order.title}\n`);
+      for (const { action: name, input, blocked } of data.actions) {
+        process.stdout.write(blocked ? `  - ${name}  ${blocked.message}\n` : `  + ${name}${input ? ' <text>' : ''}\n`);
+      }
+    }
+    return 0;
+  }
+  const result = await runOrderAction(id, action, words.join(' ').trim() || undefined, values['idempotency-key']);
+  if (values.json) writeJson(result);
+  else process.stdout.write(`${action} ${id}  status=${result.order?.status ?? 'unknown'}${result.message ? `  ${result.message}` : ''}\n`);
   return 0;
 }

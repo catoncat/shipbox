@@ -13,7 +13,7 @@ flowchart LR
   end
 
   subgraph L2["Layer 2: Local CLI & MCP"]
-    CLI["@shipbox/cli (AGPL-3.0)<br/>shipbox · dev-cost · shipbox mcp (8 tools)"]
+    CLI["@shipbox/cli (AGPL-3.0)<br/>shipbox · dev-cost · shipbox mcp (13 tools)"]
     S <-->|HTTPS Admin API| CLI
     CLI <-->|stdio JSON-RPC| AGENT["Any Coding Agent<br/>(Claude Code / Codex / Cursor / AGY)"]
   end
@@ -33,7 +33,7 @@ flowchart LR
 
 ### Layer 2 — Developer CLI & MCP Server (`packages/cli`)
 
-- **`shipbox mcp`**: Inbox admin client over stdio (supports both newline JSONL and `Content-Length` framing). Resolves the bound app from the repository's `.shipbox.json` for project-scoped queries.
+- **`shipbox mcp`**: Inbox admin client over stdio (supports both newline JSONL and `Content-Length` framing). Resolves the bound app from the repository's `.shipbox.json` for project-scoped queries. Its work order tools call the local daemon and offer the same actions as the web console.
 - **`shipbox feedback` / `requirements` / `release` / `daemon` / `dev-cost`**: Scriptable CLI covering feedback management, watermark-tracked release note gating (`shipbox release check` / `write` / `audit`), multi-agent cost tracking (`dev-cost`), and daemon lifecycle control.
 
 ### Layer 3 — Autonomous Local Daemon (`packages/daemon`) & Optional Consoles (`integrations/`)

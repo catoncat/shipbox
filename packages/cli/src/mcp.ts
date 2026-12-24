@@ -18,6 +18,7 @@ import {
 } from '@shipbox/core';
 import { buildRequirementsDigestView } from './cmd-requirements';
 import { computeProjectCostReport } from './cost-report';
+import { getOrder, listFaults, listOrders, resumeFault, runOrderAction } from './daemon-client';
 import { MAX_QUICK_REPLIES, readOptionalNullableString, readOptionalString, readReply } from './feedback-input';
 import {
   createInboxClient,
@@ -214,6 +215,65 @@ const TOOL_DEFINITIONS = [
         untilDay: { type: 'string', description: 'End date YYYY-MM-DD (Asia/Shanghai).' },
         convIds: { type: 'array', items: { type: 'string' }, description: 'Specific session IDs to aggregate.' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'orders_list',
+    description: 'List work orders from the local Shipbox daemon with the actions each one allows now. Covers every app unless appId is set.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        appId: { type: 'string', description: 'Optional app filter.' },
+        bucket: {
+          type: 'string', enum: ['actionable', 'active', 'waiting', 'deferred', 'archived', 'requirements', 'all'],
+          description: 'Default actionable: stopped or waiting for a decision. active: queued or running. waiting: for the reporter. archived: closed.',
+        },
+        q: { type: 'string', maxLength: 120, description: 'Optional keyword search.' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum items to return (default 50). total counts all matches.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'order_get',
+    description: 'Read one work order: its state, operator notes, and every action with the reason when it is blocked. Use feedback_get for the conversation.',
+    inputSchema: {
+      type: 'object', required: ['id'],
+      properties: { id: { type: 'string', description: 'Work order ID from orders_list.' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'order_act',
+    description:
+      'Run an action on a work order, with the same effect as in the web console. Effects are real: run starts a paid agent, ship merges and deploys, reply messages the reporter, close and drop also close the report. ship can take minutes. When a call gets no answer, read the order before trying again.',
+    inputSchema: {
+      type: 'object', required: ['id', 'action'],
+      properties: {
+        id: { type: 'string', description: 'Work order ID.' },
+        action: { type: 'string', description: 'An action listed for this order by orders_list or order_get, such as run, note, defer, ship or close.' },
+        text: { type: 'string', maxLength: 4000, description: 'Required by actions that list an input: note (to the worker) and reply (to the reporter).' },
+        idempotencyKey: { type: 'string', minLength: 1, description: 'For reply. Generate one key per send and reuse it only to retry that send.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'faults_list',
+    description: 'List stopped work orders grouped by cause, such as an empty model quota, with the time of the next automatic attempt.',
+    inputSchema: {
+      type: 'object',
+      properties: { appId: { type: 'string', description: 'Optional app filter.' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'fault_resume',
+    description: 'Resume every work order stopped by one cause. One goes first and the others follow once it gets past the cause.',
+    inputSchema: {
+      type: 'object', required: ['id'],
+      properties: { id: { type: 'string', description: 'Fault ID from faults_list.' } },
       additionalProperties: false,
     },
   },
@@ -440,6 +500,23 @@ async function callTool(name: string, rawArgs: unknown): Promise<unknown> {
       release_note_cost: computed.report.releaseNoteCost,
       warnings: computed.report.warnings,
     };
+  }
+
+  if (name === 'orders_list') {
+    return listOrders({
+      appId: args.appId !== undefined ? parseAppId(args.appId) : undefined, bucket: readOptionalString(args.bucket, 'bucket'),
+      q: readOptionalString(args.q, 'q'), limit: readOptionalIntInRange(args.limit, 'limit', 1, 200),
+    });
+  }
+  if (name === 'faults_list') return listFaults(args.appId !== undefined ? parseAppId(args.appId) : undefined);
+  if (name === 'order_get' || name === 'order_act' || name === 'fault_resume') {
+    const id = readOptionalString(args.id, 'id');
+    if (!id) throw new Error('id is required');
+    if (name === 'order_get') return getOrder(id);
+    if (name === 'fault_resume') return resumeFault(id);
+    const action = readOptionalString(args.action, 'action');
+    if (!action) throw new Error('action is required');
+    return runOrderAction(id, action, readOptionalString(args.text, 'text'), readOptionalString(args.idempotencyKey, 'idempotencyKey'));
   }
 
   throw Object.assign(new Error(`Unknown tool: ${name}`), { rpcCode: -32602 });

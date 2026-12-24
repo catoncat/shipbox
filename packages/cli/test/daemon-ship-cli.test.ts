@@ -199,3 +199,72 @@ test('daemon policy --max-workers validates bounds, persists config, prints the 
     store.close();
   }
 });
+
+test('an agent runs the actions the daemon publishes through MCP and the CLI', async () => {
+  using ctx = project();
+  const store = new DaemonStore(resolveDaemonDbPath(ctx.homeDir));
+  const add = (id: string, status: 'needs_human' | 'ready_review' | 'in_progress' | 'collected') => store.upsertWorkOrder({
+    id, appId: 'demo', title: id, status, track: 'B', worktreePath: '/tmp/' + id, ...(status === 'collected' && { kind: 'requirement' as const }),
+  });
+  for (const id of ['wo_defer', 'wo_close', 'wo_note']) add(id, 'needs_human');
+  add('wo_ship', 'ready_review');
+  add('wo_busy', 'in_progress');
+  add('wo_digest', 'collected');
+  const shipped: string[] = [];
+  const unused = async () => { throw new Error('unexpected dispatch'); };
+  const srv = startDaemonHttpServer({
+    store, port: 0, homeDir: ctx.homeDir, version: 'test',
+    getRuntimeState: () => ({ sseConnected: true, startedAtMs: Date.now(), lastEventAt: null }),
+    loadConfig: () => ({}), saveConfig() {}, onTriageWorkOrder: unused, onAttachRex: unused,
+    onRunAcpWorker: async id => ({ started: true, workOrder: store.getWorkOrder(id)! }),
+    onDigestWorkOrder: async id => ({ workOrder: store.getWorkOrder(id)!, digest: null, costCny: null, error: 'model offline' }),
+    onShipWorkOrder: async id => {
+      shipped.push(id);
+      return {
+        ok: true, code: 'shipped', message: 'Shipped', workOrder: store.getWorkOrder(id)!, merged: true, deployed: true,
+        deployCommand: null, worktreeCleaned: false, mainBranch: 'main', outputTail: null,
+      };
+    },
+  });
+  const mcp = async (...calls: [string, object][]) => {
+    const stdin = calls.map(([name, args], id) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n').join('');
+    const { stdout } = await ctx.run(['mcp'], { stdin });
+    return stdout.trim().split('\n').map(line => {
+      const { isError, content } = JSON.parse(line).result;
+      return isError ? { error: content[0].text as string } : JSON.parse(content[0].text);
+    });
+  };
+  try {
+    saveDaemonLocalConfig({ httpPort: srv.port }, resolveDaemonConfigPath(ctx.homeDir));
+    const [list, ship, close, note, busy, digest, typo, stray] = await mcp(
+      ['orders_list', { q: 'wo_ship' }],
+      ['order_act', { id: 'wo_ship', action: 'ship' }],
+      ['order_act', { id: 'wo_close', action: 'close' }],
+      ['order_act', { id: 'wo_note', action: 'note', text: '先看导出' }],
+      ['order_act', { id: 'wo_busy', action: 'ship' }],
+      ['order_act', { id: 'wo_digest', action: 'digest' }],
+      ['order_act', { id: 'wo_note', action: 'shipp' }],
+      ['order_act', { id: 'wo_note', action: 'defer', text: '下周再说' }],
+    );
+    expect(list).toMatchObject({ total: 1, items: [{ id: 'wo_ship', availableActions: expect.arrayContaining(['ship', 'close']) }] });
+    expect(ship).toMatchObject({ ok: true, message: 'Shipped' });
+    expect(shipped).toEqual(['wo_ship']);
+    expect(close).toMatchObject({ ok: true, order: { status: 'shipped', resolutionKind: 'manual_closed' } });
+    expect(note.ok).toBe(true);
+    expect(store.operatorNotes.list('wo_note').map(n => n.body)).toEqual(['先看导出']);
+    expect(busy.error).toContain('work_order_active');
+    expect(digest.error).toContain('model offline');
+    expect(typo.error).toContain('Expected one of');
+    // Text that an action cannot carry is refused, not dropped.
+    expect(stray.error).toContain('takes no text');
+    expect(store.getWorkOrder('wo_note')!.status).not.toBe('deferred');
+
+    expect(await ctx.json(['daemon', 'do', 'wo_defer', 'defer'])).toMatchObject({ ok: true, order: { status: 'deferred' } });
+    expect((await ctx.run(['daemon', 'do', 'wo_defer'])).stdout).toContain('+ wake');
+    expect((await ctx.run(['daemon', 'do', 'wo_busy', 'ship'], { code: 1 })).stderr).toContain('work_order_active');
+  } finally {
+    srv.close();
+    store.close();
+  }
+  expect((await mcp(['orders_list', {}]))[0].error).toContain('not running');
+});

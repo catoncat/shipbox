@@ -315,7 +315,10 @@ test('errors correlate by request ID across InboxClient and MCP and enforce stat
   expect(ok('all').items[0]).not.toHaveProperty('samples');
   expect(ok('backend').items).toEqual(await client.listErrors(query));
   expect(ok('backend').items).toMatchObject([{ fingerprint, route: '/orders/:id', linkedThreadIds: [id] }]);
+  const flags = ['--app', appId, '--source', query.source, '--status', query.status, '--since', query.since, '--limit', '5'];
+  expect((await ctx.json(['errors', 'list', ...flags])).items).toEqual(ok('backend').items);
   const group = await client.getError(requestId);
+  expect((await ctx.json(['errors', 'get', requestId])).group).toEqual(group);
   expect(ok('request').group).toEqual(group);
   expect(ok('detail').group).toEqual(group);
   expect(group.samples[0]?.message).toBe('constraint failed for 13812345678 Bearer secret_tok_999');

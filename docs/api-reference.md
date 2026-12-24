@@ -87,6 +87,13 @@ Runs over stdio supporting both newline-delimited JSON-RPC and LSP-style `Conten
 | `errors_list` | List deduplicated runtime error groups | `cwd?`, `appId?`, `status?`, `source?`, `since?`, `limit?` |
 | `error_get` | Fetch full error group stack trace & recent occurrences | `key`, `cwd?`, `appId?` |
 | `dev_cost_summary` | Calculate multi-agent (AGY / Claude Code / Codex) token & cost totals | `cwd?`, `sinceLast?`, `sinceDay?`, `untilDay?`, `convIds?`, `project?` |
+| `orders_list` | List work orders with the actions each allows now. Covers every app by default | `appId?`, `bucket?`, `q?`, `limit?` |
+| `order_get` | Read one work order, its notes, and why each blocked action is blocked | `id` |
+| `order_act` | Run any published action, including `ship` and `close`. There is no extra confirmation | `id`, `action`, `text?`, `idempotencyKey?` |
+| `faults_list` | List stopped work orders by cause | `appId?` |
+| `fault_resume` | Resume every work order with one cause | `id` |
+
+The last five tools need a running daemon on the same computer. They read the [published actions](#build-a-console), so an action added to the daemon needs no change here. The CLI equivalents are `shipbox daemon do <id> [action] [text]`, `shipbox daemon faults` and `shipbox daemon resume <faultId>`. `shipbox errors list` and `shipbox errors get <key>` match `errors_list` and `error_get`.
 
 ---
 

@@ -465,6 +465,7 @@ export async function submitRequirementEntry(
   const sentIds = new Set(snapshotStaged.map(i => i.id));
   const submitContext = deps.getContext();
   const clientMessageId = deps.drafts.getOrCreateReqClientMsgId();
+  const submitStorageKey = deps.drafts.getCartStorageKey();
   const firstFrame = snapshotStaged.find(i => i.viewport);
   const viewport: FeedbackViewport = firstFrame?.viewport ?? {
     width: Math.max(1, Math.round(window.innerWidth)),
@@ -492,7 +493,10 @@ export async function submitRequirementEntry(
       clientMessageId,
       ...(deps.getAdminsOnly?.() ? { adminsOnly: true } : {}),
     });
-    if (!token.isCurrentEpoch()) return;
+    if (!token.isCurrentEpoch()) {
+      deps.drafts.removeSentReqText(submitStorageKey, trimmedTitle, trimmedBody);
+      return;
+    }
     deps.drafts.commitSentReqItems(sentIds);
     deps.onClearInputs(trimmedTitle, trimmedBody);
     deps.onSubmitSuccess(res);

@@ -40,6 +40,17 @@ export function saveStoredCart(storageKey: string, cart: readonly CartItem[]): v
   }
 }
 
+export interface ReqText { readonly title: string; readonly body: string }
+
+function loadReqText(storageKey: string): ReqText {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as Partial<ReqText> | null;
+    return { title: String(raw?.title ?? ''), body: String(raw?.body ?? '') };
+  } catch {
+    return { title: '', body: '' };
+  }
+}
+
 export function cloneCartSnapshot(items: readonly CartItem[]): CartItem[] {
   return items.map(it => ({
     ...it,
@@ -135,6 +146,23 @@ export class DraftStore {
       this.ownedPreviewUrls,
       [this.cart, this.fuStaged, this.reqStaged, ...this.undoStack, ...this.redoStack],
     );
+  }
+
+  private get reqTextKey(): string { return `${this.cartStorageKey}:req`; }
+  getReqText(): ReqText { return loadReqText(this.reqTextKey); }
+  saveReqText(title: string, body: string): void {
+    try {
+      if (title || body) window.localStorage.setItem(this.reqTextKey, JSON.stringify({ title, body }));
+      else window.localStorage.removeItem(this.reqTextKey);
+    } catch {}
+  }
+
+  /** The account changed while its text was being sent, so clear that account's copy, not the visible one. */
+  removeSentReqText(cartStorageKey: string, title: string, body: string): void {
+    const key = `${cartStorageKey}:req`;
+    const stored = loadReqText(key);
+    if (stored.title.trim() !== title || stored.body.trim() !== body) return;
+    try { window.localStorage.removeItem(key); } catch {}
   }
 
   persistCart(): void { saveStoredCart(this.cartStorageKey, this.cart); }

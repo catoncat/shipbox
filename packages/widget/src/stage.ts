@@ -10,6 +10,7 @@ import { createAnnotationBoxElement, createStageDom } from './stage-dom.ts';
 import {
   applyBoxRectStyle,
   autoSizeTextarea,
+  boxAroundPoint,
   computeMarqueeRect,
   computePopoverPosition,
   MIN_DRAG_PX,
@@ -209,7 +210,10 @@ export class AnnotationStageController {
   }
 
   close(saveCurrentNote = true): void { this.hide(saveCurrentNote); }
-  destroy(): void { this.hide(false); }
+  destroy(): void {
+    this.hide(false);
+    window.visualViewport?.removeEventListener('resize', this.onVisualResize);
+  }
 
   clearSelection(): void {
     this.selectedId = null;
@@ -222,7 +226,9 @@ export class AnnotationStageController {
     autoSizeTextarea(this.popInput, maxTextareaPx);
     if (!this.currentPopRect) return;
     const measuredH = this.popEl.offsetHeight > 0 ? this.popEl.offsetHeight : undefined;
-    const { left, top } = computePopoverPosition(this.currentPopRect, window.innerWidth, vh, measuredH);
+    const vv = window.visualViewport;
+    const visible = vv ? { top: vv.offsetTop, height: vv.height } : undefined;
+    const { left, top } = computePopoverPosition(this.currentPopRect, window.innerWidth, vh, measuredH, visible);
     this.popEl.style.left = `${left}px`;
     this.popEl.style.top = `${top}px`;
   }
@@ -417,7 +423,10 @@ export class AnnotationStageController {
     });
   }
 
+  private readonly onVisualResize = (): void => { if (this.popOpen) this.syncPopoverLayout(); };
+
   private bindEvents(): void {
+    window.visualViewport?.addEventListener('resize', this.onVisualResize);
     // Keep the live page aligned with viewport-relative boxes until browse mode resumes.
     this.stageEl.addEventListener('wheel', (e) => {
       if (!e.ctrlKey) e.preventDefault();
@@ -486,9 +495,10 @@ export class AnnotationStageController {
             }
             const snap = this.hoveredTarget
               ?? probeSnapTargetAtPoint(ev.clientX, ev.clientY, this.frozenViewport, this.frozenOverlays, () => this.hideOverlayForProbe());
-            if (snap) {
-              this.appendBoxItem(snap.rect, snap.anchor);
-            }
+            this.appendBoxItem(
+              snap?.rect ?? boxAroundPoint(ev.clientX, ev.clientY, Math.max(1, window.innerWidth), Math.max(1, window.innerHeight)),
+              snap?.anchor,
+            );
             return;
           }
           const rect = computeMarqueeRect(sx, sy, ev.clientX, ev.clientY, Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), true);

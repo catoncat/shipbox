@@ -84,7 +84,7 @@ Override any `--shipbox-*` variable on `[data-shipbox-root="true"]` (or `:root` 
 
 ## Host navigation
 
-Use `data-mode="menu"` to open the widget from your app's own button. After the deferred script loads, call `window.ShipboxFeedback.open()`, `openRequirements()` or `openThread(id)` on the same object. Use `subscribe(listener)` for state updates and call its returned cleanup function when the host component unmounts. `data-audience-label` changes the displayed group label. Visibility comes from server-verified identity.
+Use `data-mode="menu"` to open the widget from your app's own button. Put that button where people see it on every page, such as the top bar on a phone and the sidebar on a desktop, and call `window.ShipboxFeedback.open('mark')` so one tap starts marking the page in view. The marking toolbar links to drafts and history. After the deferred script loads, you can also call `open()` for drafts and history, `openRequirements()` or `openThread(id)` on the same object. Use `subscribe(listener)` for state updates and call its returned cleanup function when the host component unmounts. `data-audience-label` changes the displayed group label. Visibility comes from server-verified identity.
 
 ## Diagnostic content
 

@@ -104,6 +104,32 @@ test('anonymous upload, submit and history share a token only up to sign-in when
   expect(fx.requests('/v1/me/feedback').at(-1)).toMatchObject({ assertion: null, token: null });
 });
 
+test('unsent idea text survives a reload, stays with its reporter and is gone once sent', async () => {
+  using fx = browser();
+  let handle = await fx.mount({ reporterAssertion: assertion('A') });
+  await handle.openRequirements();
+  fx.input('[data-role="req-title"]', 'Birthday list');
+  fx.input('[data-role="req-body"]', 'Show clients with a birthday this week');
+  handle = await fx.mount({ reporterAssertion: assertion('A') });
+  expect(fx.role('req-body').value).toBe('Show clients with a birthday this week');
+  handle.setReporterAssertion(assertion('B'));
+  expect(fx.role('req-title').value + fx.role('req-body').value).toBe('');
+  handle.setReporterAssertion(assertion('A'));
+  expect(fx.role('req-title').value).toBe('Birthday list');
+
+  await handle.openRequirements();
+  fx.state.pause = 'submit';
+  fx.role('req-send').click();
+  await flush();
+  handle.setReporterAssertion(assertion('B'));
+  fx.input('[data-role="req-body"]', 'B is still writing');
+  fx.resume();
+  await flush();
+  expect(fx.role('req-body').value).toBe('B is still writing');
+  handle.setReporterAssertion(assertion('A'));
+  expect(fx.role('req-body').value).toBe('');
+});
+
 test('undo and redo own preview URLs until the last reference is gone', async () => {
   using fx = browser();
   const handle = await fx.mount({ reporterAssertion: userA });

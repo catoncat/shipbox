@@ -4604,7 +4604,7 @@ function PricingEditorCard(isSplit, activeModels) {
   const updatePricingRule = (patch) => {
     if (pricingIndex < 0)
       return;
-    const touchesPrice = PRICE_KEYS.some((key) => key in patch);
+    const touchesPrice = PRICE_KEYS.some((key) => (key in patch));
     const nextRules = pricingRules.map((rule, index) => {
       if (index !== pricingIndex)
         return rule;

@@ -7,7 +7,9 @@ const NOTES = {
   replyReceived: ['已收到你的回复，继续处理中', 'Your reply was received. Work continues.'],
   teamReplyReceived: ['已收到补充回复，继续处理中', 'A follow-up reply was received. Work continues.'],
   reopened: ['已重新补充跟进，等待复核', 'Reopened with new information. Waiting for review.'],
-  requirementSaved: ['已收录至需求池，可随时继续补充资料', 'Saved to requests. You can add more details anytime.'],
+  requirementSaved: ['已记下，可随时回来补充资料', 'Saved to requests. You can add more details anytime.'],
+  // Stored on threads from before the wording above.
+  requirementSavedBefore: ['已收录至需求池，可随时继续补充资料', 'Saved to requests. You can add more details anytime.'],
   requirementAppended: ['已补充新资料，待整理', 'New details added. Waiting to be reviewed.'],
   toRequirement: ['已转为需求资料收录，可随时在此继续补充文字或附件。', 'Converted to requirement. You can keep adding notes or files here.'],
   toFeedback: ['已转为问题/功能工单跟进处理。', 'Converted to feedback for follow-up.'],

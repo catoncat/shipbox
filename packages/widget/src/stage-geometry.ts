@@ -23,10 +23,12 @@ export function computePopoverPosition(
   vw: number,
   vh: number,
   popHeight = POPOVER_FALLBACK_HEIGHT,
+  visible: { readonly top: number; readonly height: number } = { top: 0, height: vh },
 ): { readonly left: number; readonly top: number } {
   const popW = Math.min(POPOVER_DEFAULT_WIDTH, Math.max(220, vw - 24));
   const right = (rect.x + rect.w) * vw + 12;
-  const preferredLeft = vw <= 720
+  const phone = vw <= 720;
+  const preferredLeft = phone
     ? Math.round((vw - popW) / 2)
     : right + popW + 12 <= vw
       ? right
@@ -35,8 +37,14 @@ export function computePopoverPosition(
   const left = Math.max(12, Math.min(maxLeft, preferredLeft));
   const effectiveH = Math.max(190, Math.min(popHeight, Math.max(190, vh - 82)));
   const maxTop = Math.max(18, vh - effectiveH - 64);
-  const top = Math.min(maxTop, Math.max(18, rect.y * vh));
-  return { left, top };
+  if (!phone) return { left, top: Math.min(maxTop, Math.max(18, rect.y * vh)) };
+  // Phones have no room beside the box, so keep the marked spot visible above or below the note.
+  // `visible` is the part of the page the on-screen keyboard leaves uncovered.
+  const below = (rect.y + rect.h) * vh + 12;
+  const above = rect.y * vh - effectiveH - 12;
+  const lowest = Math.max(visible.top + 8, visible.top + visible.height - effectiveH - (visible.height < vh ? 8 : 64));
+  if (below <= lowest) return { left, top: Math.max(visible.top + 8, below) };
+  return { left, top: above >= visible.top + 8 && above <= lowest ? above : lowest };
 }
 
 export function moveBoxRect(orig: BoxRect, dx: number, dy: number): BoxRect {
@@ -55,6 +63,15 @@ export function resizeBoxRect(orig: BoxRect, dx: number, dy: number): BoxRect {
     w: Math.max(0.02, Math.min(1 - orig.x, +(orig.w + dx).toFixed(4))),
     h: Math.max(0.02, Math.min(1 - orig.y, +(orig.h + dy).toFixed(4))),
   };
+}
+
+/** A box around a click that hit no element, so marking blank space still works. */
+export function boxAroundPoint(x: number, y: number, vw: number, vh: number): BoxRect {
+  const w = Math.min(160, vw);
+  const h = Math.min(96, vh);
+  const left = Math.max(0, Math.min(vw - w, x - w / 2));
+  const top = Math.max(0, Math.min(vh - h, y - h / 2));
+  return computeMarqueeRect(left, top, left + w, top + h, vw, vh, true);
 }
 
 export function computeMarqueeRect(

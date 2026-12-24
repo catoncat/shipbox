@@ -205,6 +205,7 @@ export class DockController {
     if (this.cb.isDestroyed()) return;
     this.dockOpen = true;
     this.target = target;
+    if (initialMode === 'mark') this.showToast(this.i18n.strings.toastMarkHint, 3000);
     await this.setMode(initialMode);
   }
 

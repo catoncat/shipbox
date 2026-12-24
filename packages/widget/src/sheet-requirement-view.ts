@@ -108,16 +108,32 @@ export class RequirementPaneController {
     this.existingListEl = this.paneEl.querySelector('[data-role="req-list"]') as HTMLDivElement;
 
     this.bindEvents();
+    this.loadText();
+  }
+
+  private saveText(): void {
+    this.cb.drafts.saveReqText(this.titleIn.value, this.bodyIn.value);
+  }
+
+  /** Shows the text the current reporter left unsent. */
+  loadText(): void {
+    const { title, body } = this.cb.drafts.getReqText();
+    this.titleIn.value = title;
+    this.bodyIn.value = body;
+    this.titleIn.classList.remove('sb-invalid');
+    this.bodyIn.classList.remove('sb-invalid');
   }
 
   private bindEvents(): void {
     this.titleIn.addEventListener('input', () => {
       this.titleIn.classList.remove('sb-invalid');
+      this.saveText();
       this.cb.drafts.invalidateReqIdempotency();
     });
     this.bodyIn.addEventListener('input', () => {
       this.bodyIn.classList.remove('sb-invalid');
       this.syncBodyHeight();
+      this.saveText();
       this.cb.drafts.invalidateReqIdempotency();
     });
     this.bodyIn.addEventListener('keydown', (e) => {
@@ -152,20 +168,13 @@ export class RequirementPaneController {
     this.bodyIn.focus();
   }
 
-  clearInputs(): void {
-    this.titleIn.value = '';
-    this.bodyIn.value = '';
-    this.titleIn.classList.remove('sb-invalid');
-    this.bodyIn.classList.remove('sb-invalid');
-    if (this.bodyIn.style) this.bodyIn.style.height = '';
-  }
-
   clearInputsIfUnchanged(expectedTitle: string, expectedBody: string): void {
     if (this.titleIn.value.trim() === expectedTitle) this.titleIn.value = '';
     if (this.bodyIn.value.trim() === expectedBody) {
       this.bodyIn.value = '';
       if (this.bodyIn.style) this.bodyIn.style.height = '';
     }
+    this.saveText();
   }
 
   syncBusy(): void {
@@ -189,6 +198,7 @@ export class RequirementPaneController {
     const s = this.i18n.strings;
     this.renderStaged();
     this.syncBusy();
+    this.syncBodyHeight();
     const useTeam = hist.viewScope !== 'self';
     const active = selectActiveRequirements(hist.items, useTeam ? hist.teamItems : [], ACTIVE_REQ_LIMIT);
     this.existingCountEl.textContent = active.length > 0 ? String(active.length) : '';

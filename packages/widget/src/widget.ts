@@ -453,7 +453,20 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
   );
   const tooltip = installWidgetTooltip(shadow);
   hideTooltip = () => tooltip.hide();
-  (document.body ?? document.documentElement).appendChild(host);
+  // Drawing a box must not also swipe the page or dialog behind the widget.
+  for (const type of ['touchstart', 'touchmove', 'touchend'] as const) {
+    host.addEventListener(type, (e) => e.stopPropagation(), { passive: true });
+  }
+  /** A modal <dialog> covers every z-index and blocks clicks outside it, so the widget lives inside the open one. */
+  const placeHost = (): void => {
+    if (destroyed) return;
+    const modal = Array.from(document.querySelectorAll('dialog[open]')).filter((el) => el.matches(':modal')).at(-1);
+    const home = modal ?? document.body ?? document.documentElement;
+    if (host.parentNode === home) return;
+    home.appendChild(host);
+    modal?.addEventListener('close', placeHost, { once: true });
+  };
+  placeHost();
 
   const unbindGlobalEvents = bindWidgetGlobalEvents({
     isDestroyed: () => destroyed,
@@ -465,7 +478,7 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     isPopoverOpen: () => stage.isPopoverOpen(),
     getSelectedBoxId: () => stage.getSelectedId(),
     getShadowRoot: () => shadow,
-    onHotkeyFreeze: () => dock.freezeFromHotkey(),
+    onHotkeyFreeze: () => { placeHost(); dock.freezeFromHotkey(); },
     onUndo,
     onRedo,
     onDeleteSelectedBox: (sel) => { stage.clearSelection(); removeItemById(sel); },
@@ -483,6 +496,7 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
 
   return {
     open(target?: FeedbackOpenTarget): Promise<void> {
+      placeHost();
       const resolved: FeedbackOpenTarget = target ?? (options.mode === 'menu' ? 'sheet' : 'mark');
       if (resolved === 'mark') {
         notifier.hide();

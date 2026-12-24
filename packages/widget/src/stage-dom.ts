@@ -41,7 +41,7 @@ export function createStageDom(i18n: WidgetI18n): StageDomRefs {
   const popEl = document.createElement('div');
   popEl.className = 'sb-pop';
   popEl.innerHTML =
-    `<div class="sb-pop-top"><span class="sb-pop-anchor"></span><span>${escapeHtml(s.stagePopHint)}</span></div>`
+    `<div class="sb-pop-top"><span class="sb-pop-anchor"></span><span class="sb-pop-key">${escapeHtml(s.stagePopHint)}</span></div>`
     + `<textarea rows="5" placeholder="${escapeHtml(s.stagePopPlaceholder)}"></textarea>`
     + '<div class="sb-pop-foot">'
     + `<div><button type="button" class="sb-link-btn danger" data-act="del">${escapeHtml(s.stagePopDelete)}</button></div>`

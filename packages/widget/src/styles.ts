@@ -652,6 +652,8 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
   .sb-sheet { top: var(--shipbox-sheet-top, max(42px, env(titlebar-area-height, 42px))); }
 }
 @media (max-width: 720px) {
+  .sb-pop-key { display: none; }
+  .sb-pop-foot button { min-height: 40px; min-width: 56px; justify-content: center; font-size: 14px !important; }
   .sb-dock { padding: 3px; gap: 2px; bottom: 14px; }
   .sb-seg-btn { padding: 0 9px; }
   .sb-dock-btn { padding: 0 7px; gap: 4px; }
@@ -660,7 +662,9 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
   .sb-sheet { top: auto; left: 0; right: 0; bottom: 0; width: 100%; height: 84vh; border-radius: 14px 14px 0 0; transform: translateY(105%); }
   .sb-sheet.show { transform: translateY(0); }
   .sb-sheet-foot, .sb-composer-wrap { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
-  .sb-pop textarea { min-height: 128px; max-height: min(280px, 42vh); }
+  .sb-pop textarea { min-height: 96px; max-height: min(280px, 42vh); }
+  /* iOS zooms the page when a focused field is smaller than 16px. */
+  textarea, input, select { font-size: 16px !important; }
   .sb-composer-box textarea { min-height: 92px; max-height: min(240px, 34vh); }
   .sb-box-del { width: 24px; height: 24px; opacity: 1; }
   .sb-resize-se { width: 16px; height: 16px; opacity: 1; }

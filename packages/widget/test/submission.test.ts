@@ -70,6 +70,21 @@ test('default placeholder and punctuation cannot create feedback, requirements o
   expect(fx.get('.sb-toast').textContent).toContain('补充说明');
 });
 
+test('in menu mode the host button marks the page in one tap, without a floating button, and blank space can be marked', async () => {
+  using fx = browser();
+  const handle = await fx.mount({ mode: 'menu' });
+  expect(fx.get('.sb-launcher').style.display).toBe('none');
+  await handle.open('mark');
+  await flush();
+  expect(fx.get('.sb-stage').classList.contains('show')).toBe(true);
+  fx.get('.sb-stage').dispatchEvent(pointer('pointerdown', 5, 5));
+  fx.window.dispatchEvent(pointer('pointerup', 5, 5));
+  fx.input('.sb-pop textarea', 'The totals row is missing');
+  fx.get('[data-act="send-now"]').click();
+  await flush();
+  expect(submission(fx)).toMatchObject({ route: '/dashboard', message: 'The totals row is missing', items: [{ kind: 'frame' }] });
+});
+
 test('requirement attachments and markup stay separate from feedback, admins-only applies to one request', async () => {
   using fx = browser();
   const handle = await fx.mount({

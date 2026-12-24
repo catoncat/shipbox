@@ -330,7 +330,7 @@ export class FeedbackSheetController {
     this.closeLightbox();
     this.clearOverallInput();
     this.clearFollowupInput();
-    this.reqPane.clearInputs();
+    this.reqPane.loadText();
     this.renderFollowupStaged();
     this.reqPane.renderStaged();
     this.returnPane = 'history';

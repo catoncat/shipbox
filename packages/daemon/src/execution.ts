@@ -1,5 +1,6 @@
 export type ModelFamily = 'claude' | 'gemini' | 'openai' | 'other';
 
+/** Null means the cost is unknown. It must not turn into zero. */
 export const sumCostCny = (prev: number | null | undefined, delta: number | null): number | null =>
   delta !== null ? Math.round(((prev ?? 0) + delta) * 10_000) / 10_000 : (prev ?? null);
 

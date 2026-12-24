@@ -252,6 +252,8 @@ export function formatRiskReviewNote(res: HighRiskReviewResult): string {
   return '';
 }
 
+/** A small change can do great harm: raising one limit may expose more data. The patch and the worker's own
+ * warning decide whether a review runs, never the size of the change. */
 export async function runHighRiskDiffReview(opts: {
   workOrder: Order;
   worktreePath: string;

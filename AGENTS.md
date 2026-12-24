@@ -4,7 +4,7 @@ Read [the engineering principles](docs/engineering-principles.md) before changin
 
 Identify the user action and the concrete loss a rule prevents. Check the callers and try removing duplication before introducing another policy, fallback or switch. If a product choice changes access, automatic work or recurring cost, use a real example to explain the recommendation, cost and trade-offs to the owner.
 
-Keep one writer for each fact. Use [work-order transitions](packages/daemon/src/work-order-transitions.ts) for state changes. Link evidence and charges to the execution or commit that produced them. Limit new tests to complex core logic and external interfaces. Prefer existing workflows and generated state checks. When removing tests, compare coverage on unchanged production code.
+Keep one writer for each fact. Use [work-order transitions](packages/daemon/src/work-order-transitions.ts) for state changes. Link evidence and charges to the execution or commit that produced them. Reproduce a bug before fixing it, then repeat the same steps after the fix. Limit new tests to complex core logic and external interfaces. Prefer existing workflows and generated state checks. When removing tests, compare coverage on unchanged production code.
 
 ## Architecture Overview
 

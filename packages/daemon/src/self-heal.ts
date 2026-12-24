@@ -215,6 +215,8 @@ export class ShipboxSelfHealer {
     const phase = kind === 'triage_failed' ? kind : kind.startsWith('worker_') ? 'run_failed' : null;
     const exhausted = kind === 'recovery_exhausted' && !manual && workOrderId && fault ? { workOrderId, fault } : null;
     const affected = (manual || exhausted) && workOrderId ? [workOrderId] : phase && error.trim() ? opts.store.blockedByFailure(appId, phase, error) : [];
+    // Every session costs money. One order is enough only after recovery gave up on it. Otherwise the same
+    // failure has to block several orders of the app.
     if (!manual && !exhausted && (!workOrderId || affected.length < 2 || !affected.includes(workOrderId))) {
       return { outcome: 'skipped_excluded', reason: 'no shared failure blocking multiple orders' };
     }

@@ -97,6 +97,7 @@ export async function checkCandidate(
     }
   }
 
+  // Screenshots only help developers. A missing or failed one neither holds the delivery nor starts a repair.
   let proof: WorkOrderProofRecord | undefined;
   if (plan.scope.tier !== 'L0') {
     input.onPhaseChange?.('shipping', '正在保存内部参考图');

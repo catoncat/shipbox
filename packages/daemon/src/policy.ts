@@ -355,6 +355,7 @@ export function selectWorkerModel(
   return overridden ? normalizeRunnerModel(targetRunner, picked) : picked;
 }
 
+/** A takeover continues the same work, so it keeps the model that the order already used. */
 export function resolveRexTakeoverTarget(
   wo: Pick<WorkOrderRecord, 'workerRunner' | 'workerModel' | 'acpSessionId' | 'track' | 'workerTier'>,
   policyDispatch: WorkerModelDispatch,

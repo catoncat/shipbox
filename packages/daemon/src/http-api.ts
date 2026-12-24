@@ -5,6 +5,7 @@ import { isClosedFeedbackStatus, isUnconfirmedObservation, parseGlobalConfig, sa
 import { ExecutionOwnershipError } from './work-order-transitions';
 import type { DeliveryPeople, FeedbackDiagnostics, FeedbackMessageRecord, FeedbackSummaryItem } from '@shipbox/core';
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import { DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath, resolveHomeDir } from './env';
 import {
   HttpApiError, buildDetailShots, buildProofShots, countOrders, computeMetricsFromBatch, computeSingleWorkOrderHistory,
@@ -252,6 +253,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   });
   app.notFound(c => c.json({ ok: false, code: 'not_found', error: 'Not found' }, 404));
   app.use('*', accessGuard(deps.loadConfig));
+  // The order list is megabytes of text and a phone reads it every few seconds.
+  const compressed = compress();
+  app.use('*', (c, next) => isRemoteRequest(c) ? compressed(c, next) : next());
   registerWebConsole(app);
 
   app.get('/api/health', async c => {

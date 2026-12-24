@@ -70,6 +70,10 @@ test('only a listed Tailscale login may use the console from another device, and
     expect(await read({ 'X-Forwarded-For': '100.64.0.2' }, path)).toBe(403);
   }
 
+  const packed = await fetch(api.url + '/api/policy', { headers: { ...owner, 'Accept-Encoding': 'gzip' } });
+  expect(packed.headers.get('content-encoding')).toBe('gzip');
+  expect(await packed.json()).toMatchObject({ ok: true });
+
   const patch = (body: object, headers: Record<string, string> = here) => api.request('policy', 'PATCH', body, headers);
   const workers = { dispatch: { maxConcurrentWorkers: 2 } };
   expect((await patch(workers, owner)).status).toBe(403);

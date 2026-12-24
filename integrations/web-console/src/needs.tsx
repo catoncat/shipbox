@@ -82,16 +82,17 @@ function Paper(props: { need: Need }) {
   const c = useConsole()
   const n = () => props.need
   const detail = () => { const d = c.needDetail(); return d?.id === n().id ? d : undefined }
+  const thinking = () => { const name = c.busy()[n().id]; return name === 'digest' || name === 'research' || name === 'check' ? name : undefined }
   return (
     <div class="paper">
-      <Show when={c.busy()[n().id]}>{(name) => <p class="typing"><i class="spin" />{name() === 'digest' ? 'AI 正在整理，要一会儿' : name() === 'research' ? 'AI 正在查怎么做，要一会儿' : 'AI 正在核实，要一会儿'}</p>}</Show>
+      <Show when={thinking()}>{(name) => <p class="typing"><i class="spin" />{name() === 'digest' ? 'AI 正在整理，要一会儿' : name() === 'research' ? 'AI 正在查怎么做，要一会儿' : 'AI 正在核实，要一会儿'}</p>}</Show>
       <Show when={n().state === 'ask'}>
         <section class="asks"><h2>要你定的</h2>
           <div class="ask"><p class="lines">{n().question}</p><Say need={n()} id="answer" hint="你的决定，写清楚就行" button="回答" /></div>
         </section>
       </Show>
       <Show when={n().goal}><section><h2>要做什么</h2><p class="prose lines">{n().goal}</p></section></Show>
-      <Show when={n().state === 'raw' && !c.busy()[n().id]}>
+      <Show when={n().state === 'raw' && !thinking()}>
         <section><p class="none flat">还没有整理过，下面是原话。</p>
           <Show when={n().can.includes('digest')}><button type="button" class="plain fit" onClick={() => c.run(n().id, 'digest')}>让 AI 整理</button></Show></section>
       </Show>

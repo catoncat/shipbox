@@ -5,7 +5,7 @@ import { clock, menuFor, money, railOf, span, stages, toneOf, until, useConsole,
 import { Gallery } from './shots'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Stage } from './types'
-import { Icon, Menu, onSwitch } from './ui'
+import { Guard, Icon, Menu, onSwitch } from './ui'
 
 const stageName: Record<Stage, string> = { done: '完成', now: '进行中', fail: '停在这里', todo: '还没开始', skip: '不需要' }
 const Rail = (props: { at: Stage[] }) => (
@@ -29,17 +29,17 @@ function Now(props: { order: Order }) {
   /** 要人拿主意的单，先回答再说。上线收在菜单里，不放在问题旁边。 */
   const asks = () => props.order.gate === 'owner'
   /** 没出错但停着的单，最该点的那一下。 */
-  const next = (): WorkOrderAction | undefined => ({ held: (['ship', 'run', 'triage'] as const).find((name) => !(asks() && name === 'ship') && props.order.can.includes(name)), later: 'wake' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]
+  const next = createMemo((): WorkOrderAction | undefined => { const name = ({ held: (['ship', 'run', 'triage'] as const).find((name) => !(asks() && name === 'ship') && props.order.can.includes(name)), later: 'wake' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]; return name && props.order.can.includes(name) ? name : undefined })
   return (
     <section class={['now', toneOf(props.order)]}>
       <Show when={fault()} fallback={<>
         <strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show>
-        <Show when={next() && props.order.can.includes(next()!)}>
-          <div class="acts">
-            <button type="button" class={asks() ? 'plain' : 'primary'} onClick={() => c.run(props.order.id, next()!)}>{verbFor(props.order, next()!)}</button>
+        <Show when={next()} keyed>
+          {(name) => <div class="acts">
+            <button type="button" class={asks() ? 'plain' : 'primary'} disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name)}>{verbFor(props.order, name)}</button>
             <Show when={props.order.state === 'hand' && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>跳到窗口</button></Show>
             <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>看这一环的设置</button>}</Show>
-          </div>
+          </div>}
         </Show>
       </>}>
         {(f) => (
@@ -186,8 +186,8 @@ export function DetailPane() {
   onSwitch(() => c.currentId(), () => scroller?.scrollTo(0, 0))
   const parent = createMemo(() => c.orders().find((o) => o.id === c.current()?.parent))
   return (
-    <aside class="detail" aria-label="工单详情" data-open={c.currentId() ? '' : undefined}>
-      <Loading>
+    <aside class="detail" aria-label="工单详情" data-open={c.opened() && c.currentId() ? '' : undefined}>
+      <Guard back={c.close}><Loading>
         <Show when={c.current()}>
           {(order) => (
             <>
@@ -198,7 +198,7 @@ export function DetailPane() {
                   <For each={menuFor(order())}>
                     {(name) => <button type="button" class={['item', { danger: name === 'drop' || name === 'cancel' }]} data-close onClick={() => c.run(order().id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbFor(order(), name)}</span></button>}
                   </For>
-                  <Show when={c.detail()?.id === order().id && c.detail()!.blocked.find((b) => b.name === 'run')}>{(b) => <p class="menu-note">{b().why}</p>}</Show>
+                  <Loading><Show when={c.detail()?.id === order().id && c.detail()!.blocked.find((b) => b.name === 'run')}>{(b) => <p class="menu-note">{b().why}</p>}</Show></Loading>
                 </Menu>
               </header>
               <div class="scroll" ref={(el) => { scroller = el }}>
@@ -209,7 +209,7 @@ export function DetailPane() {
             </>
           )}
         </Show>
-      </Loading>
+      </Loading></Guard>
     </aside>
   )
 }

@@ -110,7 +110,7 @@ export function Toast() {
     <Show when={c.notice()}>
       {(n) => (
         <div class={['toast', { fail: n().fail }]} role={n().fail ? 'alert' : 'status'}>
-          <Icon name={n().fail ? 'alert' : 'check'} size={16} />{n().text}
+          <Show when={n().busy} fallback={<Icon name={n().fail ? 'alert' : 'check'} size={16} />}><i class="spin" /></Show>{n().text}
           <Show when={n().follow}>{(id) => <button type="button" onClick={() => { c.visit('orders'); c.open(id()); c.hush() }}>查看</button>}</Show>
         </div>
       )}

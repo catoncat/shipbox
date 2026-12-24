@@ -1,4 +1,4 @@
-import { createEffect, createUniqueId, onSettled } from 'solid-js'
+import { createEffect, createUniqueId, Errored, onSettled, type ParentProps } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
 /** 换了一条才做，刷新时不做。`defer` 只跳过第一次，之后值没变也会触发。 */
@@ -45,6 +45,15 @@ export function Icon(props: { name: string; size?: number }) {
     <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width={props.size ?? 18} height={props.size ?? 18} innerHTML={paths[props.name]} />
   )
 }
+
+/** 一块画不出来时只换掉这一块，别的地方照常能点，也能返回。 */
+export const Guard = (props: ParentProps<{ back?: () => void }>) => (
+  <Errored fallback={(error, reset) => {
+    console.error(error())
+    const again = () => { props.back?.(); reset() }
+    return <div class="empty" role="alert"><Icon name="alert" size={30} /><b>这一块没有显示出来</b><button type="button" class="plain" onClick={again}>{props.back ? '返回' : '再试一次'}</button></div>
+  }}>{props.children}</Errored>
+)
 
 /** 手机上把底部面板往下拖就关掉。电脑上是普通菜单，不受影响。 */
 function sheet(el: HTMLElement) {

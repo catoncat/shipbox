@@ -9,7 +9,7 @@ import { OrdersPage } from './orders'
 import { Offline, Sidebar, Tabs, Toast } from './shell'
 import { ConsoleProvider, useConsole } from './state'
 import { StatsPage } from './stats'
-import { useKey } from './ui'
+import { Guard, useKey } from './ui'
 
 const root = document.documentElement
 
@@ -34,15 +34,15 @@ function App() {
     next.scrollIntoView({ block: 'nearest' })
   })
   return (
-    <div class={['app', { frozen: !!c.offline() }]} data-open={c.currentId() || c.nodeOpen() || c.needOpen() ? '' : undefined}>
+    <div class={['app', { frozen: !!c.offline() }]} data-open={(c.opened() && c.currentId()) || c.nodeOpen() || c.needOpen() ? '' : undefined}>
       <Sidebar />
-      <Switch>
+      <Guard><Switch>
         <Match when={c.place() === 'live'}><LivePage /></Match>
         <Match when={c.place() === 'orders'}><OrdersPage /></Match>
         <Match when={c.place() === 'needs'}><NeedsPage /></Match>
         <Match when={c.place() === 'stats'}><StatsPage /></Match>
         <Match when={c.place() === 'flow'}><FlowPage /></Match>
-      </Switch>
+      </Switch></Guard>
       <DetailPane />
       <Tabs />
       <Offline />

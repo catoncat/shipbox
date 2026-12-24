@@ -1,6 +1,7 @@
-import { action, createContext, createEffect, createMemo, createOptimisticStore, createSignal, onSettled, refresh, untrack, useContext, type ParentProps } from 'solid-js'
+import { action, createContext, createEffect, createMemo, createOptimisticStore, createSignal, flush, onSettled, refresh, untrack, useContext, type ParentProps } from 'solid-js'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import * as api from './api'
+import { play } from './sound'
 import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Place, Rules, Snapshot, Stage, State, Tone } from './types'
 
 export const places: { id: Place; name: string; icon: string }[] = [
@@ -85,7 +86,7 @@ export function clock(at: number) {
   return d.toDateString() === new Date().toDateString() ? time : `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${time}`
 }
 
-interface Notice { text: string; fail?: boolean; follow?: string }
+interface Notice { text: string; fail?: boolean; follow?: string; busy?: boolean }
 interface Read<T> { item?: T; error?: string }
 const phone = matchMedia('(width < 44rem)')
 const urgency: State[] = ['run', 'hand', 'queue', 'stuck', 'heal', 'held', 'reply', 'later', 'done']
@@ -117,10 +118,15 @@ function createConsole() {
     return last
   }, nothing, { key: 'id' })
   const [place, setPlace] = createSignal<Place>('live')
+  /** 该读哪一页的数据。和 place 分开，换页才不用等正在读的数据。 */
+  const [reading, setReading] = createSignal<Place>('live')
   const [app, setApp] = createSignal('')
   /** 替你切到某个项目之前选的是什么。离开流程页就还原，不然别处会少看到东西。 */
   let chosen: string | undefined
   const [picked, setPicked] = createSignal('')
+  /** 详情开没开单独记。返回只看它，不等正在读的数据。 */
+  const [opened, setOpened] = createSignal(false)
+  function choose(id: string) { setOpened(!!id); flush(); setPicked(id) }
   const [notice, setNotice] = createSignal<Notice>()
   const [look, setLook] = createSignal<Look>(looked())
   /** 全页共用一个秒表，每一行不各开一个。 */
@@ -132,7 +138,7 @@ function createConsole() {
   const [needId, setNeedId] = createSignal('')
   const [needOpen, setNeedOpen] = createSignal(false)
   const [installer, setInstaller] = createSignal<InstallPrompt>()
-  /** 要等 AI 一会儿的操作，做完才有结果。 */
+  /** 每一单正在做的操作，做完才有结果。 */
   const [busy, setBusy] = createSignal<Readonly<Record<string, WorkOrderAction | undefined>>>({})
 
   const mine = <T extends { app: string }>(list: readonly T[]) => list.filter((x) => !app() || x.app === app())
@@ -147,11 +153,11 @@ function createConsole() {
   // 详情要问远端收件箱，所以只在单子变了的时候重新读。
   const version = createMemo(() => current()?.stamp)
   const [opening] = createOptimisticStore<Read<Detail>>(async () => { const id = currentId(); version(); return id ? read(api.detail(id)) : {} }, {})
-  const needKey = createMemo(() => { const n = need(); return place() === 'needs' && n ? [n.id, n.stamp].join('\n') : '' })
+  const needKey = createMemo(() => { const n = need(); return reading() === 'needs' && n ? [n.id, n.stamp].join('\n') : '' })
   const [needing] = createOptimisticStore<Read<NeedDetail>>(async () => { const id = needKey().split('\n')[0]; return id ? read(api.need(id, nameOf)) : {} }, {})
   const working = createMemo(() => (current()?.live ? currentId() : undefined))
   const [watching] = createOptimisticStore<Read<Live>>(async () => { const id = working(); return id ? read(api.live(id)) : {} }, {})
-  const [ruling, setRuling] = createOptimisticStore<Read<Rules>>(async () => { const where = app(); return place() === 'flow' ? read(api.rules(where)) : {} }, {})
+  const [ruling, setRuling] = createOptimisticStore<Read<Rules>>(async () => { const where = app(); return reading() === 'flow' ? read(api.rules(where)) : {} }, {})
   const [waiting] = createOptimisticStore<{ list: Lead[] }>(async () => ({ list: await api.leads() }), { list: [] })
   const leads = createMemo(() => mine(waiting.list))
 
@@ -165,12 +171,16 @@ function createConsole() {
   let timer = 0
   function say(next: Notice) {
     clearTimeout(timer)
+    if (!next.busy) play(next.fail ? 'fail' : 'done')
     setNotice(next)
-    timer = window.setTimeout(() => setNotice(undefined), next.fail ? 7000 : 4200)
+    // 先画出来，再读写别的。不然这句话要等数据回来才一起出现。
+    flush()
+    if (!next.busy) timer = window.setTimeout(() => setNotice(undefined), next.fail ? 7000 : 4200)
   }
   const reload = () => { void refresh(board); void refresh(opening); void refresh(needing) }
-  /** 执行一次写操作，失败时说清原因。守护进程有话要说，就用它的话。 */
-  async function attempt(work: () => Promise<unknown>, done?: Notice) {
+  /** 执行一次写操作，点下去就说正在做，失败时说清原因。守护进程有话要说，就用它的话。 */
+  async function attempt(work: () => Promise<unknown>, done?: Notice, doing = '正在处理') {
+    if (done) say({ text: doing, busy: true })
     try {
       const told = await work()
       if (done) say(typeof told === 'string' && told ? { ...done, text: told } : done)
@@ -192,9 +202,9 @@ function createConsole() {
     return told
   })
   async function run(id: string, name: WorkOrderAction, text?: string) {
-    if (slow.has(name)) { setBusy((b) => ({ ...b, [id]: name })); say({ text: '交给 AI 了，要一会儿' }) }
-    const ok = await attempt(() => send(id, name, text), { text: verbs[name].said })
-    if (slow.has(name)) setBusy((b) => ({ ...b, [id]: undefined }))
+    setBusy((b) => ({ ...b, [id]: name }))
+    const ok = await attempt(() => send(id, name, text), { text: verbs[name].said }, name === 'ship' ? '正在上线，要一会儿' : slow.has(name) ? '交给 AI 了，要一会儿' : undefined)
+    setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }
   /** 一单一单来。有一单不行，其余的照做，最后说清几单没成。 */
@@ -225,14 +235,16 @@ function createConsole() {
   function visit(to: Place) {
     if (to !== 'flow' && chosen !== undefined) pickApp(chosen)
     setPlace(to)
-    setPicked('')
+    flush()
+    setReading(to)
+    choose('')
     setNodeOpen(false)
     setNeedOpen(false)
     setNeedId('')
   }
   /** 需求和工单共用编号，谁那里有就去谁那里。 */
   function open(id: string) {
-    if (last.needs.some((n) => n.id === id)) { visit('needs'); setNeedId(id); setNeedOpen(true) } else setPicked(id)
+    if (last.needs.some((n) => n.id === id)) { visit('needs'); setNeedId(id); setNeedOpen(true) } else choose(id)
   }
   /** 说得出是哪个项目，就打开那个项目的设置：它可能单独改过。 */
   function inspect(id: string, of: readonly string[] = []) {
@@ -267,8 +279,8 @@ function createConsole() {
 
   return {
     place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.needs.filter((n) => n.state === 'ask').length, need, needOpen, start, leads, review,
-    needDetail: () => needing.item, needError: () => needing.error, current, currentId, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
-    open, close: () => { setPicked(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, runAll, recover,
+    needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
+    open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, runAll, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }

@@ -9,7 +9,7 @@ const TYPES: Readonly<Record<string, string>> = {
 const HEADERS = {
   'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
   // The page can deliver and change settings, so no other site may show it in a frame and collect clicks.
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; media-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
 /** The built web console on the same origin as the API, so its requests pass the loopback guard. */

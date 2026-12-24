@@ -1,6 +1,6 @@
 // 把守护进程的事实换成页面要显示的内容。用词在 words.ts，能不能做什么由守护进程决定。
 import {
-  extractConciseResolution, type CloudFeedbackDetailLite, type ErrorFamily, type InboxItem, type OperatorNote, type PipelineFault,
+  extractConciseResolution, readRequirementBrief, type CloudFeedbackDetailLite, type ErrorFamily, type InboxItem, type OperatorNote, type PipelineFault,
   type WorkOrderActionInfo, type WorkOrderActivityTimeline, type WorkOrderRound,
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Need, NeedDetail, Order, Part, Shot, Source, Stage, State, Tone } from './types';
@@ -109,16 +109,16 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
   };
 }
 
-/** 流水线转来的问题，前面带着这几个字。 */
-const ASKED = /^需要(?:先确认|决定)：/;
 export function toNeed(i: InboxItem): Need {
   const brief = (i.aiSummary ?? i.triageSummary ?? (unjudged(i.triageReason) || /^已收录至需求池/.test(i.triageReason ?? '') ? '' : i.triageReason) ?? '').trim();
   const step = i.nextStep && ['owner', 'review', 'question'].includes(i.nextStep.kind) ? original(i.nextStep.issue) : undefined;
-  const question = step ?? (ASKED.test(brief) ? original(brief.replace(ASKED, '')) : undefined);
+  const read = readRequirementBrief(brief);
+  const question = step ?? (read.question ? original(read.question) : undefined);
+  const asking = !!question && !i.pendingNotes;
   const people = i.contributors.length > 1 ? `${i.contributors[0]} 等 ${i.contributors.length} 人` : i.contributors[0] ?? i.author ?? '自动创建';
   return {
-    id: i.workOrderId, title: i.title, app: i.appId, state: question && !i.pendingNotes ? 'ask' : brief ? 'ready' : 'raw', from: people,
-    at: ms(i.updatedAt), cost: spent(i), goal: question && ASKED.test(brief) ? '' : original(brief), topic: i.topic ?? undefined, urgent: i.priority === 'high',
+    id: i.workOrderId, title: i.title, app: i.appId, state: asking ? 'ask' : brief ? 'ready' : 'raw', from: people,
+    at: ms(i.updatedAt), cost: spent(i), goal: original(asking && !step ? read.goal : brief), topic: i.topic ?? undefined, urgent: i.priority === 'high',
     question, can: [...i.availableActions], stamp: stampOf(i),
   };
 }

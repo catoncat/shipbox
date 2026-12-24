@@ -1,5 +1,6 @@
 import { reporterNote } from '@shipbox/core';
 import { closeWorkOrderAndSyncCloud, type CloseWorkOrderAndSyncCloudOptions } from './cloud-outbox';
+import { askOwner } from './requirement-brief';
 import type { WorkOrderRecord } from './types';
 import type { readWorkerDirectives } from './worker-directives';
 
@@ -24,10 +25,11 @@ export async function collectRequirement(
   opts: Omit<Extract<CloseWorkOrderAndSyncCloudOptions, { status: 'dropped' | 'collected' }>, 'status'>, need: RequirementBrief,
 ): Promise<WorkOrderRecord> {
   const nowIso = new Date().toISOString();
+  const brief = askOwner(need.brief);
   const { workOrder } = await closeWorkOrderAndSyncCloud({
-    ...opts, status: 'collected', kind: 'requirement', track: 'C', updatedAt: nowIso, triageSummary: need.brief,
+    ...opts, status: 'collected', kind: 'requirement', track: 'C', updatedAt: nowIso, triageSummary: brief,
     updateStatusPayload: {
-      kind: 'requirement', status: 'open', aiSummary: need.brief, digestUpdatedAt: nowIso,
+      kind: 'requirement', status: 'open', aiSummary: brief, digestUpdatedAt: nowIso,
       ...(need.topic ? { topic: need.topic } : {}), progressNote: reporterNote('requirementSaved'),
     },
     ...(need.userSummary ? { primaryReplyPayload: { body: need.userSummary, status: 'open' as const } } : {}),

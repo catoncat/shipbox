@@ -1,6 +1,7 @@
 // Public contract for local consoles. Import it from '@shipbox/daemon/client'.
 // Keep this module and its imports free of Node APIs so a browser bundle can use it.
 export { isAgentRunnerKind, isModelCompatibleWithRunner, isPiModel } from './runner-models';
+export { readRequirementBrief } from './requirement-brief';
 export { resolutionLabel } from './resolution';
 export { extractConciseResolution } from './work-order-overview';
 export type { ErrorFamily } from './error-families';

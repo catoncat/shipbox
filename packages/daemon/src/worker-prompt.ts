@@ -1,3 +1,4 @@
+import { MAX_BRIEF_CHARS } from './requirement-brief';
 import { reporterNote } from '@shipbox/core';
 import type { AcpContentBlock } from './acp-client';
 import {
@@ -184,7 +185,7 @@ export function buildWorkerPrompt(opts: {
     feedback?.route && 'route: ' + feedback.route,
     formatFeedbackSubmitterLine(feedback),
     wo.triageReason && 'triageReason: ' + wo.triageReason,
-    wo.triageSummary && wo.triageSummary !== wo.triageReason && 'triageSummary: ' + wo.triageSummary.slice(0, clustered ? 1600 : 800),
+    wo.triageSummary && wo.triageSummary !== wo.triageReason && 'triageSummary: ' + wo.triageSummary.slice(0, MAX_BRIEF_CHARS),
     wo.acceptance && 'acceptance: ' + wo.acceptance,
     clustered && 'Verify every linked acceptance condition. All reporters receive one resolution. Omit personal details and thread IDs.',
     ...messages, ...attachments,

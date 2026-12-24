@@ -9,6 +9,7 @@ import { cleanOneLine, extractJsonObject, type FeedbackDetail } from './triage-p
 import { FeedbackChangedError, type InboxAdminClient } from './inbox-client';
 import { resolvePrimaryThreadId } from './work-order-state';
 import { updateWorkOrderMetadata } from './work-order-transitions';
+import { MAX_BRIEF_CHARS, writeRequirementBrief } from './requirement-brief';
 import { extractResearchBriefRef } from './requirement-research';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
 
@@ -51,8 +52,8 @@ export interface RequirementsBriefInput {
 }
 
 const DIGEST_INSTRUCTIONS = `整理需求，NEVER invoke tools。只读反馈和附件，不写代码、不派单、不追问。仅返回 JSON。
-{"topic":"最多30字的分类，不明填null","priority":"high|medium|low","aiSummary":"400字内概括诉求、各人补充（署名）、附件线索、待决策点与已有方案","relatedIds":[]}
-aiSummary 直接显示给负责人，用来做决定：先写诉求，再逐条写待决策点。用产品里的说法，不写文件名、字段名、提交号、工单编号和查证过程。
+{"topic":"最多30字的分类，不明填null","priority":"high|medium|low","aiSummary":"300字内概括诉求、各人补充（署名）、附件线索与已有方案","decisions":["负责人要决定的一件事"],"relatedIds":[]}
+aiSummary 和 decisions 直接显示给负责人，用来做决定。decisions 最多6条，每条150字内：写清问题、可选做法和各自影响；「已有分析」里有推荐的做法时，写明推荐哪个和理由，没有依据就不写推荐。没有要决定的事填 []，不要把决策点写进 aiSummary。用产品里的说法，不写文件名、字段名、提交号、工单编号和查证过程。
 阻碍工作或多人共识为 high，一般改进 medium，初步想法 low。最多关联下文其他工单的10个 ID。`;
 
 function related(digest: RequirementsDigestResponse | null | undefined, selfId?: string) {
@@ -84,8 +85,11 @@ function parseDigest(raw: string, rows: ReturnType<typeof related>, nowIso?: str
   const obj = extractJsonObject(raw);
   if (!obj) throw new Error('Requirement digest output did not contain a valid JSON object');
   const aiSummary = typeof obj.aiSummary === 'string'
-    ? obj.aiSummary.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 400) : '';
+    ? obj.aiSummary.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() : '';
   if (!aiSummary || PLACEHOLDER_RE.test(aiSummary)) throw new Error('Requirement digest output missing non-empty aiSummary');
+  const decisions = (Array.isArray(obj.decisions) ? obj.decisions : [])
+    .map(item => typeof item === 'string' ? item.replace(/\s+/g, ' ').replace(/^\s*\d+[.、)]\s*/, '').trim() : '')
+    .filter(item => item && !PLACEHOLDER_RE.test(item));
   const topic = cleanOneLine(obj.topic, 30);
   const value = cleanOneLine(obj.priority, 12).toLowerCase();
   const priority = REQUIREMENT_PRIORITIES.find(p => p === value) ?? 'medium';
@@ -97,7 +101,7 @@ function parseDigest(raw: string, rows: ReturnType<typeof related>, nowIso?: str
     if (ids.size === 10) break;
   }
   return {
-    topic: topic && !PLACEHOLDER_RE.test(topic) ? topic : null, priority, aiSummary,
+    topic: topic && !PLACEHOLDER_RE.test(topic) ? topic : null, priority, aiSummary: writeRequirementBrief(aiSummary, decisions),
     relatedIds: [...ids], digestUpdatedAt: nowIso ?? new Date().toISOString(),
   };
 }
@@ -119,7 +123,8 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
     const text = [
       `[Target Requirement] ${threadId} | ${workOrder.appId} | ${cleanOneLine(feedback?.title || workOrder.title, 160)}`,
       [feedback?.route, feedback?.author, feedback?.contributors?.join(', '), feedback?.topic, feedback?.priority].filter(Boolean).join(' | '),
-      cleanOneLine(feedback?.aiSummary, 400),
+      cleanOneLine(feedback?.aiSummary, MAX_BRIEF_CHARS),
+      workOrder.workerSummary && `已有分析：${cleanOneLine(workOrder.workerSummary, 3000)}`,
       ...formatFeedbackConversationLines(feedback, { maxMessages: 30, maxBodyChars: 500, header: '对话' }),
       ...media?.manifestLines ?? formatFeedbackAttachmentsLines(feedback),
       ...digestContext(rows),

@@ -39,6 +39,12 @@ test('a requirement that nobody has read yet is not ready to start', () => {
   expect(need('Export several months at once')).toMatchObject({ state: 'ready', goal: 'Export several months at once' });
   // Both a worker and an automatic check hand over a question this way.
   for (const lead of ['需要先确认：', '需要决定：']) expect(need(lead + 'Which number?')).toMatchObject({ state: 'ask', question: 'Which number?', goal: '' });
+  const brief = 'Export by month.\n待决策点：\n1. Which months?\n2. Who may export?';
+  expect(need(brief)).toMatchObject({ state: 'ask', question: '1. Which months?\n2. Who may export?', goal: 'Export by month.' });
+  expect(need('Export by month。待决策点：1. Which months?')).toMatchObject({ state: 'ask', question: '1. Which months?', goal: 'Export by month。' });
+  expect(need('Export by month.\n待决策点：无')).toMatchObject({ state: 'ready' });
+  // An answer that waits for the start keeps the questions it refers to on the page.
+  expect(toNeed(item({ status: 'collected', triageReason: brief, pendingNotes: 1 }))).toMatchObject({ state: 'ready', goal: brief });
 });
 
 test('a missing cost stays unknown, a recorded zero stays zero, and credits are not added to the estimate', () => {

@@ -63,6 +63,7 @@ test('one read-only digest per conversation revision with verified references, e
         costCny: 0.0042,
         text: JSON.stringify({
           topic: '跨店排班', priority: 'high', aiSummary: '张三提议旺季跨店借调，李四补充绩效核算。',
+          decisions: ['1. 谁审批借调？推荐店长。', '长'.repeat(500), '绩效算给哪家店？'],
           relatedIds: [feedback.id, 'fb_other', 'fb_bug', 'fb_history', 'fb_hallucinated', '../bad'],
         }),
       };
@@ -79,6 +80,8 @@ test('one read-only digest per conversation revision with verified references, e
   expect(instructions).toEqual([{ systemPromptAppend: expect.stringContaining('NEVER invoke tools'), blocks: ['text', 'image'] }]);
   for (const clue of ['张三', '李四', 'settlement.docx', 'fb_bug', '已上线按周复制', 'abc1234']) expect(prompts[0]).toContain(clue);
   expect(changes).toMatchObject([{ topic: '跨店排班', priority: 'high', relatedIds: ['fb_other', 'fb_bug', 'fb_history'] }]);
+  // No decision may be lost, however long the others are.
+  expect(changes[0]?.aiSummary).toMatch(/李四补充绩效核算。\n待决策点：\n1\. 谁审批借调？推荐店长。\n2\. 长+\n3\. 绩效算给哪家店？$/);
   expect(changes[0]?.status).toBeUndefined();
   expect(store.getWorkOrder('wo_fb_req_1')).toMatchObject({ kind: 'requirement', status: 'collected', track: 'C', triageCostCny: 0.0042 });
 

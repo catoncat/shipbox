@@ -102,7 +102,7 @@ function Paper(props: { need: Need }) {
         </Show>
         <Show when={detail()} fallback={<Show when={c.needError()}><p class="none flat">原始反馈加载失败：{c.needError()}</p></Show>}>{(d) => <Extra detail={d()} />}</Show>
       </Loading>
-      <p class="none flat">{[n().app, n().topic, n().cost ? `费用 ${money(n().cost)}` : ''].filter(Boolean).join(' · ')}</p>
+      <p class="none flat">{[n().app, n().topic, n().cost ? `费用 ${money(n().cost!)}` : ''].filter(Boolean).join(' · ')}</p>
     </div>
   )
 }

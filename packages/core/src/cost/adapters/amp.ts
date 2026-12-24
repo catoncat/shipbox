@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { UsageTurn } from '../../types';
 import { isoToLocalDay } from '../pricing';
 import {
@@ -27,14 +28,23 @@ export function isAmpThreadId(id: string): boolean {
   return AMP_THREAD_ID_RE.test(id.trim());
 }
 
-function exportWithCli(threadId: string): unknown {
+// Asynchronous, because the daemon keeps serving requests while a long thread downloads.
+async function ampThreads(...args: string[]): Promise<string> {
   const bin = process.env.SHIPBOX_AMP_BIN?.trim() || 'amp';
-  const out = execFileSync(bin, ['threads', 'export', threadId], {
-    encoding: 'utf8',
-    maxBuffer: 512 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
+  const { stdout } = await promisify(execFile)(bin, ['threads', ...args], {
+    encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, timeout: 120_000,
   });
-  return JSON.parse(out) as unknown;
+  return stdout;
+}
+
+const exportWithCli = async (threadId: string): Promise<unknown> => JSON.parse(await ampThreads('export', threadId));
+
+/** Amp credits charged in [start, end), in USD. Null when the report shows no amount. Model use paid by the user's own subscription is not in it. */
+export async function readAmpCredits(threadId: string, start: number, end: number): Promise<number | null> {
+  const report = await ampThreads('usage', threadId, '--details',
+    '--start', new Date(start).toISOString(), '--end', new Date(end).toISOString());
+  const amount = /^Cost: \$([\d,]+(?:\.\d+)?)\s*$/m.exec(report)?.[1];
+  return amount === undefined ? null : Number(amount.replaceAll(',', ''));
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -65,7 +75,7 @@ export async function scanAmp(options: AmpAdapterOptions = {}): Promise<AdapterS
   for (const threadId of ids) {
     let thread: unknown;
     try {
-      thread = exportThread(threadId);
+      thread = await exportThread(threadId);
     } catch (err) {
       const msg = err instanceof Error ? err.message.split('\n')[0] : String(err);
       warnings.push(`amp: cannot export thread ${threadId}: ${msg}`);

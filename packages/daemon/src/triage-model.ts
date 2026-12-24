@@ -49,7 +49,7 @@ async function promptCli(input: TriageModelInput, excludeSlots: ReadonlySet<numb
   }
   const result = await runCliAgentPrompt({
     runner: dispatch.runner, runnerCommand: dispatch.runnerCommand, cwd: prompt.cwd,
-    blocks: prompt.blocks, systemPrompt: prompt.systemPromptAppend, usdToCny: input.usdToCny, pricing: input.pricing,
+    blocks: prompt.blocks, systemPrompt: prompt.systemPromptAppend, usdToCny: input.usdToCny, pricing: input.pricing, homeDir: input.homeDir,
     tools: dispatch.runner === 'pi' ? 'none' : undefined,
     model: execution.model || null, thinkingLevel: dispatch.runner === 'pi' ? 'low' : undefined,
     bin: execution.bin, env: execution.env, timeoutMs: prompt.timeoutMs ?? TRIAGE_TIMEOUT_MS,

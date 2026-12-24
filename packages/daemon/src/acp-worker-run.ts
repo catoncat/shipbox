@@ -122,7 +122,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
   const { repoRoot, homeDir, runner, store, logger, onIncident, inbox = null } = opts;
   const execCmd = opts.execCmd ?? defaultExecCmd;
   const allowAutoShip = opts.allowAutoShip ?? false;
-  const costsPosted = runner === 'agy-acp' || runner === 'pi';
+  const costsPosted = runner !== 'claude' && runner !== 'command';
   const check = () => {
     signal.throwIfAborted();
     return assertExecutionOwner(store, id, expectedEpoch);

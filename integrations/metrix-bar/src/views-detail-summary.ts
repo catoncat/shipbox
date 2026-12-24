@@ -59,8 +59,9 @@ export function DetailFacts(
       ? `仅分诊 ${formatCost(triage)}`
       : '';
   const costPair = formatCostPair(own, total);
+  const unknown = rounds.filter(r => r.endedAt && r.costCny == null && r.ownerKind && r.ownerKind !== 'manual').length;
   const costSub = !costBreakdown ? '暂无费用记录'
-    : Math.abs(own - total) >= 0.005 ? `${costPair} · ${costBreakdown}` : costBreakdown;
+    : [Math.abs(own - total) >= 0.005 ? costPair : '', costBreakdown, unknown ? `另有 ${unknown} 轮未记录` : ''].filter(Boolean).join(' · ');
 
   const leadSec = computeLeadSec(wo, nowMs);
   let activeSec = typeof metrics?.activeWorkSec === 'number' ? metrics.activeWorkSec : null;

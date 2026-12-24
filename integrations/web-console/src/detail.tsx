@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { Resume } from './live'
-import { clock, menuFor, money, railOf, span, toneOf, until, useConsole, verbFor } from './state'
+import { about, clock, menuFor, money, railOf, span, toneOf, until, useConsole, verbFor } from './state'
 import { stages, verbs } from './words'
 import { Gallery } from './shots'
 import { Story } from './story'
@@ -147,9 +147,10 @@ function Facts(props: { order: Order; detail: Detail }) {
 function Meters(props: { order: Order; detail: Detail }) {
   const d = () => props.detail
   const redo = () => [d().rework && `返工 ${d().rework} 次`, d().retry && `重试 ${d().retry} 次`].filter(Boolean).join(' · ')
+  const costs = () => [d().triage && `分诊 ${money(d().triage)}`, d().unknownCosts && props.order.cost !== undefined && `另有 ${d().unknownCosts} 轮未记录`, d().billed !== undefined && `Amp 实扣 $${d().billed!.toFixed(2)}`].filter(Boolean).join(' · ')
   return (
     <dl class="meters">
-      <div><dt>费用</dt><dd>{money(props.order.cost)}</dd><small>{d().triage ? `分诊 ${money(d().triage)}` : ''}</small></div>
+      <div><dt>费用</dt><dd>{props.order.cost === undefined ? d().unknownCosts ? '未记录' : '—' : about(props.order.cost)}</dd><small>{costs()}</small></div>
       <div><dt>用时</dt><dd>{d().spent.total === undefined ? '—' : span(d().spent.total!)}</dd><small>{[d().spent.work && `AI 执行 ${span(d().spent.work!)}`, d().spent.wait && `等待提交人 ${span(d().spent.wait!)}`].filter(Boolean).join(' · ')}</small></div>
       <div><dt>轮次</dt><dd>{props.order.round ? `${props.order.round} 轮` : '—'}</dd><small>{redo()}</small></div>
     </dl>

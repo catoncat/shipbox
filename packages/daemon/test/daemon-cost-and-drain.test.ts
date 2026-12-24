@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CostReport } from '@shipbox/core';
 import { DaemonReconciler } from '../src/reconciler';
@@ -225,5 +227,136 @@ describe('transcript workerCostCny reconciliation & graceful drain-restart API',
     await reconciler.reconcileOnce();
     expect(recMock.calls).toHaveLength(2);
     store.close();
+  });
+
+  const order = (id: string) => ({ id, appId: 'demo', title: id, track: 'A' }) as const;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const agySession = (homeDir: string, id: string, lines: readonly object[]) => Bun.write(
+    path.join(homeDir, '.gemini/antigravity-cli/brain', id, '.system_generated/logs/transcript.jsonl'), lines.map(l => JSON.stringify(l)).join('\n'));
+  const said = (at: number, content: string) => ({ type: 'USER_INPUT', created_at: iso(at), content: `<USER_REQUEST>\n${content}` });
+  // One million input tokens cost $1 at this price.
+  const used = (at: number, millions: number) => ({ created_at: iso(at), model: 'sample', input_tokens: millions * 1_000_000 });
+  const prices = { usdToCny: 10, models: [{ match: 'sample', inputUsdPer1m: 1, cacheReadUsdPer1m: 0, outputUsdPer1m: 0 }] };
+  const configure = (homeDir: string) => Bun.write(path.join(homeDir, '.config/shipbox/config.json'), JSON.stringify(prices));
+  const close = (store: DaemonStore, id: string) => {
+    const wo = store.getWorkOrder(id)!;
+    transitionWorkOrder(store, { ...order(id), status: 'shipped', resolutionKind: 'manual_closed' }, { expectedEpoch: wo.executionEpoch });
+  };
+  const takeOver = (store: DaemonStore, id: string) => {
+    const wo = store.getWorkOrder(id) ?? transitionWorkOrder(store, { ...order(id), status: 'needs_human' });
+    return claimWorkOrderExecution(store, id, {
+      ownerKind: 'rex', trigger: 'rex', expectedEpoch: wo.executionEpoch, status: 'in_progress', sessionRef: `block:${id}`,
+    });
+  };
+
+  test('a fresh AGY takeover is billed from the message that names its order, once, until the window receives another order', async () => {
+    const homeDir = harness.makeTempDir('fresh-takeover');
+    await configure(homeDir);
+    const dbPath = path.join(homeDir, 'daemon.db');
+    let store = new DaemonStore(dbPath);
+    const start = Date.now();
+    const a = takeOver(store, 'a');
+    // The run ends before AGY has created its session.
+    transitionWorkOrder(store, { ...order('a'), status: 'needs_info' }, { expectedEpoch: a.executionEpoch });
+    takeOver(store, 'b');
+    takeOver(store, 'silent');
+    const sync = (at: number, all = false) => reconcileWorkOrderTranscriptCosts({ store, homeDir, nowFn: () => at, includeAllClosed: all });
+    const cost = (id: string) => store.getWorkOrder(id)!.workerCostCny;
+    const first = [
+      said(start + 4000, 'Read the skill\n[Shipbox 接管] appId=demo workOrder=a track=A'), used(start + 6000, 1),
+      // A quoted order is not a handoff.
+      said(start + 7000, 'compare with workOrder=b please'), used(start + 8000, 2),
+    ];
+    await agySession(homeDir, 'shared', first);
+    await agySession(homeDir, 'unrelated', [said(start + 4000, 'hello'), used(start + 5000, 50)]);
+    await sync(start + 10_000);
+    await sync(start + 11_000);
+    expect([cost('a'), cost('b'), cost('silent')]).toEqual([30, null, null]);
+    expect(store.runs.list('a')[0]!.costCny).toBe(30);
+
+    // The same window then receives order b.
+    await agySession(homeDir, 'shared', [...first,
+      said(start + 20_000, '[Shipbox 反馈总控] appId=demo workOrder=b threadId=t'), used(start + 21_000, 4)]);
+    await sync(start + 30_000);
+    store.close();
+    store = new DaemonStore(dbPath);
+    await sync(start + 31_000, true);
+    expect([cost('a'), cost('b'), cost('silent')]).toEqual([30, 40, null]);
+    store.close();
+  });
+
+  test('handoffs from before the feature stay unknown', async () => {
+    const homeDir = harness.makeTempDir('old-takeover');
+    await configure(homeDir);
+    const dbPath = path.join(homeDir, 'daemon.db');
+    let store = new DaemonStore(dbPath);
+    const start = Date.now();
+    takeOver(store, 'old');
+    store.close();
+    const db = new Database(dbPath);
+    db.run("UPDATE kv_state SET value=? WHERE key='handoff_cost_since'", [iso(start + 1000)]);
+    db.close();
+    store = new DaemonStore(dbPath);
+    await agySession(homeDir, 'late', [said(start + 4000, '[Shipbox 接管] appId=demo workOrder=old'), used(start + 5000, 1)]);
+    await reconcileWorkOrderTranscriptCosts({ store, homeDir, nowFn: () => start + 9000, includeAllClosed: true });
+    expect(store.getWorkOrder('old')!.workerCostCny).toBeNull();
+    store.close();
+  });
+
+  test('an Amp thread is billed between rounds and after a takeover, stops at closure, and stays unknown while unreadable', async () => {
+    const homeDir = harness.makeTempDir('amp-cost');
+    await configure(homeDir);
+    const store = new DaemonStore(path.join(homeDir, 'daemon.db'));
+    const id = 'T-11111111-2222-7333-8444-555555555555';
+    const thread = path.join(homeDir, 'thread.json');
+    const amp = path.join(homeDir, 'amp');
+    writeFileSync(amp, `#!/bin/sh\nif [ "$2" = export ]; then cat '${thread}'; else echo "$8" >> '${homeDir}/ends'; echo 'Cost: $1.25'; fi\n`);
+    chmodSync(amp, 0o755);
+    const before = process.env.SHIPBOX_AMP_BIN;
+    process.env.SHIPBOX_AMP_BIN = amp;
+    const start = Date.now() - 60_000;
+    const write = (...turns: [number, number][]) => writeFileSync(thread, JSON.stringify({
+      id, messages: turns.map(([ago, m]) => ({ usage: { model: 'sample', timestamp: iso(start + ago), inputTokens: m * 1_000_000 } })),
+    }));
+    const sync = () => reconcileWorkOrderTranscriptCosts({ store, homeDir });
+    const cost = () => store.getWorkOrder('amp')!.workerCostCny;
+    try {
+      const wo = transitionWorkOrder(store, { ...order('amp'), status: 'queued' });
+      const run = claimWorkOrderExecution(store, 'amp', {
+        ownerKind: 'sidecar', trigger: 'initial', expectedEpoch: wo.executionEpoch, status: 'in_progress', acpSessionId: id, workerRunner: 'amp-orb',
+      });
+      const prompt = store.promptLedger.start('amp', id, 'worker', start, run.activeRunId!, true);
+      await sync();
+      expect(cost()).toBeNull();
+      write([-5000, 100], [1000, 1]);
+      store.promptLedger.post(prompt, { turns: 1, cny: 10 });
+      await sync();
+      expect(cost()).toBe(10);
+      transitionWorkOrder(store, { ...order('amp'), status: 'needs_human' }, { expectedEpoch: run.executionEpoch });
+      write([-5000, 100], [1000, 1], [20_000, 2]);
+      await sync();
+      takeOver(store, 'amp');
+      write([-5000, 100], [1000, 1], [20_000, 2], [30_000, 3]);
+      await sync();
+      await sync();
+      expect(cost()).toBe(60);
+      const [round, rex] = store.runs.list('amp');
+      expect([round!.costCny, round!.billedUsd, rex!.costCny, rex!.billedUsd]).toEqual([60, 1.25, null, null]);
+
+      // Amp cannot be reached when the order closes. The last usage arrives later, without what followed the closure.
+      rmSync(thread);
+      close(store, 'amp');
+      await sync();
+      expect(cost()).toBe(60);
+      write([-5000, 100], [1000, 1], [20_000, 2], [30_000, 3], [40_000, 4], [120_000, 500]);
+      const later = Date.now() + 3 * 3_600_000;
+      await reconcileWorkOrderTranscriptCosts({ store, homeDir, nowFn: () => later });
+      expect(cost()).toBe(100);
+      expect(await reconcileWorkOrderTranscriptCosts({ store, homeDir, nowFn: () => later + 1000 })).toBe(0);
+    } finally {
+      if (before === undefined) delete process.env.SHIPBOX_AMP_BIN;
+      else process.env.SHIPBOX_AMP_BIN = before;
+      store.close();
+    }
   });
 });

@@ -176,7 +176,7 @@ export function OverviewView(isSplit: boolean): VNode {
   const p50Tooltip = p50PartsFull.length > p50PartsShort.length ? p50PartsFull.join(' · ') : undefined;
 
   const closures = formatClosures(ov);
-  const costTotal = ov.totalCostCny > 0 ? formatCost(ov.totalCostCny) : '¥0.00';
+  const costTotal = ov.totalCostCny > 0 ? formatCost(ov.totalCostCny) : '—';
   const costSubParts = [
     typeof ov.totalOwnCostCny === 'number' && ov.totalCostCny > 0 && Math.abs(ov.totalOwnCostCny - ov.totalCostCny) >= 0.005
       ? `自耗 ${formatCost(ov.totalOwnCostCny)} · 对外 ${formatCost(ov.totalCostCny)}` : '',

@@ -151,26 +151,30 @@ export class WorkerSession {
     } else {
       const globalConfig = loadDaemonGlobalConfig(false, opts.homeDir);
       const started = Date.now();
+      const metered = runner !== 'claude' && runner !== 'command';
+      // The Amp thread stays open for replies, so its later usage still belongs to this order.
+      const follows = runner === 'amp-orb';
       const ledger = store.promptLedger;
       let promptId: number | undefined;
       response = await runCliAgentPrompt({
         ...turn, runner, runnerCommand: opts.runnerCommand, cwd, model, bin,
         env: this.workerEnv,
         thinkingLevel: runner === 'pi' ? 'high' : undefined,
-        usdToCny: globalConfig.usdToCny, pricing: globalConfig,
+        usdToCny: globalConfig.usdToCny, pricing: globalConfig, homeDir: opts.homeDir,
         tools: runner === 'pi' ? (phase === 'review' ? 'readonly' : 'default') : undefined,
         resumeSessionId: phase === 'repair' && !turn.fresh ? this.sid : null, allowWrite: phase !== 'review',
         signal, onActivity, onSessionId: id => {
           if (!turn.fresh) this.remember(id, phase === 'review');
-          if (runner === 'pi') promptId ??= ledger.start(wo.id, id, phase, started, wo.activeRunId!);
+          if (metered) promptId ??= ledger.start(wo.id, id, phase, started, wo.activeRunId!, follows);
         },
-        onPiUsage: (turns, cny) => {
+        onUsage: (turns, cny) => {
           if (promptId === undefined) {
             if (!turns && cny === null) return;
-            promptId = ledger.start(wo.id, this.sid ?? wo.activeRunId ?? `pi:${started}`, phase, started, wo.activeRunId!);
+            promptId = ledger.start(wo.id, this.sid ?? wo.activeRunId ?? `${runner}:${started}`, phase, started, wo.activeRunId!);
           }
-          const end = ledger.finishWindow(promptId, Date.now());
-          ledger.post(promptId, turns && cny !== null ? { turns, cny } : undefined, { end, estimate: cny });
+          const charge = turns && cny !== null ? { turns, cny } : undefined;
+          if (follows) ledger.post(promptId, charge);
+          else ledger.post(promptId, charge, { end: ledger.finishWindow(promptId, Date.now()), estimate: cny });
         },
         probeActivity,
         logger, spawnImpl: opts.spawnImpl,

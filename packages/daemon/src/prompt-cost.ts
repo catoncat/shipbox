@@ -1,6 +1,9 @@
 import path from 'node:path';
 import type { Database } from 'bun:sqlite';
-import { computeTurnUsd, expandDescendants, resolvePrice, scanAgy, scanPi, type GlobalShipboxConfig, type UsageTurn } from '@shipbox/core';
+import {
+  computeTurnUsd, expandDescendants, isAmpThreadId, resolvePrice, scanAgy, scanAmp, scanCodex, scanPi,
+  type GlobalShipboxConfig, type UsageTurn,
+} from '@shipbox/core';
 
 export interface PromptWindow {
   sessionId: string;
@@ -12,13 +15,40 @@ export interface WorkerPrompt extends PromptWindow {
   id: number;
   orderId: string;
   turns: number;
+  /** The session keeps working for this order after its run ends. */
+  follows: boolean;
+  closed: boolean;
+  scannedMs: number | null;
+  billedUsd: number | null;
 }
 
 export interface PromptCharge { turns: number; cny: number }
 
+const ORDER_LINE = /^\[Shipbox\b[^\n]*?\bworkOrder=([\w.-]+)/m;
+const HANDOFF_LINE = /^\[Shipbox (?:接管|反馈总控|追加相关反馈|反馈补充回复)\][^\n]*?\bworkOrder=([\w.-]+)/m;
+
+export interface HandoffMessage { orderId: string; sessionId: string; at: number }
+
+/** AGY picks its session ID after launch, so a handoff is found by the order named in the message it received. */
+export async function findHandoffMessages(since: number, homeDir: string, config: GlobalShipboxConfig): Promise<HandoffMessage[]> {
+  const found: HandoffMessage[] = [];
+  await scanAgy({
+    homeDir, extraDirs: config.agyExtraDirs,
+    selectSessions: sessions => new Set(sessions.filter(s => !(Date.parse(s.lastModifiedIso) < since)).map(s => s.sessionId)),
+    onUserInput(sessionId, iso, content) {
+      const orderId = HANDOFF_LINE.exec(content)?.[1];
+      const at = Date.parse(iso);
+      if (orderId && at >= since) found.push({ orderId, sessionId, at });
+    },
+  });
+  return found.sort((a, b) => a.at - b.at);
+}
+
 // Only a time-bounded slice belongs to the caller, even when the session is reused.
-export async function pricePrompts(windows: readonly PromptWindow[], homeDir: string, config: GlobalShipboxConfig) {
+export async function pricePrompts(windows: readonly (PromptWindow | WorkerPrompt)[], homeDir: string, config: GlobalShipboxConfig) {
   const amounts = new Map<PromptWindow, PromptCharge>();
+  /** Windows cut short because their session moved to another order. */
+  const handedOver = new Map<PromptWindow, number>();
   const priceScan = (turns: readonly UsageTurn[], childrenMap: Readonly<Record<string, readonly string[]>>) => {
     const owners = new Map<string, PromptWindow[]>();
     for (const w of windows) {
@@ -30,7 +60,7 @@ export async function pricePrompts(windows: readonly PromptWindow[], homeDir: st
     }
     for (const turn of turns) {
       const ms = Date.parse(turn.timestampIso);
-      const w = owners.get(turn.sessionId)?.find(p => ms >= p.start && ms <= p.end);
+      const w = owners.get(turn.sessionId)?.find(p => ms >= p.start && ms <= (handedOver.get(p) ?? p.end));
       if (!w) continue;
       const amount = amounts.get(w) ?? { turns: 0, cny: 0 };
       amount.turns++;
@@ -45,21 +75,36 @@ export async function pricePrompts(windows: readonly PromptWindow[], homeDir: st
       for (const w of windows) for (const sid of expandDescendants([w.sessionId], children)) ids.add(sid);
       return ids;
     },
+    onUserInput(sessionId, iso, content) {
+      const orderId = ORDER_LINE.exec(content)?.[1];
+      const at = Date.parse(iso);
+      if (!orderId) return;
+      for (const w of windows) {
+        if (!('follows' in w) || !w.follows || w.sessionId !== sessionId || w.orderId === orderId) continue;
+        if (at > w.start && at <= (handedOver.get(w) ?? w.end)) handedOver.set(w, at - 1);
+      }
+    },
   });
   priceScan(agy.turns, agy.childrenMap);
-  if (windows.length) {
-    const pi = await scanPi({
-      sessionsDir: path.join(homeDir, '.pi', 'agent', 'sessions'),
-      sessionIds: windows.map(w => w.sessionId),
-    });
+  const sessionIds = [...new Set(windows.map(w => w.sessionId))];
+  const threadIds = sessionIds.filter(isAmpThreadId);
+  const amp = await scanAmp({ threadIds });
+  priceScan(amp.turns, amp.childrenMap);
+  if (sessionIds.length > threadIds.length) {
+    const pi = await scanPi({ sessionsDir: path.join(homeDir, '.pi', 'agent', 'sessions'), sessionIds });
     priceScan(pi.turns, pi.childrenMap);
+    const codex = await scanCodex({ sessionsDir: path.join(homeDir, '.codex', 'sessions'), sessionIds });
+    priceScan(codex.turns, codex.childrenMap);
   }
   for (const amount of amounts.values()) amount.cny = Math.round(amount.cny * 10000) / 10000;
-  return amounts;
+  const read = new Set(amp.sessions.map(s => s.sessionId));
+  return { amounts, handedOver, unread: new Set(threadIds.filter(id => !read.has(id))) };
 }
 
 export class PromptLedger {
   readonly cutoff: string;
+  /** Handoffs before this version have no reliable session link, so they stay unknown. */
+  readonly handoffsSince: number;
 
   constructor(private db: Database) {
     db.exec(`CREATE TABLE IF NOT EXISTS worker_prompts (
@@ -72,20 +117,37 @@ export class PromptLedger {
     if (!db.query("SELECT 1 FROM pragma_table_info('worker_prompts') WHERE name='run_id'").get()) {
       db.exec('ALTER TABLE worker_prompts ADD COLUMN run_id TEXT REFERENCES work_order_runs(run_id) ON DELETE SET NULL');
     }
-    db.run("INSERT OR IGNORE INTO kv_state(key,value) VALUES ('prompt_cost_since',?)", [new Date().toISOString()]);
-    this.cutoff = db.query<{value: string}, []>("SELECT value FROM kv_state WHERE key='prompt_cost_since'").get()!.value;
+    // billed_usd holds the credits a provider reports. It is a different amount from the CNY estimate and is never added to it.
+    if (!db.query("SELECT 1 FROM pragma_table_info('worker_prompts') WHERE name='follows_order'").get()) {
+      db.exec(`ALTER TABLE worker_prompts ADD COLUMN follows_order INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE worker_prompts ADD COLUMN scanned_ms INTEGER;
+        ALTER TABLE worker_prompts ADD COLUMN billed_usd REAL;`);
+    }
+    const since = (key: string) => {
+      db.run('INSERT OR IGNORE INTO kv_state(key,value) VALUES (?,?)', [key, new Date().toISOString()]);
+      return db.query<{ value: string }, [string]>('SELECT value FROM kv_state WHERE key=?').get(key)!.value;
+    };
+    this.cutoff = since('prompt_cost_since');
+    this.handoffsSince = Date.parse(since('handoff_cost_since'));
   }
 
-  start(orderId: string, sessionId: string, phase: 'worker' | 'review' | 'repair', start: number, runId?: string): number {
+  start(orderId: string, sessionId: string, phase: 'worker' | 'review' | 'repair', start: number, runId?: string, follows = false): number {
     // Bind before dispatch. A delayed scan must credit the original run even after
     // handoff or a retry in the same ACP session.
-    const result = this.db.run(`INSERT INTO worker_prompts(order_id,session_id,phase,start_ms,run_id,event_id)
-      SELECT id,?,?,?,active_run_id, (SELECT MAX(id) FROM work_order_events WHERE work_order_id=? AND created_at>=?
+    const result = this.db.run(`INSERT INTO worker_prompts(order_id,session_id,phase,start_ms,follows_order,run_id,event_id)
+      SELECT id,?,?,?,?,active_run_id, (SELECT MAX(id) FROM work_order_events WHERE work_order_id=? AND created_at>=?
         AND kind IN ('run_started','followup_started'))
       FROM work_orders WHERE id=? AND active_run_id IS ?`,
-    [sessionId, phase, start, orderId, this.cutoff, orderId, runId ?? null]);
+    [sessionId, phase, start, Number(follows), orderId, this.cutoff, orderId, runId ?? null]);
     if (!result.changes) throw new Error('Prompt execution no longer owns this work order');
+    this.releaseSession(sessionId, start);
     return Number(result.lastInsertRowid);
+  }
+
+  // A session has one owner at a time, so the same usage is never counted twice.
+  private releaseSession(sessionId: string, start: number) {
+    this.db.run(`UPDATE worker_prompts SET end_ms=MAX(start_ms,?1-1)
+      WHERE session_id=?2 AND follows_order=1 AND end_ms IS NULL AND start_ms<?1`, [start, sessionId]);
   }
 
   // Rex continues the same conversation outside ACP, or starts a new one with a known session ID.
@@ -94,12 +156,38 @@ export class PromptLedger {
     if (previousRunId) this.db.run(`UPDATE worker_prompts SET end_ms=unixepoch(r.started_at,'subsec')*1000-1
       FROM work_order_runs r WHERE r.run_id=? AND worker_prompts.run_id=?
         AND order_id=r.work_order_id AND session_id=r.acp_session_id AND end_ms IS NULL`, [runId, previousRunId]);
-    this.db.run(`INSERT INTO worker_prompts(order_id,session_id,phase,start_ms,run_id,event_id)
-      SELECT r.work_order_id,r.acp_session_id,'rex',unixepoch(r.started_at,'subsec')*1000,r.run_id,e.id
+    const run = this.db.query<{ sessionId: string | null; start: number }, [string]>(
+      "SELECT acp_session_id AS sessionId, unixepoch(started_at,'subsec')*1000 AS start FROM work_order_runs WHERE run_id=?").get(runId);
+    if (!run?.sessionId) return;
+    this.releaseSession(run.sessionId, run.start);
+    // Shipping ends the run while the window keeps working, so the session follows the order until it closes.
+    this.db.run(`INSERT INTO worker_prompts(order_id,session_id,phase,start_ms,follows_order,run_id,event_id)
+      SELECT r.work_order_id,r.acp_session_id,'rex',unixepoch(r.started_at,'subsec')*1000,1,r.run_id,e.id
       FROM work_order_runs r JOIN work_order_events e ON e.run_id=r.run_id AND e.kind='rex_attached'
       WHERE r.run_id=? AND r.owner_kind='rex'
-        AND r.acp_session_id IS NOT NULL AND r.acp_session_id <> ''
         AND NOT EXISTS (SELECT 1 FROM worker_prompts WHERE order_id=r.work_order_id AND run_id=r.run_id)`, [runId]);
+  }
+
+  /** Handoffs whose session is still unknown. The session can start after a short run has already ended. */
+  unlinkedHandoffs(since: number, appId?: string): { runId: string; orderId: string; start: number }[] {
+    return this.db.query<{ runId: string; orderId: string; start: number }, [number, string | null]>(`
+      SELECT r.run_id AS runId, r.work_order_id AS orderId, unixepoch(r.started_at,'subsec')*1000 AS start
+      FROM work_order_runs r JOIN work_orders w ON w.id=r.work_order_id
+      WHERE r.owner_kind='rex' AND COALESCE(r.acp_session_id,'')='' AND unixepoch(r.started_at,'subsec')*1000>=?1
+        AND (?2 IS NULL OR w.app_id=?2)
+        AND NOT EXISTS (SELECT 1 FROM worker_prompts p WHERE p.run_id=r.run_id)
+      ORDER BY r.started_at`).all(Math.max(since, this.handoffsSince), appId ?? null);
+  }
+
+  linkHandoff(runId: string, message: HandoffMessage): boolean {
+    return this.db.transaction(() => {
+      if (this.db.query('SELECT 1 FROM worker_prompts WHERE session_id=? AND start_ms=?').get(message.sessionId, message.at)) return false;
+      this.releaseSession(message.sessionId, message.at);
+      return this.db.run(`INSERT INTO worker_prompts(order_id,session_id,phase,start_ms,follows_order,run_id,event_id)
+        SELECT r.work_order_id,?,'rex',?,1,r.run_id,(SELECT MAX(id) FROM work_order_events e WHERE e.run_id=r.run_id AND e.kind='rex_attached')
+        FROM work_order_runs r WHERE r.run_id=? AND NOT EXISTS (SELECT 1 FROM worker_prompts p WHERE p.run_id=r.run_id)`,
+      [message.sessionId, message.at, runId]).changes > 0;
+    }).immediate();
   }
 
   // Close the window before scanning the transcript. A late reply after takeover
@@ -128,31 +216,50 @@ export class PromptLedger {
     // before a later manual continuation can be mistaken for worker usage.
     this.db.run(`UPDATE worker_prompts AS p SET end_ms=MAX(start_ms,unixepoch(r.ended_at,'subsec')*1000)
       FROM work_order_runs r JOIN work_orders w ON w.id=r.work_order_id
-      WHERE p.end_ms IS NULL AND p.run_id=r.run_id AND r.ended_at IS NOT NULL
+      WHERE p.end_ms IS NULL AND p.follows_order=0 AND p.run_id=r.run_id AND r.ended_at IS NOT NULL
         AND (?1 IS NULL OR w.app_id=?1)`, [appId ?? null]);
     this.db.run(`UPDATE worker_prompts AS p SET end_ms=(SELECT unixepoch(w.updated_at,'subsec')*1000 FROM work_orders w WHERE w.id=p.order_id)
-      WHERE p.run_id IS NULL AND end_ms IS NULL AND EXISTS (SELECT 1 FROM work_orders w WHERE w.id=p.order_id
+      WHERE p.run_id IS NULL AND end_ms IS NULL AND p.follows_order=0 AND EXISTS (SELECT 1 FROM work_orders w WHERE w.id=p.order_id
         AND (?1 IS NULL OR w.app_id=?1)
         AND w.status NOT IN ('in_progress','verifying') AND unixepoch(w.updated_at,'subsec')*1000 >= p.start_ms)`, [appId ?? null]);
+    // Later work in the session may concern something else, so spending after the order closes is not booked.
+    this.db.run(`UPDATE worker_prompts AS p SET end_ms=(SELECT MIN(unixepoch(e.created_at,'subsec')*1000) FROM work_order_events e
+        WHERE e.work_order_id=p.order_id AND e.kind IN ('shipped','dropped') AND unixepoch(e.created_at,'subsec')*1000>=p.start_ms)
+      WHERE p.end_ms IS NULL AND p.follows_order=1
+        AND (?1 IS NULL OR EXISTS (SELECT 1 FROM work_orders w WHERE w.id=p.order_id AND w.app_id=?1))`, [appId ?? null]);
     // Startup also retries estimates and missing charges whose transcript arrived while offline.
-    return this.db.query<WorkerPrompt, [number,number,number,string|null]>(`SELECT p.id,order_id AS orderId,session_id AS sessionId,
-      start_ms AS start, COALESCE(end_ms,?) AS end, turns FROM worker_prompts p JOIN work_orders w ON w.id=p.order_id
-      WHERE (end_ms IS NULL OR end_ms>=? OR (? AND turns=0)) AND (?4 IS NULL OR w.app_id=?4) ORDER BY start_ms DESC`)
-      .all(now, since, Number(includeUnpriced), appId ?? null);
+    // A followed session that closed while the daemon or the Amp service was unavailable is retried for a week.
+    return this.db.query<Omit<WorkerPrompt, 'follows' | 'closed'> & { follows: number; closed: number }, [number,number,number,string|null]>(`SELECT p.id,order_id AS orderId,session_id AS sessionId,
+      start_ms AS start, COALESCE(end_ms,?1) AS end, turns,
+      follows_order AS follows, end_ms IS NOT NULL AS closed, scanned_ms AS scannedMs, billed_usd AS billedUsd FROM worker_prompts p JOIN work_orders w ON w.id=p.order_id
+      WHERE (end_ms IS NULL OR end_ms>=?2 OR (?3 AND turns=0)
+        OR (follows_order=1 AND end_ms>=?1-604800000 AND COALESCE(scanned_ms,0)<=end_ms)) AND (?4 IS NULL OR w.app_id=?4) ORDER BY start_ms DESC`)
+      .all(now, since, Number(includeUnpriced), appId ?? null)
+      .map(p => ({ ...p, follows: !!p.follows, closed: !!p.closed }));
+  }
+
+  scanned(id: number, now: number, end?: number) {
+    this.db.run('UPDATE worker_prompts SET scanned_ms=?, end_ms=MIN(COALESCE(end_ms,?2),COALESCE(?2,end_ms)) WHERE id=?3', [now, end ?? null, id]);
+  }
+
+  setBilled(id: number, usd: number) {
+    this.db.run('UPDATE worker_prompts SET billed_usd=? WHERE id=?', [usd, id]);
   }
 
   // The daemon and detached worker can finish scans in either order. Apply only the
   // difference from the last posting, including negative corrections to estimates.
   post(id: number, charge?: PromptCharge, finish?: { end: number; estimate: number | null }): boolean {
     return this.db.transaction(() => {
-      const row = this.db.query<{ order_id: string; run_id: string | null; event_id: number | null; turns: number; charged: number | null; end_ms: number | null }, [number]>(
-        'SELECT order_id,run_id,event_id,turns,charged,end_ms FROM worker_prompts WHERE id=?').get(id);
+      const row = this.db.query<{ order_id: string; run_id: string | null; event_id: number | null; turns: number; charged: number | null; end_ms: number | null; follows_order: number }, [number]>(
+        'SELECT order_id,run_id,event_id,turns,charged,end_ms,follows_order FROM worker_prompts WHERE id=?').get(id);
       if (!row) return false;
       if (finish) this.db.run('UPDATE worker_prompts SET end_ms=COALESCE(end_ms,?), estimate=? WHERE id=?', [finish.end, finish.estimate, id]);
-      const next = charge && charge.turns > row.turns ? charge.cny : row.charged ?? finish?.estimate;
-      if (next == null || (row.charged === next && (charge?.turns ?? 0) <= row.turns)) return false;
+      // Closing a followed session can move its last usage to the next owner, so only there may the count go down.
+      const recounted = !!charge && (charge.turns > row.turns || (!!row.follows_order && row.end_ms !== null && charge.turns < row.turns));
+      const next = recounted ? charge!.cny : row.charged ?? finish?.estimate;
+      if (next == null || (row.charged === next && !recounted)) return false;
       const delta = next - (row.charged ?? 0);
-      this.db.run('UPDATE worker_prompts SET charged=?, turns=MAX(turns,?) WHERE id=?', [next, charge?.turns ?? 0, id]);
+      this.db.run('UPDATE worker_prompts SET charged=?, turns=? WHERE id=?', [next, recounted ? charge!.turns : row.turns, id]);
       this.db.run('UPDATE work_orders SET worker_cost_cny=ROUND(COALESCE(worker_cost_cny,0)+?,4) WHERE id=?', [delta, row.order_id]);
       if (row.run_id !== null) {
         this.db.run('UPDATE work_order_runs SET cost_cny=ROUND(COALESCE(cost_cny,0)+?,4) WHERE run_id=?', [delta, row.run_id]);

@@ -15,6 +15,8 @@ import {
 
 export interface CodexAdapterOptions {
   readonly sessionsDir?: string;
+  /** Read only these sessions. Codex ends each file name with the session ID. */
+  readonly sessionIds?: readonly string[];
 }
 
 interface CumulativeUsage {
@@ -85,7 +87,8 @@ function extractUsageTokens(usage: Record<string, unknown>): {
 
 export async function scanCodex(options: CodexAdapterOptions = {}): Promise<AdapterScanResult> {
   const sessionsDir = options.sessionsDir ?? path.join(os.homedir(), '.codex', 'sessions');
-  const files = collectJsonlFiles(sessionsDir, 6);
+  const files = collectJsonlFiles(sessionsDir, 6)
+    .filter(file => !options.sessionIds || options.sessionIds.some(id => file.endsWith(`-${id}.jsonl`)));
   const sessions: SessionMeta[] = [];
   const turns: UsageTurn[] = [];
   const warnings: string[] = [];

@@ -27,7 +27,9 @@ const reason = (s: string | null | undefined) => text(s).replace(/^Runner '[^']+
 const original = (s: string | null | undefined) => (s ?? '').replace(/^\s*\[[^\]\n]{2,8}\]\s*/, '').replace(/(?:\[\d+\])+/g, '').replace(/\[([^\]]+)\]\(file:[^)]*\)/g, '$1').trim();
 /** 只有写给提交人看的那段才算处理结果，其余是工作记录。 */
 const resultOf = (s: string | null | undefined) => /USER_SUMMARY|更新说明|用户说明/.test(s ?? '') ? text(extractConciseResolution(s)) : '';
-const spent = (i: Pick<InboxItem, 'triageCostCny' | 'workerCostCny'>) => (i.triageCostCny ?? 0) + (i.workerCostCny ?? 0);
+const spent = (i: Pick<InboxItem, 'triageCostCny' | 'workerCostCny'>) => i.triageCostCny == null && i.workerCostCny == null ? undefined : (i.triageCostCny ?? 0) + (i.workerCostCny ?? 0);
+/** 手动部署不用 AI，还在处理的轮次可能稍后才有费用。 */
+const unknownCost = (x: WorkOrderRound) => !!x.endedAt && x.costCny == null && !!x.ownerKind && x.ownerKind !== 'manual';
 
 /** 还在需求池里等确认。开始开发后就是工单，和其他工单一起显示。 */
 export const isNeed = (i: InboxItem) => i.status === 'collected';
@@ -162,7 +164,7 @@ function storyOf(r: OrderResponse): Entry[] {
     ...said,
     ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'ai', name: '补充说明', text: n.body, files: [] })),
     ...done.map((x): Entry => ({
-      at: ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined,
+      at: ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
       outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: original(x.resultNote) || undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
     })),
   ];
@@ -191,7 +193,8 @@ export function toDetail(r: OrderResponse): Detail {
   const model = [...new Set([wo.workerRunner, wo.workerModel])].filter(Boolean).join(' · ');
   const id = 'id' in wo ? String(wo.id) : wo.workOrderId;
   return {
-    id, shots: shotsOf(r), triage: wo.triageCostCny ?? 0, rework: m.reworkCount, retry: m.retryCount,
+    id, shots: shotsOf(r), triage: wo.triageCostCny ?? 0, unknownCosts: r.rounds.filter(unknownCost).length,
+    billed: r.rounds.some(x => x.billedUsd != null) ? r.rounds.reduce((sum, x) => sum + (x.billedUsd ?? 0), 0) : undefined, rework: m.reworkCount, retry: m.retryCount,
     spent: { total: m.totalLeadSec ?? (ms(m.reportedAt) ? (Date.now() - ms(m.reportedAt)) / 1000 : undefined), work: m.firstDispatchedAt ? m.activeWorkSec ?? undefined : undefined, wait: m.userWaitSec || undefined },
     story: storyOf(r),
     blocked: r.actions.flatMap(a => a.blocked && a.blocked.code !== 'not_applicable' ? [{ name: a.action, why: refusalOf(a.blocked) }] : []),

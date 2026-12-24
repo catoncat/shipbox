@@ -93,6 +93,22 @@ export const DEFAULT_MODEL_RULES: readonly ModelPriceRule[] = [
     outputUsdPer1m: 2.5,
   },
   {
+    match: 'claude-opus-5-6',
+    label: 'Claude Opus 5.6',
+    inputUsdPer1m: 4.0,
+    cacheReadUsdPer1m: 0.2,
+    cacheWriteUsdPer1m: 5.0,
+    outputUsdPer1m: 20.0,
+  },
+  {
+    match: 'claude-opus-5-5',
+    label: 'Claude Opus 5.5',
+    inputUsdPer1m: 4.0,
+    cacheReadUsdPer1m: 0.2,
+    cacheWriteUsdPer1m: 5.0,
+    outputUsdPer1m: 20.0,
+  },
+  {
     match: 'claude-opus-4-6',
     label: 'Claude Opus 4.6',
     inputUsdPer1m: 5.0,

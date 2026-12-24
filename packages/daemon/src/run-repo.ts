@@ -5,6 +5,7 @@ import type { WorkOrderRun } from './types';
 const selectRun = `SELECT run_id AS runId, work_order_id AS workOrderId, epoch,
   owner_kind AS ownerKind, owner_ref AS ownerRef, trigger, status, model,
   account_slot AS accountSlot, acp_session_id AS acpSessionId, cost_cny AS costCny,
+  (SELECT SUM(p.billed_usd) FROM worker_prompts p WHERE p.run_id=work_order_runs.run_id) AS billedUsd,
   error, started_at AS startedAt, ended_at AS endedAt FROM work_order_runs`;
 
 export class RunRepo {

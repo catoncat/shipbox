@@ -30,7 +30,8 @@ export interface Order {
   /** 最近一次有动静的时刻。在跑的单是这一轮的开始。 */
   at: number;
   round: number;
-  cost: number;
+  /** 按用量估算。没有记录时不填，和 0 不同。 */
+  cost?: number;
   /** 有 Agent 正在干活。 */
   live: boolean;
   /** 停下的原因，多张单可以共用一个。 */
@@ -71,7 +72,7 @@ export interface Delivery { sha: string; label: string; tone: Tone; stages: Poin
 export type Entry = { at: number } & (
   | { kind: 'say'; from: 'person' | 'us' | 'ai'; name: string; text: string; files: string[] }
   | { kind: 'judge'; text: string; accept: string[]; model: string; cost: number }
-  | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
+  | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; billed?: number; unknownCost: boolean; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
   | { kind: 'gap'; text: string }
 );
 export interface Child { id: string; seq: number; title: string; state: Stage; label: string; paths: string[] }
@@ -84,6 +85,10 @@ export interface Detail {
   id: string;
   shots: Shot[];
   triage: number;
+  /** AI 处理过但没有费用记录的轮数。 */
+  unknownCosts: number;
+  /** 服务商实际扣的额度，美元，不和估算相加。 */
+  billed?: number;
   rework: number;
   retry: number;
   spent: { total?: number; work?: number; wait?: number };
@@ -117,7 +122,8 @@ export interface Need {
   state: 'ask' | 'ready' | 'raw';
   from: string;
   at: number;
-  cost: number;
+  /** 按用量估算。没有记录时不填，和 0 不同。 */
+  cost?: number;
   goal: string;
   topic?: string;
   urgent: boolean;

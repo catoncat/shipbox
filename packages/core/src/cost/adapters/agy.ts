@@ -23,6 +23,8 @@ export interface AgyAdapterOptions {
 
 export interface AgyScanOptions extends AgyAdapterOptions {
   readonly selectSessions?: SessionSelector;
+  /** Called for each user message in the selected sessions, in the same read that collects their usage. */
+  readonly onUserInput?: (sessionId: string, timestampIso: string, content: string) => void;
 }
 
 interface InternalAgyRecord {
@@ -386,7 +388,8 @@ export async function scanAgy(options: AgyScanOptions = {}): Promise<AdapterScan
       const seenInFile = new Map<string, number>();
       try {
         await streamJsonlLines(transcriptPath, line => {
-          if (!line.includes('"model"')) return;
+          const userInput = options.onUserInput && line.includes('"USER_INPUT"');
+          if (!userInput && !line.includes('"model"')) return;
           let obj: Record<string, unknown>;
           try {
             const parsed = JSON.parse(line) as unknown;
@@ -394,6 +397,9 @@ export async function scanAgy(options: AgyScanOptions = {}): Promise<AdapterScan
             obj = parsed as Record<string, unknown>;
           } catch {
             return;
+          }
+          if (userInput && obj.type === 'USER_INPUT' && typeof obj.content === 'string' && typeof obj.created_at === 'string') {
+            options.onUserInput!(rec.sessionId, normalizeIsoUtc(obj.created_at), obj.content);
           }
           const model = typeof obj.model === 'string' ? obj.model.trim() : '';
           if (!model) return;

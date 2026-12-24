@@ -1,9 +1,12 @@
-import { aggregateCosts, type AggregateCostsOptions, type CostReport, type GlobalShipboxConfig } from '@shipbox/core';
-import { loadDaemonGlobalConfig } from './env';
-import { pricePrompts } from './prompt-cost';
+import { aggregateCosts, isAmpThreadId, readAmpCredits, type AggregateCostsOptions, type CostReport, type GlobalShipboxConfig } from '@shipbox/core';
+import { errMsg, loadDaemonGlobalConfig } from './env';
+import { findHandoffMessages, pricePrompts } from './prompt-cost';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
 
 const DEFAULT_RECENT_CLOSED_WINDOW_MS = 10 * 60_000;
+/** A handoff is sent just before its run is claimed. Its session can take some seconds to start. */
+const HANDOFF_LEAD_MS = 60_000;
+const HANDOFF_WAIT_MS = 5 * 60_000;
 const MIN_COST_DELTA_CNY = 0.0001;
 
 const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
@@ -33,12 +36,38 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
   const recentWindowMs = Math.max(0, opts.recentClosedWindowMs ?? DEFAULT_RECENT_CLOSED_WINDOW_MS);
   const ledger = opts.store.promptLedger;
   const posted = new Set<string>();
+  const config = opts.globalConfig ?? loadDaemonGlobalConfig(false, opts.homeDir);
+  const handoffs = ledger.unlinkedHandoffs(opts.includeAllClosed ? 0 : nowMs - recentWindowMs, opts.appId);
+  if (handoffs.length) {
+    const messages = await findHandoffMessages(handoffs[0]!.start - HANDOFF_LEAD_MS, opts.homeDir, config);
+    for (const run of handoffs) {
+      messages.some(m => m.orderId === run.orderId && m.at >= run.start - HANDOFF_LEAD_MS && m.at <= run.start + HANDOFF_WAIT_MS
+        && ledger.linkHandoff(run.runId, m));
+    }
+  }
   const prompts = ledger.recent(nowMs - recentWindowMs, nowMs, opts.appId, opts.includeAllClosed);
   if (prompts.length) {
-    const amounts = await pricePrompts(prompts, opts.homeDir, opts.globalConfig ?? loadDaemonGlobalConfig(false, opts.homeDir));
+    const { amounts, handedOver, unread } = await pricePrompts(prompts, opts.homeDir, config);
     for (const p of prompts) {
-      const charge = amounts.get(p);
-      if (charge && charge.turns > p.turns && ledger.post(p.id, charge)) posted.add(p.orderId);
+      if (unread.has(p.sessionId)) {
+        opts.logger?.warn('Cannot read the Amp thread of a work order; its cost stays unknown until it can be read', {
+          workOrderId: p.orderId, sessionId: p.sessionId,
+        });
+        continue;
+      }
+      const end = handedOver.get(p);
+      if (p.follows) ledger.scanned(p.id, nowMs, end);
+      const changed = ledger.post(p.id, amounts.get(p));
+      if (changed) posted.add(p.orderId);
+      // Amp can add the machine time some minutes late, so read once more before leaving a closed window.
+      const settling = p.closed && ((p.scannedMs ?? 0) <= p.end || nowMs - p.end > recentWindowMs - 60_000);
+      if (isAmpThreadId(p.sessionId) && (changed || settling || p.billedUsd === null)) {
+        const usd = await readAmpCredits(p.sessionId, p.start, end ?? p.end).catch(error => {
+          opts.logger?.warn('Cannot read Amp credits', { workOrderId: p.orderId, sessionId: p.sessionId, error: errMsg(error) });
+          return null;
+        });
+        if (usd !== null) ledger.setBilled(p.id, usd);
+      }
     }
   }
   let updated = posted.size;
@@ -54,7 +83,8 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
   const candidates = allOrders.filter(wo => {
     const sid = wo.acpSessionId?.trim();
     if (!sid || shared.has(sid) || (opts.appId && wo.appId !== opts.appId)) return false;
-    if (isClosedOrder(wo) && !opts.includeAllClosed && wo.workerCostCny != null) {
+    // A restart must not rewrite the amount of an order that closed long ago.
+    if (isClosedOrder(wo)) {
       const updatedMs = Date.parse(wo.updatedAt);
       if (!Number.isFinite(updatedMs) || nowMs - updatedMs > recentWindowMs) return false;
     }
@@ -71,7 +101,6 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
   let report: CostReport;
   try {
     const aggFn = opts.aggregateCostsImpl ?? aggregateCosts;
-    const config = opts.globalConfig ?? loadDaemonGlobalConfig(false, opts.homeDir);
     report = await aggFn({
       config,
       agents: ['agy', 'amp'],

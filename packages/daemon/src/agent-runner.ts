@@ -5,7 +5,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AcpContentBlock } from './acp-client';
 import type { AgentRunnerKind, DaemonLogger } from './types';
 import { computeTurnUsd, resolvePrice, type GlobalShipboxConfig } from '@shipbox/core';
+import { resolveHomeDir } from './env';
 import { killProcessTree } from './exec';
+import { pricePrompts } from './prompt-cost';
 import { createPromptIdleWatchdog, type ActivityProbe } from './worker-activity';
 
 export interface RunnerPromptInput {
@@ -14,6 +16,8 @@ export interface RunnerPromptInput {
   readonly blocks: readonly AcpContentBlock[];
   readonly usdToCny: number;
   readonly pricing?: GlobalShipboxConfig;
+  /** Where Codex keeps its sessions, unless env sets another HOME. */
+  readonly homeDir?: string;
   readonly tools?: 'default' | 'none' | 'readonly';
   readonly systemPrompt?: string;
   readonly model?: string | null;
@@ -28,7 +32,8 @@ export interface RunnerPromptInput {
   readonly signal?: AbortSignal;
   readonly onActivity?: (snippet: string) => void;
   readonly onSessionId?: (sessionId: string) => void;
-  readonly onPiUsage?: (turns: number, cny: number | null) => void;
+  /** Called once when a Pi, Codex or Amp process ends, also after a timeout. Null means the cost is unknown. */
+  readonly onUsage?: (turns: number, cny: number | null) => void;
   readonly probeActivity?: ActivityProbe;
   readonly logger?: DaemonLogger;
   readonly spawnImpl?: CliRunnerSpawnFn;
@@ -107,6 +112,9 @@ interface OutputEvent {
   costUsd?: number;
   result?: string;
   text?: string;
+  thread_id?: string;
+  item?: { type?: string; text?: string };
+  error?: { message?: string };
   errors?: string[];
   is_error?: boolean;
   toolName?: string;
@@ -143,7 +151,7 @@ class RunnerOutput {
   private result?: string;
   private assistant: string[] = [];
   private piCostUsd = 0;
-  piTurns = 0;
+  turns = 0;
   isError = false;
   private raw = '';
 
@@ -164,6 +172,7 @@ class RunnerOutput {
       }
       return;
     }
+    if (this.input.runner === 'codex') return this.consumeCodex(event);
     if (event.type === 'tool_execution_start') {
       const args = event.args ?? {};
       const file = args.file_path ?? args.path;
@@ -190,7 +199,7 @@ class RunnerOutput {
         cacheWriteTokens: tokenCount(usage?.cacheWrite),
       };
       const hasTokens = tokens.inputTokens + tokens.outputTokens + tokens.cacheReadTokens + tokens.cacheWriteTokens > 0;
-      if (hasTokens || usage?.cost?.total) this.piTurns++;
+      if (hasTokens || usage?.cost?.total) this.turns++;
       if (hasTokens && this.input.pricing) {
         const ratedModel = typeof msg.model === 'string' && msg.model.trim()
           ? msg.model.trim() : (this.input.model?.trim() || '');
@@ -247,6 +256,20 @@ class RunnerOutput {
     if (activity) this.input.onActivity?.(activity.slice(0, 140));
   }
 
+  private consumeCodex({ type, thread_id: thread, item, error }: OutputEvent) {
+    this.raw = '';
+    if (type === 'thread.started' && thread?.trim()) {
+      this.sessionId = thread.trim();
+      this.input.onSessionId?.(this.sessionId);
+    } else if (type === 'item.completed' && item?.type === 'agent_message' && item.text) {
+      this.result = item.text;
+      this.input.onActivity?.(lastLine(item.text) ?? '');
+    } else if (type === 'turn.failed') {
+      this.isError = true;
+      this.result = error?.message ?? this.result;
+    } else if (item?.type) this.input.onActivity?.(item.type);
+  }
+
   get text() {
     return this.result ?? (this.assistant.join('\n').trim() || this.raw.trim());
   }
@@ -287,9 +310,9 @@ function launch(input: RunnerPromptInput, dir: string) {
     if (model) cmd.push('--model', model);
     for (const file of imagePaths) cmd.push('--attach', file);
   } else if (runner === 'codex') {
-    cmd = [bin || process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', 'exec', '-C', cwd];
+    cmd = [bin || process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', 'exec', '--json', '-C', cwd];
     if (model) cmd.push('-m', model);
-    if (input.allowWrite) cmd.push('--full-auto');
+    if (input.allowWrite) cmd.push('--sandbox', 'workspace-write');
     for (const file of imagePaths) cmd.push('-i', file);
     cmd.push('-');
   } else if (runner === 'pi') {
@@ -333,7 +356,8 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
       stalledMessage: `Runner idle timed out after ${idleTimeoutMs}ms`, onStalled: stop.reject,
     });
 
-    const stream = runner === 'claude' || runner === 'amp-orb' || runner === 'pi';
+    const stream = runner !== 'command';
+    const startedAt = Date.now();
     const output = new RunnerOutput(input);
     let stdout = '';
     let stderr = '';
@@ -365,7 +389,16 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
       clearTimeout(timeout);
       idle?.stop();
       signal?.removeEventListener('abort', abort);
-      if (runner === 'pi') input.onPiUsage?.(output.piTurns, output.costCny);
+      if ((runner === 'codex' || runner === 'amp-orb') && output.sessionId && input.pricing && !signal?.aborted) {
+        // Their output has no price. The recorded session names the model and survives a timeout.
+        // After an abort the daemon reads it later, so a handoff does not wait for the download.
+        const window = { sessionId: output.sessionId, start: startedAt, end: Date.now() };
+        const charge = await pricePrompts([window], input.env?.HOME ?? input.homeDir ?? resolveHomeDir(), input.pricing)
+          .then(scan => scan.amounts.get(window), error => { input.logger?.warn('Unable to price the session', { runner, error: String(error) }); });
+        output.turns = charge?.turns ?? 0;
+        output.costCny = charge?.cny ?? null;
+      }
+      if (runner !== 'claude' && runner !== 'command') input.onUsage?.(output.turns, output.costCny);
     }
     // Non-streaming commands can return plain text or one pretty-printed JSON result.
     if (!stream) output.consume(stdout.trim());

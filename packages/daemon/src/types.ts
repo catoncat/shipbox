@@ -150,7 +150,10 @@ export interface WorkOrderRun {
   readonly model: string | null;
   readonly accountSlot: number | null;
   readonly acpSessionId: string | null;
+  /** Token use at list prices. Null means unknown, which is different from zero. */
   readonly costCny: number | null;
+  /** Credits the provider reports as charged. Never add this to the estimate. */
+  readonly billedUsd?: number | null;
   readonly error: string | null;
   readonly startedAt: string;
   readonly endedAt: string | null;
@@ -314,7 +317,7 @@ export type DeliverySnapshot = Pick<WorkOrderDelivery,
   'candidateSha' | 'proofCommitSha' | 'proofOutcome' | 'status' | 'merged' | 'pushed' | 'deployed'>;
 
 export interface WorkOrderRound extends Pick<WorkOrderRun,
-  'model' | 'accountSlot' | 'costCny' | 'acpSessionId' | 'error' | 'trigger' | 'startedAt' | 'endedAt'> {
+  'model' | 'accountSlot' | 'costCny' | 'billedUsd' | 'acpSessionId' | 'error' | 'trigger' | 'startedAt' | 'endedAt'> {
   readonly runId?: string | null;
   readonly ownerKind?: RunOwnerKind | null;
   readonly resolutionKind?: ResolutionKind | null;

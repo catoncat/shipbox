@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { InboxItem } from '@shipbox/daemon/client';
-import { toNeed, toOrder } from '../src/adapt';
+import { toDetail, toNeed, toOrder, type OrderResponse } from '../src/adapt';
 
 const item = (more: Partial<InboxItem>) => ({
   workOrderId: 'wo', title: 't', appId: 'app', status: 'needs_human', stage: 'triage', contributors: [], availableActions: [], metrics: {},
@@ -39,4 +39,18 @@ test('a requirement that nobody has read yet is not ready to start', () => {
   expect(need('Export several months at once')).toMatchObject({ state: 'ready', goal: 'Export several months at once' });
   // Both a worker and an automatic check hand over a question this way.
   for (const lead of ['需要先确认：', '需要决定：']) expect(need(lead + 'Which number?')).toMatchObject({ state: 'ask', question: 'Which number?', goal: '' });
+});
+
+test('a missing cost stays unknown, a recorded zero stays zero, and credits are not added to the estimate', () => {
+  expect(toOrder(item({ triageCostCny: null, workerCostCny: null })).cost).toBeUndefined();
+  expect(toOrder(item({ triageCostCny: null, workerCostCny: 0 })).cost).toBe(0);
+  const round = (more: object) => ({ trigger: 'initial', outcome: 'failed', dispatchedAt: '2026-01-01T00:00:00Z', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:01:00Z', ...more });
+  const detail = toDetail({
+    workOrder: item({ workerCostCny: 3 }), actions: [], metrics: {}, notes: [], primaryThread: null, linkedThreads: [], splitChildren: [], screenshotUrls: [],
+    rounds: [
+      round({ ownerKind: 'sidecar', costCny: 3, billedUsd: 1.25 }), round({ ownerKind: 'rex', costCny: null }),
+      round({ ownerKind: 'manual', costCny: null }), round({ ownerKind: 'sidecar', costCny: null, endedAt: null }),
+    ],
+  } as unknown as OrderResponse);
+  expect(detail).toMatchObject({ unknownCosts: 1, billed: 1.25 });
 });

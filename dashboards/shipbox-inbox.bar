@@ -2840,7 +2840,8 @@ function DetailFacts(wo, metrics, rounds, realRunCount, nowMs) {
   const { triage, worker, total, own } = computeWorkOrderCostBreakdown(wo);
   const costBreakdown = worker > 0 ? triage > 0 ? `分诊 ${formatCost(triage)} + 执行 ${formatCost(worker)}` : `执行 ${formatCost(worker)}` : triage > 0 ? `仅分诊 ${formatCost(triage)}` : "";
   const costPair = formatCostPair(own, total);
-  const costSub = !costBreakdown ? "暂无费用记录" : Math.abs(own - total) >= 0.005 ? `${costPair} · ${costBreakdown}` : costBreakdown;
+  const unknown = rounds.filter((r) => r.endedAt && r.costCny == null && r.ownerKind && r.ownerKind !== "manual").length;
+  const costSub = !costBreakdown ? "暂无费用记录" : [Math.abs(own - total) >= 0.005 ? costPair : "", costBreakdown, unknown ? `另有 ${unknown} 轮未记录` : ""].filter(Boolean).join(" · ");
   const leadSec = computeLeadSec(wo, nowMs);
   let activeSec = typeof metrics?.activeWorkSec === "number" ? metrics.activeWorkSec : null;
   const last = rounds[rounds.length - 1];
@@ -2998,7 +2999,7 @@ function OverviewView(isSplit) {
   const p50Sub = p50PartsShort.join(" · ") || "暂无结单样本";
   const p50Tooltip = p50PartsFull.length > p50PartsShort.length ? p50PartsFull.join(" · ") : undefined;
   const closures = formatClosures(ov);
-  const costTotal = ov.totalCostCny > 0 ? formatCost(ov.totalCostCny) : "¥0.00";
+  const costTotal = ov.totalCostCny > 0 ? formatCost(ov.totalCostCny) : "—";
   const costSubParts = [
     typeof ov.totalOwnCostCny === "number" && ov.totalCostCny > 0 && Math.abs(ov.totalOwnCostCny - ov.totalCostCny) >= 0.005 ? `自耗 ${formatCost(ov.totalOwnCostCny)} · 对外 ${formatCost(ov.totalCostCny)}` : "",
     ov.avgCostCny !== null ? `有记录的结单均费 ${formatCost(ov.avgCostCny)}` : ""

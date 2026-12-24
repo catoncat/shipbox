@@ -173,7 +173,7 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
       const res = await runCliAgentPrompt({
         runner, cwd, blocks, model, tools: 'readonly', allowWrite: false,
         runnerCommand: opts.runnerCommand,
-        usdToCny: globalConfig.usdToCny, pricing: globalConfig,
+        usdToCny: globalConfig.usdToCny, pricing: globalConfig, homeDir,
         timeoutMs: RESEARCH_TIMEOUT_MS, idleTimeoutMs: RESEARCH_IDLE_MS, logger,
       });
       rawText = res.text;

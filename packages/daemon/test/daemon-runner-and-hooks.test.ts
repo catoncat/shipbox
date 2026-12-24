@@ -93,6 +93,37 @@ test('fresh installs require explicit write access, including in resumed CLI ses
   expect(updates).toContain('Bash: pnpm build');
 });
 
+test('codex reports usage from its recorded session, also after a timeout, and never turns a missing record into zero', async () => {
+  const homeDir = harness.makeTempDir('codex-cost');
+  const usage: [number, number | null][] = [];
+  const run = (id: string, finish: boolean) => runCliAgentPrompt({
+    runner: 'codex', cwd: '/tmp', homeDir, blocks: [{ type: 'text', text: 'Fix' }], allowWrite: true, usdToCny: 10, timeoutMs: 60,
+    pricing: { ...createDefaultGlobalConfig(), usdToCny: 10, models: [{ match: 'gpt-example', label: 'Example', inputUsdPer1m: 1, cacheReadUsdPer1m: 0.1, outputUsdPer1m: 0 }] },
+    onUsage: (turns, cny) => usage.push([turns, cny]),
+    spawnImpl: cliSpawn(async ({ cmd, push }) => {
+      expect(cmd).toContain('--json');
+      expect(cmd).not.toContain('--full-auto'); // Removed from the Codex CLI.
+      push({ type: 'thread.started', thread_id: id });
+      if (id !== 'lost') {
+        const tokens = { input_tokens: 3_000_000, cached_input_tokens: 1_000_000, output_tokens: 5 };
+        const dir = path.join(homeDir, '.codex/sessions/2026/01/01');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(path.join(dir, `rollout-2026-${id}.jsonl`), [
+          { type: 'session_meta', payload: { id } }, { type: 'turn_context', payload: { model: 'gpt-example' } },
+          { type: 'event_msg', timestamp: new Date().toISOString(), payload: { type: 'token_count', info: { last_token_usage: tokens, total_token_usage: tokens } } },
+        ].map(line => JSON.stringify(line)).join('\n'));
+      }
+      if (!finish) await new Promise(() => {});
+      push({ type: 'item.completed', item: { type: 'agent_message', text: 'Done' } });
+      return JSON.stringify({ type: 'turn.completed', usage: {} });
+    }),
+  });
+  expect(await run('done', true)).toEqual({ text: 'Done', sessionId: 'done', costCny: 21 });
+  expect(await run('lost', true)).toMatchObject({ costCny: null });
+  await expect(run('slow', false)).rejects.toThrow('timed out');
+  expect(usage).toEqual([[1, 21], [0, null], [1, 21]]);
+});
+
 test('pi runner streams JSON events, defaults the model, and maps thinking by purpose', async () => {
   const homeDir = harness.makeTempDir('pi-runner');
   using store = new TestStore();

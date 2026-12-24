@@ -28,7 +28,7 @@ Set `triage.engine` (`heuristic | runner | agy-acp`) and `dispatch.runner` (`cla
 | Runner | Binary / Invocation | Notes |
 | :--- | :--- | :--- |
 | `claude` | `claude -p --output-format stream-json --verbose` | Write-enabled runs add `--dangerously-skip-permissions` |
-| `codex` | `codex exec -C <cwd> [-m <model>] [--full-auto] -` | OpenAI Codex CLI |
+| `codex` | `codex exec --json -C <cwd> [-m <model>] [--sandbox workspace-write] -` | OpenAI Codex CLI |
 | `agy-acp` | `agy acp --disable-telemetry` (JSON-RPC 2.0 over stdio) | Persistent streaming ACP session with soft-failure detection & live progress |
 | `amp-orb` | `amp -ox --stream-json --no-archive-after-execute [--model <provider/name>]` | Runs the fix in an [Amp orb](https://ampcode.com/docs/orbs) of the Amp project matching the repo's Git remote. The orb pushes its commits to the work order branch; the daemon fetches it into the worktree and verifies, ships, and bills it (by Amp thread ID) like any other worker. Models without a `/` fall back to `anthropic/claude-opus-5-5`. Pick it per app with `dispatch.runner`, or per work order with `POST /api/work-orders/:id/run-acp {"runner":"amp-orb"}` or `shipbox daemon run-acp <id> --runner amp-orb`. |
 | `pi` | `pi --mode json --model <model> --thinking <level> [--session <id>] [--approve]` | Pi coding agent (JSON event stream). Set a provider/model ID or use the Pi installation’s own default. See [defaults](../packages/daemon/src/policy.ts); triage uses `--thinking low`, workers/reviews use `high`. |

@@ -104,7 +104,7 @@ function runRound(input: BuildWorkOrderHistoryInput, run: WorkOrderRun, latest: 
     runId: run.runId, ownerKind: run.ownerKind, trigger: run.trigger,
     startedAt: run.startedAt, dispatchedAt: run.startedAt, endedAt: run.endedAt,
     model: run.model, accountSlot: run.accountSlot, acpSessionId: run.acpSessionId,
-    outcome: run.status, error: run.error, costCny: run.costCny,
+    outcome: run.status, error: run.error, costCny: run.costCny, billedUsd: run.billedUsd,
     resolutionKind, resultNote, userNote: null,
     deliveries,
   };

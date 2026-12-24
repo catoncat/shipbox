@@ -9,7 +9,7 @@ import { Icon, Menu } from './ui'
 
 const sources: Source[] = ['反馈', '报错', '线索', '拆分', '需求']
 const sorts: [string, string, (a: Order, b: Order) => number][] = [
-  ['', '按进度', () => 0], ['at', '最近更新', (a, b) => b.at - a.at], ['cost', '费用最高', (a, b) => b.cost - a.cost], ['round', '轮次最多', (a, b) => b.round - a.round]
+  ['', '按进度', () => 0], ['at', '最近更新', (a, b) => b.at - a.at], ['cost', '费用最高', (a, b) => (b.cost ?? -1) - (a.cost ?? -1)], ['round', '轮次最多', (a, b) => b.round - a.round]
 ]
 
 function Desk() {

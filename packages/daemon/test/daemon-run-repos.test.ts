@@ -14,7 +14,7 @@ const order: UpsertWorkOrderInput = {
 const run: WorkOrderRun = {
   runId: 'run_z', workOrderId: order.id, epoch: 1, ownerKind: 'acp', ownerRef: 'agent-1',
   trigger: 'initial', status: 'running', model: 'model', accountSlot: 1, acpSessionId: 'acp-1',
-  costCny: null, error: null, startedAt, endedAt: null,
+  costCny: null, billedUsd: null, error: null, startedAt, endedAt: null,
 };
 
 const delivery: WorkOrderDelivery = {

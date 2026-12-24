@@ -6,7 +6,7 @@ import { errMsg, isPlainObject, loadDaemonGlobalConfig, resolveHomeDir } from '.
 import { pricePrompts, type PromptCharge, type PromptLedger } from './prompt-cost';
 import {
   AgentResponseFailureError, classifyModelFamily, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution,
-  type ExecutionResolverFn, type ResolvedExecution,
+  terminalAcpError, type ExecutionResolverFn, type ResolvedExecution,
 } from './execution';
 import { DEFAULT_TRIAGE_MODEL, normalizeRunnerModel } from './policy';
 import type { DaemonLogger } from './types';
@@ -310,10 +310,13 @@ export class AcpRpcClient {
       const end = billing && promptId !== undefined ? billing.ledger.finishWindow(promptId, now) : now;
       const window = { sessionId, start, end };
       session.billedThrough = end;
-      const fallback = estimate(model, res.usage, config);
+      let fallback = estimate(model, res.usage, config);
       let charge: PromptCharge | undefined;
       try {
-        charge = (await pricePrompts([window], homeDir, config)).get(window);
+        charge = (await pricePrompts([window], homeDir, config)).amounts.get(window);
+        // An outright refusal with no reply and no recorded usage is a real zero. Any other silence stays unknown.
+        const refusal = terminalAcpError(turn.text);
+        if (!charge && refusal && /^40[13]$/.test(refusal[2]!) && turn.text.trim() === refusal[1]) fallback ??= 0;
       } catch (error) {
         this.opts.logger?.warn('Unable to price ACP transcript', { sessionId, error: String(error) });
       }

@@ -56,7 +56,7 @@ export async function runReadOnlyAgent(input: ReadOnlyAgentInput): Promise<ReadO
     const pricing = loadDaemonGlobalConfig(false, homeDir);
     reply = await runCliAgentPrompt({
       runner, runnerCommand: input.runnerCommand, cwd, blocks, systemPrompt, model: model || null, bin: account.bin, env: account.env,
-      tools: 'readonly', allowWrite: false, usdToCny: pricing.usdToCny, pricing, timeoutMs, idleTimeoutMs, signal, logger,
+      tools: 'readonly', allowWrite: false, usdToCny: pricing.usdToCny, pricing, homeDir, timeoutMs, idleTimeoutMs, signal, logger,
     });
   }
   const failure = detectAcpSoftFailure(reply.text) ?? (reply.text.trim() ? null : 'empty reply');

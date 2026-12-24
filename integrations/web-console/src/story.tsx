@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { clock, money, span } from './state'
+import { about, clock, money, span } from './state'
 import type { Delivery, Entry } from './types'
 import { Icon } from './ui'
 
@@ -21,7 +21,7 @@ function Round(props: { entry: Of<'round'>; open: boolean }) {
         <i class={['dot', e().tone]} />
         <strong>第 {e().n} 轮<span>{e().trigger}</span></strong>
         <em class={e().tone}>{e().outcome}</em>
-        <small>{[e().sec && span(e().sec!), e().cost !== undefined && money(e().cost!)].filter(Boolean).join(' · ')}</small>
+        <small>{[e().sec && span(e().sec!), e().cost !== undefined && about(e().cost!), e().billed !== undefined && `Amp 实扣 $${e().billed!.toFixed(2)}`, e().unknownCost && '费用未记录'].filter(Boolean).join(' · ')}</small>
         <Icon name="down" size={15} />
       </summary>
       <div>

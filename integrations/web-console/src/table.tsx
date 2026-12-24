@@ -28,7 +28,7 @@ export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: 
               <td class="say-now" title={o().now}>{o().now}</td>
               <td class="num"><When order={o()} /></td>
               <td class="num">{o().round || '—'}</td>
-              <td class="num">{o().cost ? money(o().cost) : '—'}</td>
+              <td class="num">{o().cost === undefined ? '—' : money(o().cost!)}</td>
             </tr>
           )}
         </For>

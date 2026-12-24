@@ -379,3 +379,20 @@ test('mixed intake isolates conversations and dispatches shared work only after 
   expect(new Set(fake.prompts.map(p => p.sessionId)).size).toBe(6);
   await pool.close();
 });
+
+test('only an outright refusal costs nothing; a server error or a refusal after work stays unknown', async () => {
+  const homeDir = harness.makeTempDir('refusal');
+  const cost = async (text: string) => {
+    const client = new AcpRpcClient({
+      agyBin: '/mock/agy', homeDir, spawnImpl: mockAcp(({ sendUpdate }) => { sendUpdate(text); return {}; }).spawnImpl,
+    });
+    await client.openSession({ cwd: homeDir, model: 'gemini-2.5-pro' });
+    const reply = await client.prompt([{ type: 'text', text: 'Fix' }]);
+    await client.close();
+    return reply.costCny;
+  };
+  expect(await cost('⚠️ PERMISSION_DENIED (code 403): account disabled')).toBe(0);
+  expect(await cost('⚠️ UNAVAILABLE (code 503): try later')).toBeNull();
+  expect(await cost('Checking files\n⚠️ PERMISSION_DENIED (code 403): account disabled')).toBeNull();
+  expect(await cost('')).toBeNull();
+});

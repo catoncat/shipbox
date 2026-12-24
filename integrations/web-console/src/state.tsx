@@ -37,6 +37,8 @@ export function railOf(o: Order): Stage[] {
 }
 
 export const money = (n: number) => `¥${n.toFixed(2)}`
+/** 有证据的零是准确的，其余是估算。 */
+export const about = (n: number) => n ? `约 ${money(n)}` : money(0)
 export function span(sec: number) {
   const s = Math.max(0, Math.round(sec))
   if (s < 60) return `${s} 秒`

@@ -26,7 +26,7 @@ export * from './pricing';
 export * from './adapters/types';
 export { expandDescendants, type SessionFilterOptions } from './select';
 export { type AgyAdapterOptions, type AgyScanOptions, discoverAgyDirs, scanAgy } from './adapters/agy';
-export { type AmpAdapterOptions, isAmpThreadId, scanAmp } from './adapters/amp';
+export { type AmpAdapterOptions, isAmpThreadId, readAmpCredits, scanAmp } from './adapters/amp';
 export { type ClaudeAdapterOptions, scanClaude } from './adapters/claude';
 export { type CodexAdapterOptions, scanCodex } from './adapters/codex';
 export { type PiAdapterOptions, scanPi } from './adapters/pi';

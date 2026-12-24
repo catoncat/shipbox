@@ -4,7 +4,7 @@ import { researchContext } from './research-context';
 import { readModelJson } from './worker-protocol';
 import type { HandoffTarget } from './handoff-window';
 import {
-  TRIAGE_ROUTES, WORK_ORDER_TRACKS,
+  TRIAGE_ROUTES, WORK_ORDER_TRACKS, WORKER_TIERS,
   type AcpTriageVerdict, type DaemonEvent, type TriageRoute,
   type WorkOrderRecord, type WorkOrderTrack,
 } from './types';
@@ -22,8 +22,6 @@ export interface TriageUserPromptInput {
   readonly diagnostics?: readonly string[];
   readonly imageManifestLines?: readonly string[];
 }
-
-const WORKER_TIERS = ['economy', 'standard', 'heavy'] as const;
 
 export { cleanOneLine };
 
@@ -162,7 +160,7 @@ export function normalizeVerdictObj(obj: Record<string, unknown>, fallbackTitle:
     title: cleanOneLine(obj.title, 140) || cleanOneLine(fallbackTitle, 140) || 'Untitled feedback',
     reason: cleanOneLine(obj.reason, 400) || (route === 'needs_human' ? 'Routed to human review' : `Classified as ${route}`),
     acceptance: cleanOneLine(obj.acceptance, 240) || undefined,
-    workerTier: route === 'auto_acp' ? WORKER_TIERS.find(t => t === obj.workerTier) : undefined,
+    workerTier: route === 'auto_acp' || route === 'needs_human' ? WORKER_TIERS.find(t => t === obj.workerTier) : undefined,
     mergeIntoWorkOrderId: cleanOneLine(obj.mergeIntoWorkOrderId, 120) || undefined,
     targetRexBlockId: cleanOneLine(obj.targetRexBlockId, 120) || undefined,
     targetRexSessionId: cleanOneLine(obj.targetRexSessionId, 120) || undefined,
@@ -209,7 +207,7 @@ export function buildTriageSystemPrompt(
     'Offer reply_user C with replyDraft.plan only if a private app using authorized data serves the stated goal, with personalApps and source user/delegated. Describing a routine alone is insufficient. Never claim creation or promise writes.',
     'Mixed: for a shared change plus a distinct personal routine, return auto_acp with only shared acceptance and a top-level followUp for private work. No plan or followUp for bugs, permissions, unresolved choices, requests for a public solution or an existing delivery.',
     'plan and followUp: {title,topic (stable Chinese category),prompt (editable Chinese specification with data sources, limits, missing-data handling and actions),pin (boolean),audience (self by default)}.',
-    tierField && 'For auto_acp choose the least costly workerTier able to resolve the work reliably based on visible evidence and scope, including on follow-ups.',
+    tierField && 'For auto_acp and needs_human choose the least costly workerTier able to resolve the work reliably once approved, based on visible evidence and scope, including on follow-ups.',
     economy && 'Prefer economy for BOTH Track A and Track B when scope is bounded and verifiable: (Track A) UI/copy/layout/display defects, local validation/filter/sort/mapping bugs, or single-endpoint errors with clear failedRequests/correlatedBackendErrors clues; (Track B) applying an existing pattern/calculation to another group, adjusting a cutoff/threshold/copy, or adding a display column/filter for fields already present in the API/store. Use standard for multi-layer bugs or upstream/model/provider generation failures with no clear diagnostic clue, display fields needing backend/sync verification, new cross-module business logic, or complex feature interactions.',
     heavy && 'Reserve heavy for cross-system architectural reasoning, risky schema/data migrations, or designing new security/billing invariants. Keep bounded role/visibility-list adjustments and needs_info follow-ups with already-located files on standard.',
     policyAppend?.trim(),

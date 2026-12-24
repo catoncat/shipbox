@@ -20,7 +20,7 @@ import {
 import { resolveRepoRootForApp } from './repo';
 import { shipWorkOrder, type ShipWorkOrderOptions } from './ship';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
-import type { AgentRunnerKind, DispatchPolicyConfig, DaemonLogger, DaemonStoreApi, WorkOrderRecord, WorkOrderRoundTrigger } from './types';
+import type { AgentRunnerKind, DispatchPolicyConfig, DaemonLogger, DaemonStoreApi, WorkOrderRecord, WorkOrderRoundTrigger, WorkerTier } from './types';
 
 export interface OrderAction {
   readonly workOrderId: string; readonly store: DaemonStoreApi; readonly logger: DaemonLogger;
@@ -30,7 +30,7 @@ export interface OrderAction {
 
 export interface TriggerWorkOrderAcpWorkerOptions extends OrderAction {
   readonly workerManager: AcpWorkerManager; readonly background?: boolean; readonly handback?: boolean;
-  readonly runner?: AgentRunnerKind; readonly model?: string; readonly skills?: readonly string[];
+  readonly runner?: AgentRunnerKind; readonly model?: string; readonly workerTier?: WorkerTier; readonly skills?: readonly string[];
   readonly prompt?: string; readonly replyOnShip?: boolean;
   /** Set by automatic recovery. */
   readonly trigger?: WorkOrderRoundTrigger;
@@ -121,6 +121,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   const targetWo = transitionWorkOrder(opts.store, {
     id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track,
     injectedSkills: resolvedSkillIds, workerError: null,
+    ...(opts.workerTier ? { workerTier: opts.workerTier } : {}),
     ...(opts.handback || isHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
   }, { expectedEpoch: wo.executionEpoch, reopen });
   const job = opts.workerManager.runWorkOrder(targetWo, {

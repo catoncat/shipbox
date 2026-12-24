@@ -400,3 +400,39 @@ test('cost retro bills strictly in-window prompts, exposes priorCostCny, sorts b
     else process.env.SHIPBOX_DAEMON_CONFIG_PATH = prevCfgEnv;
   }
 });
+
+test('needs_human preserves triage workerTier, PromptLedger.runTurns sums active run turns, and unmetered Rex remainder credits takeoverCny', () => {
+  const verdict = readTriageVerdict(JSON.stringify({
+    route: 'needs_human', track: 'B', workerTier: 'economy', title: '小改动待确认', reason: '需确认展示文案',
+  }), 'fallback');
+  expect(typeof verdict).toBe('object');
+  if (typeof verdict === 'object') expect(verdict.workerTier).toBe('economy');
+
+  using ctx = project();
+  const dbPath = path.join(ctx.homeDir, 'daemon.db');
+  const store = new DaemonStore(dbPath);
+  const startedAt = new Date(nowMs - 120_000).toISOString();
+  try {
+    store.upsertWorkOrder({
+      id: 'wo_unmetered_rex', appId: 'demo', title: 'Manual takeover', status: 'shipped', track: 'B',
+      createdAt: startedAt, updatedAt: new Date(nowMs - 30_000).toISOString(), activeRunId: 'run_1', workerCostCny: 50,
+    });
+    store.runs.save({
+      workOrderId: 'wo_unmetered_rex', runId: 'run_1', epoch: 1, ownerKind: 'sidecar', trigger: 'manual',
+      status: 'shipped', model: 'std-model', accountSlot: 1, acpSessionId: 's1', ownerRef: null,
+      costCny: null, error: null, startedAt, endedAt: new Date(nowMs - 30_000).toISOString(),
+    });
+    const p1 = store.promptLedger.start('wo_unmetered_rex', 's1', 'worker', nowMs - 100_000, 'run_1');
+    store.promptLedger.post(p1, { turns: 26, cny: 2.5 }, { end: nowMs - 60_000, estimate: null });
+    expect(store.promptLedger.runTurns('wo_unmetered_rex', 'run_1')).toBe(26);
+    store.recordWorkOrderEvent({
+      workOrderId: 'wo_unmetered_rex', runId: 'run_1', kind: 'rex_attached', fromStatus: 'in_progress', toStatus: 'in_progress',
+      model: 'std-model', accountSlot: null, acpSessionId: 's1', summary: null, error: null, costCny: null,
+    });
+  } finally {
+    store.close();
+  }
+
+  const snap = buildCostRetroSnapshot({ homeDir: ctx.homeDir, dbPath, nowMs });
+  expect(snap.summary).toMatchObject({ automaticCny: 2.5, takeoverCny: 50, unassignedCny: 0 });
+});

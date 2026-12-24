@@ -115,6 +115,14 @@ export class PromptLedger {
     return !!this.db.query('SELECT 1 FROM worker_prompts WHERE order_id=? LIMIT 1').get(orderId);
   }
 
+  runTurns(orderId: string, runId?: string | null): number {
+    if (!runId) return 0;
+    const row = this.db.query<{ total: number | null }, [string, string]>(
+      'SELECT SUM(turns) AS total FROM worker_prompts WHERE order_id=? AND run_id=?',
+    ).get(orderId, runId);
+    return row?.total ?? 0;
+  }
+
   recent(since: number, now: number, appId?: string, includeUnpriced = false): WorkerPrompt[] {
     // A killed worker cannot close its own prompt. Bound it at the status change
     // before a later manual continuation can be mistaken for worker usage.

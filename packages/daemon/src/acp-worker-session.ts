@@ -30,6 +30,7 @@ interface WorkerSessionContext extends WorkerRun {
 
 interface WorkerTurn {
   readonly phase: 'worker' | 'repair' | 'review';
+  readonly fresh?: boolean;
   readonly lastNoteId?: number;
   readonly blocks: readonly AcpContentBlock[];
   readonly timeoutMs: number;
@@ -83,7 +84,7 @@ export class WorkerSession {
     const first = await this.send(turn);
     const interruption = this.ctx.opts.runner === 'agy-acp' && terminalAcpError(first.text);
     if (!interruption) return first;
-    if (turn.phase === 'review' || !this.canResume) throw new Error(interruption[1]);
+    if (turn.phase === 'review' || turn.fresh || !this.canResume) throw new Error(interruption[1]);
 
     // The original turn may already have edited files or started checks. Keep its session and send only a continuation.
     const { progress, opts, wo } = this.ctx;
@@ -109,21 +110,43 @@ export class WorkerSession {
     check();
     let response: { text: string; costCny: number | null };
     if (runner === 'agy-acp') {
-      const client = this.client ?? await this.start(turn);
-      const stopPump = phase === 'worker' && startOperatorNotePump({
-        notes: store.operatorNotes, workOrderId: wo.id, afterId: turn.lastNoteId,
-        steer(extra) { check(); return client.steer(extra); },
-        onDelivered: count => onActivity('已收到你的 ' + count + ' 条插话'),
-      });
-      try {
-        response = await client.prompt(blocks, {
-          timeoutMs, idleTimeoutMs,
-          billing: { ledger: store.promptLedger, orderId: wo.id, runId: wo.activeRunId!, phase },
-          orphanedTaskSettleMs: opts.orphanedTaskSettleMs ?? DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS,
-          probeActivity,
+      if (turn.fresh) {
+        const tempClient = new AcpRpcClient({
+          agyBin: this.account.bin ?? opts.agyBin, homeDir: opts.homeDir, env: this.workerEnv,
+          writable: true, onActivity,
+          requestTimeoutMs: turn.timeoutMs, killGraceMs: opts.killGraceMs, logger: opts.logger, spawnImpl: opts.spawnImpl,
         });
-      } finally {
-        if (stopPump) stopPump();
+        const onTempAbort = () => { void tempClient.dispose(); };
+        signal.addEventListener('abort', onTempAbort, { once: true });
+        try {
+          await tempClient.openSession({ cwd, model: this.account.model });
+          response = await tempClient.prompt(blocks, {
+            timeoutMs, idleTimeoutMs,
+            billing: { ledger: store.promptLedger, orderId: wo.id, runId: wo.activeRunId!, phase },
+            orphanedTaskSettleMs: opts.orphanedTaskSettleMs ?? DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS,
+            probeActivity,
+          });
+        } finally {
+          signal.removeEventListener('abort', onTempAbort);
+          await tempClient.close();
+        }
+      } else {
+        const client = this.client ?? await this.start(turn);
+        const stopPump = phase === 'worker' && startOperatorNotePump({
+          notes: store.operatorNotes, workOrderId: wo.id, afterId: turn.lastNoteId,
+          steer(extra) { check(); return client.steer(extra); },
+          onDelivered: count => onActivity('已收到你的 ' + count + ' 条插话'),
+        });
+        try {
+          response = await client.prompt(blocks, {
+            timeoutMs, idleTimeoutMs,
+            billing: { ledger: store.promptLedger, orderId: wo.id, runId: wo.activeRunId!, phase },
+            orphanedTaskSettleMs: opts.orphanedTaskSettleMs ?? DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS,
+            probeActivity,
+          });
+        } finally {
+          if (stopPump) stopPump();
+        }
       }
     } else {
       const globalConfig = loadDaemonGlobalConfig(false, opts.homeDir);
@@ -136,15 +159,18 @@ export class WorkerSession {
         thinkingLevel: runner === 'pi' ? 'high' : undefined,
         usdToCny: globalConfig.usdToCny, pricing: globalConfig,
         tools: runner === 'pi' ? (phase === 'review' ? 'readonly' : 'default') : undefined,
-        resumeSessionId: phase === 'repair' ? this.sid : null, allowWrite: phase !== 'review',
+        resumeSessionId: phase === 'repair' && !turn.fresh ? this.sid : null, allowWrite: phase !== 'review',
         signal, onActivity, onSessionId: id => {
-          this.remember(id, phase === 'review');
+          if (!turn.fresh) this.remember(id, phase === 'review');
           if (runner === 'pi') promptId ??= ledger.start(wo.id, id, phase, started, wo.activeRunId!);
         },
-        onPiUsage(turns, cny) {
-          if (promptId === undefined) return;
+        onPiUsage: (turns, cny) => {
+          if (promptId === undefined) {
+            if (!turns && cny === null) return;
+            promptId = ledger.start(wo.id, this.sid ?? wo.activeRunId ?? `pi:${started}`, phase, started, wo.activeRunId!);
+          }
           const end = ledger.finishWindow(promptId, Date.now());
-          ledger.post(promptId, turns && cny !== null ? {turns, cny} : undefined, {end, estimate:cny});
+          ledger.post(promptId, turns && cny !== null ? { turns, cny } : undefined, { end, estimate: cny });
         },
         probeActivity,
         logger, spawnImpl: opts.spawnImpl,

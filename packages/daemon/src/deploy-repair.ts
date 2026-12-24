@@ -116,6 +116,9 @@ export function runDeployGateSelfRepair(opts: RepairContext & {
       '只修复本次报错。缺发布说明时用 shipbox release write，按当前会话归因。复跑对应检查并提交，保持工作区干净，勿切换分支、推送或部署。',
       '若报错属本工单改动范围外的公共门禁/环境故障，不要改公共基础设施脚本；无法安全修复时中止活跃合并或还原改动并输出 CONFLICT_UNRESOLVED: <原因>。成功后返回 shipbox-worker v1 deliver、最新 userSummary。',
     ].filter(Boolean).join('\n');
-    return runRepair({ ...repairTimeouts, promptText });
+    return runRepair({
+      ...repairTimeouts, promptText, preserveSession: Boolean(finding),
+      ...(conflictFiles.length ? { conflictFiles } : {}),
+    });
   });
 }

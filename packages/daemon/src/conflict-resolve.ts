@@ -5,7 +5,11 @@ import { legacyFields } from './worker-directives';
 import { Git, resolveLatestMainTarget } from './worktree';
 
 export const repairTimeouts = { timeoutMs: 600_000, idleTimeoutMs: 180_000 };
-export type PromptInvocation = typeof repairTimeouts & { promptText: string };
+export type PromptInvocation = typeof repairTimeouts & {
+  promptText: string;
+  conflictFiles?: readonly string[];
+  preserveSession?: boolean;
+};
 type PromptResult = { text: string; costCny: number | null };
 export type ConflictResolvePromptRunner = (
   input: PromptInvocation & { worktreePath: string; conflictFiles: readonly string[] },

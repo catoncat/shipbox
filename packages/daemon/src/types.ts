@@ -57,7 +57,8 @@ export interface SplitProposal {
   readonly applied?: readonly { readonly localKey: string; readonly workOrderId: string }[];
 }
 
-export type WorkerTier = 'economy' | 'standard' | 'heavy';
+export const WORKER_TIERS = ['economy', 'standard', 'heavy'] as const;
+export type WorkerTier = (typeof WORKER_TIERS)[number];
 export const WORK_ORDER_TRACKS = ['A', 'B', 'C'] as const;
 export type WorkOrderTrack = typeof WORK_ORDER_TRACKS[number];
 

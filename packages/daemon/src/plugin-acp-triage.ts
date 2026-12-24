@@ -379,7 +379,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
       title: preserved?.title ?? (reply && existing && route === 'ignore' ? existing.title : verdict.title),
       triageRoute: route, triageReason: source + category + verdict.reason, triageSummary: summaryFor(existing, verdict, reply),
       acceptance: preserved ? preserved.acceptance : verdict.acceptance ?? existing?.acceptance ?? null,
-      workerTier: preserved ? preserved.workerTier : route === 'auto_acp' ? verdict.workerTier ?? 'standard' : null,
+      workerTier: preserved ? preserved.workerTier : route === 'auto_acp' || route === 'needs_human' ? verdict.workerTier ?? 'standard' : null,
       workerError: status === 'needs_human' ? modelResult?.failure?.message ?? null : null,
     }, verdict.replyDraft?.body);
     if (!dryRun) {

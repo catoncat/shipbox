@@ -96,7 +96,7 @@ export interface DaemonRestartResponse {
   readonly message: string;
 }
 
-type RunOptions = Pick<TriggerWorkOrderAcpWorkerOptions, 'model' | 'runner' | 'skills' | 'prompt' | 'replyOnShip' | 'handback'>;
+type RunOptions = Pick<TriggerWorkOrderAcpWorkerOptions, 'model' | 'runner' | 'workerTier' | 'skills' | 'prompt' | 'replyOnShip' | 'handback'>;
 type AttachOptions = Pick<AttachWorkOrderRexOptions, 'forceNew' | 'prompt' | 'autoContinue'>;
 type ShipOptions = Pick<ShipWorkOrderActionOptions, 'commitDirty' | 'dryRun' | 'waitForLock' | 'resolutionNote'>;
 type TriageResult = Omit<RunSingleFeedbackTriageResult, 'decision'> & { readonly decision?: TriageDecision };

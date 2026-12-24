@@ -16,7 +16,7 @@ import { isSplitParent } from './work-order-split-schedule';
 import { isHandoffRef } from './handoff-window';
 import { flushCloudOutbox } from './cloud-outbox';
 import { applyReportedStatus, collectWorkOrderThreadIds, resolvePrimaryThreadId, sameExecution } from './work-order-state';
-import { WORK_ORDER_STATUSES, type WorkOrderRecord, type WorkOrderStatus } from './types';
+import { WORK_ORDER_STATUSES, WORKER_TIERS, type WorkOrderRecord, type WorkOrderStatus } from './types';
 
 const LOCAL_STATUS: Record<FeedbackStatus, WorkOrderStatus> = {
   open: 'needs_human', needs_info: 'needs_info', in_progress: 'in_progress', resolved: 'shipped', wontfix: 'dropped',
@@ -92,8 +92,11 @@ export function registerWorkOrderActions(
     const rawRunner = optString(body.runner, 'runner');
     const runner = rawRunner && isAgentRunnerKind(rawRunner) ? rawRunner : undefined;
     if (rawRunner && !runner) throw new HttpApiError(400, 'invalid_runner', `Unknown runner '${rawRunner}'`);
+    const rawTier = optString(body.workerTier, 'workerTier');
+    const workerTier = rawTier ? WORKER_TIERS.find(t => t === rawTier) : undefined;
+    if (rawTier && !workerTier) throw new HttpApiError(400, 'invalid_worker_tier', `Unknown workerTier '${rawTier}'`);
     assertAllowed(wo, handback ? 'handback' : 'run');
-    const { started, workOrder } = await deps.onRunAcpWorker(wo.id, { handback, model, runner, skills, prompt, replyOnShip });
+    const { started, workOrder } = await deps.onRunAcpWorker(wo.id, { handback, model, runner, workerTier, skills, prompt, replyOnShip });
     return c.json({ ok: true, started, workOrder });
   });
 

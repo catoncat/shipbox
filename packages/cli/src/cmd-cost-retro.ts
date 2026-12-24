@@ -448,8 +448,14 @@ export function buildCostRetroSnapshot(opts: {
           count(rd.phase === 'review' ? 'review' : rd.model || 'unknown', rd.tier || 'unknown', rd.turns, cny);
         }
         if (remainder) {
-          unassignedCny += remainder;
-          count('unknown', 'unknown', 0, remainder);
+          const unmeteredTakeover = (ev.rex > 0 || r.manual_control === 1) && !billedRounds.some(rd => rd.phase === 'rex');
+          if (unmeteredTakeover) {
+            takeoverCny += remainder;
+            count('rex_unmetered', 'takeover', 0, remainder);
+          } else {
+            unassignedCny += remainder;
+            count('unknown', 'unknown', 0, remainder);
+          }
         }
       }
 

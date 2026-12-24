@@ -19,16 +19,50 @@ import {
 } from './worker-runtime';
 import { ensureWorktree, readGitHead, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
 
+const FRESH_REPAIR_TURN_THRESHOLD = 25;
+
+async function buildFreshRepairContext(
+  wo: WorkOrderRecord, worktreePath: string, execCmd: ExecCmdFn, hasConflicts: boolean,
+): Promise<string> {
+  const gitOut = async (args: readonly string[]) => {
+    const res = await execCmd('git', args, { cwd: worktreePath, timeoutMs: 10_000 }).catch(() => null);
+    return res && res.exitCode === 0 ? res.stdout.trim() : '';
+  };
+  const [oursLog, theirsLog, stat] = await Promise.all([
+    gitOut(hasConflicts ? ['log', '-n', '8', '--oneline', '--no-merges', 'MERGE_HEAD..HEAD'] : ['log', '-n', '8', '--oneline', '--no-merges']),
+    hasConflicts ? gitOut(['log', '-n', '6', '--oneline', 'HEAD..MERGE_HEAD']) : Promise.resolve(''),
+    gitOut(hasConflicts ? ['diff', '--stat', 'MERGE_HEAD...HEAD'] : ['show', '--stat', '--oneline', 'HEAD']),
+  ]);
+  const brief = (wo.triageSummary || wo.triageReason || '').trim().slice(0, 400);
+  const summary = (wo.workerSummary || '').trim().slice(0, 400);
+  return [
+    `[独立修复会话上下文] ${wo.appId}/${wo.id} ${wo.title}`,
+    wo.acceptance && `验收条件：${wo.acceptance}`,
+    brief && `需求背景：${brief}`,
+    summary && `原开发摘要：${summary}`,
+    oursLog && `本分支提交（ours）：\n${oursLog}`,
+    theirsLog && `目标主干合入提交（theirs）：\n${theirsLog}`,
+    stat && `本分支改动范围：\n${stat.slice(0, 1200)}`,
+  ].filter(Boolean).join('\n');
+}
+
 function deliveryTurns(session: WorkerSession) {
-  const { opts, progress } = session.ctx;
+  const { opts, progress, wo, worktreePath, execCmd } = session.ctx;
   const highRiskReviewModel = opts.highRiskReviewModel ?? DEFAULT_DISPATCH_POLICY.highRiskReviewModel;
-  const repair = (input: { promptText: string; timeoutMs: number; idleTimeoutMs: number; conflictFiles?: readonly string[] }) => {
+  const repair = async (input: { promptText: string; timeoutMs: number; idleTimeoutMs: number; conflictFiles?: readonly string[]; preserveSession?: boolean }) => {
     const conflicts = input.conflictFiles;
+    const priorTurns = opts.store.promptLedger.runTurns(wo.id, wo.activeRunId);
+    const fresh = !input.preserveSession && priorTurns >= FRESH_REPAIR_TURN_THRESHOLD;
     progress.update({
       phase: conflicts ? 'resolving_conflict' : 'running', accountSlot: session.account.slot, model: session.model,
-      lastActivity: conflicts ? '原会话解冲突（' + conflicts.length + ' 个文件）' : '原会话门禁自修',
+      lastActivity: conflicts
+        ? `${fresh ? '独立会话' : '原会话'}解冲突（${conflicts.length} 个文件）`
+        : `${fresh ? '独立会话' : '原会话'}门禁自修`,
     });
-    return session.prompt({ ...input, phase: 'repair', blocks: [{ type: 'text', text: input.promptText }] });
+    const promptText = fresh
+      ? `${await buildFreshRepairContext(session.ctx.check(), worktreePath, execCmd, Boolean(conflicts?.length))}\n\n${input.promptText}`
+      : input.promptText;
+    return session.prompt({ ...input, phase: 'repair', fresh, blocks: [{ type: 'text', text: promptText }] });
   };
   const reviewOnce = async (input: RiskReviewPromptInvocation, account: ResolvedExecution) => {
     const reviewer = new WorkerSession({ ...session.ctx, worktreePath: input.worktreePath }, account);

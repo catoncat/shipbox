@@ -14,6 +14,8 @@ import { extractResearchBriefRef } from './requirement-research';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
+/** Fits a whole stored research draft: its recommendations come last. */
+const MAX_ANALYSIS_CHARS = 12_000;
 const PLACEHOLDER_RE = /^(?:<.+>|none|null|n\/a|无|tbd|todo)$/i;
 const PRIORITY_LABEL = { high: '高(high)', medium: '中(medium)', low: '低(low)' };
 
@@ -124,7 +126,7 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
       `[Target Requirement] ${threadId} | ${workOrder.appId} | ${cleanOneLine(feedback?.title || workOrder.title, 160)}`,
       [feedback?.route, feedback?.author, feedback?.contributors?.join(', '), feedback?.topic, feedback?.priority].filter(Boolean).join(' | '),
       cleanOneLine(feedback?.aiSummary, MAX_BRIEF_CHARS),
-      workOrder.workerSummary && `已有分析：${cleanOneLine(workOrder.workerSummary, 3000)}`,
+      workOrder.workerSummary && `已有分析：${cleanOneLine(workOrder.workerSummary, MAX_ANALYSIS_CHARS)}`,
       ...formatFeedbackConversationLines(feedback, { maxMessages: 30, maxBodyChars: 500, header: '对话' }),
       ...media?.manifestLines ?? formatFeedbackAttachmentsLines(feedback),
       ...digestContext(rows),

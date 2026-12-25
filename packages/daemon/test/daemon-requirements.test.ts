@@ -13,6 +13,7 @@ import { DaemonReconciler } from '../src/reconciler';
 import { analyzeRequirementsInRex } from '../src/runner';
 import { buildRequirementsBriefMarkdown } from '../src/requirement-digest';
 import { buildWorkerPrompt } from '../src/worker-prompt';
+import { updateWorkOrderMetadata } from '../src/work-order-transitions';
 import { finalizeWorkerRun } from '../src/worker-result';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness, REAL_PNG_BYTES } from './helpers';
@@ -85,10 +86,14 @@ test('one read-only digest per conversation revision with verified references, e
   expect(changes[0]?.status).toBeUndefined();
   expect(store.getWorkOrder('wo_fb_req_1')).toMatchObject({ kind: 'requirement', status: 'collected', track: 'C', triageCostCny: 0.0042 });
 
+  // Research drafts put their recommendations last.
+  const research = `[需求预研草稿 · /tmp/draft.md]\n\n${'查'.repeat(9000)}\n推荐店长审批`;
+  updateWorkOrderMetadata(store, 'wo_fb_req_1', { workerSummary: research });
   const extra = report('m3', '每周三核算', { createdAt: '2026-12-09T03:00:00Z' });
   feedback = { ...feedback, messages: [...feedback.messages!, extra] };
   await bus.enqueue({ ...reply, id: 3, createdAt: extra.createdAt, payload: { ...payload, messageId: extra.id } });
   expect(prompts[1]).toContain(extra.body);
+  expect(prompts[1]).toContain('推荐店长审批');
   expect(store.getWorkOrder('wo_fb_req_1')?.triageCostCny).toBe(0.0084);
   const update = (id: number, payload: Record<string, string>) => bus.enqueue(makeEvent(id, {
     eventType: 'feedback.updated', threadId: feedback.id, payload,

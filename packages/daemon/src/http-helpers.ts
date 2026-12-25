@@ -8,6 +8,7 @@ import {
 } from './types';
 import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServerDeps, WorkerLiveProgress } from './http-api';
 import { buildWorkOrderHistory } from './work-order-history';
+import { extractConciseResolution } from './work-order-overview';
 import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
 import { workOrderStage } from './work-order-stage';
 import { isErrorOrder } from './intake-sources';
@@ -364,14 +365,47 @@ export function buildProofShots(baseUrl: string, wo: WorkOrderRecord) {
   }));
 }
 
+const USER_SUMMARY_HINT_RE = /USER_SUMMARY|更新说明|用户说明/;
+
+function compactArchivedWorkerSummary(raw: string | null | undefined): string | null {
+  if (!raw || !USER_SUMMARY_HINT_RE.test(raw)) return null;
+  const concise = extractConciseResolution(raw);
+  return concise ? `USER_SUMMARY: ${concise}` : null;
+}
+
+function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const target = etag.replace(/^W\//, '');
+  return header.split(',').some(part => {
+    const tag = part.trim();
+    return tag === '*' || tag.replace(/^W\//, '') === target;
+  });
+}
+
+/** Conditional JSON response with weak ETag. Uses `no-store` so browsers never persist order data on disk. */
+export function jsonWithEtag(c: Context, payload: unknown): Response {
+  const body = JSON.stringify(payload);
+  const etag = `W/"${Bun.hash(body).toString(36)}"`;
+  const headers: Record<string, string> = { ETag: etag, 'Cache-Control': 'no-store' };
+  if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) return new Response(null, { status: 304, headers });
+  return new Response(body, { status: 200, headers: { ...headers, 'Content-Type': 'application/json; charset=UTF-8' } });
+}
+
 export function toInboxItem(wo: ProjectedOrder, cloud: CloudFeedbackSummaryLite | null, baseUrl: string, pendingNotes = 0) {
   const {
     id, proof, executionEpoch: _epoch, activeRunId: _run, summaryCommitSha: _sha, workerTier: _tier, ...item
   } = wo;
   const primaryThreadId = resolvePrimaryThreadId(wo);
   const hasScreenshot = cloud?.hasScreenshot ?? false;
+  const archived = wo.status === 'shipped' || wo.status === 'dropped';
   return {
-    ...item, workOrderId: id, primaryThreadId, pendingNotes, proofCount: proof?.screenshots.length ?? 0, workerCostCny: wo.workerCostCny ?? null,
+    ...item,
+    ...(archived ? {
+      triageSummary: null,
+      acceptance: null,
+      ...(wo.status === 'shipped' ? { triageReason: null, workerSummary: compactArchivedWorkerSummary(wo.workerSummary) } : {}),
+    } : {}),
+    workOrderId: id, primaryThreadId, pendingNotes, proofCount: proof?.screenshots.length ?? 0, workerCostCny: wo.workerCostCny ?? null,
     route: cloud?.route ?? null, author: cloud?.author ?? null, hasScreenshot,
     screenshotUrl: buildShotUrl(baseUrl, cloud?.primaryAssetId, hasScreenshot, primaryThreadId), consoleErrorCount: 0,
   };

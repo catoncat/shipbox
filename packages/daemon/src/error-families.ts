@@ -2,6 +2,13 @@ import { createHash } from 'node:crypto';
 import { ERROR_SOURCES, type ErrorGroupDetail, type ErrorGroupSummary, type ErrorSource } from '@shipbox/core';
 
 const PAGE_SIZE = 200;
+export const DEFAULT_BOARD_ERROR_WINDOW_DAYS = 7;
+
+export interface ListErrorFamiliesOptions {
+  /** Exclude error families with no occurrence within this window. Omit to include every open family. */
+  readonly maxAgeMs?: number;
+  readonly nowMs?: number;
+}
 
 export interface ErrorInbox {
   listErrors(filter: { readonly appId: string; readonly source: ErrorSource; readonly limit: number }): Promise<readonly ErrorGroupSummary[]>;
@@ -29,9 +36,15 @@ const PREFIXED_ID_RE = /(?<![A-Za-z0-9])[a-z]{2,8}_(?=[a-z]*(?:\d|<num>))(?:[0-9
 const ASSET_HASH_RE = /-(?:[\w-]|<num>){6,}(?=\.(?:m?js|css)\b)/g;
 // "<job id> #3 my photo (1): upstream timeout" names the user's job. Only the reason after it identifies the error.
 const JOB_NAME_RE = /<id> #<num> [^:]*: /g;
+// Upstream APIs often append "(request id: 20261222...d9d6qxXFl7nj)" to the same error.
+const REQUEST_ID_RE = /(\brequest[\s_-]?id\s*[:=]\s*)(?:[A-Za-z0-9_-]|<num>){6,}/gi;
 
 function cause(group: ErrorGroupSummary): string {
-  return group.messageTemplate.replace(PREFIXED_ID_RE, '<id>').replace(ASSET_HASH_RE, '-<id>').replace(JOB_NAME_RE, '<id>: ');
+  return group.messageTemplate
+    .replace(PREFIXED_ID_RE, '<id>')
+    .replace(ASSET_HASH_RE, '-<id>')
+    .replace(JOB_NAME_RE, '<id>: ')
+    .replace(REQUEST_ID_RE, '$1<id>');
 }
 
 // The page a browser error surfaced on is incidental. A server route says which operation failed.
@@ -46,7 +59,11 @@ function openErrors(inbox: ErrorInbox, appId: string, source: ErrorSource) {
 }
 
 /** `partial` means an app has more open groups than one page, so older occurrences are missing from the counts. */
-export async function listErrorFamilies(inbox: ErrorInbox, appIds: readonly string[]): Promise<{ items: ErrorFamily[]; partial: boolean }> {
+export async function listErrorFamilies(
+  inbox: ErrorInbox,
+  appIds: readonly string[],
+  opts: ListErrorFamiliesOptions = {},
+): Promise<{ items: ErrorFamily[]; partial: boolean }> {
   const pages = await Promise.all(appIds.flatMap(appId => ERROR_SOURCES.map(source => openErrors(inbox, appId, source))));
   const families = new Map<string, ErrorGroupSummary[]>();
   for (const group of pages.flat()) {
@@ -54,6 +71,7 @@ export async function listErrorFamilies(inbox: ErrorInbox, appIds: readonly stri
     const key = familyKey(group);
     families.set(key, [...families.get(key) ?? [], group]);
   }
+  const cutoffMs = opts.maxAgeMs && opts.maxAgeMs > 0 ? (opts.nowMs ?? Date.now()) - opts.maxAgeMs : null;
   const items = [...families.values()].map((groups): ErrorFamily => {
     const newest = groups.reduce((a, b) => b.lastSeenAt > a.lastSeenAt ? b : a);
     return {
@@ -64,6 +82,10 @@ export async function listErrorFamilies(inbox: ErrorInbox, appIds: readonly stri
       firstSeenAt: groups.reduce((min, g) => g.firstSeenAt < min ? g.firstSeenAt : min, newest.firstSeenAt),
       lastSeenAt: newest.lastSeenAt,
     };
+  }).filter(item => {
+    if (cutoffMs === null) return true;
+    const seen = Date.parse(item.lastSeenAt);
+    return !Number.isFinite(seen) || seen >= cutoffMs;
   });
   return {
     items: items.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),

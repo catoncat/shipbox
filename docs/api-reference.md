@@ -113,11 +113,11 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/` | Redirects to the web console |
 | `GET` | `/console/*` | The built [web console](../integrations/web-console/README.md) |
 | `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status |
-| `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|deferred\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket`. `stage` says where each order is in the pipeline, or where it stopped. `pendingNotes` counts what a person added since the last run |
+| `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|deferred\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. Supports conditional `If-None-Match` (`304`) with `Cache-Control: no-store`. Archived items trim full worker/triage prose (available on `/api/work-orders/:id`) while keeping search (`q`) and concise user summaries intact. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket`. `stage` says where each order is in the pipeline, or where it stopped. `pendingNotes` counts what a person added since the last run |
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |
 | `GET` | `/api/observations/:id` | Read a pending finding before taking action |
 | `POST` | `/api/observations/:id/review` | Forward the same `decision` as the admin review route |
-| `GET` | `/api/errors?app=<id>` | Open runtime errors, merged by cause across request ids, builds and pages. Excludes slow-interaction samples. `id` stays the same when new fingerprints join. `partial` marks incomplete counts |
+| `GET` | `/api/errors?app=<id>&days=<n>` | Open runtime errors seen in the last `days` days (default `7`; `days=0` returns every open group; invalid values return `400 invalid_days`), merged by cause across request ids, builds and pages. Supports conditional `If-None-Match` (`304`). Excludes slow-interaction samples. `id` stays the same when new fingerprints join. `partial` marks incomplete counts |
 | `GET` | `/api/errors/:fingerprint` | Latest original message and stack |
 | `POST` | `/api/errors/:fingerprint/resolve` | Close every open group with the same cause |
 | `GET` | `/api/faults?app=<id>` | Stopped work orders by cause, those that need a person first |

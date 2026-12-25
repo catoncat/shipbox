@@ -61,6 +61,30 @@ test('one cause is one row across request ids, builds and pages, and closing it 
     report('studio', { message: job(3, 'upstream timeout'), kind: 'network_fail' });
     expect((await list('?app=studio')).items).toHaveLength(2);
     expect((await api.post('errors/missing/resolve')).status).toBe(404);
+
+    // Upstream "(request id: ...)" variants merge into one cause.
+    report('studio', { message: 'gemini-nano-banana-2 req_ab12cd34 #1 : contents is required (request id: 2026122211d9d6qxXFl7nj)' });
+    report('studio', { message: 'gemini-nano-banana-2 req_ef56ab78 #2 : contents is required (request id: 2026122299d9d6thp29yg)' });
+    const mergedReq = (await list('?app=studio')).items.filter(i => i.title.includes('contents is required'));
+    expect(mergedReq).toHaveLength(1);
+    expect(mergedReq[0]!.count).toBe(2);
+
+    // Errors older than the default 7-day window stay hidden until requested with days=0 or seen again.
+    const oldTs = new Date(Date.now() - 10 * 24 * 3600_000).toISOString();
+    report('shop', { route: '/api/old', message: 'Legacy gateway glitch', ts: oldTs });
+    expect((await list('?app=shop')).items.some(i => i.title === 'Legacy gateway glitch')).toBe(false);
+    expect((await list('?app=shop&days=0')).items.some(i => i.title === 'Legacy gateway glitch')).toBe(true);
+    expect((await api.get('errors?days=-1')).status).toBe(400);
+
+    // Conditional ETag works on /api/errors too.
+    const firstErr = await fetch(api.url + '/api/errors?app=shop');
+    const etag = firstErr.headers.get('etag');
+    expect(etag).toMatch(/^W\/"[a-z0-9]+"$/);
+    expect((await fetch(api.url + '/api/errors?app=shop', { headers: { 'If-None-Match': etag! } })).status).toBe(304);
+
+    // A fresh occurrence brings the old family back into the default window.
+    report('shop', { route: '/api/old', message: 'Legacy gateway glitch', ts: new Date().toISOString() });
+    expect((await list('?app=shop')).items.some(i => i.title === 'Legacy gateway glitch')).toBe(true);
   } finally {
     cloud.store.close();
     rmSync(homeDir, { recursive: true, force: true });

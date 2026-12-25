@@ -9,14 +9,14 @@ import { compress } from 'hono/compress';
 import { DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath, resolveHomeDir } from './env';
 import {
   HttpApiError, buildDetailShots, buildProofShots, countOrders, computeMetricsFromBatch, computeSingleWorkOrderHistory,
-  accessGuard, assertRemotePolicyPatch, filterAndSortByBucket, isRemoteRequest, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
+  accessGuard, assertRemotePolicyPatch, filterAndSortByBucket, isRemoteRequest, jsonWithEtag, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
   readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
 import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery } from './client';
 import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from './work-order-eligibility';
 import { resolveWorkOrderProofsDir } from './proof-gate';
 import type { InboxAdminClient } from './inbox-client';
-import { listErrorFamilies, resolveErrorFamily } from './error-families';
+import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, resolveErrorFamily } from './error-families';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
 import { collectWorkOrderThreadIds, importCloudFeedback, syncUntrackedFeedback } from './work-order-state';
 import type { RunRequirementDigestResult } from './requirement-digest';
@@ -334,24 +334,25 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const baseUrl = localBaseUrl();
     const notes = deps.store.operatorNotes.waiting();
     const items = page
-      .filter(({ workOrder }) => bucket !== 'actionable' || !pending.has(workOrder.id))
-      .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl, notes.get(workOrder.id)))
-      .filter(it => {
+      .filter(({ workOrder, cloud }) => {
+        if (bucket === 'actionable' && pending.has(workOrder.id)) return false;
         if (!needle) return true;
         const fields: Array<string | null | undefined> = [
-          it.title, it.appId, it.triageReason, it.triageSummary, it.route, it.author, it.cloudProgressNote, it.workerModel,
-          it.workOrderId, it.topic, it.aiSummary, ...it.contributors, ...it.threadIds,
+          workOrder.title, workOrder.appId, workOrder.triageReason, workOrder.triageSummary, cloud?.route, cloud?.author,
+          workOrder.cloudProgressNote, workOrder.workerModel, workOrder.id, workOrder.topic, workOrder.aiSummary,
+          ...workOrder.contributors, ...workOrder.threadIds,
         ];
-        for (const tid of it.threadIds) {
+        for (const tid of workOrder.threadIds) {
           const linked = feedback.get(tid);
           if (linked) fields.push(linked.title, linked.messagePreview, linked.author, linked.route);
         }
         return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(needle));
-      });
-    return c.json({ ok: true, items, ...counts, overview });
+      })
+      .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl, notes.get(workOrder.id)));
+    return jsonWithEtag(c, { ok: true, items, ...counts, overview });
   });
 
-  app.get('/api/faults', c => c.json({ ok: true, items: deps.listFaults?.(c.req.query('app')?.trim() || undefined) ?? [] }));
+  app.get('/api/faults', c => jsonWithEtag(c, { ok: true, items: deps.listFaults?.(c.req.query('app')?.trim() || undefined) ?? [] }));
 
   app.post('/api/faults/:id/resume', c => {
     const result = deps.onResumeFault?.(c.req.param('id'));
@@ -447,8 +448,18 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   };
   app.get('/api/errors', async c => {
     const appId = c.req.query('app')?.trim();
+    const rawDays = c.req.query('days')?.trim();
+    let days = DEFAULT_BOARD_ERROR_WINDOW_DAYS;
+    if (rawDays !== undefined && rawDays !== '') {
+      const parsed = Number(rawDays);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 3650) {
+        throw new HttpApiError(400, 'invalid_days', 'days must be a number between 0 and 3650');
+      }
+      days = parsed;
+    }
     const appIds = appId ? [appId] : Object.keys(deps.loadConfig().repoPaths ?? {});
-    return c.json({ ok: true, ...await listErrorFamilies(errorInbox(), appIds) });
+    const maxAgeMs = days > 0 ? days * 24 * 60 * 60 * 1000 : undefined;
+    return jsonWithEtag(c, { ok: true, ...await listErrorFamilies(errorInbox(), appIds, { maxAgeMs }) });
   });
 
   app.get('/api/errors/:fingerprint', async c => {

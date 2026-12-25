@@ -4,10 +4,27 @@ import type {
 import { isNeed, toDetail, toFault, toLeads, toLive, toNeed, toNeedDetail, toOrder, type OrderResponse } from './adapt';
 import { readRules, writeRules, type PolicyResponse } from './rules';
 import { refusalOf } from './words';
-import type { Detail, Lead, Live, NeedDetail, Order, Patch, Rules, Snapshot, Stats } from './types';
+import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Rules, Snapshot, Stats } from './types';
 
 /** 连不上 Shipbox，和它拒绝了某个操作是两回事。 */
 export class Unreachable extends Error {}
+
+/** 只在当前页面内存里保存上次轮询结果和 ETag，不落盘，关闭页面即清空。 */
+const cached = new Map<string, { etag: string; data: unknown }>();
+
+async function conditional<T>(path: string): Promise<T> {
+  const prev = cached.get(path);
+  const res = await fetch(path, { cache: 'no-store', headers: prev ? { 'If-None-Match': prev.etag } : undefined })
+    .catch(() => { throw new Unreachable('Shipbox 未运行'); });
+  if (res.status === 304 && prev) return prev.data as T;
+  const data = await res.json().catch(() => null) as (T & { error?: string; code?: string }) | null;
+  if (!data) throw new Unreachable('Shipbox 无响应');
+  if (!res.ok) throw new Error(refusalOf({ code: data.code, message: data.error ?? `操作失败（${res.status}）` }));
+  const etag = res.headers.get('etag');
+  if (etag) cached.set(path, { etag, data });
+  else cached.delete(path);
+  return data;
+}
 
 async function call<T>(path: string, init?: { method: string; body: object; headers?: Record<string, string> }): Promise<T> {
   const res = await fetch(path, init && { method: init.method, headers: { 'Content-Type': 'application/json', ...init.headers }, body: JSON.stringify(init.body) })
@@ -24,20 +41,29 @@ const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURICompo
 interface InboxResponse { items: InboxItem[]; apps: string[]; overview: InboxOverviewStats }
 interface HealthResponse { version: string; sseConnected: boolean; draining: boolean; selfHeal?: { activeSession: { alive: boolean } | null } }
 
+let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
+
 export async function snapshot(): Promise<Snapshot> {
   const [inbox, faults, health] = await Promise.all([
-    call<InboxResponse>('/api/inbox'), call<{ items: PipelineFault[] }>('/api/faults'), call<HealthResponse>('/api/health'),
+    conditional<InboxResponse>('/api/inbox'), conditional<{ items: PipelineFault[] }>('/api/faults'), call<HealthResponse>('/api/health'),
   ]);
-  const items = new Map(inbox.items.map(i => [i.workOrderId, i]));
-  const stopped = faults.items.map(f => toFault(f, items));
-  const faultOf = new Map(stopped.flatMap(f => f.orders.map(id => [id, f] as const)));
+  if (!lastBoard || lastBoard.inbox !== inbox || lastBoard.faults !== faults.items) {
+    const items = new Map(inbox.items.map(i => [i.workOrderId, i]));
+    const stopped = faults.items.map(f => toFault(f, items));
+    const faultOf = new Map(stopped.flatMap(f => f.orders.map(id => [id, f] as const)));
+    lastBoard = {
+      inbox, faults: faults.items, stopped,
+      orders: inbox.items.filter(i => !isNeed(i)).map(i => toOrder(i, faultOf.get(i.workOrderId))),
+      needs: inbox.items.filter(isNeed).map(toNeed),
+    };
+  }
   return {
-    orders: inbox.items.filter(i => !isNeed(i)).map(i => toOrder(i, faultOf.get(i.workOrderId))), needs: inbox.items.filter(isNeed).map(toNeed), faults: stopped, apps: inbox.apps,
+    orders: lastBoard.orders, needs: lastBoard.needs, faults: lastBoard.stopped, apps: inbox.apps,
     health: { version: health.version, connected: health.sseConnected, draining: health.draining, healing: !!health.selfHeal?.activeSession?.alive },
   };
 }
 /** 只要统计，不要工单，所以选一个最小的列表。 */
-export const stats = async (app: string): Promise<Stats> => (await call<InboxResponse>(`${inApp('/api/inbox', app)}${app ? '&' : '?'}bucket=waiting`)).overview;
+export const stats = async (app: string): Promise<Stats> => (await conditional<InboxResponse>(`${inApp('/api/inbox', app)}${app ? '&' : '?'}bucket=waiting`)).overview;
 export const detail = async (id: string): Promise<Detail> => toDetail(await call<OrderResponse>(order(id)));
 export const need = async (id: string, title: (id: string) => string | undefined): Promise<NeedDetail> => toNeedDetail(await call<OrderResponse>(order(id)), title);
 export const live = async (id: string): Promise<Live> => toLive(await call<WorkOrderActivityTimeline>(`${order(id)}/activity`));
@@ -45,7 +71,7 @@ export const live = async (id: string): Promise<Live> => toLive(await call<WorkO
 /** 收件箱没连上时，线索和报错都读不到，当作没有。 */
 export async function leads(): Promise<Lead[]> {
   const [findings, errors] = await Promise.all([
-    call<{ items: CloudFeedbackDetailLite[] }>('/api/observations').catch(() => ({ items: [] })), call<{ items: ErrorFamily[] }>('/api/errors').catch(() => ({ items: [] })),
+    call<{ items: CloudFeedbackDetailLite[] }>('/api/observations').catch(() => ({ items: [] })), conditional<{ items: ErrorFamily[] }>('/api/errors').catch(() => ({ items: [] })),
   ]);
   return toLeads(findings.items, errors.items);
 }

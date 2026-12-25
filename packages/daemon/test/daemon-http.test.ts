@@ -321,3 +321,72 @@ test('retrying a delivered reply cannot close a reopened order or its linked thr
   expect((await send('send-2', first.data.messageId)).data).toMatchObject({ replayed: false, workOrder: { status: 'shipped' } });
   expect(cloud.store.getFeedback(id)?.messages).toHaveLength(3);
 });
+
+test('inbox supports conditional ETag polling and trims archived prose without breaking search or detail', async () => {
+  using store = new TestStore();
+  store.seed('done_one', 'shipped', {
+    triageSummary: 'Full archived triage digest mentioning invoice-reconcile',
+    triageReason: 'Verbose triage reason',
+    acceptance: 'Verify invoice totals',
+    workerSummary: '### Changes\nUpdated SQL.\n\nUSER_SUMMARY: 已上线：修复发票核对合计。',
+  });
+  store.seed('open_one', 'needs_human', {
+    triageSummary: 'Open triage digest',
+    triageReason: 'Needs owner decision',
+    acceptance: 'Confirm rounding rule',
+  });
+  const config: DaemonLocalConfig = { remoteUsers: ['owner@example.com'] };
+  using api = controlApi(store, { loadConfig: () => config });
+
+  const first = await fetch(api.url + '/api/inbox');
+  expect(first.status).toBe(200);
+  expect(first.headers.get('cache-control')).toBe('no-store');
+  const etag = first.headers.get('etag');
+  expect(etag).toMatch(/^W\/"[a-z0-9]+"$/);
+  const body = await first.json() as { items: Array<Record<string, unknown>> };
+  const doneItem = body.items.find(i => i.workOrderId === 'done_one');
+  const openItem = body.items.find(i => i.workOrderId === 'open_one');
+  expect(doneItem).toMatchObject({
+    triageSummary: null,
+    triageReason: null,
+    acceptance: null,
+    workerSummary: 'USER_SUMMARY: 修复发票核对合计。',
+  });
+  expect(openItem).toMatchObject({
+    triageSummary: 'Open triage digest',
+    triageReason: 'Needs owner decision',
+    acceptance: 'Confirm rounding rule',
+  });
+
+  // Unchanged poll returns 304 with empty body, including over remote gzip.
+  const hit = await fetch(api.url + '/api/inbox', { headers: { 'If-None-Match': etag! } });
+  expect(hit.status).toBe(304);
+  expect(await hit.text()).toBe('');
+  const remoteHit = await fetch(api.url + '/api/inbox', {
+    headers: {
+      Host: 'mac.example.ts.net:8447',
+      'Tailscale-User-Login': 'owner@example.com',
+      'Accept-Encoding': 'gzip',
+      'If-None-Match': etag!,
+    },
+  });
+  expect(remoteHit.status).toBe(304);
+  expect(await remoteHit.text()).toBe('');
+
+  // Search still matches archived triageSummary and detail keeps full prose.
+  const searched = await api.get('inbox?q=invoice-reconcile');
+  expect(searched.data.items).toEqual([expect.objectContaining({ workOrderId: 'done_one' })]);
+  const detail = await api.get('work-orders/done_one');
+  expect(detail.data.workOrder).toMatchObject({
+    triageSummary: 'Full archived triage digest mentioning invoice-reconcile',
+    triageReason: 'Verbose triage reason',
+    acceptance: 'Verify invoice totals',
+    workerSummary: expect.stringContaining('Updated SQL.'),
+  });
+
+  // Any state change produces a fresh ETag and 200.
+  store.seed('open_one', 'in_progress');
+  const changed = await fetch(api.url + '/api/inbox', { headers: { 'If-None-Match': etag! } });
+  expect(changed.status).toBe(200);
+  expect(changed.headers.get('etag')).not.toBe(etag);
+});

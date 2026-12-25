@@ -41,6 +41,7 @@ Set `SHIPBOX_DAEMON_URL` to use a daemon on another port. The stack is Solid 2 w
 | `GLOSSARY.md` | One term per concept, checked by `bun run lint` |
 | `src/rules.ts` | Converts between the flow chart and `daemon.json` |
 | `src/state.tsx` | One shared poll, the open order and the actions |
+| `src/pwa.ts` | Offers a new version, matches the title bar to the page |
 | `public/sw.js` | Opens the page while the daemon is stopped |
 
 The daemon decides which actions are allowed. The page reads them from `availableActions` and never repeats those rules.

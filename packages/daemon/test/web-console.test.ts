@@ -35,6 +35,8 @@ test('the built page can be installed and never keeps answers of the API', async
   const read = (name: string) => app.request(`/console/${name}`);
   const manifest = await (await read('manifest.webmanifest')).json() as { icons: { src: string }[] };
   for (const { src } of manifest.icons) expect([src, (await read(src)).status]).toEqual([src, 200]);
+  // Without a build version the page cannot tell that it is out of date.
+  expect(await (await read('index.html')).text()).toMatch(/<meta name="build" content="\w{12}">/);
 
   const handlers: Record<string, (event: unknown) => void> = {};
   const scope = 'http://127.0.0.1:4195/console/';

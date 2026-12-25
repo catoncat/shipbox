@@ -1,6 +1,7 @@
 import { For, Loading, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import * as api from './api'
+import { applyUpdate, update } from './pwa'
 import { places, useConsole, type Look } from './state'
 import type { Place } from './types'
 import { Icon, Menu, Segments } from './ui'
@@ -101,6 +102,18 @@ export function Offline() {
         <button type="button" class="plain" onClick={() => { void navigator.clipboard?.writeText(command); c.say({ text: '已复制启动命令' }) }}><code>{command}</code></button>
         <button type="button" class="primary" onClick={c.reload}>重新连接</button>
       </div>
+    </Show>
+  )
+}
+
+/** 有新版本时浮在右下角。断开时不显示，那时刷新拿到的还是旧的。 */
+export function Update() {
+  const c = useConsole()
+  return (
+    <Show when={update() && !c.offline()}>
+      <button type="button" class="update" disabled={update() === 'busy'} onClick={applyUpdate}>
+        <Icon name="redo" size={15} /><span role="status">有新版本</span><b>{update() === 'busy' ? '更新中' : '更新'}</b>
+      </button>
     </Show>
   )
 }

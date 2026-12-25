@@ -432,6 +432,11 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .toast { position: fixed; z-index: 9; bottom: 74px; left: 50%; display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 18px; border-radius: 21px; background: var(--toast); color: #fff; font-weight: 500; white-space: nowrap; box-shadow: var(--float); translate: -50%; animation: rise 0.5s var(--spring); }
 .toast button { margin-left: 6px; min-height: 42px; color: #9cc0ff; font-weight: 600; }
 .toast.fail { background: #b02622; color: #fff; }
+.update { position: fixed; z-index: 7; right: 20px; bottom: 20px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 19px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); font-size: var(--note); font-weight: 500; white-space: nowrap; animation: rise 0.5s var(--spring); }
+.update :is(b, .icon) { color: var(--tint); }
+.update:disabled .icon { animation: spin 0.8s linear infinite; }
+/* 右下角有输入框时让到它上面 */
+.app:is([data-open], :has(.need footer)) > .update { bottom: 86px; }
 .tabs { display: none; }
 
 @media (hover: hover) {
@@ -541,6 +546,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .cell { min-height: 52px; padding: 0 8px 0 12px; }
   .segments button { height: 34px; font-size: 14px; }
   .menu .primary { width: calc(100% - 8px); height: 50px; margin: 8px 4px 0; border-radius: 25px; font-size: 17px; }
+  .app > .update.update { right: 16px; bottom: calc(var(--bottom) + 76px); }
   .toast { bottom: calc(var(--bottom) + 76px); max-width: calc(100% - 24px); }
 }
 @media (prefers-reduced-motion: reduce) {

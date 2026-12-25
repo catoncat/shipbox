@@ -6,7 +6,8 @@ import { FlowPage } from './flow'
 import { LivePage } from './live'
 import { NeedsPage } from './needs'
 import { OrdersPage } from './orders'
-import { Offline, Sidebar, Tabs, Toast } from './shell'
+import { checkUpdate, startPwa, tintBar } from './pwa'
+import { Offline, Sidebar, Tabs, Toast, Update } from './shell'
 import { ConsoleProvider, useConsole } from './state'
 import { StatsPage } from './stats'
 import { Guard, useKey } from './ui'
@@ -18,7 +19,10 @@ function App() {
   createEffect(() => c.look(), (look) => {
     if (look === 'auto') delete root.dataset.look
     else root.dataset.look = look
+    tintBar()
   })
+  // Shipbox 更新时会断开一下，连上就马上看有没有新版本。
+  createEffect(() => c.offline(), (reason) => { if (!reason) void checkUpdate() })
   // 装成应用后，图标上显示等你回答的需求数。
   createEffect(() => c.asking(), (n) => { void navigator.setAppBadge?.(n).catch(() => {}) })
   useKey((e) => {
@@ -46,9 +50,10 @@ function App() {
       <DetailPane />
       <Tabs />
       <Offline />
+      <Update />
       <Toast />
     </div>
   )
 }
-if (import.meta.env.PROD) void navigator.serviceWorker?.register('sw.js').catch(() => {})
+if (import.meta.env.PROD) startPwa()
 render(() => <ConsoleProvider><App /></ConsoleProvider>, document.getElementById('app')!)

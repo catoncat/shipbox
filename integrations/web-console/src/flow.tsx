@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
-import { going, since, toneOf, useConsole } from './state'
+import { going, since, useConsole } from './state'
 import { Board } from './shell'
-import { Table } from './table'
+import { Beads, Table } from './table'
 import type { Flip, Num, Pick, Rules, Text } from './types'
 import { Icon, Menu, Switch } from './ui'
 
@@ -155,7 +155,7 @@ function Chart(props: { rules: Rules }) {
             <button type="button" class={['node', tone(n), { small: n.small, off: n.off?.(props.rules) }]} style={place(map().boxes[n.id]!)} aria-pressed={c.node() === n.id ? 'true' : 'false'} onClick={() => c.inspect(n.id)} title={n.about}>
               <span><Icon name={n.icon} size={15} /><b>{n.name}</b><Show when={here(n).length + count(n)}><small>{here(n).length + count(n)}</small></Show></span>
               <small>{fault(n)?.title ?? n.line(props.rules)}</small>
-              <Show when={here(n).length}><i class="beads" aria-hidden="true"><For each={here(n)} keyed={(o) => o.id}>{(o) => <i class={[toneOf(o()), { busy: !!o().live }]} />}</For></i></Show>
+              <Show when={here(n).length}><Beads orders={here(n)} /></Show>
             </button>
           )}
         </For>

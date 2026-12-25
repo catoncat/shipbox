@@ -12,7 +12,7 @@ export const places: { id: Place; name: string; icon: string }[] = [
   { id: 'stats', name: '统计', icon: 'chart' },
   { id: 'flow', name: '流程', icon: 'flow' }
 ]
-export const going = (o: Order) => views[0]!.has.includes(o.state)
+export const going = (o: Order) => views.find((v) => v.id === 'going')!.has.includes(o.state)
 const tones: Record<State, Tone> = { run: 'run', hand: 'run', queue: 'quiet', heal: 'wait', stuck: 'fail', held: 'wait', reply: 'quiet', later: 'quiet', done: 'quiet' }
 export const shipped = (o: Order) => o.label === '已上线'
 export const toneOf = (o: Order): Tone => (shipped(o) ? 'done' : tones[o.state])

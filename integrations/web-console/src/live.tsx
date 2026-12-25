@@ -1,10 +1,10 @@
-import { createMemo, createSignal, For, Show } from 'solid-js'
-import { going, shipped, toneOf, until, useConsole } from './state'
+import { createMemo, createSignal, For, Loading, Show } from 'solid-js'
+import { going, shipped, until, useConsole } from './state'
 import { gates, stages } from './words'
 import * as api from './api'
 import { Board } from './shell'
-import { Table } from './table'
-import type { Fault, Gate } from './types'
+import { Beads, Table } from './table'
+import type { Fault, Gate, Lead } from './types'
 import { Icon } from './ui'
 
 type Filter = { stage: number } | { fault: string } | { gate: Gate }
@@ -16,22 +16,37 @@ function Line(props: { at?: number; onPick: (stage: number) => void }) {
   const c = useConsole()
   const here = (i: number) => c.sorted(c.inApp().filter((o) => going(o) && !o.split && o.stage === i))
   const out = () => c.inApp().filter((o) => shipped(o) && c.now() - o.at < 86_400_000).length
-  const unread = (i: number) => (i === 1 ? c.leads().length : 0)
+  /** 还没读到过就不说是 0。 */
+  const shown = (n: number) => (c.loaded() ? n : '—')
   const worst = (i: number) => { const f = c.faults().filter((x) => x.stage === i); return f.some((x) => x.state === 'stopped') ? 'fail' : f.length ? 'wait' : '' }
   return (
     <ol class="line">
       <For each={stages}>
         {(name, i) => (
           <li class={worst(i())}>
-            <button type="button" aria-pressed={props.at === i() ? 'true' : 'false'} disabled={!here(i()).length && !unread(i())} title={unread(i()) ? `${unread(i())} 条线索和报错待核实` : undefined} onClick={() => (here(i()).length ? props.onPick(i()) : c.inspect('check'))}>
-              <span>{name}</span><b>{here(i()).length + unread(i()) || ''}</b>
-              <i class="beads" aria-hidden="true"><For each={here(i())} keyed={(o) => o.id}>{(o) => <i class={[toneOf(o()), { busy: !!o().live }]} />}</For></i>
+            <button type="button" aria-pressed={props.at === i() ? 'true' : 'false'} disabled={!here(i()).length} onClick={() => props.onPick(i())}>
+              <span>{name}</span><b>{shown(here(i()).length)}</b><Beads orders={here(i())} />
             </button>
           </li>
         )}
       </For>
-      <li class="out"><span><small>近一日上线</small><b>{out()}</b></span></li>
+      <li class="out"><div><span>近一日上线</span><b class={out() ? 'done' : 'quiet'}>{shown(out())}</b></div></li>
     </ol>
+  )
+}
+
+/** 线索和报错还不是工单，不算进流水线，单独说有几条。 */
+function Unopened() {
+  const c = useConsole()
+  const count = (kind: Lead['kind']) => { const n = c.leads().filter((l) => l.kind === kind).length; return n ? `${n} 条${kind}` : '' }
+  return (
+    <Show when={c.leads().length}>
+      <section><h2>未开单</h2>
+        <div class="group"><button type="button" class="line-row" onClick={() => c.inspect('check')}>
+          <span><strong>{[count('报错'), count('线索')].filter(Boolean).join('，')}</strong></span><Icon name="right" size={15} />
+        </button></div>
+      </section>
+    </Show>
   )
 }
 
@@ -44,6 +59,9 @@ export function Resume(props: { fault: Fault; class: string }) {
   return <button type="button" class={busy() ? 'plain' : props.class} disabled={busy() || f().apart.length === f().orders.length} onClick={() => c.recover(f())}>{name()}</button>
 }
 
+/** 数量跟在标题后面，右侧只放按钮，每行有没有按钮都对得齐。 */
+const Count = (props: { n: number }) => <span class="count">{props.n} 个工单</span>
+
 /** 一个异常：影响几个工单、Shipbox 在怎么处理、能做什么。 */
 function Trouble(props: { fault: Fault; on: boolean; onPick: () => void }) {
   const c = useConsole()
@@ -54,8 +72,7 @@ function Trouble(props: { fault: Fault; on: boolean; onPick: () => void }) {
     <li class={[f().state === 'stopped' ? 'fail' : 'wait', { on: props.on }]}>
       <button type="button" class="about" aria-pressed={props.on ? 'true' : 'false'} onClick={props.onPick}>
         <Show when={f().state === 'stopped'} fallback={<i class={f().state === 'waiting' ? 'rest' : 'spin'} />}><Icon name="alert" size={18} /></Show>
-        <span><strong>{f().title}</strong><small>{f().text}</small><Show when={apart()}><small>{apart()}</small></Show></span>
-        <span class="hit">{f().orders.length} 个工单<Show when={f().due}><small>{until(f().due!, c.now())}重试</small></Show></span>
+        <span><strong>{f().title}<Count n={f().orders.length} /></strong><small>{f().state === 'waiting' && f().due ? `${until(f().due!, c.now())}自动重试` : f().text}</small><Show when={apart()}><small>{apart()}</small></Show></span>
       </button>
       <span class="acts">
         <Show when={f().fix}>{(fix) => <button type="button" class="primary" onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
@@ -90,7 +107,7 @@ function Now() {
             {(g) => (
               <li class={['held', { on: gate() === g().id }]}>
                 <button type="button" class="about" aria-pressed={gate() === g().id ? 'true' : 'false'} onClick={() => toggle({ gate: g().id })}>
-                  <Icon name="pause" size={18} /><span><strong>{gates[g().id].label}</strong><small>{gates[g().id].note}</small></span><span class="hit">{g().apps.length} 个工单</span>
+                  <Icon name="pause" size={18} /><span><strong>{gates[g().id].label}<Count n={g().apps.length} /></strong><small>{gates[g().id].note}</small></span>
                 </button>
                 <Show when={nodes[g().id]}>{(node) => <span class="acts"><button type="button" class="plain" onClick={() => c.inspect(g().id, g().apps)}>{node()}设置</button></span>}</Show>
               </li>
@@ -98,10 +115,11 @@ function Now() {
           </For></ul>
         </section>
       </Show>
-      <section>
+      <Loading><Unopened /></Loading>
+      <Show when={list().length || filter()}><section>
         <h2>{title()}<Show when={filter()} fallback={<span>{list().filter((o) => !o.split).length} 个工单</span>}><button type="button" class="more" onClick={() => setFilter(undefined)}>显示全部</button></Show></h2>
-        <Show when={list().length} fallback={<p class="none">暂无进行中的工单</p>}><Table orders={list()} /></Show>
-      </section>
+        <Show when={list().length} fallback={<p class="none">暂无工单</p>}><Table orders={list()} /></Show>
+      </section></Show>
     </div>
   )
 }

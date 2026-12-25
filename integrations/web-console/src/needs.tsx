@@ -100,9 +100,9 @@ function Paper(props: { need: Need }) {
         <Show when={detail()?.notes.length}>
           <section><h2>补充说明</h2><ul class="quotes"><For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <li><p>{x().text}</p><small>{clock(x().at)}</small></li>}</For></ul></section>
         </Show>
-        <Show when={detail()} fallback={<Show when={c.needError()}><p class="none flat">原始反馈加载失败：{c.needError()}</p></Show>}>{(d) => <Extra detail={d()} />}</Show>
+        <Show when={detail()} fallback={<Show when={c.needError()}><p class="none">原始反馈加载失败：{c.needError()}</p></Show>}>{(d) => <Extra detail={d()} />}</Show>
       </Loading>
-      <p class="none flat">{[n().app, n().topic, n().cost ? `费用 ${money(n().cost!)}` : ''].filter(Boolean).join(' · ')}</p>
+      <p class="none">{[n().app, n().topic, n().cost ? `费用 ${money(n().cost!)}` : ''].filter(Boolean).join(' · ')}</p>
     </div>
   )
 }

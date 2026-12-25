@@ -40,7 +40,7 @@ function Report() {
           <section><h2>解决用时分布<span>{s().shippedCount} 个工单</span></h2><Spans list={s().leadBuckets} /></section>
           <div class="pairs even">
             <section><h2>返工和重试最多</h2>
-              <Show when={hard(s()).length} fallback={<p class="none flat">暂无</p>}>
+              <Show when={hard(s()).length} fallback={<p class="none">暂无</p>}>
                 <div class="group"><For each={hard(s())} keyed={(h) => h.workOrderId}>
                   {(h) => (
                     <button type="button" class="line-row" onClick={() => c.open(h().workOrderId)}>
@@ -51,7 +51,7 @@ function Report() {
               </Show>
             </section>
             <section><h2>最近上线</h2>
-              <Show when={s().recentDeployments.length} fallback={<p class="none flat">暂无</p>}>
+              <Show when={s().recentDeployments.length} fallback={<p class="none">暂无</p>}>
                 <div class="group"><For each={s().recentDeployments} keyed={(d) => d.workOrderId}>
                   {(d) => <button type="button" class="line-row" onClick={() => c.open(d().workOrderId)}><span><strong>{d().title}</strong><small>{d().appId}<Show when={d().shippedAt}> · {clock(Date.parse(d().shippedAt!))}</Show></small></span><small>{money(d().ownCostCny)}</small></button>}
                 </For></div>

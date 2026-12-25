@@ -9,6 +9,11 @@ function When(props: { order: Order }) {
   return <>{props.order.live ? span((c.now() - props.order.at) / 1000) : due() ? until(due()!, c.now()) : since(props.order.at, c.now())}</>
 }
 
+/** 一个点是一个工单。只排一行，放不下的不画，总数看旁边的数字。 */
+export const Beads = (props: { orders: Order[] }) => (
+  <i class="beads" aria-hidden="true"><For each={props.orders} keyed={(o) => o.id}>{(o) => <i class={[toneOf(o()), { busy: !!o().live }]} />}</For></i>
+)
+
 /** 工单表。现场和工单页共用，行高固定，一屏能看二十多单。 */
 export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: string) => void }) {
   const c = useConsole()

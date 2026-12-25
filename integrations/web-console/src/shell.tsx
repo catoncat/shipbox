@@ -8,7 +8,7 @@ import { Icon, Menu, Segments } from './ui'
 export function Settings() {
   const c = useConsole()
   return (
-    <>
+    <Loading>
       <p class="menu-title">Shipbox</p>
       <div class="cell"><span>Shipbox</span><b class={c.offline() ? 'fail' : 'ok'}>{c.offline() ? '未连接' : c.health().draining ? '等待重启' : c.health().version}</b></div>
       <div class="cell"><span>收件箱</span><b class={c.offline() ? '' : c.health().connected ? 'ok' : 'fail'}>{c.offline() ? '—' : c.health().connected ? '已连接' : '未连接'}</b></div>
@@ -17,7 +17,7 @@ export function Settings() {
       </div>
       <Show when={c.installer()}><button type="button" class="item" data-close onClick={c.install}><Icon name="install" size={17} /><span>安装应用</span></button></Show>
       <button type="button" class="item" data-close disabled={!!c.offline() || c.health().draining} onClick={() => c.attempt(api.restart, { text: '当前任务完成后重启' })}><Icon name="redo" size={17} /><span>重启 Shipbox<small>当前任务完成后执行</small></span></button>
-    </>
+    </Loading>
   )
 }
 
@@ -60,7 +60,8 @@ function Badge(props: { place: Place }) {
 
 export function Sidebar() {
   const c = useConsole()
-  const lost = () => !!c.offline() || !c.health().connected
+  /** 第一次还没读到时先画出侧栏，不等数据。 */
+  const Link = () => <Loading fallback={<><span class="pulse wait" /><span>连接中</span></>}><span class={['pulse', { off: !!c.offline() || !c.health().connected }]} /><span>{c.offline() ? '未连接' : c.health().connected ? '已连接' : '收件箱未连接'}</span></Loading>
   return (
     <nav class="sidebar" aria-label="主导航">
       <div class="brand"><span class="mark"><Icon name="box" size={17} /></span><b>Shipbox</b></div>
@@ -70,7 +71,7 @@ export function Sidebar() {
         </button>
       ))}
       <span class="grow" />
-      <Menu label="连接和外观" class="link" side="up" trigger={<><span class={['pulse', { off: lost() }]} /><span>{c.offline() ? '未连接' : c.health().connected ? '已连接' : '收件箱未连接'}</span></>}><Settings /></Menu>
+      <Menu label="连接和外观" class="link" side="up" trigger={<Link />}><Settings /></Menu>
     </nav>
   )
 }

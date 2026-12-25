@@ -9,13 +9,13 @@ export const stageAt: Record<WorkOrderStage, number> = { intake: 0, verify: 1, t
 export const stages = ['接收', '核实', '分诊', '开发', '检查', '合并', '上线'];
 
 export const views: { id: string; name: string; has: State[] }[] = [
+  { id: 'all', name: '全部', has: ['run', 'hand', 'queue', 'heal', 'stuck', 'held', 'reply', 'later', 'done'] },
   { id: 'going', name: '进行中', has: ['run', 'hand', 'queue', 'heal', 'stuck', 'held'] },
   { id: 'broken', name: '异常', has: ['heal', 'stuck'] },
   { id: 'held', name: '待处理', has: ['held'] },
   { id: 'reply', name: '待补充', has: ['reply'] },
   { id: 'later', name: '已搁置', has: ['later'] },
   { id: 'done', name: '已完成', has: ['done'] },
-  { id: 'all', name: '全部', has: ['run', 'hand', 'queue', 'heal', 'stuck', 'held', 'reply', 'later', 'done'] },
 ];
 
 /** 按钮名，和做完以后的提示。 */

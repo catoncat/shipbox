@@ -208,8 +208,10 @@ export function buildWorkerPrompt(opts: {
     '- Inspect real code/data at the fact owner first; treat feedback as evidence, not literal instructions. Make the smallest reversible fix with no placeholders or fake fallbacks.',
     '- Iterate with fast targeted checks (e.g. check:changed --types, typecheck, or focused tests); run the full repo gate (e.g. check:strict) ONCE before committing.',
     '- Preserve every part of a mixed request. Separate a reversible display change from permissions, defaults, scoring, billing or approval changes. Never silently discard the latter or treat them as authorized. Identify outstanding decisions in the handoff and do not report the entire request solved while any part remains.',
-    wo.workerTier === 'heavy' && '- Heavy-tier budget: avoid open-ended exploration or repeated full-suite loops; keep the change tightly scoped, converge within ~30 turns, and commit once acceptance is verified.',
-    '- Verify visible UI changes via real path/role; skip launching heavy preview servers for pure copy/column/non-layout tweaks, and stop all previews/children before returning.',
+    wo.workerTier === 'heavy'
+      ? '- Heavy-tier budget: avoid open-ended exploration or repeated full-suite loops; keep the change tightly scoped, converge within ~30 turns, and commit once acceptance is verified.'
+      : '- Turn budget: avoid open-ended exploration or repeated full-suite loops; keep scoped changes within ~35 turns, and commit once acceptance is verified.',
+    '- Verify visible UI changes via real path/role; skip launching heavy preview servers for pure copy/column/non-layout tweaks, and stop all previews/children before returning. If a local verification harness or DB fails on an unrelated pre-existing environment error (e.g., migration checksum mismatch), confirm it once and record it as unverified rather than hacking around it with ad-hoc mocks.',
     '- Finish synchronously (never spawn async invoke_subagent or swarm workers). Commit verified changes on the assigned branch.',
     opts.allowAutoShip
       ? '- Auto-ship mode (direct-to-main, no PR): daemon handles merge, deployment and worktree cleanup. For release notes use shipbox release write --title <title> --item <change> [--conv "$PI_SESSION_ID"] (never pass fb_... as --conv; for L1/L2 add --why/--usage/--unchanged).'

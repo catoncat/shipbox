@@ -162,6 +162,7 @@ export interface AttachWorkOrderInRexOptions extends HandoffHostOptions, Interac
   readonly forceNew?: boolean; readonly skillPrompt?: string;
   readonly resumePrompt?: string; readonly autoContinue?: boolean; readonly handedOffFromWorker?: boolean;
   readonly allowAutoShip?: boolean;
+  readonly discussionBrief?: string;
   readonly diagnosticLines?: readonly string[];
   readonly takeoverTarget: RexTakeoverTarget;
 }
@@ -204,7 +205,7 @@ function handoffPrompt(wo: WorkOrderRecord, opts: AttachWorkOrderInRexOptions, r
   const thread = wo.primaryThreadId ?? wo.threadIds[0];
   return [
     opts.skillPrompt, `[Shipbox 接管] appId=${wo.appId} workOrder=${wo.id} track=${wo.track} ${wo.title}`,
-    wo.triageReason, formatResearchBriefContext(wo.workerSummary, 1200) ?? wo.workerSummary?.slice(0, 600), error, ...opts.diagnosticLines ?? [], custom,
+    wo.triageReason, formatResearchBriefContext(wo.workerSummary, 1200) ?? wo.workerSummary?.slice(0, 600), opts.discussionBrief, error, ...opts.diagnosticLines ?? [], custom,
     thread && `先调 feedback_get(id="${thread}") 查看完整反馈与诊断。`,
     `请在当前工作区验证并提交到分支 ${sanitizeWorktreeBranch(wo.id)} 后，${ship}。`,
   ].filter(Boolean).join('\n');

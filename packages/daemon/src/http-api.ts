@@ -36,7 +36,7 @@ import { computeInboxOverviewStats } from './work-order-history';
 import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
   WORK_ORDER_STATUSES, type DaemonLocalConfig, type DaemonLogger, type DaemonStoreApi,
-  type TriageDecision, type WorkerLiveProgress, type WorkOrderRecord,
+  type TriageDecision, type WorkerLiveProgress, type WorkOrderDiscussion, type WorkOrderRecord,
 } from './types';
 
 export type { WorkerLiveProgress } from './types';
@@ -114,6 +114,7 @@ export interface DaemonHttpServerDeps {
   readonly listAvailableModels?: () => readonly string[];
   readonly loadAvailableModels?: (opts?: { refresh?: boolean; wait?: boolean }) => Promise<AvailableModelsSnapshot>;
   readonly isWorkerActive?: (workOrderId: string) => boolean;
+  readonly isDiscussionActive?: (workOrderId: string) => boolean;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
   readonly listFaults?: (appId?: string) => PipelineFault[];
   readonly onResumeFault?: (id: string) => PipelineFaultResumed | null;
@@ -141,6 +142,7 @@ export interface DaemonHttpServerDeps {
   readonly onAnalyzeBacklogRex?: (opts?: { appId?: string }) => Promise<OpenBacklogAnalysisResult>;
   readonly onDigestWorkOrder?: (id: string) => Promise<Omit<RunRequirementDigestResult, 'ok'>>;
   readonly onResearchWorkOrder?: (id: string, opts?: { readonly model?: string; readonly prompt?: string }) => Promise<Omit<RunRequirementResearchResult, 'ok'>>;
+  readonly onDiscussWorkOrder?: (id: string, opts: { readonly body: string; readonly model?: string }) => Promise<{ readonly discussion: WorkOrderDiscussion; readonly workOrder: WorkOrderRecord }>;
   readonly onAnalyzeRequirementsRex?: (opts?: { appId?: string; workOrderId?: string; forceNew?: boolean }) => Promise<AnalyzeRequirementsRexResult>;
   readonly onWorkOrderClosed?: (wo: WorkOrderRecord) => Promise<WorkOrderRecord | void>;
   readonly resolveRepoRoot?: (appId: string) => string | null;
@@ -171,6 +173,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return {
       store: deps.store, draining,
       workerActive: deps.isWorkerActive ?? (id => activeWorkers?.includes(id) ?? false),
+      discussionActive: deps.isDiscussionActive,
       checkEnabled: appId => intakeEnabled(resolvePolicyForApp(deps.loadConfig(), appId)),
     };
   };
@@ -396,6 +399,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       ),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
+      discussions: deps.store.discussions.list(wo.id),
       primaryThread, linkedThreads,
       splitChildren: deps.store.listChildWorkOrders(wo.id).map(withState),
       parentWorkOrder: parent && withState(parent),

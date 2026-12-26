@@ -19,6 +19,21 @@ const excluded = /(?:^|\/)(?:\.|node_modules\/|(?:dist|build|vendor|fixtures|arc
 const sensitive = /(?:password|authorization|bearer\s|secret|api[_-]?key|private.key|access[_-]?token|:\/\/[^/\s]+@|密码|凭据|\b1\d{10}\b)/i;
 const guide = /(?:^|\/)(?:README\.md|nav-catalog\.[jt]s|[^/]+\.guide\.[jt]s)|^docs\//i;
 
+export const isSensitiveLine = (line: string): boolean => sensitive.test(line);
+
+export async function gitBlob(repoRoot: string, sha: string, filePath: string): Promise<string> {
+  return git(repoRoot, 'cat-file', 'blob', `${sha}:${filePath}`);
+}
+
+export async function gitGrep(repoRoot: string, args: readonly string[]): Promise<string> {
+  try {
+    return await git(repoRoot, '--literal-pathspecs', 'grep', '--no-textconv', ...args);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 1) return '';
+    throw error;
+  }
+}
+
 export async function projectIndex(repoRoot: string) {
   if ((await git(repoRoot, 'rev-parse', '--show-prefix')).trim()) throw new Error('Expected a project root');
   const sha = (await git(repoRoot, 'rev-parse', '--verify', 'HEAD^{commit}')).trim();
@@ -60,14 +75,8 @@ export async function searchProject(index: ProjectIndex, terms: readonly string[
   if (related.length) batches.push({ batch: files.filter(f => guide.test(f)), keys: [...words, ...related] });
   for (const { batch, keys } of batches) {
     if (!batch.length) continue;
-    const flags = ['grep', '--no-textconv', '-n', '-I', '-F', '-i', '--full-name', ...keys.flatMap(w => ['-e', w]), index.sha, '--'];
-    let found: string;
-    try {
-      found = await git(index.repoRoot, '--literal-pathspecs', ...flags, ...batch);
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 1) continue;
-      throw error;
-    }
+    const found = await gitGrep(index.repoRoot, ['-n', '-I', '-F', '-i', '--full-name', ...keys.flatMap(w => ['-e', w]), index.sha, '--', ...batch]);
+    if (!found) continue;
     for (const line of found.split('\n')) {
       const hit = /^([a-f0-9]+):([^:]+):(\d+):(.*)$/.exec(line);
       if (!hit || hit[1] !== index.sha) continue;

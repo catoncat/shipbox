@@ -179,32 +179,59 @@ function Body(props: { order: Order }) {
   )
 }
 
-/** 默认发给 AI。要直接回复提交人时再切换。 */
+/** 待确认、待补充、已搁置且支持只读调查时默认问 AI；否则交给 AI 处理。 */
 function Composer(props: { order: Order }) {
   const c = useConsole()
   const [text, setText] = createSignal('')
-  const [to, setTo] = createSignal<'note' | 'reply'>('note')
-  onSwitch(() => props.order.id, () => { setText(''); setTo('note') })
-  const hint = () => (to() === 'reply' ? `回复 ${props.order.person}` : props.order.state === 'done' ? '输入返工要求' : '补充说明')
+  const canDiscuss = () => props.order.can.includes('discuss')
+  const canReply = () => Boolean(props.order.person && props.order.can.includes('reply'))
+  const defaultTarget = (): 'discuss' | 'note' =>
+    canDiscuss() && (props.order.state === 'held' || props.order.state === 'reply' || props.order.state === 'later')
+      ? 'discuss'
+      : 'note'
+  const [to, setTo] = createSignal<'discuss' | 'note' | 'reply'>(defaultTarget())
+  onSwitch(() => props.order.id, () => { setText(''); setTo(defaultTarget()) })
+  const targets = () => [
+    ...(canDiscuss() ? (['discuss'] as const) : []),
+    'note' as const,
+    ...(canReply() ? (['reply'] as const) : []),
+  ]
+  const activeTo = () => {
+    const t = to()
+    return targets().includes(t) ? t : defaultTarget()
+  }
+  const targetLabel = (t: 'discuss' | 'note' | 'reply') =>
+    t === 'discuss' ? '问 AI' : t === 'note' ? '交给 AI 处理' : props.order.person!
+  const targetNote = (t: 'discuss' | 'note' | 'reply') =>
+    t === 'discuss' ? '只读代码，仅负责人可见'
+      : t === 'note' ? (props.order.live ? '补充给进行中的 AI' : '交代 AI 开始处理')
+        : '发送给提交人'
+  const hint = () => activeTo() === 'discuss'
+    ? '问 AI 代码现状'
+    : activeTo() === 'reply'
+      ? `回复 ${props.order.person}`
+      : props.order.state === 'done' ? '输入返工要求' : '补充说明'
+  const sending = () => activeTo() === 'discuss' && c.busy()[props.order.id] === 'discuss'
   return (
     <form class="composer" onSubmit={async (e) => {
       e.preventDefault()
       const body = text().trim()
-      if (!body) return
+      if (!body || sending()) return
       const { id } = props.order
+      const target = activeTo()
       onFlush(() => setText(''))
       // 等结果时可能已经换了一单，别把这句话放进另一单的输入框。
-      if (!(await c.run(id, to(), body)) && props.order.id === id) setText(body)
+      if (!(await c.run(id, target, body)) && props.order.id === id) setText(body)
     }}>
-      <Show when={props.order.person && props.order.can.includes('reply')}>
-        <Menu label="发送对象" class="target" side="up" trigger={<>{to() === 'note' ? 'AI' : props.order.person}<Icon name="updown" size={12} /></>}>
-          <For each={['note', 'reply'] as const}>
-            {(t) => <button type="button" class="item" data-close onClick={() => setTo(t)}><span>{t === 'note' ? 'AI' : props.order.person}<small>{t === 'note' ? '仅 AI 可见' : '发送给提交人'}</small></span><Show when={to() === t}><Icon name="check" size={16} /></Show></button>}
+      <Show when={targets().length > 1}>
+        <Menu label="发送对象" class="target" side="up" trigger={<>{targetLabel(activeTo())}<Icon name="updown" size={12} /></>}>
+          <For each={targets()}>
+            {(t) => <button type="button" class="item" data-close onClick={() => setTo(t)}><span>{targetLabel(t)}<small>{targetNote(t)}</small></span><Show when={activeTo() === t}><Icon name="check" size={16} /></Show></button>}
           </For>
         </Menu>
       </Show>
       <input id="reply" autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      <button type="submit" class="send" aria-label="发送" disabled={!text().trim()}><Icon name="up" size={17} /></button>
+      <button type="submit" class="send" aria-label="发送" disabled={!text().trim() || sending()}><Icon name="up" size={17} /></button>
     </form>
   )
 }
@@ -231,7 +258,7 @@ export function DetailPane() {
                     {(name) => <>
                       <button type="button" class={['item', { danger: name === 'drop' || name === 'cancel' }]} data-close onClick={() => c.run(order().id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbFor(order(), name)}</span></button>
                       <Show when={name === 'run' && !order().can.includes('split') && !order().round && !order().parent}>
-                        <button type="button" class="item" data-close onClick={() => c.run(order().id, 'note', askToSplit)}><Icon name="split" size={17} /><span>生成拆分方案</span></button>
+                        <button type="button" class="item" data-close onClick={() => c.run(order().id, order().can.includes('discuss') ? 'discuss' : 'note', askToSplit)}><Icon name="split" size={17} /><span>生成拆分方案</span></button>
                       </Show>
                     </>}
                   </For>

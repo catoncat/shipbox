@@ -1,4 +1,5 @@
 import { OperatorNotesRepo } from './operator-notes';
+import { WorkOrderDiscussionsRepo } from './work-order-discussions';
 import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -85,6 +86,7 @@ export class DaemonStore {
   readonly deliveries: DeliveryRepo;
   readonly promptLedger: PromptLedger;
   readonly operatorNotes: OperatorNotesRepo;
+  readonly discussions: WorkOrderDiscussionsRepo;
 
   constructor(dbPath = resolveDaemonDbPath()) {
     this.dbPath = dbPath === ':memory:' ? ':memory:' : path.resolve(dbPath);
@@ -99,9 +101,12 @@ export class DaemonStore {
     }
     try {
       this.db.exec('PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-      [this.runs, this.deliveries, this.promptLedger, this.operatorNotes] = this.atomic(() => {
+      [this.runs, this.deliveries, this.promptLedger, this.operatorNotes, this.discussions] = this.atomic(() => {
         initStoreSchema(this.db);
-        return [new RunRepo(this.db), new DeliveryRepo(this.db), new PromptLedger(this.db), new OperatorNotesRepo(this.db)] as const;
+        return [
+          new RunRepo(this.db), new DeliveryRepo(this.db), new PromptLedger(this.db),
+          new OperatorNotesRepo(this.db), new WorkOrderDiscussionsRepo(this.db),
+        ] as const;
       });
     } catch (error) {
       this.db.close();

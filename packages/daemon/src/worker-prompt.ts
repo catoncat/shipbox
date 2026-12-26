@@ -12,6 +12,7 @@ import { cleanOneLine, formatFeedbackDiagnosticsLines, formatFeedbackSubmitterLi
 import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
 import { buildWorkOrderContext } from './work-order-context';
 import { formatResearchBriefContext } from './requirement-research';
+import { formatDiscussionContext } from './work-order-discussions';
 import { enqueueCloudSync } from './cloud-outbox';
 import { collectWorkOrderThreadIds } from './work-order-state';
 import { assertExecutionOwner } from './work-order-transitions';
@@ -134,6 +135,7 @@ export async function prepareWorkerPromptContext(opts: {
     ...opts, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
     operatorPrompt: combinedOperatorPrompt,
     reporterNotes: formatReporterNotes(pendingNotes),
+    discussionBrief: formatDiscussionContext(store.discussions.recent(currentWo.id, 2), 1400) ?? undefined,
     workOrderContext: buildWorkOrderContext({
       store, query, appId: currentWo.appId, threadId: primaryThreadId, workOrderId: currentWo.id,
       worker: { linkedThreadIds: linkedThreads, logger },
@@ -152,6 +154,7 @@ export function buildWorkerPrompt(opts: {
   readonly branchName?: string;
   readonly allowAutoShip?: boolean;
   readonly operatorPrompt?: string;
+  readonly discussionBrief?: string;
   readonly skillPrompt: string;
   readonly feedback: FeedbackDetail | null;
   readonly imageManifestLines?: readonly string[];
@@ -200,6 +203,7 @@ export function buildWorkerPrompt(opts: {
     opts.reporterNotes,
     operatorPrompt?.trim() && 'operatorInstructions:\n' + operatorPrompt.trim(),
     researchBrief,
+    opts.discussionBrief,
     previous && 'previousRoundSummary (verify current state):\n' + previous,
     ...diagnostics,
     diagnostics.length && 'DIAGNOSTICS SCOPE RULE: Investigate relevant request IDs and fingerprints. Report unrelated failures as SIDE_DIAGNOSTIC: <id> <observation> without expanding the fix.',

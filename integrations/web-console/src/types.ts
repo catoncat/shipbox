@@ -73,6 +73,7 @@ export type Points = [name: string, state: Stage][];
 export interface Delivery { sha: string; label: string; tone: Tone; stages: Points }
 export type Entry = { at: number } & (
   | { kind: 'say'; from: 'person' | 'us' | 'ai'; name: string; text: string; files: string[] }
+  | { kind: 'discuss'; question: string; answer: string; model: string; cost?: number; sha?: string }
   | { kind: 'judge'; text: string; accept: string[]; model: string; cost: number }
   | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; billed?: number; unknownCost: boolean; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
   | { kind: 'gap'; text: string }
@@ -137,6 +138,7 @@ export interface NeedDetail {
   id: string;
   /** 你补充过的，开工时一起交给 AI。 */
   notes: { id: number; text: string; at: number }[];
+  discussions: { id: number; question: string; answer: string; model: string; cost?: number; at: number }[];
   quotes: { name: string; at: number; text: string }[];
   shots: Shot[];
   related: { id: string; title: string }[];

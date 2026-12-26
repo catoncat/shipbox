@@ -123,7 +123,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/api/faults?app=<id>` | Stopped work orders by cause, those that need a person first |
 | `POST` | `/api/faults/:id/resume` | Continue every order with that cause. One goes first. Returns `404` when none is left, `409` when each needs its own decision |
 | `GET` | `/api/work-orders?app=<id>&status=<status>&bucket=<bucket>` | List local work orders. An unknown status or bucket returns `400` |
-| `GET` | `/api/work-orders/:id` | Detailed work order, its `actions`, screenshot URLs, rounds ledger, live progress, and cloud thread |
+| `GET` | `/api/work-orders/:id` | Detailed work order, its `actions`, `discussions`, screenshot URLs, rounds ledger, live progress, and cloud thread |
 | `GET` | `/api/work-orders/:id/activity` | Structured worker timeline (steps, milestones, subagents, changed files) |
 | `GET` | `/api/assets/:assetId` | Proxy/cache asset image for local UI clients |
 | `GET` / `PATCH` | `/api/policy?app=<id>` | Inspect or update `~/.config/shipbox/daemon.json` policy (deep-merged & clamped) |
@@ -138,6 +138,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/api/work-orders/:id/proof/:file` | Inspect internal capture evidence |
 | `GET` | `/api/feedback/:threadId/screenshot` | Retrieve a thread screenshot |
 | `POST` | `/api/work-orders/:id/notes` | Save an operator note and start or steer the worker when the order can run. Otherwise it stays `queued` and `message` says why |
+| `POST` | `/api/work-orders/:id/discuss` | Ask a read-only question against the committed snapshot (`{ body, model? }`). Never modifies files, status or the cloud thread |
 | `POST` | `/api/work-orders/:id/kind` | Change work order type |
 | `POST` | `/api/work-orders/:id/digest` | Edit the requirement digest |
 | `POST` | `/api/work-orders/:id/research` | Start requirement research |

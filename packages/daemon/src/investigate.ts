@@ -1,0 +1,351 @@
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { AcpRpcClient, resolveAgyBinary, type AcpContentBlock } from './acp-client';
+import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
+import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
+import {
+  AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution, sumCostCny,
+  type ExecutionResolverFn,
+} from './execution';
+import {
+  fetchThreadImageBlocks, formatFeedbackAttachmentsLines, formatFeedbackConversationLines,
+} from './feedback-media';
+import { HttpApiError } from './http-helpers';
+import type { InboxAdminClient } from './inbox-client';
+import { projectIndex, type ProjectIndex } from './project-evidence';
+import { startReadOnlyRepoMcp, verifyFileCitations } from './repo-readonly-mcp';
+import { formatDiscussionContext } from './work-order-discussions';
+import { updateWorkOrderMetadata } from './work-order-transitions';
+import type { FeedbackDetail } from './triage-prompt';
+import type {
+  AgentRunnerKind, DaemonLogger, DaemonStoreApi, DispatchPolicyConfig, WorkOrderDiscussion, WorkOrderRecord,
+} from './types';
+import { selectInvestigateModel } from './policy';
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_MCP_CALLS = 12;
+const DEFAULT_MAX_RESPONSE_BYTES = 12_288;
+const MAX_ANSWER_CHARS = 8_000;
+
+const activeDiscussions = new Set<string>();
+export const isDiscussionActive = (workOrderId: string): boolean => activeDiscussions.has(workOrderId);
+
+export const READONLY_INVESTIGATION_INSTRUCTIONS = [
+  '你是 Shipbox 的【受控只读代码调查员】（STRICT READ-ONLY）。',
+  '硬约束：',
+  '1. 只能调用 `repo_ro` MCP 服务器上的 3 个只读工具：`repo_find`、`repo_grep`、`repo_read`（工作目录是空只读目录，不要用 read_file 读本地路径，也不要调用 run_command/write_file/edit_file/invoke_subagent）。',
+  `2. 工具硬预算：最多 ${DEFAULT_MAX_MCP_CALLS} 次 MCP 调用！先用 repo_grep / repo_find 定位，再用 repo_read 读核心行段，迅速收敛。`,
+  '3. 每个代码事实必须来自你亲自通过 repo_ro 读到的文件，标注精确的 `相对路径:行号`（例如 `src/foo.ts:123`）；未读到的不要猜测。',
+  '4. 严格区分“代码里能证实的现状”与“必须查线上数据库/运行态或由负责人拍板的事项”。',
+  '5. 严禁修改文件、提交代码、部署或对外发送消息。',
+].join('\n');
+
+export interface RunReadOnlyInvestigationOptions {
+  readonly appId: string;
+  readonly repoRoot: string;
+  readonly index?: ProjectIndex;
+  readonly model: string;
+  readonly runner?: AgentRunnerKind;
+  readonly runnerCommand?: string | null;
+  readonly blocks: readonly AcpContentBlock[];
+  readonly systemPromptAppend?: string;
+  readonly homeDir?: string;
+  readonly agyBin?: string;
+  readonly resolveExecution?: ExecutionResolverFn;
+  readonly maxCalls?: number;
+  readonly maxResponseBytes?: number;
+  readonly timeoutMs?: number;
+  readonly idleTimeoutMs?: number;
+  readonly maxAttempts?: number;
+  readonly spawnImpl?: CliRunnerSpawnFn;
+  readonly logger?: DaemonLogger;
+}
+
+export interface RunReadOnlyInvestigationResult {
+  readonly ok: boolean;
+  readonly text: string;
+  readonly rawText: string;
+  readonly model: string;
+  readonly accountSlot: number | null;
+  readonly costCny: number | null;
+  readonly headSha: string;
+  readonly mcpCalls: number;
+  readonly citations: { readonly total: number; readonly verified: number; readonly removed: readonly string[] };
+  readonly error?: string;
+}
+
+export async function runReadOnlyInvestigation(
+  opts: RunReadOnlyInvestigationOptions,
+): Promise<RunReadOnlyInvestigationResult> {
+  const homeDir = opts.homeDir ?? resolveHomeDir();
+  const index = opts.index ?? await projectIndex(opts.repoRoot);
+  const maxAttempts = opts.maxAttempts ?? 2;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+  const systemPromptAppend = [READONLY_INVESTIGATION_INSTRUCTIONS, opts.systemPromptAppend].filter(Boolean).join('\n\n');
+  const agyBin = opts.agyBin ?? resolveAgyBinary(homeDir);
+  const useCliFallback = !agyBin && !opts.spawnImpl && opts.runner && opts.runner !== 'agy-acp';
+
+  if (useCliFallback) {
+    const config = loadDaemonGlobalConfig(false, homeDir);
+    const execution = await resolveExecution({
+      purpose: 'triage', model: opts.model, appId: opts.appId, homeDir,
+    }, opts.resolveExecution);
+    if (execution.exhausted) throw new QuotaExhaustedError(opts.model, opts.model, execution.exhaustedReason);
+    const res = await runCliAgentPrompt({
+      runner: opts.runner!,
+      runnerCommand: opts.runnerCommand,
+      cwd: opts.repoRoot,
+      blocks: opts.blocks,
+      systemPrompt: systemPromptAppend,
+      usdToCny: config.usdToCny,
+      pricing: config,
+      homeDir,
+      tools: 'readonly',
+      allowWrite: false,
+      model: execution.model || opts.model || null,
+      bin: execution.bin,
+      env: execution.env,
+      timeoutMs,
+      idleTimeoutMs,
+      logger: opts.logger,
+      spawnImpl: opts.spawnImpl,
+    });
+    const soft = detectAcpSoftFailure(res.text);
+    if (soft) {
+      return {
+        ok: false, text: '', rawText: res.text, model: execution.model || opts.model,
+        accountSlot: execution.slot ?? null, costCny: res.costCny, headSha: index.sha,
+        mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] }, error: soft,
+      };
+    }
+    const checked = await verifyFileCitations(index, res.text.trim());
+    return {
+      ok: checked.text.length > 0, text: checked.text, rawText: res.text.trim(),
+      model: execution.model || opts.model, accountSlot: execution.slot ?? null,
+      costCny: res.costCny, headSha: index.sha, mcpCalls: 0,
+      citations: { total: checked.total, verified: checked.verified, removed: checked.removed },
+    };
+  }
+
+  const excludeSlots = new Set<number>();
+  let totalCost: number | null = null;
+  let lastError = 'Read-only investigation failed';
+  let lastModel = opts.model;
+  let lastSlot: number | null = null;
+  let lastMcpCalls = 0;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const emptyDir = mkdtempSync(path.join(tmpdir(), 'shipbox-ro-investigate-'));
+    chmodSync(emptyDir, 0o500);
+    const mcp = startReadOnlyRepoMcp(index, {
+      maxCalls: opts.maxCalls ?? DEFAULT_MAX_MCP_CALLS,
+      maxResponseBytes: opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+    });
+    let client: AcpRpcClient | undefined;
+    try {
+      const account = opts.resolveExecution
+        ? await resolveExecution({
+          purpose: 'triage', model: opts.model, appId: opts.appId, homeDir, fallbackModel: opts.model, excludeSlots,
+        }, opts.resolveExecution)
+        : null;
+      if (account?.exhausted) throw new QuotaExhaustedError(opts.model, opts.model, account.exhaustedReason);
+      const effectiveModel = account?.model || opts.model;
+      lastModel = effectiveModel;
+      lastSlot = account?.slot ?? null;
+
+      const env: Record<string, string | undefined> = { ...process.env, ...account?.env };
+      delete env.REX_BLOCK;
+      delete env.REX_SERVER;
+
+      client = new AcpRpcClient({
+        agyBin: opts.agyBin ?? account?.bin ?? undefined,
+        homeDir,
+        env,
+        writable: false,
+        mcpServers: [{ type: 'http', name: mcp.serverName, url: mcp.url, headers: mcp.headers }],
+        allowedMcpServers: [mcp.serverName],
+        logger: opts.logger,
+        spawnImpl: opts.spawnImpl,
+      });
+      await client.openSession({ cwd: emptyDir, model: effectiveModel, systemPromptAppend });
+      const res = await client.prompt(opts.blocks, { timeoutMs, idleTimeoutMs });
+      totalCost = sumCostCny(totalCost, res.costCny);
+      lastMcpCalls = mcp.getCallCount();
+      const soft = detectAcpSoftFailure(res.text);
+      if (soft) {
+        throw new AgentResponseFailureError('soft_failure', soft, effectiveModel, lastSlot, res);
+      }
+      const rawText = res.text.trim();
+      if (!rawText) {
+        throw new AgentResponseFailureError('malformed_response', 'Empty read-only investigation response', effectiveModel, lastSlot, res);
+      }
+      const checked = await verifyFileCitations(index, rawText);
+      return {
+        ok: true,
+        text: checked.text,
+        rawText,
+        model: effectiveModel,
+        accountSlot: lastSlot,
+        costCny: totalCost,
+        headSha: index.sha,
+        mcpCalls: lastMcpCalls,
+        citations: { total: checked.total, verified: checked.verified, removed: checked.removed },
+      };
+    } catch (err) {
+      lastMcpCalls = mcp.getCallCount();
+      lastError = errMsg(err);
+      if (err instanceof AgentResponseFailureError) {
+        totalCost = sumCostCny(totalCost, err.costCny);
+        if (err.accountSlot != null) excludeSlots.add(err.accountSlot);
+      }
+      if (attempt < maxAttempts && !(err instanceof QuotaExhaustedError)) {
+        opts.logger?.warn('Retrying read-only investigation', { appId: opts.appId, attempt, error: lastError });
+        continue;
+      }
+      break;
+    } finally {
+      await client?.dispose().catch(() => {});
+      mcp.stop();
+      try { chmodSync(emptyDir, 0o700); rmSync(emptyDir, { recursive: true, force: true }); } catch {}
+    }
+  }
+
+  return {
+    ok: false, text: '', rawText: '', model: lastModel, accountSlot: lastSlot,
+    costCny: totalCost, headSha: index.sha, mcpCalls: lastMcpCalls,
+    citations: { total: 0, verified: 0, removed: [] }, error: lastError,
+  };
+}
+
+export interface DiscussWorkOrderOptions {
+  readonly workOrder: WorkOrderRecord;
+  readonly question: string;
+  readonly repoRoot: string;
+  readonly store: DaemonStoreApi;
+  readonly inbox?: InboxAdminClient | null;
+  readonly dispatch: DispatchPolicyConfig;
+  readonly triageModel?: string;
+  readonly includeScreenshot?: boolean;
+  readonly model?: string;
+  readonly homeDir?: string;
+  readonly agyBin?: string;
+  readonly resolveExecution?: ExecutionResolverFn;
+  readonly workerActive?: (id: string) => boolean;
+  readonly logger?: DaemonLogger;
+  readonly investigateFn?: (opts: RunReadOnlyInvestigationOptions) => Promise<RunReadOnlyInvestigationResult>;
+}
+
+function buildDiscussPrompt(
+  wo: WorkOrderRecord,
+  question: string,
+  index: ProjectIndex,
+  feedback: FeedbackDetail | null,
+  priorDiscussions: readonly WorkOrderDiscussion[],
+): string {
+  const lines = [
+    `工单：${wo.id} | 应用：${wo.appId} | 状态：${wo.status} | 标题：${wo.title}`,
+    index.map,
+    wo.triageReason ? `已有分诊简报：\n${wo.triageReason.slice(0, 1200)}` : '',
+    wo.triageSummary && wo.triageSummary !== wo.triageReason ? `已有摘要：\n${wo.triageSummary.slice(0, 1200)}` : '',
+    wo.acceptance ? `验收条件：${wo.acceptance}` : '',
+    formatDiscussionContext(priorDiscussions, 2000) ?? '',
+  ].filter(Boolean);
+  if (feedback) {
+    lines.push(
+      '',
+      `反馈线程：${feedback.id} | 路由：${feedback.route || '/'} | 提交人：${feedback.author || 'unknown'}`,
+      ...formatFeedbackConversationLines(feedback, { maxMessages: 12, maxBodyChars: 900, header: '原始反馈对话' }),
+      ...formatFeedbackAttachmentsLines(feedback),
+    );
+  }
+  lines.push(
+    '',
+    '【负责人本次提问（仅负责人可见，不会发给提交人，不会改代码）】',
+    question,
+    '',
+    '请直接用简洁中文回答负责人的问题：先给结论，再用 `相对路径:行号` 列出你通过 repo_ro 亲眼核实到的依据；如果有需要线上查库或负责人拍板的事，明确单独列出。',
+  );
+  return lines.join('\n');
+}
+
+export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
+  readonly discussion: WorkOrderDiscussion;
+  readonly workOrder: WorkOrderRecord;
+}> {
+  const { workOrder: wo, store, inbox, logger } = opts;
+  if (activeDiscussions.has(wo.id)) {
+    throw new HttpApiError(409, 'discussion_active', '当前工单正在问 AI，请稍候。');
+  }
+  if (opts.workerActive?.(wo.id) || wo.activeRunId) {
+    throw new HttpApiError(409, 'worker_active', '工单正在处理中，暂不能同时问 AI。');
+  }
+  activeDiscussions.add(wo.id);
+  try {
+    const index = await projectIndex(opts.repoRoot);
+    const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? null;
+    const feedback = threadId && inbox ? await inbox.getFeedback(threadId).catch(() => null) : null;
+    const prior = store.discussions.recent(wo.id, 3);
+    const media = opts.includeScreenshot !== false && threadId && feedback && inbox
+      ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger, { maxImages: 4, maxSingleBytes: 3_145_728, maxTotalBytes: 6_291_456 }).catch(() => null)
+      : null;
+    const promptText = buildDiscussPrompt(wo, opts.question, index, feedback, prior);
+    const blocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
+    const model = opts.model?.trim() || selectInvestigateModel(opts.dispatch, opts.triageModel);
+
+    const run = opts.investigateFn ?? runReadOnlyInvestigation;
+    const res = await run({
+      appId: wo.appId,
+      repoRoot: opts.repoRoot,
+      index,
+      model,
+      runner: opts.dispatch.runner,
+      runnerCommand: opts.dispatch.runnerCommand,
+      blocks,
+      homeDir: opts.homeDir,
+      agyBin: opts.agyBin,
+      resolveExecution: opts.resolveExecution,
+      logger,
+    });
+    if (!res.ok || !res.text.trim()) {
+      throw new HttpApiError(502, 'discuss_failed', res.error || 'AI 只读调查未返回有效内容');
+    }
+    const answer = res.text.trim().length > MAX_ANSWER_CHARS
+      ? `${res.text.trim().slice(0, MAX_ANSWER_CHARS)}\n…`
+      : res.text.trim();
+
+    return store.atomic(() => {
+      const latest = store.getWorkOrder(wo.id) ?? wo;
+      const discussion = store.discussions.add({
+        workOrderId: latest.id,
+        question: opts.question,
+        answer,
+        model: res.model || model || null,
+        accountSlot: res.accountSlot,
+        costCny: res.costCny,
+        headSha: res.headSha,
+      });
+      const updated = updateWorkOrderMetadata(store, latest.id, {
+        triageCostCny: sumCostCny(latest.triageCostCny, res.costCny),
+        updatedAt: new Date().toISOString(),
+      }, latest.executionEpoch);
+      store.recordWorkOrderEvent({
+        workOrderId: latest.id,
+        kind: 'discussion_completed',
+        fromStatus: latest.status,
+        toStatus: latest.status,
+        model: res.model || model || null,
+        accountSlot: res.accountSlot,
+        costCny: res.costCny,
+        acpSessionId: null,
+        summary: `问 AI 完成（${res.headSha.slice(0, 10)}，${res.mcpCalls} 次只读调用，引用 ${res.citations.verified}/${res.citations.total}）`,
+        error: null,
+      });
+      return { discussion, workOrder: updated };
+    });
+  } finally {
+    activeDiscussions.delete(wo.id);
+  }
+}

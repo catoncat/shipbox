@@ -132,6 +132,16 @@ export function registerWorkOrderActions(
     return c.json({ ok: true, note, running: !started, dispatched: started, delivery: started ? 'dispatched' : 'queued', workOrder });
   });
 
+  app.post('/api/work-orders/:id/discuss', async c => {
+    const { wo, body: payload } = await request(c, false);
+    const body = requiredBody(payload.body, 'invalid_discuss_body', MAX_OPERATOR_NOTE_LEN);
+    const model = optString(payload.model, 'model');
+    assertAllowed(wo, 'discuss');
+    if (!deps.onDiscussWorkOrder) throw new HttpApiError(503, 'discuss_unavailable', 'Read-only discussion is not configured');
+    const result = await deps.onDiscussWorkOrder(wo.id, { body, model });
+    return c.json({ ok: true, ...result });
+  });
+
   app.post('/api/work-orders/:id/cancel', async c => {
     if (!deps.onCancelAcpWorker) throw new HttpApiError(503, 'cancel_unavailable', 'WorkOrder worker cancellation is not configured');
     const { wo } = await request(c);

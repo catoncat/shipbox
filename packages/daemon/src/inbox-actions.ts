@@ -20,6 +20,7 @@ import { listCloudFeedbackSummaries } from './reconciler';
 import { resolveRepoRootForApp } from './repo';
 import { runRequirementDigest } from './requirement-digest';
 import { runRequirementResearch } from './requirement-research';
+import { discussWorkOrder } from './investigate';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
 import type {
   DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonStoreApi, TriageEngine,
@@ -165,6 +166,39 @@ export async function researchWorkOrderRequirement(opts: CloudActionBaseOptions 
     runnerCommand: dispatch.runnerCommand,
     focusPrompt: opts.prompt,
     includeScreenshot: triage.includeScreenshot,
+    logger: opts.logger,
+  });
+}
+
+export async function discussWorkOrderQuestion(opts: CloudActionBaseOptions & {
+  readonly workOrderId: string;
+  readonly body: string;
+  readonly model?: string;
+  readonly workerActive?: (id: string) => boolean;
+}) {
+  const wo = opts.store.getWorkOrder(opts.workOrderId);
+  if (!wo) throw new HttpApiError(404, 'not_found', `WorkOrder '${opts.workOrderId}' not found`);
+  await using ctx = triageContext(opts);
+  const daemonConfig = ctx.loadDaemonConfig();
+  const { triage, dispatch } = resolvePolicyForApp(daemonConfig, wo.appId);
+  const repoRoot = resolveRepoRootForApp(wo.appId, {
+    globalConfig: ctx.loadGlobalConfig(), daemonConfig, store: ctx.store, homeDir: ctx.homeDir,
+  });
+  if (!repoRoot) throw new HttpApiError(409, 'no_repository', `No repository bound for app '${wo.appId}'.`);
+  const cfgPath = resolveDaemonConfigPath(ctx.homeDir);
+  return await discussWorkOrder({
+    workOrder: wo,
+    question: opts.body,
+    repoRoot,
+    store: ctx.store,
+    inbox: ctx.inbox,
+    dispatch,
+    triageModel: triage.model,
+    includeScreenshot: triage.includeScreenshot,
+    model: opts.model,
+    homeDir: ctx.homeDir,
+    workerActive: opts.workerActive,
+    resolveExecution: execCtx => resolveHooksExecution(cfgPath, execCtx.appId, execCtx, opts.logger),
     logger: opts.logger,
   });
 }

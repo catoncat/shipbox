@@ -256,6 +256,11 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .say p { padding: 9px 14px; border-radius: 18px 18px 18px 6px; background: var(--card); font-size: var(--read); line-height: 1.5; text-wrap: pretty; }
 .say:not(.person) { justify-self: end; justify-items: end; }
 .say:not(.person) p { border-radius: 18px 18px 6px; background: var(--tint-soft); }
+.discuss { display: grid; gap: 8px; }
+.discuss .say.ask p { background: var(--fill); color: var(--label); }
+.discuss-answer { justify-self: start; display: grid; gap: 6px; min-width: 0; max-width: 95%; padding: 10px 14px; border-radius: 14px 14px 14px 6px; background: var(--card); border: 0.5px dashed var(--sep); }
+.discuss-answer p { font-size: var(--read); line-height: 1.55; text-wrap: pretty; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.discuss-answer small { font-size: var(--note); color: var(--label-2); }
 
 .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 /* 分诊记录里的验收标准 */

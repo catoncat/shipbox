@@ -47,6 +47,10 @@ test('every published action gets the answer the order advertised', async () => 
     onSplitWorkOrder: (id, opts) => splitWorkOrderAction({ ...opts, workOrderId: id, store, logger: silentLogger }),
     onDigestWorkOrder: async id => ({ workOrder: order(id), digest: null, costCny: null }),
     onResearchWorkOrder: async id => ({ workOrder: order(id), researchPath: null, summary: '', costCny: null }),
+    onDiscussWorkOrder: async (id, opts) => ({
+      discussion: store.discussions.add({ workOrderId: id, question: opts.body, answer: 'ok' }),
+      workOrder: order(id),
+    }),
     replyCloudFeedback: async () => true, updateCloudFeedbackStatus: async () => true,
   });
 

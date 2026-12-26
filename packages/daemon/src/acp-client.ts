@@ -26,10 +26,18 @@ export interface AcpTriagePromptResult extends AcpPromptResult {
   readonly effectiveModel: string;
   readonly accountSlot: number | null;
 }
+export interface AcpMcpServerConfig {
+  readonly type: 'http';
+  readonly name: string;
+  readonly url: string;
+  readonly headers?: readonly { readonly name: string; readonly value: string }[];
+}
 export interface AcpRpcClientOptions {
   readonly agyBin?: string; readonly homeDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly writable?: boolean;
+  readonly mcpServers?: readonly AcpMcpServerConfig[];
+  readonly allowedMcpServers?: readonly string[];
   readonly requestTimeoutMs?: number; readonly killGraceMs?: number;
   readonly authBootRetries?: number; readonly authBootRetryDelayMs?: number;
   readonly onActivity?: (activity: string) => void;
@@ -141,10 +149,27 @@ export class AcpRpcClient {
     );
   }
 
+  private permissionReply(params?: Record<string, unknown>) {
+    const allowed = this.opts.allowedMcpServers;
+    if (!allowed?.length) return { outcome: { outcome: 'cancelled' } };
+    const toolCall = isPlainObject(params?.toolCall) ? params.toolCall : undefined;
+    const rawInput = isPlainObject(toolCall?.rawInput) ? toolCall.rawInput : undefined;
+    const args = isPlainObject(toolCall?.args) ? toolCall.args : undefined;
+    const serverName = typeof rawInput?.ServerName === 'string'
+      ? rawInput.ServerName
+      : typeof args?.ServerName === 'string' ? args.ServerName : '';
+    const isAllowed = toolCall?.name === 'call_mcp_tool' && allowed.includes(serverName);
+    const options = Array.isArray(params?.options) ? params.options.filter(isPlainObject) : [];
+    const pick = isAllowed
+      ? options.find(o => o.kind === 'allow_once' || o.optionId === 'allow')?.optionId ?? 'allow'
+      : options.find(o => o.kind === 'reject_once' || o.optionId === 'deny')?.optionId ?? 'deny';
+    return { outcome: { outcome: 'selected', optionId: String(pick) } };
+  }
+
   private receive(line: string) {
     let msg: {
       id?: number; method?: string; error?: { message?: string }; result?: Reply;
-      params?: { sessionId?: string; update?: Record<string, unknown> };
+      params?: { sessionId?: string; update?: Record<string, unknown>; toolCall?: Record<string, unknown>; options?: unknown[] };
     };
     try { msg = JSON.parse(line); } catch {
       this.opts.logger?.warn('Ignoring non-JSON line from ACP stdout', { preview: line.slice(0, 120) });
@@ -155,7 +180,7 @@ export class AcpRpcClient {
     if (id != null) {
       if (method) {
         this.write(method === 'session/request_permission'
-          ? { id, result: { outcome: { outcome: 'cancelled' } } }
+          ? { id, result: this.permissionReply(params) }
           : { id, error: { code: -32601, message: `Unsupported server method: ${method}` } });
         return;
       }
@@ -221,7 +246,7 @@ export class AcpRpcClient {
       }
       try {
         const { sessionId } = await this.request('session/new', {
-          cwd, mcpServers: [],
+          cwd, mcpServers: this.opts.mcpServers ?? [],
           _meta: systemPromptAppend ? { antigravity: { systemPrompt: { append: systemPromptAppend } } } : undefined,
         });
         if (!sessionId?.trim()) throw new Error('ACP session/new did not return a valid sessionId');

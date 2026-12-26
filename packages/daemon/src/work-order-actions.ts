@@ -11,6 +11,7 @@ import { enqueueCloudSync } from './cloud-outbox';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 import type { InboxAdminClient } from './inbox-client';
 import { formatFeedbackDiagnosticsLines } from './triage-prompt';
+import { formatDiscussionContext } from './work-order-discussions';
 import type { AcpWorkerManager, AcpWorkerRunResult } from './plugin-acp-worker';
 import { attachWorkOrderInRex, buildRexNotesPrompt, type AttachWorkOrderInRexResult } from './plugin-rex';
 import {
@@ -256,6 +257,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       ownerRef: latestWo.manualControl ? latestHandoffOwnerRef(opts.store, latestWo.id) : null,
       resumePrompt: effectivePrompt, autoContinue: opts.autoContinue, handedOffFromWorker,
       allowAutoShip: policy.dispatch.allowAutoShip,
+      discussionBrief: formatDiscussionContext(opts.store.discussions.recent(latestWo.id, 2), 1200) ?? undefined,
       diagnosticLines,
       skillPrompt: buildSkillInjectionPrompt(skills),
       executionResolver: ctx => resolveHooksExecution(cfgPath, latestWo.appId, ctx, opts.logger),

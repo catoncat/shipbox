@@ -1,0 +1,153 @@
+import { afterEach, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { discussWorkOrder, isDiscussionActive } from '../src/investigate';
+import { DEFAULT_DISPATCH_POLICY, selectInvestigateModel } from '../src/policy';
+import { projectIndex } from '../src/project-evidence';
+import { startReadOnlyRepoMcp, verifyFileCitations } from '../src/repo-readonly-mcp';
+import { formatDiscussionContext } from '../src/work-order-discussions';
+import { createTestHarness } from './helpers';
+import { controlApi, git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
+
+const harness = createTestHarness();
+afterEach(() => harness.cleanupAll());
+
+function makeRepo() {
+  const dir = harness.makeTempDir('ro-mcp-');
+  initGitRepo(dir);
+  mkdirSync(path.join(dir, 'src'), { recursive: true });
+  writeFileSync(path.join(dir, 'src/orders.ts'), [
+    'export function listOrders() {',
+    '  const status = "open";',
+    '  return status;',
+    '}',
+    'const apiKey = "super-secret-value";',
+    'export const ok = true;',
+  ].join('\n'));
+  writeFileSync(path.join(dir, '.env.ts'), 'export const hidden = true;\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-m', 'init');
+  // Uncommitted change must stay invisible to repo_ro MCP.
+  writeFileSync(path.join(dir, 'src/orders.ts'), 'export const uncommitted = true;\n');
+  writeFileSync(path.join(dir, 'src/new-untracked.ts'), 'export const untracked = true;\n');
+  return dir;
+}
+
+test('repo-readonly-mcp enforces auth, 202 empty body, snapshot isolation, redaction, and call/size limits', async () => {
+  const repo = makeRepo();
+  const index = await projectIndex(repo);
+  const mcp = startReadOnlyRepoMcp(index, { maxCalls: 4, maxResponseBytes: 400 });
+  try {
+    // Reject missing/wrong token
+    expect((await fetch(mcp.url, { method: 'POST', body: '{}' })).status).toBe(401);
+
+    const authHeaders = { [mcp.headers[0]!.name]: mcp.headers[0]!.value, 'Content-Type': 'application/json' };
+    const rpc = (body: unknown) => fetch(mcp.url, { method: 'POST', headers: authHeaders, body: JSON.stringify(body) });
+
+    // Empty body & notifications return 202
+    expect((await fetch(mcp.url, { method: 'POST', headers: authHeaders, body: '' })).status).toBe(202);
+    expect((await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202);
+
+    // Initialize + tools/list
+    const init = await (await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })).json() as any;
+    expect(init.result.serverInfo.name).toBe('repo_ro');
+    const list = await (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json() as any;
+    expect(list.result.tools.map((t: any) => t.name)).toEqual(['repo_find', 'repo_grep', 'repo_read']);
+
+    // Call 1: repo_find hides .env.ts and untracked files
+    const find = await (await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'repo_find', arguments: { pattern: '.ts' } } })).json() as any;
+    expect(find.result.content[0].text).toContain('src/orders.ts');
+    expect(find.result.content[0].text).not.toContain('.env.ts');
+    expect(find.result.content[0].text).not.toContain('new-untracked.ts');
+
+    // Call 2: repo_grep sees committed snapshot only
+    const grep = await (await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'repo_grep', arguments: { query: 'listOrders' } } })).json() as any;
+    expect(grep.result.content[0].text).toContain('src/orders.ts:1');
+    expect(grep.result.content[0].text).not.toContain('uncommitted');
+
+    // Call 3: repo_read redacts sensitive line and hides uncommitted edits
+    const read = await (await rpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'repo_read', arguments: { path: 'src/orders.ts', start: 1, end: 10 } } })).json() as any;
+    expect(read.result.content[0].text).toContain('L1: export function listOrders()');
+    expect(read.result.content[0].text).toContain('[REDACTED]');
+    expect(read.result.content[0].text).not.toContain('super-secret-value');
+
+    // Call 4: excluded file fails
+    const bad = await (await rpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'repo_read', arguments: { path: '.env.ts' } } })).json() as any;
+    expect(bad.result.isError).toBe(true);
+
+    // Call 5: budget cap enforced
+    const over = await (await rpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'repo_find', arguments: { pattern: 'src' } } })).json() as any;
+    expect(over.result.isError).toBe(true);
+    expect(over.result.content[0].text).toContain('budget exhausted');
+    expect(mcp.getCallCount()).toBe(4);
+  } finally {
+    mcp.stop();
+  }
+});
+
+test('verifyFileCitations keeps real refs and removes hallucinated file/line refs', async () => {
+  const repo = makeRepo();
+  const index = await projectIndex(repo);
+  const res = await verifyFileCitations(
+    index,
+    '入口在 src/orders.ts:1，越界 src/orders.ts:99，幻觉 src/ghost.ts:5，链接 https://example.com:8080/a.ts:10。',
+  );
+  expect(res.total).toBe(3);
+  expect(res.verified).toBe(1);
+  expect(res.removed).toEqual(['src/orders.ts:99', 'src/ghost.ts:5']);
+  expect(res.text).toContain('src/orders.ts:1');
+  expect(res.text).not.toContain('src/orders.ts:99');
+  expect(res.text).not.toContain('src/ghost.ts:5');
+  expect(res.text).toContain('已自动移除 2 处');
+});
+
+test('discussWorkOrder persists answers, charges triageCostCny, enforces concurrency lock, and never changes status', async () => {
+  using store = new TestStore();
+  const repo = makeRepo();
+  const wo = store.seed('wo-disc', 'needs_human', { triageCostCny: 0.5 });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+
+  const first = discussWorkOrder({
+    workOrder: wo,
+    question: '当前订单列表函数在哪？',
+    repoRoot: repo,
+    store,
+    dispatch: { ...DEFAULT_DISPATCH_POLICY, economyWorkerModel: 'eco-investigate' },
+    logger: silentLogger,
+    investigateFn: async opts => {
+      expect(opts.model).toBe('eco-investigate');
+      await gate;
+      return {
+        ok: true, text: '在 src/orders.ts:1。', rawText: '在 src/orders.ts:1。',
+        model: opts.model, accountSlot: 2, costCny: 0.3, headSha: opts.index!.sha,
+        mcpCalls: 1, citations: { total: 1, verified: 1, removed: [] },
+      };
+    },
+  });
+
+  // Wait a microtask until lock is held
+  await Promise.resolve();
+  expect(isDiscussionActive(wo.id)).toBe(true);
+  await expect(discussWorkOrder({
+    workOrder: wo, question: '重复问', repoRoot: repo, store,
+    dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
+  })).rejects.toMatchObject({ status: 409, code: 'discussion_active' });
+
+  release();
+  const out = await first;
+  expect(isDiscussionActive(wo.id)).toBe(false);
+  expect(out.discussion.answer).toBe('在 src/orders.ts:1。');
+  expect(out.workOrder.status).toBe('needs_human');
+  expect(out.workOrder.triageCostCny).toBe(0.8);
+  expect(store.discussions.list(wo.id)).toHaveLength(1);
+  expect(store.listWorkOrderEvents(wo.id).some(e => e.kind === 'discussion_completed')).toBe(true);
+  expect(formatDiscussionContext(store.discussions.recent(wo.id, 2))).toContain('在 src/orders.ts:1。');
+
+  // Verify HTTP API returns discussions
+  using api = controlApi(store);
+  const detail = await api.get(`work-orders/${wo.id}`);
+  expect(detail.status).toBe(200);
+  expect(detail.data.discussions).toHaveLength(1);
+  expect(selectInvestigateModel({ ...DEFAULT_DISPATCH_POLICY, investigateModel: 'custom-inv', economyWorkerModel: 'eco' }, 'triage')).toBe('custom-inv');
+});

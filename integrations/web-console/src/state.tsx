@@ -66,7 +66,7 @@ interface Notice { text: string; fail?: boolean; follow?: string; busy?: boolean
 interface Read<T> { item?: T; error?: string }
 const phone = matchMedia('(width < 44rem)')
 const urgency: State[] = ['run', 'hand', 'queue', 'stuck', 'heal', 'held', 'reply', 'later', 'done']
-const slow = new Set<WorkOrderAction>(['digest', 'research', 'check', 'triage', 'ship'])
+const slow = new Set<WorkOrderAction>(['digest', 'research', 'check', 'triage', 'ship', 'discuss'])
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
 const read = async <T,>(work: Promise<T>): Promise<Read<T>> => { try { return { item: await work } } catch (error) { return { error: messageOf(error) } } }
 const nothing: Snapshot = { orders: [], faults: [], needs: [], apps: [], health: { version: '', connected: false, draining: false, healing: false } }

@@ -1,7 +1,7 @@
 // 把守护进程的事实换成页面要显示的内容。用词在 words.ts，能不能做什么由守护进程决定。
 import {
   extractConciseResolution, readRequirementBrief, type CloudFeedbackDetailLite, type ErrorFamily, type InboxItem, type OperatorNote, type PipelineFault,
-  type WorkOrderActionInfo, type WorkOrderActivityTimeline, type WorkOrderRound,
+  type WorkOrderActionInfo, type WorkOrderActivityTimeline, type WorkOrderDiscussion, type WorkOrderRound,
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Need, NeedDetail, Order, Part, Shot, Source, Stage, State, Tone } from './types';
 import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, stageAt, triggers } from './words';
@@ -13,6 +13,7 @@ export interface OrderResponse {
   readonly metrics: InboxItem['metrics'];
   readonly rounds: readonly WorkOrderRound[];
   readonly notes: readonly OperatorNote[];
+  readonly discussions?: readonly WorkOrderDiscussion[];
   readonly primaryThread: CloudFeedbackDetailLite | null;
   readonly linkedThreads: readonly CloudFeedbackDetailLite[];
   readonly splitChildren: readonly (Pick<InboxItem, 'title' | 'status' | 'childSeq' | 'scopePaths' | 'resolutionKind'> & { readonly id: string })[];
@@ -178,6 +179,10 @@ function storyOf(r: OrderResponse): Entry[] {
   const entries: Entry[] = [
     ...said,
     ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'ai', name: '补充说明', text: n.body, files: [] })),
+    ...(r.discussions ?? []).map((d): Entry => ({
+      at: ms(d.createdAt), kind: 'discuss', question: d.question, answer: d.answer,
+      model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,
+    })),
     ...done.map((x): Entry => ({
       at: ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
       outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: original(x.resultNote) || undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
@@ -236,6 +241,7 @@ export const toLive = (t: WorkOrderActivityTimeline): Live => ({
 export const toNeedDetail = (r: OrderResponse, title: (id: string) => string | undefined): NeedDetail => ({
   id: 'id' in r.workOrder ? String(r.workOrder.id) : r.workOrder.workOrderId, shots: shotsOf(r),
   notes: r.notes.filter(n => !n.deliveredAt).map(n => ({ id: n.id, text: n.body, at: ms(n.createdAt) })),
+  discussions: (r.discussions ?? []).map(d => ({ id: d.id, question: d.question, answer: d.answer, model: d.model ?? '', cost: d.costCny ?? undefined, at: ms(d.createdAt) })),
   quotes: [r.primaryThread, ...r.linkedThreads].flatMap(messagesOf).flatMap(e => e.kind === 'say' ? [{ name: e.name, at: e.at, text: e.text }] : []),
   related: r.workOrder.relatedIds.flatMap(id => { const name = title(id); return name ? [{ id, title: name }] : []; }),
   research: original(r.rounds.findLast(x => x.trigger === 'research')?.resultNote) || undefined,

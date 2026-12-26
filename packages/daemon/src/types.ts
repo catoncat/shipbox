@@ -266,10 +266,23 @@ export interface ProcessedEventRecord extends Omit<ProcessedEventInput, 'process
   readonly processedAt: string;
 }
 
+export interface WorkOrderDiscussion {
+  readonly id: number;
+  readonly workOrderId: string;
+  readonly question: string;
+  readonly answer: string;
+  readonly model: string | null;
+  readonly accountSlot: number | null;
+  readonly costCny: number | null;
+  readonly headSha: string | null;
+  readonly createdAt: string;
+}
+
 export type WorkOrderEventKind =
   | 'created'
   | 'triage_completed'
   | 'triage_failed'
+  | 'discussion_completed'
   | 'research_completed'
   | 'run_started'
   | 'followup_started'
@@ -457,6 +470,7 @@ export interface TriagePolicyConfig {
 
 export interface RunnerModelProfile {
   readonly triageModel: string;
+  readonly investigateModel?: string;
   readonly economyWorkerModel: string | null;
   readonly heavyWorkerModel: string | null;
   readonly workerModelByTrack: Readonly<Record<WorkOrderTrack, string>>;
@@ -472,6 +486,7 @@ export interface DispatchPolicyConfig {
   readonly defaultTarget: DispatchTarget;
   readonly runner: AgentRunnerKind;
   readonly runnerCommand: string | null;
+  readonly investigateModel?: string;
   readonly economyWorkerModel: string | null;
   readonly heavyWorkerModel: string | null;
   readonly workerModelByTrack: Readonly<Record<WorkOrderTrack, string>>;

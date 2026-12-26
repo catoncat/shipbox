@@ -1,6 +1,6 @@
 import { createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import { Gallery } from './shots'
-import { clock, menuForNeed, money, since, useConsole } from './state'
+import { about, clock, menuForNeed, money, since, useConsole } from './state'
 import { verbs } from './words'
 import { AppMenu, SettingsButton } from './shell'
 import type { Need, NeedDetail } from './types'
@@ -40,23 +40,35 @@ function List() {
   )
 }
 
-/** 写一句话发出去。发送失败就把文字放回输入框。 */
-function Say(props: { need: Need; id: string; hint: string; button?: string }) {
+/** 写一句话发出去。需求支持问 AI 时默认只读查代码。 */
+function Say(props: { need: Need; id: string; hint: string; button?: string; allowDiscuss?: boolean }) {
   const c = useConsole()
   const [text, setText] = createSignal('')
-  onSwitch(() => props.need.id, () => setText(''))
+  const canDiscuss = () => Boolean(props.allowDiscuss && props.need.can.includes('discuss'))
+  const [to, setTo] = createSignal<'discuss' | 'note'>(canDiscuss() ? 'discuss' : 'note')
+  onSwitch(() => props.need.id, () => { setText(''); setTo(canDiscuss() ? 'discuss' : 'note') })
+  const activeTo = () => (canDiscuss() ? to() : 'note')
+  const hint = () => (activeTo() === 'discuss' ? '问 AI 代码现状' : props.hint)
+  const sending = () => activeTo() === 'discuss' && c.busy()[props.need.id] === 'discuss'
   return (
     <form class="composer" onSubmit={async (e) => {
       e.preventDefault()
       const body = text().trim()
-      if (!body) return
+      if (!body || sending()) return
       const { id } = props.need
+      const action = activeTo()
       onFlush(() => setText(''))
-      if (!(await c.run(id, 'note', body)) && props.need.id === id) setText(body)
+      if (!(await c.run(id, action, body)) && props.need.id === id) setText(body)
     }}>
-      <input id={props.id} autocomplete="off" aria-label={props.hint} placeholder={props.hint} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim()}><Icon name="up" size={17} /></button>}>
-        <button type="submit" class="primary" disabled={!text().trim()}>{props.button}</button>
+      <Show when={canDiscuss()}>
+        <Menu label="发送对象" class="target" side="up" trigger={<>{activeTo() === 'discuss' ? '问 AI' : '补充说明'}<Icon name="updown" size={12} /></>}>
+          <button type="button" class="item" data-close onClick={() => setTo('discuss')}><span>问 AI<small>只读代码，仅负责人可见</small></span><Show when={activeTo() === 'discuss'}><Icon name="check" size={16} /></Show></button>
+          <button type="button" class="item" data-close onClick={() => setTo('note')}><span>补充说明<small>开工时一并交给 AI</small></span><Show when={activeTo() === 'note'}><Icon name="check" size={16} /></Show></button>
+        </Menu>
+      </Show>
+      <input id={props.id} autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
+      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim() || sending()}><Icon name="up" size={17} /></button>}>
+        <button type="submit" class="primary" disabled={!text().trim() || sending()}>{props.button}</button>
       </Show>
     </form>
   )
@@ -100,6 +112,9 @@ function Paper(props: { need: Need }) {
         <Show when={detail()?.notes.length}>
           <section><h2>补充说明</h2><ul class="quotes"><For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <li><p>{x().text}</p><small>{clock(x().at)}</small></li>}</For></ul></section>
         </Show>
+        <Show when={detail()?.discussions.length}>
+          <section><h2>问 AI 记录</h2><div class="talk"><For each={detail()!.discussions} keyed={(x) => x.id}>{(d) => <div class="discuss"><div class="say ask"><small>问 AI · 仅负责人可见 · {clock(d().at)}</small><p>{d().question}</p></div><div class="discuss-answer"><p class="lines">{d().answer}</p><Show when={d().cost !== undefined || d().model}><small>{[d().cost !== undefined && about(d().cost!), d().model].filter(Boolean).join(' · ')}</small></Show></div></div>}</For></div></section>
+        </Show>
         <Show when={detail()} fallback={<Show when={c.needError()}><p class="none">原始反馈加载失败：{c.needError()}</p></Show>}>{(d) => <Extra detail={d()} />}</Show>
       </Loading>
       <p class="none">{[n().app, n().topic, n().cost ? `费用 ${money(n().cost!)}` : ''].filter(Boolean).join(' · ')}</p>
@@ -131,7 +146,7 @@ function Desk(props: { need: Need }) {
         </Show>
       </header>
       <div class="scroll" ref={(el) => { scroller = el }}><Paper need={props.need} /></div>
-      <Show when={props.need.state !== 'ask'}><footer><Say need={props.need} id="tell" hint="补充说明" /></footer></Show>
+      <Show when={props.need.state !== 'ask'}><footer><Say need={props.need} id="tell" hint="补充说明" allowDiscuss /></footer></Show>
     </main>
   )
 }

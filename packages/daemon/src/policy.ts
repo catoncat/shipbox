@@ -137,6 +137,7 @@ function profilePatch(raw: unknown): RunnerModelProfilePatch | undefined {
   if (!isPlainObject(raw)) return;
   return defined({
     triageModel: modelName(raw.triageModel),
+    investigateModel: modelName(raw.investigateModel),
     economyWorkerModel: raw.economyWorkerModel === null ? null : modelName(raw.economyWorkerModel),
     heavyWorkerModel: raw.heavyWorkerModel === null ? null : modelName(raw.heavyWorkerModel),
     workerModelByTrack: entries(raw.workerModelByTrack, modelName, WORK_ORDER_TRACKS),
@@ -179,6 +180,7 @@ function appPatch(raw: unknown): AppPolicyOverride | undefined {
   const dispatch = isPlainObject(d) ? defined({
     defaultTarget: oneOf(d.defaultTarget, ['acp-worker', 'rex', 'manual']),
     runner: oneOf(d.runner, runners), runnerCommand: nullable(d.runnerCommand),
+    investigateModel: modelName(d.investigateModel),
     economyWorkerModel: nullable(d.economyWorkerModel), heavyWorkerModel: nullable(d.heavyWorkerModel),
     workerModelByTrack: entries(d.workerModelByTrack, modelName, WORK_ORDER_TRACKS),
     runnerProfiles: entries(d.runnerProfiles, profilePatch, runners),
@@ -251,8 +253,10 @@ function completeProfile(runner: AgentRunnerKind, patch?: RunnerModelProfilePatc
     normalizeRunnerModel(runner, model ?? '');
   const normalizeNullable = (model: string | null | undefined): string | null =>
     model === null ? null : normalize(model) || null;
+  const investigateModel = patch?.investigateModel !== undefined ? normalize(patch.investigateModel) : undefined;
   return {
     triageModel: normalize(patch?.triageModel ?? base.triageModel),
+    ...(investigateModel ? { investigateModel } : {}),
     economyWorkerModel: normalizeNullable(patch?.economyWorkerModel === undefined ? base.economyWorkerModel : patch.economyWorkerModel),
     heavyWorkerModel: normalizeNullable(patch?.heavyWorkerModel === undefined ? base.heavyWorkerModel : patch.heavyWorkerModel),
     workerModelByTrack: {
@@ -276,6 +280,7 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
     ? undefined
     : {
       triageModel: triage.model,
+      ...(dispatch?.investigateModel !== undefined ? { investigateModel: dispatch.investigateModel } : {}),
       economyWorkerModel: dispatch?.economyWorkerModel,
       heavyWorkerModel: dispatch?.heavyWorkerModel,
       workerModelByTrack: dispatch?.workerModelByTrack,
@@ -299,6 +304,7 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
     triage: { ...triage, model: activeProfile.triageModel },
     dispatch: {
       ...DEFAULT_DISPATCH_POLICY, ...dispatch, runner,
+      ...(activeProfile.investigateModel ? { investigateModel: activeProfile.investigateModel } : {}),
       economyWorkerModel: activeProfile.economyWorkerModel,
       heavyWorkerModel: activeProfile.heavyWorkerModel,
       workerModelByTrack: activeProfile.workerModelByTrack,
@@ -338,6 +344,18 @@ type WorkerModelDispatch = Pick<
   DispatchPolicyConfig,
   'runner' | 'economyWorkerModel' | 'heavyWorkerModel' | 'workerModelByTrack' | 'runnerProfiles'
 >;
+
+export function selectInvestigateModel(
+  dispatch: Pick<DispatchPolicyConfig, 'runner' | 'investigateModel' | 'economyWorkerModel' | 'workerModelByTrack'>,
+  triageModel?: string,
+): string {
+  const picked = dispatch.investigateModel?.trim()
+    || dispatch.economyWorkerModel?.trim()
+    || dispatch.workerModelByTrack.B?.trim()
+    || triageModel?.trim()
+    || '';
+  return normalizeRunnerModel(dispatch.runner, picked) || picked;
+}
 
 export function selectWorkerModel(
   dispatch: WorkerModelDispatch,

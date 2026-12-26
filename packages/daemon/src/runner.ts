@@ -36,8 +36,9 @@ import { DaemonStore, resolveDaemonDbPath } from './store';
 import type { DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin, TriageEngine, WorkOrderRecord } from './types';
 import {
   analyzeBacklogInRex, analyzeRequirementsInRex, applyTriageOverride, digestWorkOrderRequirement,
-  researchWorkOrderRequirement, resolveEngineOverride, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
+  discussWorkOrderQuestion, researchWorkOrderRequirement, resolveEngineOverride, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
 } from './inbox-actions';
+import { isDiscussionActive } from './investigate';
 import {
   attachWorkOrderRex, forwardOperatorNoteToRex, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, triggerWorkOrderAcpWorker,
 } from './work-order-actions';
@@ -296,6 +297,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       replyCloudFeedback: inbox.replyFeedback,
       updateCloudFeedbackStatus: inbox.updateFeedbackStatus,
       isWorkerActive,
+      isDiscussionActive,
       getWorkerProgress: id => workerManager.getProgress(id),
       listWorkerProgress: () => workerManager.listProgress(),
       onTriageWorkOrder: (id, opts) => triageWorkOrderOrFeedback({
@@ -314,6 +316,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       onAnalyzeBacklogRex: opts => analyzeBacklogInRex({ ...local, appId: opts?.appId ?? appId }),
       onDigestWorkOrder: workOrderId => digestWorkOrderRequirement({ ...cloud, workOrderId }),
       onResearchWorkOrder: (workOrderId, opts) => researchWorkOrderRequirement({ ...cloud, ...opts, workOrderId }),
+      onDiscussWorkOrder: (workOrderId, opts) => discussWorkOrderQuestion({ ...cloud, ...opts, workOrderId, workerActive: isWorkerActive }),
       onAnalyzeRequirementsRex: opts => analyzeRequirementsInRex({ ...local, inbox, ...opts, appId: opts?.appId ?? appId }),
       onWorkOrderClosed: async wo => {
         const repoRoot = wo.worktreePath && resolveRepoRoot(wo.appId);

@@ -78,12 +78,24 @@ export function initStoreSchema(db: Database): void {
       acp_session_id TEXT, summary TEXT, error TEXT,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS work_order_discussions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      work_order_id TEXT NOT NULL REFERENCES work_orders(id) ON DELETE CASCADE,
+      question TEXT NOT NULL,
+      answer TEXT NOT NULL,
+      model TEXT,
+      account_slot INTEGER,
+      cost_cny REAL,
+      head_sha TEXT,
+      created_at TEXT NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS idx_work_orders_app_updated ON work_orders (app_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_work_order_threads_thread ON work_order_threads (thread_id);
     CREATE INDEX IF NOT EXISTS idx_processed_events_type_app_thread ON processed_events (event_type, app_id, thread_id);
     CREATE INDEX IF NOT EXISTS idx_cloud_outbox_due ON cloud_outbox (status, next_attempt_at ASC, id ASC);
     CREATE INDEX IF NOT EXISTS idx_cloud_outbox_thread_action ON cloud_outbox (thread_id, action, status);
     CREATE INDEX IF NOT EXISTS idx_wo_events_wo_id ON work_order_events (work_order_id, created_at ASC, id ASC);
+    CREATE INDEX IF NOT EXISTS idx_wo_discussions_wo_id ON work_order_discussions (work_order_id, id ASC);
   `);
 
   for (const [table, columns] of [

@@ -46,6 +46,24 @@ const Judge = (props: { entry: Of<'judge'> }) => (
   </details>
 )
 
+/** 负责人与 AI 的只读问答，仅负责人可见。 */
+function Discuss(props: { entry: Of<'discuss'> }) {
+  const e = () => props.entry
+  const meta = () => [e().cost !== undefined && about(e().cost!), e().model].filter(Boolean).join(' · ')
+  return (
+    <div class="discuss">
+      <div class="say ask">
+        <small>问 AI · 仅负责人可见 · {clock(e().at)}</small>
+        <p>{e().question}</p>
+      </div>
+      <div class="discuss-answer">
+        <p class="lines">{e().answer}</p>
+        <Show when={meta()}><small>{meta()}</small></Show>
+      </div>
+    </div>
+  )
+}
+
 /** 对话、分诊和每一轮处理按时间排在一起。 */
 export function Story(props: { entries: Entry[] }) {
   const last = () => props.entries.findLastIndex((e) => e.kind === 'round')
@@ -58,6 +76,7 @@ export function Story(props: { entries: Entry[] }) {
             <Show when={e().kind === 'say' && (e() as Of<'say'>)}>
               {(m) => <div class={['say', m().from]}><small>{m().name} · {clock(m().at)}</small><p>{m().text}</p><For each={m().files} keyed={false}>{(f) => <span class="file"><Icon name="file" size={14} />{f()}</span>}</For></div>}
             </Show>
+            <Show when={e().kind === 'discuss' && (e() as Of<'discuss'>)}>{(m) => <Discuss entry={m()} />}</Show>
             <Show when={e().kind === 'judge' && (e() as Of<'judge'>)}>{(m) => <Judge entry={m()} />}</Show>
             <Show when={e().kind === 'round' && (e() as Of<'round'>)}>{(m) => <Round entry={m()} open={i === last()} />}</Show>
             <Show when={e().kind === 'gap' && (e() as Of<'gap'>)}>{(m) => <p class="gap">{m().text}</p>}</Show>

@@ -9,6 +9,8 @@ import { flushCloudOutbox } from '../src/cloud-outbox';
 import { createInboxAdminClient } from '../src/inbox-client';
 import { PluginBus } from '../src/plugin-bus';
 import type { DaemonEvent } from '../src/types';
+import { inspectTriage } from '../src/triage-investigation';
+import { projectIndex } from '../src/project-evidence';
 import { createAcpTriagePlugin, runSingleFeedbackTriage } from '../src/plugin-acp-triage';
 import { claimWorkOrderExecution } from '../src/work-order-transitions';
 import { defaultExecCmd, type ExecCmdFn } from '../src/plugin-rex';
@@ -47,36 +49,63 @@ test('review uses the committed project, never upgrades to dispatch, and reports
   cloud.store.subscribeEvents(e => events.push(e));
   const { id } = await cloud.create('双号码和手动改渠道');
   const event = events[0]!;
-  let review = 'needs_human';
   const prompts: string[] = [];
+  const investigateCalls: string[] = [];
+  const index = await projectIndex(homeDir);
+  const firstOnly = await inspectTriage({
+    prompt: {
+      appId, cwd: homeDir, model: 'test-model', systemPromptAppend: '',
+      blocks: [{ type: 'text', text: '双号码和手动改渠道' }],
+    },
+    pool: triagePool(({ blocks }) => {
+      prompts.push(blocks.map(b => b.type === 'text' ? b.text : '').join(' '));
+      return { costCny: 0.2, text: JSON.stringify({ route: 'needs_human', track: 'B', title: '渠道', reason: '核对', lookup: ['上门组', '--help'] }) };
+    }),
+    dispatch: {
+      defaultTarget: 'acp-worker', runner: 'agy-acp', runnerCommand: null,
+      economyWorkerModel: 'test-inv', heavyWorkerModel: null,
+      workerModelByTrack: { A: '', B: '', C: '' }, runnerProfiles: {},
+      injectSkillsByRoute: { ignore: [], merge: [], append_rex: [], reply_user: [], needs_human: [], auto_acp: [], escalate_rex: [] },
+      maxConcurrentWorkers: 1, workerTimeoutMs: 60_000, allowAutoShip: false, autoRecover: false,
+      recoverBudgetCny: 10, shipCommand: null, deploymentCheckCommand: null, verifyCommand: null,
+      bootstrapCommand: null, highRiskReview: false, highRiskReviewModel: '',
+    },
+    homeDir, threadId: id, fallbackTitle: '渠道', maxAttempts: 1, usdToCny: 7.2, logger: silentLogger,
+  }, makeFeedback(id, { appId, message: '双号码和手动改渠道' }), client, false, async opts => {
+    investigateCalls.push(opts.blocks.map(b => b.type === 'text' ? b.text : '').join(' '));
+    expect(opts.model).toBe('test-inv');
+    expect(opts.index?.sha).toBe(index.sha);
+    return {
+      ok: true, text: '内部依据 docs/rules.md:1', rawText: '内部依据 docs/rules.md:1',
+      model: 'test-inv', accountSlot: 1, costCny: 0.2, headSha: index.sha,
+      mcpCalls: 2, citations: { total: 1, verified: 1, removed: [] },
+    };
+  });
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('Reporting modules');
+  expect(investigateCalls).toHaveLength(1);
+  expect(firstOnly.verdict.route).toBe('needs_human');
+  expect(firstOnly.costCny).toBe(0.4);
+  expect(firstOnly.verdict.reason).toContain('内部依据 docs/rules.md:1');
+  expect(firstOnly.verdict.reason).not.toMatch(/hidden|uncommitted/);
+
+  // Verify runSingleFeedbackTriage dryRun writes nothing and non-dryRun keeps waiting message private.
   const run = (dryRun: boolean) => runSingleFeedbackTriage({
     event, homeDir, store, logger: silentLogger, dryRun, loadGlobalConfig: createDefaultGlobalConfig,
     loadDaemonConfig: () => ({
       mode: 'acp-triage', repoPaths: { [appId]: homeDir },
-      triage: { engine: 'agy-acp', projectEvidence: true, autoReplyNeedsInfo: true, autonomousDefault: true },
+      triage: { engine: 'agy-acp', projectEvidence: false, autoReplyNeedsInfo: true, autonomousDefault: true },
     }),
-    inbox: client, triagePool: triagePool(({ blocks, cwd }) => {
-      prompts.push(blocks.map(b => b.type === 'text' ? b.text : '').join(' '));
-      return { costCny: 0.2, text: JSON.stringify(cwd === homeDir
-        ? { route: 'needs_human', track: 'B', title: '渠道', reason: '核对', lookup: ['上门组', '--help'] }
-        : { route: review, track: 'B', reason: '内部依据 [1]', acceptance: '核对权限', replyDraft: { body: '不可外发' } }) };
-    }),
+    inbox: client, triagePool: triagePool(() => ({
+      costCny: 0.2, text: JSON.stringify({ route: 'needs_human', track: 'B', title: '渠道', reason: '内部依据 docs/rules.md:1' }),
+    })),
   });
-  review = 'auto_acp';
   expect((await run(true)).decision.action).toBe('ignore');
   expect(store.listOutbox()).toHaveLength(0);
   expect(store.listWorkOrders({})).toHaveLength(0);
-  review = 'needs_human';
   const result = await run(false);
-  expect(prompts).toHaveLength(4);
-  expect(prompts[0]).toContain('Reporting modules');
-  expect(prompts[1]).toContain('docs/rules.md:1 双号码和手动改渠道');
-  expect(prompts[1]).toContain('docs/rules.md:2 已有 household lookup');
-  expect(prompts[1]).not.toMatch(/hidden|uncommitted/);
-  expect(result.workOrder).toMatchObject({ status: 'needs_human', activeRunId: null, triageCostCny: 0.4 });
-  expect(result.workOrder.triageReason).toContain('内部依据 [1]');
-  expect(result.workOrder.triageReason).toContain('rules.md:1');
-  await flushCloudOutbox(store.listOutbox({status: 'pending'}), {store, inbox: client});
+  expect(result.workOrder).toMatchObject({ status: 'needs_human', activeRunId: null, triageCostCny: 0.2 });
+  await flushCloudOutbox(store.listOutbox({ status: 'pending' }), { store, inbox: client });
   const waiting = cloud.store.getFeedback(id)!;
   expect(waiting.status).toBe('open');
   expect(waiting.progressNote).toContain('负责人确认');

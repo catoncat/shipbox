@@ -14,6 +14,7 @@ export interface ActionContext {
   readonly store: DaemonStoreApi;
   readonly draining: boolean;
   readonly workerActive: (id: string) => boolean;
+  readonly discussionActive?: (id: string) => boolean;
   readonly checkEnabled: (appId: string) => boolean;
 }
 
@@ -88,6 +89,13 @@ export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: W
         ? block('worker_active', '该工单正在后台执行，请先中止运行后再转入需求池') : null);
     case 'research':
       return ctx.workerActive(wo.id) ? block('worker_active', '该工单正在后台执行，不能同时发起预研') : null;
+    case 'discuss':
+      if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '工单已结束，不能继续问 AI。');
+      if (wo.manualControl) return manualControl(wo);
+      if (wo.activeRunId || ctx.workerActive(wo.id) || ['in_progress', 'verifying', 'queued', 'triaging'].includes(wo.status)) {
+        return block('worker_active', '工单正在处理中，暂不能同时问 AI。');
+      }
+      return ctx.discussionActive?.(wo.id) ? block('discussion_active', '当前工单正在问 AI，请稍候。') : null;
     case 'wake': return repeats(wo, action) ? null : closedParentBlocker(store, wo);
     case 'to_feedback': return closedParentBlocker(store, wo);
     case 'split':
@@ -134,6 +142,7 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
     case 'follow_up': return { path: '/api/requirements/analyze-rex', body: { appId: wo.appId, workOrderId: wo.id } };
     case 'reply': return at('reply', {}, ['body']);
     case 'note': return at('notes', {}, ['body']);
+    case 'discuss': return at('discuss', {}, ['body']);
     case 'close': return at('status', { status: statusAfter(wo, action), syncCloudStatus: 'resolved' });
     case 'drop': return at('status', { status: statusAfter(wo, action), syncCloudStatus: 'wontfix' });
     case 'defer':
@@ -152,7 +161,7 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
 }
 
 const ACTIONS = Object.keys({
-  triage: 1, check: 1, run: 1, handback: 1, cancel: 1, takeover: 1, follow_up: 1, ship: 1, reply: 1, note: 1, close: 1, drop: 1,
+  triage: 1, check: 1, run: 1, handback: 1, cancel: 1, takeover: 1, follow_up: 1, ship: 1, reply: 1, note: 1, discuss: 1, close: 1, drop: 1,
   defer: 1, wake: 1, to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1, split: 1, unsplit: 1,
 } satisfies Record<WorkOrderAction, 1>) as WorkOrderAction[];
 

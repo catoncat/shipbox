@@ -1,13 +1,14 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { discussWorkOrder, getPendingDiscussion, isDiscussionActive } from '../src/investigate';
+import { discussWorkOrder, getPendingDiscussion, isDiscussionActive, runReadOnlyInvestigation } from '../src/investigate';
 import { DEFAULT_DISPATCH_POLICY, selectInvestigateModel } from '../src/policy';
 import { projectIndex } from '../src/project-evidence';
 import { startReadOnlyRepoMcp, verifyFileCitations } from '../src/repo-readonly-mcp';
 import { parseTailscaleServeUrl } from '../src/remote-url';
 import { formatDiscussionContext } from '../src/work-order-discussions';
-import { createTestHarness } from './helpers';
+import { createTestHarness, REAL_PNG_BYTES } from './helpers';
+import { mockAcp } from './mock-acp';
 import { controlApi, git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
 
 const harness = createTestHarness();
@@ -158,6 +159,52 @@ test('discussWorkOrder persists answers, charges triageCostCny, enforces concurr
   expect(detail.status).toBe(200);
   expect(detail.data.discussions).toHaveLength(1);
   expect(selectInvestigateModel({ ...DEFAULT_DISPATCH_POLICY, investigateModel: 'custom-inv', economyWorkerModel: 'eco' }, 'triage')).toBe('custom-inv');
+});
+
+test('a question and its follow-up reach the AI with readable copies of the attached files', async () => {
+  using store = new TestStore();
+  const repo = makeRepo(), homeDir = harness.makeTempDir('ask files');
+  for (const id of ['wo-ask', 'wo-other']) store.seed(id, 'needs_human');
+  const seen: { text: string; files: Record<string, string> }[] = [];
+  const fake = mockAcp(({ prompt, sendUpdate }) => {
+    const text = JSON.stringify(prompt), files: Record<string, string> = {};
+    for (const [, file] of text.matchAll(/\\"(\/[^"\\]+)\\"/g)) if (existsSync(file!)) files[path.basename(file!)] = readFileSync(file!, 'latin1');
+    seen.push({ text, files });
+    sendUpdate('看到了附件。');
+    return {};
+  });
+  using api = controlApi(store, {
+    homeDir,
+    onDiscussWorkOrder: (id, opts) => discussWorkOrder({
+      ...opts, workOrder: store.getWorkOrder(id)!, question: opts.body, repoRoot: repo, store, homeDir, agyBin: '/mock/agy',
+      dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
+      investigateFn: input => runReadOnlyInvestigation({ ...input, spawnImpl: fake.spawnImpl }),
+    }),
+  });
+  const upload = async (name: string, bytes: Uint8Array) =>
+    (await api.post('work-orders/wo-ask/note-assets', { name, data: Buffer.from(bytes).toString('base64') })).data.assetId as string;
+  const png = await upload('页面.png', REAL_PNG_BYTES);
+  const first = await upload('步骤.csv', Buffer.from('first')), second = await upload('步骤.csv', Buffer.from('second'));
+  const ask = (body: string, assetIds: string[], id = 'wo-ask') => api.post(`work-orders/${id}/discuss`, { body, assetIds });
+
+  expect(await ask('这是什么？', [png], 'wo-other')).toMatchObject({ status: 400, data: { code: 'asset_not_found' } });
+  expect((await ask('这是什么？', [png, first])).status).toBe(200);
+  expect((await ask('和这份比呢？', [second])).status).toBe(200);
+  const image = Buffer.from(REAL_PNG_BYTES).toString('latin1');
+  expect(seen.map(s => s.files)).toEqual([
+    { '1-页面.png': image, '2-步骤.csv': 'first' },
+    { '1-页面.png': image, '2-步骤.csv': 'first', '3-步骤.csv': 'second' },
+  ]);
+  // The agent has no permission outside its own directory, so it must not be sent there.
+  expect(seen.some(s => s.text.includes(homeDir))).toBe(false);
+
+  const { discussions, screenshotUrls } = (await api.get('work-orders/wo-ask')).data as any;
+  expect(discussions.map((d: any) => [d.question, d.files.length])).toEqual([['这是什么？', 2], ['和这份比呢？', 1]]);
+  expect(screenshotUrls.map((shot: any) => shot.label)).toEqual(['提问图片 #1']);
+  expect((await fetch(screenshotUrls[0].url)).headers.get('content-type')).toBe('image/png');
+
+  rmSync(path.join(homeDir, '.local/state/shipbox/note-files'), { recursive: true });
+  expect((await ask('文件清理后还能问吗？', [])).status).toBe(200);
 });
 
 test('repo-readonly-mcp accepts common alias args and string line numbers for pagination', async () => {

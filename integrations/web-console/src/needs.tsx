@@ -53,31 +53,24 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
   const activeTo = () => (canDiscuss() ? to() : 'note')
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
   const files = createAttachments()
-  /** 问 AI 只读代码，看不到附件。 */
-  const unsendable = () => activeTo() === 'discuss' && files.list().length > 0
-  const why = () => files.refused() || (unsendable() ? '问 AI 不支持附件' : '')
   const hint = () => (waitingAsk() ? 'AI 正在查看代码' : activeTo() === 'discuss' ? '问 AI 代码现状' : props.hint)
   return (
     <form class="composer" onDragOver={files.over} onDrop={files.drop} onPaste={files.paste} onSubmit={async (e) => {
       e.preventDefault()
       const body = text().trim()
-      if (!body || waitingAsk() || unsendable()) return
+      if (!body || waitingAsk()) return
       const { id } = props.need
       const action = activeTo()
       onFlush(() => setText(''))
-      if (action === 'discuss') {
-        props.onAsk?.()
-        if (!(await c.ask(id, body)) && props.need.id === id) setText(body)
-        return
-      }
-      const sent = files.take()
-      if (await c.run(id, action, body, sent.map((f) => f.file))) return files.free(sent)
+      const sent = files.take(), picked = sent.map((f) => f.file)
+      if (action === 'discuss') props.onAsk?.()
+      if (await (action === 'discuss' ? c.ask(id, body, picked) : c.run(id, action, body, picked))) return files.free(sent)
       if (props.need.id !== id) return files.free(sent)
       setText(body)
       files.restore(sent)
     }}>
       <AttachedList of={files} />
-      <Show when={why()}><p class="danger" role="alert">{why()}</p></Show>
+      <Show when={files.refused()}><p class="danger" role="alert">{files.refused()}</p></Show>
       <Show when={canDiscuss()}>
         <Menu label="发送对象" class="target" side="up" trigger={<>{activeTo() === 'discuss' ? '问 AI' : verbs.develop.name}<Icon name="updown" size={12} /></>}>
           <button type="button" class="item" data-close onClick={() => setTo('discuss')}><span>问 AI<small>只读代码，仅负责人可见</small></span><Show when={activeTo() === 'discuss'}><Icon name="check" size={16} /></Show></button>
@@ -85,9 +78,9 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
         </Menu>
       </Show>
       <input id={props.id} autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      <Show when={activeTo() !== 'discuss'}><AttachButton of={files} /></Show>
-      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk() || unsendable()}><Icon name="up" size={17} /></button>}>
-        <button type="submit" class="primary" disabled={!text().trim() || waitingAsk() || unsendable()}>{props.button}</button>
+      <AttachButton of={files} />
+      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>}>
+        <button type="submit" class="primary" disabled={!text().trim() || waitingAsk()}>{props.button}</button>
       </Show>
     </form>
   )
@@ -136,7 +129,7 @@ function Paper(props: { need: Need }) {
         <Show when={detail()?.discussions.length || c.askingFor(n().id) || detail()?.pendingDiscussion}>
           <section><h2>问 AI 记录</h2><div class="talk">
             <For each={detail()?.discussions ?? []} keyed={(x) => x.id}>{(d) => <Discuss entry={d()} />}</For>
-            <Show when={c.askingFor(n().id) ?? detail()?.pendingDiscussion}>{(p) => <PendingDiscuss question={p().question} at={p().at} />}</Show>
+            <Show when={c.askingFor(n().id) ?? detail()?.pendingDiscussion}>{(p) => <PendingDiscuss question={p().question} files={p().files} at={p().at} />}</Show>
           </div></section>
         </Show>
         <Show when={detail()} fallback={<Show when={c.needError()}><p class="none">原始反馈加载失败：{c.needError()}</p></Show>}>{(d) => <Extra detail={d()} />}</Show>

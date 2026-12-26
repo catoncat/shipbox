@@ -10,7 +10,6 @@ import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServe
 import { buildWorkOrderHistory } from './work-order-history';
 import { extractConciseResolution } from './work-order-overview';
 import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
-import type { OperatorNote } from './operator-notes';
 import { workOrderStage } from './work-order-stage';
 import { isErrorOrder } from './intake-sources';
 import type { WorkOrderActionInfo, WorkOrderRecovery } from './client';
@@ -364,10 +363,10 @@ export function buildDetailShots(baseUrl: string, thread: CloudFeedbackDetailLit
   return out;
 }
 
-export const buildNoteShots = (baseUrl: string, workOrderId: string, notes: readonly OperatorNote[]) => notes.flatMap(note => note.files ?? [])
+export const buildNoteShots = (baseUrl: string, workOrderId: string, label: string, notes: readonly { readonly files?: readonly string[] }[]) => notes.flatMap(note => note.files ?? [])
   .filter(file => IMAGE_SHOT_EXTS.has(file.split('.').at(-1)!.toLowerCase()))
   .map((file, i) => ({
-    label: `补充说明图片 #${i + 1}`, note: null, route: null,
+    label: `${label} #${i + 1}`, note: null, route: null,
     url: `${baseUrl}/api/work-orders/${encodeURIComponent(workOrderId)}/note-assets/${file.split('/').slice(-2).map(encodeURIComponent).join('/')}`,
   }));
 

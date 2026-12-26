@@ -212,9 +212,6 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
         : '发送给提交人'
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
   const files = createAttachments()
-  /** 问 AI 只读代码，看不到附件。 */
-  const unsendable = () => activeTo() === 'discuss' && files.list().length > 0
-  const why = () => files.refused() || (unsendable() ? '问 AI 不支持附件' : '')
   const hint = () => waitingAsk()
     ? 'AI 正在查看代码'
     : activeTo() === 'discuss'
@@ -226,24 +223,20 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
     <form class="composer" onDragOver={files.over} onDrop={files.drop} onPaste={files.paste} onSubmit={async (e) => {
       e.preventDefault()
       const body = text().trim()
-      if (!body || waitingAsk() || unsendable()) return
+      if (!body || waitingAsk()) return
       const { id } = props.order
       const target = activeTo()
       onFlush(() => setText(''))
-      if (target === 'discuss') {
-        props.onAsk?.()
-        if (!(await c.ask(id, body)) && props.order.id === id) setText(body)
-        return
-      }
       // 等结果时可能已经换了一单，别把这句话放进另一单的输入框。
-      const sent = files.take()
-      if (await c.run(id, target, body, sent.map((f) => f.file))) return files.free(sent)
+      const sent = files.take(), picked = sent.map((f) => f.file)
+      if (target === 'discuss') props.onAsk?.()
+      if (await (target === 'discuss' ? c.ask(id, body, picked) : c.run(id, target, body, picked))) return files.free(sent)
       if (props.order.id !== id) return files.free(sent)
       setText(body)
       files.restore(sent)
     }}>
       <AttachedList of={files} />
-      <Show when={why()}><p class="danger" role="alert">{why()}</p></Show>
+      <Show when={files.refused()}><p class="danger" role="alert">{files.refused()}</p></Show>
       <Show when={targets().length > 1}>
         <Menu label="发送对象" class="target" side="up" trigger={<>{targetLabel(activeTo())}<Icon name="updown" size={12} /></>}>
           <For each={targets()}>
@@ -252,8 +245,8 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
         </Menu>
       </Show>
       <input id="reply" autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      <Show when={activeTo() !== 'discuss'}><AttachButton of={files} /></Show>
-      <button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk() || unsendable()}><Icon name="up" size={17} /></button>
+      <AttachButton of={files} />
+      <button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>
     </form>
   )
 }

@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { noteText } from './operator-notes';
 import type { WorkOrderDiscussion } from './types';
 
 interface DiscussionRow {
@@ -10,6 +11,7 @@ interface DiscussionRow {
   account_slot: number | null;
   cost_cny: number | null;
   head_sha: string | null;
+  files_json: string | null;
   created_at: string;
 }
 
@@ -17,6 +19,7 @@ const toDiscussion = (r: DiscussionRow): WorkOrderDiscussion => ({
   id: r.id,
   workOrderId: r.work_order_id,
   question: r.question,
+  ...(r.files_json ? { files: JSON.parse(r.files_json) as string[] } : {}),
   answer: r.answer,
   model: r.model,
   accountSlot: r.account_slot,
@@ -28,6 +31,7 @@ const toDiscussion = (r: DiscussionRow): WorkOrderDiscussion => ({
 export interface AddDiscussionInput {
   readonly workOrderId: string;
   readonly question: string;
+  readonly files?: readonly string[];
   readonly answer: string;
   readonly model?: string | null;
   readonly accountSlot?: number | null;
@@ -43,10 +47,10 @@ export class WorkOrderDiscussionsRepo {
     const createdAt = input.createdAt ?? new Date().toISOString();
     const cost = input.costCny != null && Number.isFinite(input.costCny) ? input.costCny : null;
     const slot = input.accountSlot != null && Number.isInteger(input.accountSlot) && input.accountSlot > 0 ? input.accountSlot : null;
-    const row = this.db.query<DiscussionRow, [string, string, string, string | null, number | null, number | null, string | null, string]>(
-      `INSERT INTO work_order_discussions (work_order_id, question, answer, model, account_slot, cost_cny, head_sha, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    ).get(input.workOrderId, input.question, input.answer, input.model ?? null, slot, cost, input.headSha ?? null, createdAt)!;
+    const row = this.db.query<DiscussionRow, [string, string, string, string | null, number | null, number | null, string | null, string, string | null]>(
+      `INSERT INTO work_order_discussions (work_order_id, question, answer, model, account_slot, cost_cny, head_sha, created_at, files_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    ).get(input.workOrderId, input.question, input.answer, input.model ?? null, slot, cost, input.headSha ?? null, createdAt, input.files?.length ? JSON.stringify(input.files) : null)!;
     return toDiscussion(row);
   }
 
@@ -68,7 +72,7 @@ export function formatDiscussionContext(discussions: readonly WorkOrderDiscussio
   if (!discussions.length) return null;
   const blocks = discussions.map((d, i) => {
     const sha = d.headSha ? ` @ ${d.headSha.slice(0, 10)}` : '';
-    const q = d.question.trim().slice(0, 300);
+    const q = noteText({ body: d.question.trim().slice(0, 300), files: d.files });
     const a = d.answer.trim().slice(0, 700);
     return `[讨论 ${i + 1}${sha}]\n问：${q}\n答：${a}`;
   });

@@ -77,7 +77,7 @@ export type SayFrom = 'reporter' | 'owner' | 'shipbox' | 'ai';
 export type SayChannel = 'report' | 'thread' | 'note' | 'discuss' | 'answer';
 export type Entry = { at: number } & (
   | { kind: 'say'; from: SayFrom; channel: SayChannel; name: string; text: string; files: string[] }
-  | { kind: 'discuss'; question: string; answer: string; model: string; cost?: number; sha?: string }
+  | { kind: 'discuss'; question: string; files?: string[]; answer: string; model: string; cost?: number; sha?: string }
   | { kind: 'judge'; text: string; accept: string[]; model: string; cost: number }
   | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; billed?: number; unknownCost: boolean; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
   | { kind: 'gap'; text: string }
@@ -100,7 +100,7 @@ export interface Detail {
   retry: number;
   spent: { total?: number; work?: number; wait?: number };
   story: Entry[];
-  pendingDiscussion?: { question: string; at: number };
+  pendingDiscussion?: { question: string; files?: string[]; at: number };
   /** 需求没说清的地方，AI 最后选了哪种做法。 */
   decided?: string;
   children: Child[];
@@ -145,8 +145,8 @@ export interface NeedDetail {
   id: string;
   /** 你补充过的，开工时一起交给 AI。 */
   notes: { id: number; text: string; at: number; files: string[] }[];
-  discussions: { id: number; question: string; answer: string; model: string; cost?: number; at: number }[];
-  pendingDiscussion?: { question: string; at: number };
+  discussions: { id: number; question: string; files?: string[]; answer: string; model: string; cost?: number; at: number }[];
+  pendingDiscussion?: { question: string; files?: string[]; at: number };
   quotes: { name: string; at: number; text: string; files: string[] }[];
   shots: Shot[];
   related: { id: string; title: string }[];

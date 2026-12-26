@@ -147,7 +147,7 @@ export interface DaemonHttpServerDeps {
   readonly onAnalyzeBacklogRex?: (opts?: { appId?: string }) => Promise<OpenBacklogAnalysisResult>;
   readonly onDigestWorkOrder?: (id: string) => Promise<Omit<RunRequirementDigestResult, 'ok'>>;
   readonly onResearchWorkOrder?: (id: string, opts?: { readonly model?: string; readonly prompt?: string }) => Promise<Omit<RunRequirementResearchResult, 'ok'>>;
-  readonly onDiscussWorkOrder?: (id: string, opts: { readonly body: string; readonly model?: string }) => Promise<{ readonly discussion: WorkOrderDiscussion; readonly workOrder: WorkOrderRecord }>;
+  readonly onDiscussWorkOrder?: (id: string, opts: { readonly body: string; readonly files?: readonly string[]; readonly model?: string }) => Promise<{ readonly discussion: WorkOrderDiscussion; readonly workOrder: WorkOrderRecord }>;
   readonly onAnalyzeRequirementsRex?: (opts?: { appId?: string; workOrderId?: string; forceNew?: boolean }) => Promise<AnalyzeRequirementsRexResult>;
   readonly onWorkOrderClosed?: (wo: WorkOrderRecord) => Promise<WorkOrderRecord | void>;
   readonly resolveRepoRoot?: (appId: string) => string | null;
@@ -420,7 +420,8 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       primaryThread, linkedThreads,
       splitChildren: deps.store.listChildWorkOrders(wo.id).map(withState),
       parentWorkOrder: parent && withState(parent),
-      screenshotUrls: [...feedbackShots, ...buildNoteShots(baseUrl, wo.id, deps.store.operatorNotes.list(wo.id)), ...proofShots],
+      screenshotUrls: [...feedbackShots, ...buildNoteShots(baseUrl, wo.id, '补充说明图片', deps.store.operatorNotes.list(wo.id)),
+        ...buildNoteShots(baseUrl, wo.id, '提问图片', deps.store.discussions.list(wo.id)), ...proofShots],
       proofScreenshots: proofShots,
     });
   });

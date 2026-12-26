@@ -177,7 +177,7 @@ function messagesOf(thread: CloudFeedbackDetailLite | null): Entry[] {
   });
 }
 
-const noteFiles = (n: OperatorNote) => (n.files ?? []).map(file => file.split('/').at(-1)!);
+const noteFiles = (n: Pick<OperatorNote, 'files'>) => (n.files ?? []).map(file => file.split('/').at(-1)!);
 
 function storyOf(r: OrderResponse): Entry[] {
   const { workOrder: wo } = r;
@@ -189,7 +189,7 @@ function storyOf(r: OrderResponse): Entry[] {
     ...said,
     ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: '负责人', text: n.body, files: noteFiles(n) })),
     ...(r.discussions ?? []).map((d): Entry => ({
-      at: ms(d.createdAt), kind: 'discuss', question: d.question, answer: d.answer,
+      at: ms(d.createdAt), kind: 'discuss', question: d.question, files: noteFiles(d), answer: d.answer,
       model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,
     })),
     ...done.map((x): Entry => ({
@@ -226,7 +226,7 @@ export function toDetail(r: OrderResponse): Detail {
     billed: r.rounds.some(x => x.billedUsd != null) ? r.rounds.reduce((sum, x) => sum + (x.billedUsd ?? 0), 0) : undefined, rework: m.reworkCount, retry: m.retryCount,
     spent: { total: m.totalLeadSec ?? (ms(m.reportedAt) ? (Date.now() - ms(m.reportedAt)) / 1000 : undefined), work: m.firstDispatchedAt ? m.activeWorkSec ?? undefined : undefined, wait: m.userWaitSec || undefined },
     story: storyOf(r),
-    pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
+    pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, files: noteFiles(r.pendingDiscussion), at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
     blocked: r.actions.flatMap(a => a.blocked && a.blocked.code !== 'not_applicable' ? [{ name: a.action, why: refusalOf(a.blocked) }] : []),
     decided: r.rounds.findLast(x => x.decided)?.decided ?? undefined,
     children: r.splitChildren.map((c): Child => { const [state, label] = childState(c); return { id: c.id, seq: c.childSeq ?? 0, title: c.title, state, label, paths: [...c.scopePaths ?? []] }; }).sort((a, b) => a.seq - b.seq),
@@ -252,8 +252,8 @@ export const toLive = (t: WorkOrderActivityTimeline): Live => ({
 export const toNeedDetail = (r: OrderResponse, title: (id: string) => string | undefined): NeedDetail => ({
   id: 'id' in r.workOrder ? String(r.workOrder.id) : r.workOrder.workOrderId, shots: shotsOf(r),
   notes: r.notes.filter(n => !n.deliveredAt).map(n => ({ id: n.id, text: n.body, at: ms(n.createdAt), files: noteFiles(n) })),
-  discussions: (r.discussions ?? []).map(d => ({ id: d.id, question: d.question, answer: d.answer, model: d.model ?? '', cost: d.costCny ?? undefined, at: ms(d.createdAt) })),
-  pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
+  discussions: (r.discussions ?? []).map(d => ({ id: d.id, question: d.question, files: noteFiles(d), answer: d.answer, model: d.model ?? '', cost: d.costCny ?? undefined, at: ms(d.createdAt) })),
+  pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, files: noteFiles(r.pendingDiscussion), at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
   quotes: [r.primaryThread, ...r.linkedThreads].flatMap(messagesOf).flatMap(e => e.kind === 'say' ? [{ name: e.name, at: e.at, text: e.text, files: e.files }] : []),
   related: r.workOrder.relatedIds.flatMap(id => { const name = title(id); return name ? [{ id, title: name }] : []; }),
   research: original(r.rounds.findLast(x => x.trigger === 'research')?.resultNote) || undefined,

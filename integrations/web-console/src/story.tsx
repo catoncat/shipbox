@@ -78,12 +78,12 @@ export function Message(props: { from: SayFrom; channel: SayChannel; name?: stri
 }
 
 /** 负责人与 AI 的只读问答，仅负责人可见。 */
-export function Discuss(props: { entry: { at: number; question: string; answer: string; model?: string; cost?: number } }) {
+export function Discuss(props: { entry: { at: number; question: string; files?: string[]; answer: string; model?: string; cost?: number } }) {
   const e = () => props.entry
   const meta = () => [e().cost !== undefined && about(e().cost!), e().model].filter(Boolean).join(' · ')
   return (
     <div class="discuss">
-      <Message from="owner" channel="discuss" name="负责人" at={e().at}><p>{e().question}</p></Message>
+      <Message from="owner" channel="discuss" name="负责人" at={e().at} files={e().files}><p>{e().question}</p></Message>
       <Message from="ai" channel="answer" name="AI">
         <Markdown text={e().answer} />
         <Show when={meta()}><small>{meta()}</small></Show>
@@ -92,9 +92,9 @@ export function Discuss(props: { entry: { at: number; question: string; answer: 
   )
 }
 
-export const PendingDiscuss = (props: { question: string; at: number }) => (
+export const PendingDiscuss = (props: { question: string; files?: string[]; at: number }) => (
   <div class="discuss">
-    <Message from="owner" channel="discuss" name="负责人" at={props.at}><p>{props.question}</p></Message>
+    <Message from="owner" channel="discuss" name="负责人" at={props.at} files={props.files}><p>{props.question}</p></Message>
     <Message from="ai" channel="answer" name="AI">
       <div class="thinking" role="status">
         <i class="spin" />
@@ -105,7 +105,7 @@ export const PendingDiscuss = (props: { question: string; at: number }) => (
 )
 
 /** 对话、分诊和每一轮处理按时间排在一起。 */
-export function Story(props: { entries: Entry[]; pending?: { question: string; at: number } }) {
+export function Story(props: { entries: Entry[]; pending?: { question: string; files?: string[]; at: number } }) {
   const last = () => props.entries.findLastIndex((e) => e.kind === 'round')
   return (
     <section class="talk">
@@ -123,7 +123,7 @@ export function Story(props: { entries: Entry[]; pending?: { question: string; a
           </>
         )}
       </For>
-      <Show when={props.pending}>{(p) => <PendingDiscuss question={p().question} at={p().at} />}</Show>
+      <Show when={props.pending}>{(p) => <PendingDiscuss question={p().question} files={p().files} at={p().at} />}</Show>
     </section>
   )
 }

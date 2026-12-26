@@ -103,6 +103,14 @@ export function registerWorkOrderActions(
     return c.json({ ok: true, started, workOrder });
   });
 
+  const noteFiles = (workOrderId: string, assetIds: unknown) => (optStringList(assetIds, 'assetIds') ?? []).map(id => {
+    const file = noteFilePath(homeDir, workOrderId, id);
+    if (!/^[0-9a-f]{12}\/[^/]+$/.test(id) || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
+      throw new HttpApiError(400, 'asset_not_found', 'Upload the file to this work order first');
+    }
+    return file;
+  });
+
   app.post('/api/work-orders/:id/note-assets', async c => {
     const wo = requireWorkOrder(c.req.param('id'));
     const { name, bytes } = await readAsset(c);
@@ -115,7 +123,7 @@ export function registerWorkOrderActions(
 
   app.get('/api/work-orders/:id/note-assets/:hash/:name', async c => {
     const { id, hash, name } = c.req.param();
-    const file = store.operatorNotes.list(id).flatMap(note => note.files ?? []).find(file => file.endsWith(`/${hash}/${name}`));
+    const file = [...store.operatorNotes.list(id), ...store.discussions.list(id)].flatMap(note => note.files ?? []).find(file => file.endsWith(`/${hash}/${name}`));
     const ext = file && normalizeAssetExt(file.split('.').at(-1)!);
     if (!ext || !await Bun.file(file).exists()) throw new HttpApiError(404, 'not_found', 'Note file not found');
     return new Response(Bun.file(file), {
@@ -128,13 +136,7 @@ export function registerWorkOrderActions(
     const { wo, body: payload } = await request(c, false);
     const body = requiredBody(payload.body, 'invalid_note_body', MAX_OPERATOR_NOTE_LEN);
     const dispatch = optBool(payload.dispatch, 'dispatch');
-    const files = (optStringList(payload.assetIds, 'assetIds') ?? []).map(id => {
-      const file = noteFilePath(homeDir, wo.id, id);
-      if (!/^[0-9a-f]{12}\/[^/]+$/.test(id) || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
-        throw new HttpApiError(400, 'asset_not_found', 'Upload the file to this work order first');
-      }
-      return file;
-    });
+    const files = noteFiles(wo.id, payload.assetIds);
     const note = store.operatorNotes.add(wo.id, body, undefined, undefined, files);
     const queued = { ok: true, note, running: false, dispatched: false, delivery: 'queued', workOrder: wo };
     if (actionContext().workerActive(wo.id)) return c.json({ ...queued, running: true });
@@ -170,9 +172,10 @@ export function registerWorkOrderActions(
     const { wo, body: payload } = await request(c, false);
     const body = requiredBody(payload.body, 'invalid_discuss_body', MAX_OPERATOR_NOTE_LEN);
     const model = optString(payload.model, 'model');
+    const files = noteFiles(wo.id, payload.assetIds);
     assertAllowed(wo, 'discuss');
     if (!deps.onDiscussWorkOrder) throw new HttpApiError(503, 'discuss_unavailable', 'Read-only discussion is not configured');
-    const result = await deps.onDiscussWorkOrder(wo.id, { body, model });
+    const result = await deps.onDiscussWorkOrder(wo.id, { body, files, model });
     return c.json({ ok: true, ...result });
   });
 

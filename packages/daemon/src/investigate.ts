@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AcpRpcClient, resolveAgyBinary, type AcpContentBlock } from './acp-client';
@@ -13,6 +13,7 @@ import {
 } from './feedback-media';
 import { HttpApiError } from './http-helpers';
 import type { InboxAdminClient } from './inbox-client';
+import { noteText } from './operator-notes';
 import { projectIndex, type ProjectIndex } from './project-evidence';
 import { startReadOnlyRepoMcp, verifyFileCitations } from './repo-readonly-mcp';
 import { formatDiscussionContext } from './work-order-discussions';
@@ -37,7 +38,7 @@ export const getPendingDiscussion = (workOrderId: string): PendingWorkOrderDiscu
 export const READONLY_INVESTIGATION_INSTRUCTIONS = [
   '你是 Shipbox 的【受控只读代码调查员】（STRICT READ-ONLY）。',
   '硬约束：',
-  '1. 只能调用 `repo_ro` MCP 服务器上的 3 个只读工具：repo_find({ pattern })、repo_grep({ query, pathGlob? })、repo_read({ path, start?, end? })（工作目录是空只读目录，不要用 read_file 读本地路径，也不要调用 run_command/write_file/edit_file/invoke_subagent）。',
+  '1. 只能调用 `repo_ro` MCP 服务器上的 3 个只读工具：repo_find({ pattern })、repo_grep({ query, pathGlob? })、repo_read({ path, start?, end? })（工作目录是空只读目录；read_file 只能打开负责人随提问附上的文件，提到附件时只写文件名，不要读其他本地路径，也不要调用 run_command/write_file/edit_file/invoke_subagent）。',
   `2. 工具硬预算：最多 ${DEFAULT_MAX_MCP_CALLS} 次 MCP 调用！先用 repo_grep / repo_find 定位，再用 repo_read 读核心行段，迅速收敛。`,
   '3. 每个代码事实必须来自你亲自通过 repo_ro 读到的文件，标注精确的 `相对路径:行号`（例如 `src/foo.ts:123`）；未读到的不要猜测。',
   '4. 严格区分“代码里能证实的现状”与“必须查线上数据库/运行态或由负责人拍板的事项”。',
@@ -52,6 +53,8 @@ export interface RunReadOnlyInvestigationOptions {
   readonly runner?: AgentRunnerKind;
   readonly runnerCommand?: string | null;
   readonly blocks: readonly AcpContentBlock[];
+  /** Files whose paths the blocks mention. The agent may only read its own directory, so it gets copies there. */
+  readonly files?: readonly string[];
   readonly systemPromptAppend?: string;
   readonly homeDir?: string;
   readonly agyBin?: string;
@@ -141,7 +144,11 @@ export async function runReadOnlyInvestigation(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const emptyDir = mkdtempSync(path.join(tmpdir(), 'shipbox-ro-investigate-'));
+    const copies = [...new Set(opts.files)].filter(file => existsSync(file)).map((file, i) => [file, path.join(emptyDir, `${i + 1}-${path.basename(file)}`)] as const);
+    for (const [file, copy] of copies) copyFileSync(file, copy);
     chmodSync(emptyDir, 0o500);
+    const blocks = opts.blocks.map(block => block.type === 'text'
+      ? { ...block, text: copies.reduce((text, [file, copy]) => text.replaceAll(file, () => copy), block.text) } : block);
     const mcp = startReadOnlyRepoMcp(index, {
       maxCalls: opts.maxCalls ?? DEFAULT_MAX_MCP_CALLS,
       maxResponseBytes: opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
@@ -173,7 +180,7 @@ export async function runReadOnlyInvestigation(
         spawnImpl: opts.spawnImpl,
       });
       await client.openSession({ cwd: emptyDir, model: effectiveModel, systemPromptAppend });
-      const res = await client.prompt(opts.blocks, { timeoutMs, idleTimeoutMs });
+      const res = await client.prompt(blocks, { timeoutMs, idleTimeoutMs });
       totalCost = sumCostCny(totalCost, res.costCny);
       lastMcpCalls = mcp.getCallCount();
       const soft = detectAcpSoftFailure(res.text);
@@ -225,6 +232,7 @@ export async function runReadOnlyInvestigation(
 export interface DiscussWorkOrderOptions {
   readonly workOrder: WorkOrderRecord;
   readonly question: string;
+  readonly files?: readonly string[];
   readonly repoRoot: string;
   readonly store: DaemonStoreApi;
   readonly inbox?: InboxAdminClient | null;
@@ -284,7 +292,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
   if (opts.workerActive?.(wo.id) || wo.activeRunId) {
     throw new HttpApiError(409, 'worker_active', '工单正在处理中，暂不能同时问 AI。');
   }
-  activeDiscussions.set(wo.id, { question: opts.question, startedAt: new Date().toISOString() });
+  activeDiscussions.set(wo.id, { question: opts.question, files: opts.files, startedAt: new Date().toISOString() });
   try {
     const index = await projectIndex(opts.repoRoot);
     const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? null;
@@ -293,7 +301,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
     const media = opts.includeScreenshot !== false && threadId && feedback && inbox
       ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger, { maxImages: 4, maxSingleBytes: 3_145_728, maxTotalBytes: 6_291_456 }).catch(() => null)
       : null;
-    const promptText = buildDiscussPrompt(wo, opts.question, index, feedback, prior);
+    const promptText = buildDiscussPrompt(wo, noteText({ body: opts.question, files: opts.files }), index, feedback, prior);
     const blocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
     const model = opts.model?.trim() || selectInvestigateModel(opts.dispatch, opts.triageModel);
 
@@ -306,6 +314,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
       runner: opts.dispatch.runner,
       runnerCommand: opts.dispatch.runnerCommand,
       blocks,
+      files: [...prior.flatMap(d => d.files ?? []), ...opts.files ?? []],
       homeDir: opts.homeDir,
       agyBin: opts.agyBin,
       resolveExecution: opts.resolveExecution,
@@ -323,6 +332,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
       const discussion = store.discussions.add({
         workOrderId: latest.id,
         question: opts.question,
+        files: opts.files,
         answer,
         model: res.model || model || null,
         accountSlot: res.accountSlot,

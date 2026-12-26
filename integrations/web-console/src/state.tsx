@@ -120,7 +120,7 @@ function createConsole() {
   /** 每一单正在做的操作，做完才有结果。 */
   const [busy, setBusy] = createSignal<Readonly<Record<string, WorkOrderAction | undefined>>>({})
   /** 每一单正在问 AI 的局部状态，不弹全站胶囊。 */
-  const [askingMap, setAskingMap] = createSignal<Readonly<Record<string, { question: string; at: number } | undefined>>>({})
+  const [askingMap, setAskingMap] = createSignal<Readonly<Record<string, { question: string; files?: string[]; at: number } | undefined>>>({})
   setAutoReloadGuard(() => !Object.values(busy()).some(Boolean) && !Object.values(askingMap()).some(Boolean))
 
   const mine = <T extends { app: string }>(list: readonly T[]) => list.filter((x) => !app() || x.app === app())
@@ -192,10 +192,10 @@ function createConsole() {
     setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }
-  async function ask(id: string, body: string) {
-    setAskingMap((m) => ({ ...m, [id]: { question: body, at: Date.now() } }))
+  async function ask(id: string, body: string, files: File[] = []) {
+    setAskingMap((m) => ({ ...m, [id]: { question: body, files: files.map((f) => f.name), at: Date.now() } }))
     try {
-      await api.act(id, 'discuss', body)
+      await api.act(id, 'discuss', body, files)
       const viewing = untrack(currentId) === id || (untrack(place) === 'needs' && untrack(needId) === id)
       if (!viewing) say({ text: verbs.discuss.said, follow: id })
       return true

@@ -173,6 +173,7 @@ export async function researchWorkOrderRequirement(opts: CloudActionBaseOptions 
 export async function discussWorkOrderQuestion(opts: CloudActionBaseOptions & {
   readonly workOrderId: string;
   readonly body: string;
+  readonly files?: readonly string[];
   readonly model?: string;
   readonly workerActive?: (id: string) => boolean;
 }) {
@@ -189,6 +190,7 @@ export async function discussWorkOrderQuestion(opts: CloudActionBaseOptions & {
   return await discussWorkOrder({
     workOrder: wo,
     question: opts.body,
+    files: opts.files,
     repoRoot,
     store: ctx.store,
     inbox: ctx.inbox,

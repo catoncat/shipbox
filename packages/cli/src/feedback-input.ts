@@ -32,12 +32,15 @@ export function readReply(args: Record<string, unknown>): AdminReplyInput {
   if (!body) throw new Error('body is required');
   const role = args.role === undefined ? 'agent' : args.role;
   if (role !== 'agent' && role !== 'system') throw new Error("role must be 'agent' or 'system'");
+  const status = args.status !== undefined ? parseFeedbackStatus(args.status) : undefined;
   return {
     body: body.slice(0, 4000), role,
     idempotencyKey: readOptionalString(args.idempotencyKey, 'idempotencyKey'),
     expectedMessageId: readOptionalString(args.expectedMessageId, 'expectedMessageId'),
     author: readOptionalString(args.author, 'author')?.slice(0, 80),
-    status: args.status !== undefined ? parseFeedbackStatus(args.status) : undefined,
+    status,
+    // A question that comes up after closing opens the report again.
+    ...(status === 'needs_info' ? { reopen: true } : {}),
     progressNote: readOptionalNullableString(args.progressNote, 'progressNote', 300),
     quickReplies: readOptionalQuickReplies(args.quickReplies),
     resolvedCommit: readOptionalNullableString(args.resolvedCommit, 'resolvedCommit', 80),

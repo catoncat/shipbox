@@ -101,6 +101,8 @@ export interface AdminReplyInput {
   readonly role?: 'agent' | 'system';
   readonly author?: string;
   readonly status?: FeedbackStatus;
+  /** Let a closed report take this status. */
+  readonly reopen?: boolean;
   readonly progressNote?: string | null;
   readonly quickReplies?: readonly string[];
   readonly resolvedCommit?: string | null;

@@ -3,6 +3,7 @@ import { isClosedFeedbackStatus, isUnconfirmedObservation } from '@shipbox/core'
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { isSplitParent } from './work-order-split-schedule';
 import { DAEMON_REPLY_AUTHOR, OWNER_REPLY_AUTHOR, type InboxAdminClient } from './inbox-client';
+import { reopenForAnswer } from './requirement-handoff';
 import { emitSelfHealIncident } from './self-heal';
 import { applyReportedStatus, canCloudStatusOverwriteLocal, collectWorkOrderThreadIds, resolveCloudClosure, resolveCloudClosureCommit, sameExecution } from './work-order-state';
 import { verifyExternalCommitResolution } from './external-resolution';
@@ -30,7 +31,7 @@ export interface PluginBusOptions {
   readonly execCmd?: ExecCmdFn;
   readonly resolveRepoRoot?: (appId: string) => string | null;
   readonly resolveDeploymentCheck?: (appId: string) => string | null;
-  readonly inbox?: Pick<InboxAdminClient, 'getFeedback'> | null;
+  readonly inbox?: InboxAdminClient | null;
   readonly onIncident?: SelfHealIncidentHandler;
 }
 
@@ -115,7 +116,7 @@ export class PluginBus {
     // Our own reply event can precede HTTP 201. Its sender records the outcome.
     if (dryRun || (reply && (payload.author === DAEMON_REPLY_AUTHOR || payload.author === OWNER_REPLY_AUTHOR))) return ignored;
     const wo = store.findOpenWorkOrderForThread(ev.appId, threadId);
-    if (!wo) return ignored;
+    if (!wo) return reply && payload.role === 'agent' && payload.status === 'needs_info' ? this.reopenAsked(ev, ignored) : ignored;
     const mapped = mapFeedbackToWorkOrderStatus(payload.status);
     const children = store.listChildWorkOrders(wo.id);
     if (!reply && payload.kind === 'requirement' && isSplitParent(store, wo, children)) return 'ignored:split_parent';
@@ -165,6 +166,23 @@ export class PluginBus {
     const updated = applyReportedStatus(store, wo, target, 'cloud_resolved', undefined, undefined, verified);
     if (target === 'shipped') await this.notifyShipped(updated);
     return target === 'shipped' ? 'shipped' : `synced:${target}`;
+  }
+
+  /** Someone asked the reporter a question about finished work, from the CLI or MCP. */
+  private async reopenAsked({ appId, threadId }: DaemonEvent, ignored: string): Promise<string> {
+    const { store, logger } = this.ctx;
+    const inbox = this.opts.inbox ?? null;
+    const wo = store.findWorkOrderForThread(appId, threadId);
+    if (!wo || !isTerminalWorkOrderStatus(wo.status) || wo.parentId || collectWorkOrderThreadIds(wo)[0] !== threadId
+      || store.listChildWorkOrders(wo.id).length) return ignored;
+    // A replayed event can predate a later closure.
+    const feedback = await inbox?.getFeedback(threadId);
+    const question = feedback?.messages?.findLast(m => m.role === 'agent');
+    if (!feedback || isClosedFeedbackStatus(feedback.status) || !question || !sameExecution(wo, store.getWorkOrder(wo.id))) return ignored;
+    await reopenForAnswer({
+      store, inbox, logger, flushNow: true, workOrder: wo, threadId, question: { body: question.body, quickReplies: question.quickReplies ?? [] },
+    });
+    return 'synced:needs_info';
   }
 
   private async handle(ev: DaemonEvent): Promise<string | null> {

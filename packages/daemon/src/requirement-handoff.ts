@@ -1,8 +1,9 @@
 import { reporterNote } from '@shipbox/core';
-import { closeWorkOrderAndSyncCloud, type CloseWorkOrderAndSyncCloudOptions } from './cloud-outbox';
+import { closeWorkOrderAndSyncCloud, type CloseWorkOrderAndSyncCloudOptions, type CloudSyncOptions, enqueueCloudSync } from './cloud-outbox';
 import { askOwner, readRequirementBrief } from './requirement-brief';
 import type { WorkOrderRecord } from './types';
 import { resolvePrimaryThreadId } from './work-order-state';
+import { transitionWorkOrder } from './work-order-transitions';
 import type { readWorkerDirectives } from './worker-directives';
 
 export interface RequirementBrief {
@@ -41,4 +42,22 @@ export async function parkForOwner(
     ...(need.userSummary ? { primaryReplyPayload: { body: need.userSummary, status: 'open' as const } } : {}),
   });
   return workOrder;
+}
+
+/**
+ * A question reached the reporter after the order closed. The order waits for the answer.
+ * A requirement becomes feedback, because an answer to a requirement only returns it to the pool.
+ */
+export async function reopenForAnswer(
+  { workOrder: wo, threadId, question, ...sync }: CloudSyncOptions & {
+    readonly workOrder: WorkOrderRecord; readonly threadId: string; readonly question: NonNullable<WorkOrderRecord['pendingQuestion']>;
+  },
+): Promise<WorkOrderRecord> {
+  const saved = transitionWorkOrder(sync.store, {
+    id: wo.id, appId: wo.appId, title: wo.title, track: wo.track, status: 'needs_info', kind: 'feedback', pendingQuestion: question,
+  }, { expectedEpoch: wo.executionEpoch, reopen: true });
+  if (wo.kind === 'requirement') {
+    await enqueueCloudSync({ ...sync, workOrderId: wo.id, threadIds: [threadId], action: 'update_status', payload: { kind: 'feedback' } });
+  }
+  return saved;
 }

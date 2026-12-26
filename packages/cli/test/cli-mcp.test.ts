@@ -142,6 +142,7 @@ test('CLI app binding, MCP clarification, resolution and billing agree on the sa
   expect(ok('close').feedback).toMatchObject({ status: 'resolved', resolvedCommit: 'abc1234', releaseNoteId: 'release-1' });
   expect(store.getFeedback(id)?.status).toBe('resolved');
   expect(await hint()).toBe('');
+  expect((await ctx.json(['feedback', 'reply', id, '--body', '平板是横屏吗？', '--status', 'needs_info'])).feedback.status).toBe('needs_info');
   stop();
   expect(await hint()).toBe('');
 });

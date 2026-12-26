@@ -63,12 +63,12 @@ test('a failed handler interrupts stream consumption before another event can ad
 test('a report linked during a cloud read invalidates the earlier closure decision', async () => {
   using store = new TestStore();
   store.seed('cluster', 'needs_human', { primaryThreadId: 'first', threadIds: ['first', 'second'] });
-  const bus = new PluginBus({ store, plugins: [], logger: silentLogger, inbox: {
+  const bus = new PluginBus({ store, plugins: [], logger: silentLogger, inbox: inbox({
     async getFeedback(id) {
       store.tryLinkThreadToWorkOrder('cluster', 'third');
       return makeFeedback(id, { status: 'resolved' });
     },
-  } });
+  }) });
   const update = { eventType: 'feedback.updated', threadId: 'first', payload: { status: 'resolved' } } as const;
   await bus.enqueue(makeEvent(70, update));
   expect(store.getWorkOrder('cluster')).toMatchObject({ threadIds: ['first', 'second', 'third'], status: 'needs_human' });

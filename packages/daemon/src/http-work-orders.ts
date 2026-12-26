@@ -11,6 +11,7 @@ import {
 } from './http-helpers';
 import { FeedbackChangedError, OWNER_REPLY_AUTHOR, type InboxAdminClient, type InboxStatusUpdateInput } from './inbox-client';
 import { isAgentRunnerKind } from './policy';
+import { reopenForAnswer } from './requirement-handoff';
 import { parseSplitProposal, SplitError } from './work-order-split';
 import { actionBlocker, drainBlocker, type ActionContext } from './work-order-eligibility';
 import type { WorkOrderAction } from './client';
@@ -295,6 +296,13 @@ export function registerWorkOrderActions(
     // A replay acknowledges the original reply without re-closing the order or its linked threads.
     if (receipt.replayed || !mapped || !sameExecution(wo, freshWo)) {
       return c.json({ ok: true, ...receipt, workOrder: freshWo });
+    }
+    if (reopen && mapped.local === 'needs_info') {
+      const workOrder = await reopenForAnswer({
+        store, inbox: patchInbox, logger: deps.logger, flushNow: true, workOrder: freshWo, threadId,
+        question: { body: replyBody, quickReplies: quickReplies ?? [] },
+      });
+      return c.json({ ok: true, ...receipt, workOrder });
     }
     const workerActive = actionContext().workerActive(wo.id);
     const isReqOrder = freshWo.kind === 'requirement' || freshWo.status === 'collected';

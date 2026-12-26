@@ -130,7 +130,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'feedback_reply',
     description:
-      'Send a two-way agent or system reply to a user feedback thread (visible in the user widget "My Feedback" tab), optionally transitioning status (e.g. needs_info for XY clarification) and attaching up to 4 1-tap quickReplies.',
+      'Send a two-way agent or system reply to a user feedback thread (visible in the user widget "My Feedback" tab), optionally transitioning status (e.g. needs_info for XY clarification, which also reopens a closed thread) and attaching up to 4 1-tap quickReplies.',
     inputSchema: {
       type: 'object',
       required: ['id', 'body'],

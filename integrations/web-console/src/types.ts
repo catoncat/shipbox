@@ -44,6 +44,8 @@ export interface Order {
   split: boolean;
   /** 停在哪个没打开自动的环节，对应流程图上的节点。 */
   gate?: Gate;
+  /** 停在一个带推荐的问题上，可以直接按推荐处理。 */
+  advised: boolean;
   can: WorkOrderAction[];
   /** 内容变了才重新读详情。 */
   stamp: string;
@@ -99,6 +101,8 @@ export interface Detail {
   spent: { total?: number; work?: number; wait?: number };
   story: Entry[];
   pendingDiscussion?: { question: string; at: number };
+  /** 需求没说清的地方，AI 最后选了哪种做法。 */
+  decided?: string;
   children: Child[];
   /** 子工单同时处理，不依次处理。 */
   parallel: boolean;

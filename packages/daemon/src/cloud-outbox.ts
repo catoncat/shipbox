@@ -163,7 +163,7 @@ export async function enqueueCloudSync(
 
 export type CloseWorkOrderAndSyncCloudOptions = CloudSyncOptions & (
   | { readonly status: 'shipped'; readonly resolutionKind: ResolutionKind }
-  | { readonly status: 'dropped' | 'collected'; readonly resolutionKind?: never }
+  | { readonly status: 'dropped' | 'needs_human'; readonly resolutionKind?: never }
 ) & {
   readonly workOrder: WorkOrderRecord;
   readonly updateStatusPayload?: InboxStatusUpdateInput | null;
@@ -171,7 +171,7 @@ export type CloseWorkOrderAndSyncCloudOptions = CloudSyncOptions & (
   readonly updateStatusSecondaryOnly?: boolean;
   readonly beforeClose?: () => void;
 } & Partial<Pick<TransitionWorkOrderInput,
-  'kind' | 'track' | 'worktreePath' | 'sessionRef' | 'acpSessionId' | 'accountSlot' | 'workerModel'
+  'nextStep' | 'triageRoute' | 'worktreePath' | 'sessionRef' | 'acpSessionId' | 'accountSlot' | 'workerModel'
   | 'runCostCny' | 'triageSummary' | 'workerSummary' | 'deliveryGit' | 'workerError' | 'updatedAt'>>;
 
 // Persist the terminal fact and every linked thread's outbox entry together. Network I/O follows commit.
@@ -189,8 +189,8 @@ function recordClosure(opts: CloseWorkOrderAndSyncCloudOptions, answeredRun?: Wo
   return store.atomic(() => {
     opts.beforeClose?.();
     const workOrder = transitionWorkOrder(store, {
-      id: workOrderId, appId: current.appId, title: current.title, track: opts.track ?? current.track,
-      status: opts.status, kind: opts.kind, updatedAt: opts.updatedAt,
+      id: workOrderId, appId: current.appId, title: current.title, track: current.track,
+      status: opts.status, nextStep: opts.nextStep, triageRoute: opts.triageRoute, updatedAt: opts.updatedAt,
       resolutionKind: opts.resolutionKind,
       worktreePath: opts.worktreePath, sessionRef: opts.sessionRef, acpSessionId: opts.acpSessionId,
       accountSlot: opts.accountSlot, workerModel: opts.workerModel, runCostCny: opts.runCostCny,

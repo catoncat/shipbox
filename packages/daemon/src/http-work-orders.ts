@@ -152,11 +152,16 @@ export function registerWorkOrderActions(
         });
       }
     }
-    const isReq = wo.kind === 'requirement' || wo.status === 'collected' || wo.status === 'deferred';
-    if (wo.manualControl || isReq || dispatch === false) return c.json(queued);
+    if (wo.manualControl || dispatch === false) return c.json(queued);
     // The note is already saved. An error here would invite a duplicate.
     const waiting = blocker(wo, 'run');
-    if (waiting) return c.json({ ...queued, message: '已记下，暂未派发：' + waiting.message });
+    // `startAnsweredOrders` picks it up after the restart.
+    const startsAfterRestart = waiting?.code === 'daemon_draining';
+    if (startsAfterRestart) store.recordWorkOrderEvent({
+      workOrderId: wo.id, kind: 'resume_requested', fromStatus: wo.status, toStatus: wo.status,
+      model: null, accountSlot: null, costCny: null, acpSessionId: null, summary: 'note', error: null,
+    });
+    if (waiting) return c.json({ ...queued, startsAfterRestart, message: '已记下，暂未派发：' + waiting.message });
     const { started, workOrder } = await deps.onRunAcpWorker(wo.id);
     return c.json({ ok: true, note, running: !started, dispatched: started, delivery: started ? 'dispatched' : 'queued', workOrder });
   });

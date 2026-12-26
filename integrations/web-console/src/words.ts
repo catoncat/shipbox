@@ -44,6 +44,9 @@ export const verbs: Record<WorkOrderAction, { name: string; icon: string; said: 
   drop: { name: '关闭', icon: 'ban', said: '已关闭' },
 };
 
+/** 按钮名，也是发给 AI 的原话。 */
+export const accept = '按推荐处理';
+
 export const partKinds: Record<SplitProposalItem['action'], string> = { spawn_ticket: '子工单', route_to_backlog: '移至需求池', link_existing: '关联已有工单', drop: '已关闭' };
 
 export const phases: Record<Exclude<WorkerLivePhase, 'queued'>, string> = {

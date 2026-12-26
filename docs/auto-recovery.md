@@ -4,7 +4,7 @@
 
 Shipbox is a pipeline. An ordinary work order should end in a delivery, a reply or a closure without a person pressing retry. A merge conflict, an unfinished review or an interrupted deployment is work for the pipeline. If it cannot finish, Shipbox or its environment is broken, and that is what the owner should see.
 
-Only requirements need the owner's decision. A change that affects who can see which data, or how money is counted, always becomes a requirement.
+A worker settles what a request leaves open and says what it chose. It stops for the owner only when someone would see or operate data they cannot today, when real payments or pay would change, or when an operation on real data cannot be undone. The order then waits with one question and a recommendation, and the owner's answer starts it again.
 
 `dispatch.autoRecover` turns this on, per app, and is off by default. With it off, an order stops where it stopped before. `allowAutoShip` still decides whether anything is delivered.
 
@@ -28,7 +28,7 @@ Only requirements need the owner's decision. A change that affects who can see w
 | Deployment unknown and no `deploymentCheckCommand` | Stop. Nothing can prove which version is live | 0 |
 | The environment refuses (permission, disk) | Stop | 0 |
 | The worker proposed a split | Apply it | 1 |
-| The worker needs a product decision | Move the order to requirements with the question and the options | – |
+| The worker needs one of these decisions | Wait with the question and a recommendation. Commits stay on the branch | – |
 
 Waiting doubles after each attempt for the same cause, up to two hours. Six automatic runs that were not just waiting end the chain. So does the cost limit below. Any action by a person starts a new chain.
 
@@ -55,7 +55,7 @@ Each row is something recovery could make worse, and the rule that prevents it.
 | **Repeating a run every few seconds because a person's note is still unread** | The note asks for another run only if it arrived during the last one, and never while a service is missing. Otherwise the failure keeps its own wait and limit, and the next run reads the note |
 | **Losing earlier changes in a rebuild** | Uncommitted files are committed first and the old tip is kept as a Git ref in the same repository. If that fails, there is no rebuild |
 | **Overwriting a person's edits** | If the worktree or its branch changed more than a minute after the last run ended, recovery leaves the order alone until a person acts |
-| **Settling a business rule without the owner** | Repair and rebuild prompts forbid it and ask for `defer`, which moves the order to requirements. The independent review still runs on every candidate |
+| **Settling a business rule without the owner** | Every worker prompt lists the decisions that belong to the owner and asks for `defer`, which stops the order with one question. The independent review still runs on every candidate |
 | **Arguing a real finding away** | The worker may dispute a finding once per commit. The reviewer decides again from the code. An unfinished review never counts as a pass |
 | **Repeating work outside the repository** | Every automatic run is told to check what earlier runs already did. A rebuild also lists how they ended |
 | **Disturbing the reporter** | Automatic runs do not touch the feedback status or post messages when they start. Results are sent as before |

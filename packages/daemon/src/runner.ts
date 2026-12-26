@@ -40,7 +40,7 @@ import {
 } from './inbox-actions';
 import { getPendingDiscussion, isDiscussionActive } from './investigate';
 import {
-  attachWorkOrderRex, forwardOperatorNoteToRex, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, triggerWorkOrderAcpWorker,
+  attachWorkOrderRex, forwardOperatorNoteToRex, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, startAnsweredOrders, triggerWorkOrderAcpWorker,
 } from './work-order-actions';
 
 export {
@@ -203,7 +203,11 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   });
   const reconciler = new DaemonReconciler({
     // Work that already started goes first.
-    recover: async () => { await recovery.runOnce(); await checks.runOnce(); },
+    recover: async () => {
+      if (!stopping && !restart) await startAnsweredOrders({ ...local, inbox, workerManager });
+      await recovery.runOnce();
+      await checks.runOnce();
+    },
     followIntake: () => followIntake({ ...shared, store, logger, appId, triagePool, resumeQueuedWorkOrder, onIncident }),
     allowIntake: app => {
       const p = resolvePolicy(app);

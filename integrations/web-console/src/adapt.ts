@@ -54,7 +54,7 @@ interface Standing { state: State; label: string; now?: string; gate?: Gate; not
 function standing(i: InboxItem, fault: Fault | undefined): Standing {
   const live = i.liveProgress;
   const judged = unjudged(i.triageReason) ? '' : original(i.triageReason);
-  const held = (gate: Gate, note = judged): Standing => ({ state: 'held', label: gates[gate].label, now: gates[gate].note, gate, note });
+  const held = (gate: Gate, note = judged): Standing => ({ state: 'held', label: gates[gate].label, now: gate === 'owner' ? '' : gates[gate].note, gate, note });
   if (i.status === 'shipped') {
     const summary = resultOf(i.workerSummary);
     const cloudNote = original(i.cloudResolutionNote?.replace(/^已上线[:：]\s*/, ''));
@@ -78,7 +78,7 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   if (i.status === 'triaging') return { state: 'run', label: '分诊中' };
   if (i.status === 'in_progress' || i.status === 'verifying') return { state: 'run', label: '开发中' };
   if (i.status === 'queued') return { state: 'queue', label: '排队中', now: live?.queueReason === 'project_limit' ? '项目并行数已满' : '' };
-  if (i.status === 'needs_info') return { state: 'reply', label: '待补充', now: text(i.pendingQuestion?.body), note: i.pendingQuestion ? '' : original(i.nextStep?.issue ?? i.cloudProgressNote) };
+  if (i.status === 'needs_info') return { state: 'reply', label: '待补充', now: text(i.pendingQuestion?.body) || (i.nextStep?.kind === 'question' ? original(i.nextStep.issue) : ''), note: i.pendingQuestion || i.nextStep?.kind === 'question' ? '' : original(i.nextStep?.issue ?? i.cloudProgressNote) };
   if (i.status === 'deferred') return { state: 'later', label: '已搁置', now: text(i.deferReason) };
   if (fault) return { state: fault.state === 'stopped' ? 'stuck' : 'heal', label: causes[i.issue?.code ?? 'failed'][1], now: fault.text };
   if (i.nextStep?.kind === 'retry') return { state: 'heal', label: '待重试', now: recovering.waiting, note: original(i.nextStep.issue) };
@@ -103,7 +103,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   const live = !!i.liveProgress && i.liveProgress.phase !== 'queued';
   return {
     id: i.workOrderId, title: i.title, app: i.appId, source: sourceOf(i), person: i.author ?? i.contributors[0], stage: stageAt[i.stage],
-    state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, note: note || undefined, at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
+    state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, advised: gate === 'owner' && i.nextStep?.kind === 'owner', note: note || undefined, at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),
   };
 }
@@ -122,7 +122,7 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
     title: checks ? '检查未通过' : causes[f.cause][0],
     text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : manual ? '自动恢复未开启' : '',
     error: reason(f.message), due: ms(f.nextAt) || undefined, orders: f.orders.map(o => o.id), apart,
-    fix: !stopped ? undefined : uncertain ? { node: 'ship', name: '设置查询命令' } : stop === 'budget' ? { node: 'heal', name: '调整费用上限' } : manual ? { node: 'heal', name: '开启自动恢复' } : undefined,
+    fix: !stopped ? undefined : uncertain ? { node: 'ship', name: '设置查询命令' } : stop === 'budget' ? { node: 'heal', name: '调整费用上限' } : manual ? { node: 'heal', name: '自动恢复设置' } : undefined,
   };
 }
 
@@ -228,6 +228,7 @@ export function toDetail(r: OrderResponse): Detail {
     story: storyOf(r),
     pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
     blocked: r.actions.flatMap(a => a.blocked && a.blocked.code !== 'not_applicable' ? [{ name: a.action, why: refusalOf(a.blocked) }] : []),
+    decided: r.rounds.findLast(x => x.decided)?.decided ?? undefined,
     children: r.splitChildren.map((c): Child => { const [state, label] = childState(c); return { id: c.id, seq: c.childSeq ?? 0, title: c.title, state, label, paths: [...c.scopePaths ?? []] }; }).sort((a, b) => a.seq - b.seq),
     parallel: wo.splitMode === 'parallel', plan: partsOf(wo),
     facts: [

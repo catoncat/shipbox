@@ -18,13 +18,15 @@ const tones: Record<State, Tone> = { run: 'run', hand: 'run', queue: 'quiet', he
 export const shipped = (o: Order) => o.label === '已上线'
 export const toneOf = (o: Order): Tone => (shipped(o) ? 'done' : tones[o.state])
 
-const orderMenu: WorkOrderAction[] = ['split', 'run', 'handback', 'ship', 'triage', 'takeover', 'unsplit', 'to_requirement', 'wake', 'defer', 'close', 'cancel', 'drop']
-const needMenu: WorkOrderAction[] = ['digest', 'research', 'check', 'follow_up', 'to_feedback', 'wake', 'defer', 'drop']
+const orderMenu: WorkOrderAction[] = ['split', 'run', 'handback', 'ship', 'triage', 'takeover', 'unsplit', 'to_requirement', 'close', 'cancel', 'drop']
+const needMenu: WorkOrderAction[] = ['digest', 'follow_up', 'drop']
 /** 能做什么由守护进程说了算，这里只排顺序。说话另有输入框。 */
-export const menuFor = (o: Order) => orderMenu.filter((name) => o.can.includes(name))
+export const menuFor = (o: Order) => orderMenu.filter((name) => o.can.includes(name) && !idle(o, name))
+/** 守护进程允许、但在这一步点了没有意义的操作：有问题待答时不回答就继续，开发过再分诊，还没有改动就上线。 */
+const idle = (o: Order, name: WorkOrderAction) => name === 'run' ? o.advised : name === 'triage' ? o.round > 0 : name === 'ship' && o.stage < stages.indexOf('检查')
 export const menuForNeed = (n: Need) => needMenu.filter((name) => n.can.includes(name))
 export const verbFor = (o: Order, name: WorkOrderAction) =>
-  name !== 'run' ? verbs[name].name : o.state === 'done' ? '返工' : o.state === 'reply' ? '直接开始' : o.state === 'held' ? '开始处理' : o.fault ? '重试此工单' : verbs.run.name
+  name !== 'run' ? verbs[name].name : o.state === 'done' ? '返工' : o.fault ? '重试此工单' : o.state === 'reply' ? '跳过补充，开始处理' : o.round ? verbs.run.name : '开始处理'
 
 /** 走到哪一步，由所在环节和状态推出来。没有单独核实过的单，核实那一格空着。 */
 export function showRail(o: Order): boolean {
@@ -67,7 +69,7 @@ interface Notice { text: string; fail?: boolean; follow?: string; busy?: boolean
 interface Read<T> { item?: T; error?: string }
 const phone = matchMedia('(width < 44rem)')
 const urgency: State[] = ['run', 'hand', 'queue', 'stuck', 'heal', 'held', 'reply', 'later', 'done']
-const slow = new Set<WorkOrderAction>(['digest', 'research', 'check', 'triage', 'ship'])
+const slow = new Set<WorkOrderAction>(['digest', 'triage', 'ship'])
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
 const read = async <T,>(work: Promise<T>): Promise<Read<T>> => { try { return { item: await work } } catch (error) { return { error: messageOf(error) } } }
 const nothing: Snapshot = { orders: [], faults: [], needs: [], apps: [], health: { version: '', connected: false, draining: false, healing: false } }
@@ -175,15 +177,18 @@ function createConsole() {
   const send = action(function* (id: string, name: WorkOrderAction, text?: string, files?: File[]): Generator<Promise<string | undefined>, string | undefined, string | undefined> {
     setBoard((b) => {
       const order = b.orders.find((o) => o.id === id)
-      if (order) Object.assign(order, api.effect(name))
+      // 写给停着的工单的话会让它开始。
+      if (order) Object.assign(order, api.effect(name === 'note' && ['held', 'reply', 'later', 'done'].includes(order.state) ? 'run' : name))
     })
     const told = yield api.act(id, name, text, files)
     void refresh(board)
     return told
   })
   async function run(id: string, name: WorkOrderAction, text?: string, files?: File[]) {
+    // 需求开始开发后会离开需求池，提示里给出去处。
+    const follow = name === 'note' && untrack(place) === 'needs' ? id : undefined
     setBusy((b) => ({ ...b, [id]: name }))
-    const ok = await attempt(() => send(id, name, text, files), { text: verbs[name].said }, name === 'ship' ? '上线中' : slow.has(name) ? 'AI 处理中' : undefined)
+    const ok = await attempt(() => send(id, name, text, files), { text: verbs[name].said, follow }, name === 'ship' ? '上线中' : slow.has(name) ? 'AI 处理中' : undefined)
     setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }
@@ -286,7 +291,7 @@ function createConsole() {
   })
 
   return {
-    place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.needs.filter((n) => n.state === 'ask').length, need, needOpen, start, create, leads, review,
+    place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.orders.filter((o) => o.gate === 'owner').length, need, needOpen, start, create, leads, review,
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
     open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now, installer,

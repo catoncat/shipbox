@@ -2,7 +2,6 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
 import { readDeploymentReceipt } from './deployment-receipt';
-import { PRODUCT_DECISION_RULE } from './deploy-repair';
 import { errMsg } from './env';
 import { defaultExecCmd } from './exec';
 import type { AcpWorkerManager } from './plugin-acp-worker';
@@ -17,6 +16,7 @@ import { liveRevisionMatch } from './ship-execute';
 import type { DispatchPolicyConfig, ResolvedDaemonPolicy, SelfHealIncident, WorkOrderRecord } from './types';
 import { shipWorkOrderAction, splitWorkOrderAction, triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
 import { readWorkOrderCycleHistory, sameExecution } from './work-order-state';
+import { OWNER_DECISION_RULE } from './worker-protocol';
 import { Git, resolveLatestMainTarget, sanitizeWorktreeBranch } from './worktree';
 
 const MINUTE = 60_000;
@@ -345,7 +345,7 @@ function recoveryPrompt(note: string, earlier: readonly string[]) {
     earlier.length > 1 && `之前几次的结果：\n${[...new Set(earlier)].map(line => '- ' + line).join('\n')}`,
     '先核对 git status、分支上的提交、还在运行的检查，以及之前已经对外执行的操作（数据迁移、发送消息、创建资源）。已经做过的不要重复执行。',
     earlier.length ? '' : '保留已有成果，只做没完成的部分。',
-    PRODUCT_DECISION_RULE,
+    OWNER_DECISION_RULE,
   ].filter(Boolean).join('\n');
 }
 

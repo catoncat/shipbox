@@ -1,7 +1,8 @@
 import { reporterNote } from '@shipbox/core';
 import { closeWorkOrderAndSyncCloud, type CloseWorkOrderAndSyncCloudOptions } from './cloud-outbox';
-import { askOwner } from './requirement-brief';
+import { askOwner, readRequirementBrief } from './requirement-brief';
 import type { WorkOrderRecord } from './types';
+import { resolvePrimaryThreadId } from './work-order-state';
 import type { readWorkerDirectives } from './worker-directives';
 
 export interface RequirementBrief {
@@ -20,18 +21,23 @@ type Directives = Pick<ReturnType<typeof readWorkerDirectives>, 'question' | 'de
 export const requirementFrom = ({ question, defer }: Directives): RequirementBrief | null =>
   defer ?? (question ? { brief: `需要先确认：${question.body}` } : null);
 
-/** Hand the order to the owner as a requirement. Any commits stay on its branch. */
-export async function collectRequirement(
-  opts: Omit<Extract<CloseWorkOrderAndSyncCloudOptions, { status: 'dropped' | 'collected' }>, 'status'>, need: RequirementBrief,
+/**
+ * Stop the order with one question for the owner. It stays an open order, and any commits stay on its branch.
+ * Only the owner moves an order to the requirements pool.
+ */
+export async function parkForOwner(
+  opts: Omit<Extract<CloseWorkOrderAndSyncCloudOptions, { status: 'dropped' | 'needs_human' }>, 'status' | 'nextStep'>, need: RequirementBrief,
 ): Promise<WorkOrderRecord> {
   const nowIso = new Date().toISOString();
   const brief = askOwner(need.brief);
+  const threadId = resolvePrimaryThreadId(opts.workOrder);
   const { workOrder } = await closeWorkOrderAndSyncCloud({
-    ...opts, status: 'collected', kind: 'requirement', track: 'C', updatedAt: nowIso, triageSummary: brief,
-    updateStatusPayload: {
-      kind: 'requirement', status: 'open', aiSummary: brief, digestUpdatedAt: nowIso,
-      ...(need.topic ? { topic: need.topic } : {}), progressNote: reporterNote('requirementSaved'),
+    ...opts, status: 'needs_human', updatedAt: nowIso, triageSummary: brief, triageRoute: 'needs_human',
+    nextStep: {
+      kind: 'owner', issue: readRequirementBrief(brief).question!, since: nowIso,
+      messageId: (threadId && opts.store.lastThreadMessageId(opts.workOrder.id, threadId)) ?? '',
     },
+    updateStatusPayload: { status: 'open', progressNote: reporterNote('intakeOwner') },
     ...(need.userSummary ? { primaryReplyPayload: { body: need.userSummary, status: 'open' as const } } : {}),
   });
   return workOrder;

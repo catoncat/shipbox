@@ -137,6 +137,7 @@ function recordFact(
     : kind === 'shipped' && resolutionNote !== undefined ? resolutionNote
     : kind === 'shipped' || kind === 'ready_review' ? extractConciseResolution(saved.workerSummary)
     : kind === 'created' ? saved.triageReason || saved.title
+    : kind === 'owner_asked' ? saved.nextStep?.issue
     : kind === 'needs_info' || kind === 'reopened' || kind === 'followup_started' ? saved.triageReason : null;
   store.recordWorkOrderEvent({
     runId: run?.runId, resolutionKind: kind === 'shipped' ? saved.resolutionKind : null,
@@ -144,10 +145,16 @@ function recordFact(
     model: run ? run.model : source.workerModel ?? source.triageModel,
     accountSlot: run ? run.accountSlot : source.accountSlot,
     acpSessionId: run ? run.acpSessionId : source.acpSessionId,
-    costCny, summary: clipHistoryText(summary, 240),
+    costCny, summary: clipHistoryText(summary, kind === 'owner_asked' ? 900 : 240),
     error: kind === 'run_failed' || kind === 'ship_failed' ? clipHistoryText(saved.workerError, 240) : null,
     createdAt: kind === 'created' ? saved.createdAt : saved.updatedAt,
   });
+}
+
+/** Each new question for the owner counts once, whoever asks it. */
+function recordQuestion(store: DaemonStoreApi, before: WorkOrderRecord | null, saved: WorkOrderRecord): void {
+  if (saved.nextStep?.kind !== 'owner' || (before?.nextStep?.kind === 'owner' && before.nextStep.issue === saved.nextStep.issue)) return;
+  recordFact(store, 'owner_asked', before, saved, null);
 }
 
 // Some older orders have only a terminal row. Keep its timestamp before a
@@ -384,6 +391,7 @@ function transitionWorkOrderAtomic(
     if (!current) recordFact(store, 'created', null, saved, null);
     const kind = transitionFact(current, saved.status, options);
     if (kind) recordFact(store, kind, current, saved, updated, cost, options.resolutionNote);
+    recordQuestion(store, current, saved);
     return saved;
   });
 }
@@ -401,6 +409,7 @@ export function updateWorkOrderMetadata(
     const run = activeRun(store, current);
     const saved = store.upsertWorkOrder({ ...core(current), ...patch });
     syncRun(store, run, saved, patch, delta(saved.workerCostCny, current.workerCostCny));
+    recordQuestion(store, current, saved);
     return saved;
   });
 }

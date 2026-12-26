@@ -263,17 +263,13 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
     if (target.rexRunner === 'pi') args.push('--', prompt);
     else args.push('-i', prompt);
   }
-  try {
-    const { windowId, blockId } = await windows.open(label, args);
-    return {
-      outcome: resume ? 'resumed_acp' : 'spawned_new',
-      rexWindowId: windowId,
-      rexBlockId: blockId,
-      acpSessionId: effectiveAcpSessionId,
-      runner: target.rexRunner,
-      model: target.model || null,
-    };
-  } catch (e) {
-    throw new Error(`rex attach spawn failed ${errMsg(e)}`);
-  }
+  const { windowId, blockId } = await windows.open(label, args);
+  return {
+    outcome: resume ? 'resumed_acp' : 'spawned_new',
+    rexWindowId: windowId,
+    rexBlockId: blockId,
+    acpSessionId: effectiveAcpSessionId,
+    runner: target.rexRunner,
+    model: target.model || null,
+  };
 }

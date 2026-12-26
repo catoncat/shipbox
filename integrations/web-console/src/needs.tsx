@@ -3,7 +3,7 @@ import { Gallery } from './shots'
 import { Discuss, Files, Message, PendingDiscuss } from './story'
 import { AttachButton, AttachedList, createAttachments } from './attach'
 import { clock, menuForNeed, money, since, useConsole } from './state'
-import { verbs } from './words'
+import { accept, verbs } from './words'
 import { AppMenu, Create, SettingsButton } from './shell'
 import type { Need, NeedDetail } from './types'
 import { agentLocator, copyText, Icon, Long, Menu, onSwitch } from './ui'
@@ -42,14 +42,14 @@ function List() {
   )
 }
 
-/** 写一句话发出去。需求支持问 AI 时默认只读查代码。 */
+/** 写一句话发出去。默认按这句话开始开发，也可以只问 AI。 */
 function Say(props: { need: Need; id: string; hint: string; button?: string; allowDiscuss?: boolean; onAsk?: () => void }) {
   const c = useConsole()
   const [text, setText] = createSignal('')
   const isAsking = () => Boolean(c.askingFor(props.need.id) || (c.needDetail()?.id === props.need.id && c.needDetail()?.pendingDiscussion))
   const canDiscuss = () => Boolean(props.allowDiscuss && (props.need.can.includes('discuss') || isAsking()))
-  const [to, setTo] = createSignal<'discuss' | 'note'>(canDiscuss() ? 'discuss' : 'note')
-  onSwitch(() => props.need.id, () => { setText(''); files.clear(); setTo(canDiscuss() ? 'discuss' : 'note') })
+  const [to, setTo] = createSignal<'discuss' | 'note'>('note')
+  onSwitch(() => props.need.id, () => { setText(''); files.clear(); setTo('note') })
   const activeTo = () => (canDiscuss() ? to() : 'note')
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
   const files = createAttachments()
@@ -79,9 +79,9 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
       <AttachedList of={files} />
       <Show when={why()}><p class="danger" role="alert">{why()}</p></Show>
       <Show when={canDiscuss()}>
-        <Menu label="发送对象" class="target" side="up" trigger={<>{activeTo() === 'discuss' ? '问 AI' : '补充说明'}<Icon name="updown" size={12} /></>}>
+        <Menu label="发送对象" class="target" side="up" trigger={<>{activeTo() === 'discuss' ? '问 AI' : verbs.develop.name}<Icon name="updown" size={12} /></>}>
           <button type="button" class="item" data-close onClick={() => setTo('discuss')}><span>问 AI<small>只读代码，仅负责人可见</small></span><Show when={activeTo() === 'discuss'}><Icon name="check" size={16} /></Show></button>
-          <button type="button" class="item" data-close onClick={() => setTo('note')}><span>补充说明<small>开工时一并交给 AI</small></span><Show when={activeTo() === 'note'}><Icon name="check" size={16} /></Show></button>
+          <button type="button" class="item" data-close onClick={() => setTo('note')}><span>{verbs.develop.name}<small>发送后开始</small></span><Show when={activeTo() === 'note'}><Icon name="check" size={16} /></Show></button>
         </Menu>
       </Show>
       <input id={props.id} autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
@@ -114,13 +114,13 @@ function Paper(props: { need: Need }) {
   const c = useConsole()
   const n = () => props.need
   const detail = () => { const d = c.needDetail(); return d?.id === n().id ? d : undefined }
-  const thinking = () => { const name = c.busy()[n().id]; return name === 'digest' || name === 'research' || name === 'check' ? name : undefined }
+  const thinking = () => { const name = c.busy()[n().id]; return name === 'digest' ? name : undefined }
   return (
     <div class="paper">
-      <Show when={thinking()}>{(name) => <p class="typing"><i class="spin" />{name() === 'digest' ? 'AI 整理中' : name() === 'research' ? 'AI 调研中' : 'AI 核实中'}</p>}</Show>
+      <Show when={thinking()}><p class="typing"><i class="spin" />AI 整理中</p></Show>
       <Show when={n().state === 'ask'}>
         <section class="asks"><h2>待确认问题</h2>
-          <div class="ask"><p class="lines">{n().question}</p><Say need={n()} id="answer" hint="输入决定" button="提交" /></div>
+          <div class="ask"><p class="lines">{n().question}</p><div class="acts"><button type="button" class="primary" disabled={!!c.busy()[n().id]} onClick={() => c.run(n().id, 'note', accept)}>{accept}</button></div><Say need={n()} id="answer" hint="输入决定" button="提交" /></div>
         </section>
       </Show>
       <Show when={n().goal}><section><h2>需求说明</h2><Long text={n().goal} /></section></Show>
@@ -168,15 +168,10 @@ function Desk(props: { need: Need }) {
             {(name) => <button type="button" class={['item', { danger: name === 'drop' }]} data-close onClick={() => c.run(props.need.id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbs[name].name}</span></button>}
           </For>
         </Menu>
-        <Show when={props.need.state === 'ask'} fallback={<button type="button" class="primary" disabled={!ready()} onClick={() => c.start(props.need)}>{verbs.develop.name}</button>}>
-          <Menu label={verbs.develop.name} class="plain" trigger={verbs.develop.name}>
-            <p class="menu-note">问题尚未回答，将由 AI 决定</p>
-            <button type="button" class="primary wide" data-close disabled={!ready()} onClick={() => c.start(props.need)}>仍然开始</button>
-          </Menu>
-        </Show>
+        <Show when={props.need.state !== 'ask'}><button type="button" class="primary" disabled={!ready()} onClick={() => c.start(props.need)}>{verbs.develop.name}</button></Show>
       </header>
       <div class="scroll" ref={(el) => { scroller = el }}><Paper need={props.need} /></div>
-      <Show when={props.need.state !== 'ask'}><footer><Say need={props.need} id="tell" hint="补充说明" allowDiscuss onAsk={scrollBottom} /></footer></Show>
+      <Show when={props.need.state !== 'ask'}><footer><Say need={props.need} id="tell" hint="补充要求并开始开发" allowDiscuss onAsk={scrollBottom} /></footer></Show>
     </main>
   )
 }

@@ -5,6 +5,11 @@ import { AcpRpcClient } from '../src/acp-client';
 import { startOperatorNotePump } from '../src/operator-note-pump';
 import { saveDaemonLocalConfig } from '../src/policy';
 import { attachWorkOrderRex, forwardOperatorNoteToRex } from '../src/runner';
+import { startAnsweredOrders } from '../src/work-order-actions';
+import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
+import type { AcpWorkerManager } from '../src/plugin-acp-worker';
+import type { InboxStatusUpdateInput } from '../src/inbox-client';
+import type { WorkOrderRecord } from '../src/types';
 import type { ExecCmdFn } from '../src/exec';
 import { createTestHarness } from './helpers';
 import { mockAcp } from './mock-acp';
@@ -77,6 +82,8 @@ test('operator notes reopen shipped work once, then reach the owning Rex block w
   store.seed('req', 'collected', { kind: 'requirement' });
   store.seed('running', 'in_progress');
   store.seed('idle', 'shipped');
+  store.seed('parked', 'needs_human');
+  store.seed('shelved', 'deferred');
   const dispatched: string[] = [];
   using api = controlApi(store, {
     isWorkerActive: id => id === 'running',
@@ -89,7 +96,9 @@ test('operator notes reopen shipped work once, then reach the owning Rex block w
   const note = async (id: string, body: string) => (await api.post(`work-orders/${id}/notes`, { body })).data;
   expect(await note('idle', '重新核对')).toMatchObject({ delivery: 'dispatched', workOrder: { status: 'queued' } });
   expect(await note('running', '检查权限')).toMatchObject({ delivery: 'queued', running: true });
-  expect(await note('req', '收集意见')).toMatchObject({ delivery: 'queued', running: false });
+  expect(await note('req', '按推荐做')).toMatchObject({ delivery: 'dispatched', workOrder: { status: 'queued' } });
+  expect(await note('parked', '按推荐做')).toMatchObject({ delivery: 'dispatched' });
+  expect(await note('shelved', '现在做吧')).toMatchObject({ delivery: 'dispatched' });
   expect(await note('manual', '单个删除')).toMatchObject({ delivery: 'queued', running: false });
 
   expect((await attachWorkOrderRex({ ...opts, workOrderId: 'manual' })).outcome).toBe('resumed_acp');
@@ -107,5 +116,63 @@ test('operator notes reopen shipped work once, then reach the owning Rex block w
   expect(send?.at(-1)).toContain('直接执行');
   expect(store.operatorNotes.pending('manual')).toHaveLength(0);
   expect(reopened).toEqual(['fb', 'fb']);
-  expect(dispatched).toEqual(['idle']);
+  expect(dispatched).toEqual(['idle', 'req', 'parked', 'shelved']);
+});
+
+test('an answer given while the daemon drains starts the order once afterwards, as ordinary work', async () => {
+  using store = new TestStore();
+  const homeDir = harness.makeTempDir('answered');
+  const configPath = path.join(homeDir, '.config/shipbox/daemon.json');
+  saveDaemonLocalConfig({ repoPaths: { 'shop-web': homeDir } }, configPath);
+  let draining = true;
+  using api = controlApi(store, { getRuntimeState: () => ({ sseConnected: true, startedAtMs: Date.now(), lastEventAt: null, draining }) });
+  store.seed('answered', 'collected', { kind: 'requirement', track: 'C', threadIds: ['fb'], primaryThreadId: 'fb' });
+  store.seed('silent', 'needs_human');
+  store.seed('fault', 'needs_human', { workerError: '上线待核实' });
+  expect((await api.post('work-orders/answered/notes', { body: '按推荐处理' })).data).toMatchObject({ dispatched: false, startsAfterRestart: true });
+  store.operatorNotes.add('silent', '先记一笔');
+  // The owner resumed this fault together with others. Recovery has to check the deployment before anything runs.
+  store.operatorNotes.add('fault', '之前的说明');
+  store.recordWorkOrderEvent({
+    workOrderId: 'fault', kind: 'resume_requested', fromStatus: 'needs_human', toStatus: 'needs_human',
+    model: null, accountSlot: null, costCny: null, acpSessionId: null, summary: null, error: null,
+  });
+  draining = false;
+
+  const changes: InboxStatusUpdateInput[] = [];
+  const workerManager = {
+    isRunning: () => false,
+    runWorkOrder: async (wo: WorkOrderRecord) => ({ outcome: 'started', workOrder: claimWorkOrderExecution(store, wo.id, { ownerKind: 'sidecar', trigger: 'manual', expectedEpoch: wo.executionEpoch }) }),
+  } as unknown as AcpWorkerManager;
+  const opts = {
+    store, homeDir, workerManager, logger: silentLogger,
+    inbox: inbox({ updateFeedbackStatus: async (_, input) => { changes.push(input); return true; } }),
+  };
+  expect(await startAnsweredOrders(opts)).toEqual(['answered']);
+  expect(store.getWorkOrder('answered')).toMatchObject({ kind: 'feedback', track: 'B' });
+  expect(changes).toContainEqual({ kind: 'feedback' });
+  expect(await startAnsweredOrders(opts)).toEqual([]);
+});
+
+test('the week counts each question once, and an answer reaches later orders of the same app', () => {
+  using store = new TestStore();
+  const ask = (id: string, issue: string, at: string, appId = 'shop-web') => transitionWorkOrder(store, {
+    id, appId, title: id, track: 'B', status: 'needs_human', updatedAt: at, nextStep: { kind: 'owner', issue, since: at, messageId: '' },
+  });
+  ask('a', '店员能看成本价吗？推荐不能。', '2026-12-20T01:00:00.000Z');
+  ask('a', '店员能看成本价吗？推荐不能。', '2026-12-20T01:05:00.000Z');
+  ask('b', '提成按实收算吗？推荐是。', '2026-12-20T02:00:00.000Z');
+  ask('c', '还没回答', '2026-12-20T03:00:00.000Z');
+  ask('d', '别的项目', '2026-12-20T03:00:00.000Z', 'other');
+  store.operatorNotes.add('a', '更早的话', '2026-12-20T00:00:00.000Z');
+  store.operatorNotes.add('a', '按推荐处理', '2026-12-20T04:00:00.000Z');
+  store.operatorNotes.add('b', '提交人说的', '2026-12-20T04:00:00.000Z', 'fb');
+  store.operatorNotes.add('b', '不，按定金算', '2026-12-20T05:00:00.000Z');
+  store.operatorNotes.add('d', '按推荐处理', '2026-12-20T05:00:00.000Z');
+  expect(store.runs.ownerLoadSince('2026-12-20T00:30:00.000Z', 'shop-web')).toMatchObject({ asked: 3, accepted: 1, decided: 0 });
+  expect(store.runs.ownerLoadSince('2026-12-20T01:30:00.000Z')).toMatchObject({ asked: 3, accepted: 1 });
+  expect(store.runs.ownerAnswers('shop-web')).toEqual([
+    { question: '提成按实收算吗？推荐是。', answer: '不，按定金算' },
+    { question: '店员能看成本价吗？推荐不能。', answer: '按推荐处理' },
+  ]);
 });

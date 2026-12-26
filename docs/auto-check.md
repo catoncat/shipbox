@@ -6,9 +6,9 @@
 
 - It is real: it becomes an ordinary order and a worker starts.
 - It is not real: it is closed, with the evidence.
-- It needs a product decision: it becomes a requirement with the question and the options.
+- It needs the owner: the order stops with one question, the options and a recommendation.
 
-Only requirements wait for the owner. A change that affects who can see which data, or how money is counted, always becomes a requirement.
+The owner is asked in three cases only: someone would see or operate data they cannot today, real payments or pay (salary, commission, performance) would change, or an operation on real data cannot be undone. Anything else that a report leaves open, such as a report definition or a default, is chosen and written into the acceptance condition.
 
 `triage.autoCheck` turns this on, per app, and is off by default. It needs `mode: acp-triage` and `triage.enabled`. With it off, everything waits where it waited before. The existing switches keep their meaning: `autoRunBugfix` (track A) and `autonomousDefault` (track B) decide whether a confirmed order may start a worker, and `allowAutoShip` decides whether the result is delivered. A confirmed order stays parked when its switch is off, and it is not checked again. Once a worker has run, `dispatch.autoRecover` takes over. Without it, a failed worker leaves the order waiting for a person.
 
@@ -21,7 +21,7 @@ These are all the paths by which an input stops before any worker ran.
 | A finding from an agent or an outside assistant is not confirmed yet | Check it |
 | A captured error. Nothing turns it into an order | Check it, see [errors](#errors) |
 | Model triage chose `needs_human`, or `escalate_rex` or `append_rex` without a terminal session to take it | Check it |
-| Triage wanted to start a worker, but a gate stopped it: no acceptance condition, track C, a spreadsheet, a merge target that is not valid, a personal app that does not fit | Check it. The check writes the acceptance condition |
+| Triage wanted to start a worker, but a gate stopped it: no acceptance condition, track C, a merge target that is not valid, a personal app that does not fit | Check it. The check writes the acceptance condition |
 | Triage wanted to start a worker, but `autoRunBugfix` or `autonomousDefault` is off | Check it. The order is confirmed or closed, and still does not start |
 | Triage failed: timeout, quota, unusable answer, a hook that threw | Check it after the existing retry had its turn, 15 minutes |
 | No model triage ran: the `heuristic` engine, `skipTriage`, no session pool | Check it |
@@ -45,7 +45,7 @@ A check is one read-only agent run in a separate copy of the latest main branch.
 | Confirmed | The order gets a title, a summary, an acceptance condition and a track. A finding is confirmed in the inbox. A worker starts |
 | Cannot tell | The same. The worker is told to reproduce the problem first, and may finish without a change |
 | Rejected | A second check runs without seeing the first answer. If it also rejects, the order closes with the evidence. Otherwise the second answer counts |
-| Needs a decision, or the change would affect data access or money | It becomes a requirement with the question, the options and a recommendation |
+| Needs a decision, or the change would widen data access or touch real payments or pay | The order waits with the question, the options and a recommendation. The owner's answer starts a worker |
 | Same problem as an open order | The report is linked to that order |
 
 A rejected report is answered in the inbox. The reporter gets a plain explanation. A finding keeps the file, the line and the quoted code.
@@ -68,10 +68,10 @@ An error is checked after it happened three times. When its order ends, the erro
 | **A wave of old items when the switch is first turned on** | An order or a finding that has waited for more than three days is not picked up. An error must have happened in the last three days. The limits above hold from the first cycle |
 | **Delaying new work** | A check starts only when a worker slot is free and no order is queued. Reports from people go first, then findings, then errors. Recovery goes before all of them |
 | **Overruling a person** | The check compares the order and the conversation before and after. If anything changed, its answer is dropped and it runs again on the new state. Defer, take over, close and move to requirements all end it |
-| **Settling a business rule without the owner** | The check must say whether the change affects access or money. If it points at code for sign-in, permissions or billing, a second check answers the same question. If either says yes, it becomes a requirement, also when the two disagree on everything else. The worker has the same rule |
+| **Settling a business rule without the owner** | The check must say whether the change widens data access or touches real payments or pay. If it points at code for sign-in, permissions or billing, a second check answers the same question. If either says yes, the owner is asked, also when the two disagree on everything else. The worker has the same rule |
 | **Repeating a failed check forever** | Causes outside Shipbox, the same list as in recovery (quota, provider, a dropped connection), wait, doubling up to two hours, and hold back every check on that runner. Any other failure counts, and the third one stops the order and goes to self-heal, as in recovery |
 | **An error that returns after every fix** | See the doubling wait above. A failed fix stays visible, because only a rejected error is marked as resolved for the current release |
-| **A question that nobody answers** | Triage and workers send no question to an agent, a monitor or the error collector. A worker's question becomes a requirement instead. This applies only with `autoCheck` on or to an order that a check started |
+| **A question that nobody answers** | Triage and workers send no question to an agent, a monitor or the error collector. A worker's question goes to the owner instead. This applies only with `autoCheck` on or to an order that a check started |
 | **Disturbing the reporter** | Nothing is sent when a check starts. The reporter hears about the result only |
 
 ### What the guards do not cover

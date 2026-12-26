@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Loading, Show } from 'solid-js'
 import { going, shipped, until, useConsole } from './state'
-import { gates, stages } from './words'
+import { accept, gates, stages } from './words'
 import * as api from './api'
 import { Board } from './shell'
 import { Beads, Table } from './table'
@@ -51,12 +51,14 @@ function Unopened() {
 }
 
 /** 恢复同一个原因的所有工单。 */
+/** 能直接恢复时，恢复是主要操作；不能时先去改设置。 */
+export const stuck = (f: Fault) => f.apart.length === f.orders.length
 export function Resume(props: { fault: Fault; class: string }) {
   const c = useConsole()
   const f = () => props.fault
   const busy = () => f().state === 'trying' || f().state === 'resuming'
   const name = () => (f().state === 'trying' ? '重试中' : f().state === 'resuming' ? '等待执行' : f().state === 'waiting' ? '立即重试' : f().orders.length - f().apart.length > 1 ? '全部恢复' : '恢复')
-  return <button type="button" class={busy() ? 'plain' : props.class} disabled={busy() || f().apart.length === f().orders.length} onClick={() => c.recover(f())}>{name()}</button>
+  return <button type="button" class={busy() ? 'plain' : props.class} disabled={busy() || stuck(f())} onClick={() => c.recover(f())}>{name()}</button>
 }
 
 /** 数量跟在标题后面，右侧只放按钮，每行有没有按钮都对得齐。 */
@@ -75,8 +77,8 @@ function Trouble(props: { fault: Fault; on: boolean; onPick: () => void }) {
         <span><strong>{f().title}<Count n={f().orders.length} /></strong><small>{f().state === 'waiting' && f().due ? `${until(f().due!, c.now())}自动重试` : f().text}</small><Show when={apart()}><small>{apart()}</small></Show></span>
       </button>
       <span class="acts">
-        <Show when={f().fix}>{(fix) => <button type="button" class="primary" onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
-        <Resume fault={f()} class={f().fix || f().state !== 'stopped' ? 'plain' : 'primary'} />
+        <Show when={f().fix}>{(fix) => <button type="button" class={stuck(f()) ? 'primary' : 'plain'} onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
+        <Resume fault={f()} class={stuck(f()) || f().state !== 'stopped' ? 'plain' : 'primary'} />
       </span>
     </li>
   )
@@ -89,13 +91,28 @@ function Now() {
   const stage = () => { const f = filter(); return f && 'stage' in f ? f.stage : undefined }
   const fault = () => { const f = filter(); const id = f && 'fault' in f ? f.fault : undefined; return c.faults().find((x) => x.id === id) }
   const gate = () => { const f = filter(); return f && 'gate' in f ? f.gate : undefined }
-  const held = createMemo(() => (Object.keys(gates) as Gate[]).map((id) => ({ id, apps: c.inApp().filter((o) => o.gate === id).map((o) => o.app) })).filter((g) => g.apps.length))
+  const asks = createMemo(() => c.sorted(c.inApp().filter((o) => o.gate === 'owner')))
+  const held = createMemo(() => (Object.keys(gates) as Gate[]).filter((id) => id !== 'owner').map((id) => ({ id, apps: c.inApp().filter((o) => o.gate === id).map((o) => o.app) })).filter((g) => g.apps.length))
   const list = createMemo(() => c.sorted(c.inApp().filter((o) => going(o)
     && (stage() === undefined || (o.stage === stage() && !o.split)) && (!fault() || o.fault === fault()!.id) && (!gate() || o.gate === gate()))))
   const title = () => (fault() ? fault()!.title : gate() ? gates[gate()!].label : stage() !== undefined ? stages[stage()!] : '进行中')
   return (
     <div class="now-page">
       <Line at={stage()} onPick={(i) => toggle({ stage: i })} />
+      <Show when={asks().length}>
+        <section><h2>{gates.owner.label}</h2>
+          <ul class="troubles"><For each={asks()} keyed={(o) => o.id}>
+            {(o) => (
+              <li class="held">
+                <button type="button" class="about" onClick={() => c.open(o().id)}>
+                  <Icon name="message" size={18} /><span><strong>{o().title}<span class="count">{o().app}</span></strong><small class="question">{o().note ?? o().now}</small></span>
+                </button>
+                <Show when={o().advised && o().can.includes('note')}><span class="acts"><button type="button" class="primary" disabled={!!c.busy()[o().id]} onClick={() => c.run(o().id, 'note', accept)}>{accept}</button></span></Show>
+              </li>
+            )}
+          </For></ul>
+        </section>
+      </Show>
       <Show when={c.faults().length}>
         <section><h2>异常</h2>
           <ul class="troubles"><For each={c.faults()} keyed={(f) => f.id}>{(f) => <Trouble fault={f()} on={fault()?.id === f().id} onPick={() => toggle({ fault: f().id })} />}</For></ul>

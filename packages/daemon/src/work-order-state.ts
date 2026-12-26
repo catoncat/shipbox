@@ -52,7 +52,8 @@ export function canCloudStatusOverwriteLocal(
   if (isTerminalWorkOrderStatus(target)) return true;
   if (current === 'deferred') return false;
   if (kind === 'requirement' && current === 'collected' && target === 'needs_info') return false;
-  if (target === 'in_progress' && (current === 'coordinating' || current === 'verifying' || current === 'ready_review')) return false;
+  // A run sets this itself. Its echo can arrive after the run already stopped with a question.
+  if (target === 'in_progress') return false;
   if (target === 'needs_info' && current === 'verifying') return false;
   return true;
 }

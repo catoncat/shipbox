@@ -163,7 +163,7 @@ export class DaemonReconciler {
       logger?.warn('Cloud status sync failed', { error: errMsg(error) });
       return 0;
     }
-    const pending = new Set(store.listOutbox({ status: 'pending' }).filter(r => r.payload.status).map(r => r.workOrderId));
+    const pending = new Set(store.listOutbox({ status: 'pending' }).filter(r => r.payload.status || r.payload.kind).map(r => r.workOrderId));
     const observedShaCache = new Map<string, string | null>();
     const verify = async (order: WorkOrderRecord, resolvedCommit: string | null | undefined, allowFetch: boolean) =>
       verifyExternalCommitResolution({

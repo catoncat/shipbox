@@ -124,6 +124,28 @@ test('another program can hold a takeover from opening to handback, and Rex cann
   }
 });
 
+test('handing back closes the window when its program can', async () => {
+  using store = new TestStore();
+  const { homeDir, execCmd } = setup();
+  const { host, open } = webTerminals();
+  const closing: HandoffHost = { ...host, connect: (...args) => ({
+    ...host.connect(...args), close: async target => ({ ok: open.delete(target.blockId) }),
+  }) };
+  const mock = mockAcp(async () => ({ text: 'NO_CODE_CHANGE: true\nUSER_SUMMARY: done' }));
+  const workerManager = new AcpWorkerManager({ homeDir, spawnImpl: mock.spawnImpl, agyBin: '/mock/agy' });
+  const id = store.seed('wo_web', 'needs_human', { appId: 'demo', threadIds: ['fb_web'], primaryThreadId: 'fb_web' }).id;
+  const opts = { workOrderId: id, store, homeDir, execCmd, workerManager, logger: silentLogger, handoffHost: closing };
+  try {
+    await attachWorkOrderRex(opts);
+    expect(open.size).toBe(1);
+    expect((await triggerWorkOrderAcpWorker({ ...opts, handback: true })).result?.outcome).toBe('completed');
+    expect(open.size).toBe(0);
+    expect(store.getWorkOrder(id)?.manualControl).toBe(false);
+  } finally {
+    await workerManager.dispose();
+  }
+});
+
 test('requirement talks and self-heal use the same program', async () => {
   using store = new TestStore();
   const { homeDir, repoRoot, execCmd, rexCalls } = setup();

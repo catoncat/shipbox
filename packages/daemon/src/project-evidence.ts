@@ -1,7 +1,5 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { cleanOneLine } from './feedback-media';
-import { relevance, searchTerms } from './work-order-context';
 
 const run = promisify(execFile);
 
@@ -59,51 +57,3 @@ export async function projectIndex(repoRoot: string) {
 }
 
 export type ProjectIndex = Awaited<ReturnType<typeof projectIndex>>;
-
-export async function searchProject(index: ProjectIndex, terms: readonly string[], request = '') {
-  const words = [...new Set(terms.map(t => cleanOneLine(t, 48)).filter(t => /[\p{L}\p{N}]{2}/u.test(t) && !sensitive.test(t)))].slice(0, 6);
-  const query = searchTerms(request);
-  const related = [...query].filter(t => !sensitive.test(t) && t.length <= 48).slice(0, 96);
-  if ((!words.length && !related.length) || !index.files.size) return [];
-  const matches = new Map<string, { score: number; text: string }[]>();
-  // Restrict git grep itself to the approved tree, including literal pathspecs for filenames with glob characters.
-  const files = [...index.files];
-  const batches = [];
-  for (let pos = 0; pos < files.length && words.length; pos += 1200) {
-    batches.push({ batch: files.slice(pos, pos + 1200).filter(f => !related.length || !guide.test(f)), keys: words });
-  }
-  if (related.length) batches.push({ batch: files.filter(f => guide.test(f)), keys: [...words, ...related] });
-  for (const { batch, keys } of batches) {
-    if (!batch.length) continue;
-    const found = await gitGrep(index.repoRoot, ['-n', '-I', '-F', '-i', '--full-name', ...keys.flatMap(w => ['-e', w]), index.sha, '--', ...batch]);
-    if (!found) continue;
-    for (const line of found.split('\n')) {
-      const hit = /^([a-f0-9]+):([^:]+):(\d+):(.*)$/.exec(line);
-      if (!hit || hit[1] !== index.sha) continue;
-      const [, , file, number, raw] = hit;
-      if (!file || !raw || !index.files.has(file) || sensitive.test(raw) || raw.length > 1100) continue;
-      const lower = raw.toLowerCase();
-      const score = words.reduce((sum, w) => lower.includes(w.toLowerCase()) ? sum + Math.min(6, w.length) : sum, 0);
-      const rows = matches.get(file) ?? [];
-      const overlap = query.size ? relevance(query, lower) : 0;
-      if (!score && overlap < 3) continue;
-      rows.push({ score: score + Math.min(12, overlap) + (guide.test(file) ? 3 : 0), text: `${file}:${number} ${cleanOneLine(raw, 290)}` });
-      matches.set(file, rows);
-    }
-  }
-  const rank = (a: { score: number }, b: { score: number }) => b.score - a.score;
-  const hits = [...matches.values()].flatMap(rows => rows.sort(rank).slice(0, 3)).sort(rank).slice(0, 17).map(r => r.text);
-  if (query.size) {
-    // A decision often follows its problem statement on the next line.
-    for (const hit of hits.slice(0, 4)) {
-      const match = /^([^:]+\.md):(\d+) /i.exec(hit);
-      if (!match || !index.files.has(match[1]!)) continue;
-      const next = (await git(index.repoRoot, 'cat-file', 'blob', index.sha + ':' + match[1])).split('\n')[Number(match[2])];
-      const label = match[1] + ':' + (Number(match[2]) + 1) + ' ';
-      if (next?.trim() && next.length <= 1100 && !sensitive.test(next) && !hits.some(h => h.startsWith(label))) {
-        hits.push(label + cleanOneLine(next, 290));
-      }
-    }
-  }
-  return hits;
-}

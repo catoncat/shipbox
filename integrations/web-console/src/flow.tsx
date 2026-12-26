@@ -18,7 +18,7 @@ const nodes: Node[] = [
   { id: 'in', name: '接收', icon: 'inbox', stage: 0, about: '接收反馈，合并重复内容', line: () => '自动合并重复反馈',
     fields: [{ kind: 'flip', key: 'append', name: '沿用已有会话', on: '相同问题的新反馈发送到已打开的会话', off: '每条反馈单独分诊' }], fix: [['收件箱断开', '重新连接后继续接收']] },
   { id: 'check', name: '核实', icon: 'search', stage: 1, about: '对照代码核实报错和线索', line: (r) => (r.checking ? '自动核实' : r.on.autoCheck ? '需开启自动分诊' : '手动核实'), off: (r) => !r.checking,
-    fields: [{ kind: 'flip', key: 'autoCheck', name: '自动核实', on: '属实则开发，不属实则关闭，涉及权限或金额则移至需求池', off: '手动核实' }],
+    fields: [{ kind: 'flip', key: 'autoCheck', name: '自动核实', on: '属实则开发，不属实则关闭，涉及权限或金额则由负责人决定', off: '手动核实' }],
     fix: [['核实失败 3 次', '停止，等待处理'], ['额度不足或网络异常', '稍后重试，不计次数'], ['不属实但缺少代码依据', '由 AI 复现后处理']] },
   { id: 'judge', name: '分诊', icon: 'bulb', stage: 2, about: '确定处理方式和验收标准', line: (r) => (r.on.judge ? nameOf(r, r.pick.triage) : '手动分诊'), off: (r) => !r.on.judge,
     fields: [
@@ -27,7 +27,7 @@ const nodes: Node[] = [
       { kind: 'flip', key: 'answer', name: '自动回复', on: '自动解答用法、追问缺失信息', off: '手动回复' },
       { kind: 'flip', key: 'noise', name: '自动关闭无效反馈', on: '自动关闭误触和测试反馈', off: '手动关闭' },
       { kind: 'flip', key: 'shots', name: '识别截图', on: '分诊时识别截图', off: '仅使用文字' },
-      { kind: 'text', key: 'extra', name: '附加提示词', note: '每次分诊时附加', hint: '例如：金额相关的反馈移至需求池' }], fix: [['分诊超时或无结果', '自动重试 1 次']] },
+      { kind: 'text', key: 'extra', name: '附加提示词', note: '每次分诊时附加', hint: '例如：只改文案的反馈优先处理' }], fix: [['分诊超时或无结果', '自动重试 1 次']] },
   { id: 'fix', name: '开发', icon: 'wrench', stage: 3, about: '在独立的代码目录中开发', line: (r) => `${agents[r.runner]} · 并行 ${r.num.workers}`, off: (r) => !r.on.fixBugs && !r.on.improve,
     fields: [
       { kind: 'flip', key: 'fixBugs', name: '自动修复缺陷', on: '分诊后自动开始', off: '手动开始' },
@@ -50,7 +50,7 @@ const nodes: Node[] = [
       { kind: 'text', key: 'ship', name: '部署命令', note: '合并后执行，留空则使用项目的 deploy 脚本', hint: '例如 bun run deploy' },
       { kind: 'text', key: 'live', name: '版本查询命令', note: '用于确认部署结果', hint: '例如 curl -s https://example.com/version', must: true }],
     fix: [['部署失败', '自动重试，仍失败则由 AI 分析日志'], ['部署中断', '确认未上线后重新部署，无法确认则停止']] },
-  { id: 'need', name: '需求池', icon: 'layers', small: true, about: '需要负责人决定的需求', line: () => '待确认的需求', fields: [], fix: [] },
+  { id: 'need', name: '需求池', icon: 'layers', small: true, about: '负责人暂不开发的需求', line: () => '由负责人开始', fields: [], fix: [] },
   { id: 'split', name: '拆分', icon: 'split', small: true, about: '将可独立验收的内容拆为子工单，按顺序处理', line: (r) => (r.on.recover ? '自动拆分' : '确认后拆分'), off: (r) => !r.on.recover, fields: [], fix: [['前置子工单未完成', '后续子工单等待']] },
   { id: 'reply', name: '回复', icon: 'message', small: true, about: '解答用法，追问缺失信息', line: (r) => (r.on.answer ? '自动回复' : '手动回复'), off: (r) => !r.on.answer, fields: [], fix: [] },
   { id: 'close', name: '关闭', icon: 'ban', small: true, about: '关闭误触和测试反馈', line: (r) => (r.on.noise ? '自动关闭' : '手动关闭'), off: (r) => !r.on.noise, fields: [], fix: [] },
@@ -104,7 +104,7 @@ function plan(width: number, r: Rules): { boxes: Record<string, Box>; wires: Wir
     return { boxes: b, height: 330, pills: [x(0), 0, w, 92], wires: [
       { to: 'in', at: [[cx(b.in!), 94], [cx(b.in!), y - 5]] },
       ...main.slice(1).map((id, i): Wire => ({ to: id, at: [[right(b[main[i]!]!), cy(b[id]!)], [b[id]![0] - 5, cy(b[id]!)]], off: off(id), main: true })),
-      up('judge', 'need'), up('ship', 'tell'), down('check', 'close'), down('judge', 'reply', { off: off('reply') }),
+      up('ship', 'tell'), down('check', 'close'), down('judge', 'reply', { off: off('reply') }),
       { to: 'fix', at: [[right(b.need!), mid], [cx(f) - 16, mid], [cx(f) - 16, y - 5]] }, { to: 'split', both: true, at: [[cx(f) + 16, y - 5], [cx(f) + 16, mid], [b.split![0] - 5, mid]] },
       ...['test', 'merge', 'ship'].map((id) => down(id, 'heal', { faint: true, off: off('heal') })),
       { to: 'fix', faint: true, both: true, off: off('heal'), at: [[cx(f), 257], [cx(f), end(f) + 5]] }
@@ -115,12 +115,12 @@ function plan(width: number, r: Rules): { boxes: Record<string, Box>; wires: Wir
   const b: Record<string, Box> = { close: [sx, 166, sw, 62], reply: [sx, 254, sw, 62], need: [sx, 330, sw, 62], split: [sx, 416, sw, 62], tell: [sx, 722, sw, 62], heal: [0, 820, width, 66] }
   main.forEach((id, i) => { b[id] = [x, ys[i]!, w, h] })
   const across = (id: string, to: string, more: Partial<Wire> = {}): Wire => ({ to, at: [[right(b[id]!), cy(b[to]!)], [b[to]![0] - 5, cy(b[to]!)]], ...more })
-  const j = b.judge!, f = b.fix!, n = b.need!
+  const f = b.fix!, n = b.need!
   return { boxes: b, height: 890, pills: [x, 0, w, 26], wires: [
     { to: 'in', at: [[cx(b.in!), 32], [cx(b.in!), 53]] },
     ...main.slice(1).map((id, i): Wire => ({ to: id, at: [[cx(b[id]!), end(b[main[i]!]!)], [cx(b[id]!), b[id]![1] - 5]], off: off(id), main: true })),
     across('check', 'close'), across('judge', 'reply', { off: off('reply') }), across('fix', 'split', { both: true }), across('ship', 'tell'),
-    { to: 'need', at: [[right(j) - 26, end(j)], [right(j) - 26, cy(n) - 8], [n[0] - 5, cy(n) - 8]] }, { to: 'fix', at: [[n[0], cy(n) + 14], [right(f) - 44, cy(n) + 14], [right(f) - 44, f[1] - 5]] },
+    { to: 'fix', at: [[n[0], cy(n) + 14], [right(f) - 44, cy(n) + 14], [right(f) - 44, f[1] - 5]] },
     { to: 'heal', faint: true, off: off('heal'), at: [[cx(b.ship!), end(b.ship!)], [cx(b.ship!), 815]] }, { to: 'fix', faint: true, off: off('heal'), at: [[6, 820], [6, cy(f)], [f[0] - 5, cy(f)]] }
   ] }
 }

@@ -24,7 +24,6 @@ export interface TriageModelInput {
 }
 
 export interface TriageModelResult {
-  readonly investigation?: { readonly initial: number | null; readonly review: number | null; readonly revision: string };
   readonly verdict: AcpTriageVerdict;
   readonly costCny: number | null;
   readonly model: string;

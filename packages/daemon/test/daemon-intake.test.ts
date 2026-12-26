@@ -6,9 +6,10 @@ import { QuotaExhaustedError } from '../src/execution';
 import { createInboxAdminClient } from '../src/inbox-client';
 import { followIntake, type CheckResult } from '../src/intake-followup';
 import { runSingleFeedbackTriage } from '../src/plugin-acp-triage';
+import { PluginBus } from '../src/plugin-bus';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import type { DaemonEvent, DaemonLocalConfig } from '../src/types';
-import { silentLogger, TestStore, triagePool } from './worker-fixture';
+import { inbox, makeEvent, makeFeedback, report, silentLogger, TestStore, triagePool } from './worker-fixture';
 
 const verify = { route:'needs_human',track:'B',title:'核对报表',reason:'内部数据，未核实',
   nextStep:{kind:'verify',issue:'两项金额是否来自相同时间段',query:{name:'compare',args:{}}},
@@ -51,7 +52,7 @@ async function fixture(collected=false) {
     }),
   };
   return {
-    store, cloud, id, woId, client, options, check,
+    store, cloud, id, woId, client, options, check, events,
     wo:()=>store.getWorkOrder(woId)!,
     messages:()=>cloud.store.getFeedback(id)!.messages!.filter(m=>m.role==='agent'),
     run:(event=events[0]!)=>runSingleFeedbackTriage({...shared,event,...(collected && {continuation:'check' as const})}),
@@ -189,4 +190,45 @@ test('model change resumes only a failed classification once, with no event curs
   await f.follow();
   expect(f.options.calls).toBe(2);
   expect(f.messages()).toHaveLength(0);
+});
+
+test('a late echo of a run that already stopped does not replace the question for the owner', async () => {
+  using store = new TestStore();
+  const nextStep = { kind: 'owner', issue: '店员能看成本价吗？', since: '2026-12-06T12:00:00Z', messageId: 'm' } as const;
+  store.seed('asked', 'needs_human', { threadIds: ['fb_1'], primaryThreadId: 'fb_1', nextStep });
+  const bus = new PluginBus({ store, logger: silentLogger, inbox: inbox(), plugins: [] });
+  await bus.enqueue(makeEvent(1, { eventType: 'feedback.updated', payload: { status: 'in_progress', kind: 'feedback' } }));
+  expect(store.getWorkOrder('asked')).toMatchObject({ status: 'needs_human', nextStep });
+});
+
+test('asking for triage again runs it again, and clear work then starts', async () => {
+  using store = new TestStore();
+  const nextStep = { kind: 'review', issue: '没说是哪个数', since: '2026-12-06T12:00:00Z', messageId: 'm1' } as const;
+  store.seed('wo_fb_1', 'needs_human', { threadIds: ['fb_1'], primaryThreadId: 'fb_1', nextStep });
+  const { decision, workOrder } = await runSingleFeedbackTriage({
+    store, logger: silentLogger, homeDir: process.cwd(), forceWorkOrderId: 'wo_fb_1', allowAutoDispatch: true,
+    event: makeEvent(0, { threadId: 'fb_1' }), loadGlobalConfig: createDefaultGlobalConfig,
+    loadDaemonConfig: () => ({ mode: 'acp-triage', repoPaths: { 'shop-web': process.cwd() }, triage: { enabled: true, engine: 'agy-acp', autoRunBugfix: true, autoReplyNeedsInfo: true, intakeMode: 'live' } }),
+    inbox: inbox({ getFeedback: async id => makeFeedback(id, { source: 'user', messages: [report('m1', '那个数不对')] }) }),
+    triagePool: triagePool(() => ({ text: JSON.stringify({ route: 'auto_acp', track: 'A', title: '实收对不上', reason: '首页实收', acceptance: '两处一致' }) })),
+  });
+  expect(decision).toMatchObject({ route: 'auto_acp', action: 'dispatch' });
+  expect(workOrder).toMatchObject({ status: 'queued', nextStep: null });
+});
+
+test('asking for triage again sends its question to the reporter once, and keeps waiting for the answer', async () => {
+  using f = await fixture();
+  await f.run();
+  expect(f.wo()).toMatchObject({ status: 'needs_human', nextStep: { kind: 'verify' } });
+  f.options.response = ask;
+  const again = () => f.run({ ...f.events[0]!, id: 0 });
+  await again();
+  await f.flush();
+  expect(f.wo().status).toBe('needs_info');
+  const asked = f.messages().filter(m => m.body === ask.replyDraft.body);
+  expect(asked).toHaveLength(1);
+  await again();
+  await f.flush();
+  expect(f.wo().status).toBe('needs_info');
+  expect(f.messages().filter(m => m.body === ask.replyDraft.body)).toHaveLength(1);
 });

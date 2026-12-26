@@ -301,6 +301,8 @@ export type WorkOrderEventKind =
   | 'rex_attached'
   /** A person asked to resume every order with the same fault. Any later event replaces it. */
   | 'resume_requested'
+  | 'owner_asked'
+  | 'decided'
   | 'status_changed'
   | 'check_started'
   | 'check_completed'
@@ -350,11 +352,15 @@ export interface WorkOrderRound extends Pick<WorkOrderRun,
   readonly outcomeLabel: string;
   readonly userNote: string | null;
   readonly resultNote: string | null;
+  /** What the request left open and what the worker chose. */
+  readonly decided?: string | null;
 }
 
 export type WorkOrderMetrics = Readonly<ReturnType<typeof import('./work-order-history').buildWorkOrderHistory>['metrics']>;
 export type InboxOverviewStats = Readonly<ReturnType<typeof import('./work-order-overview').computeInboxOverviewStats>> & {
   readonly deliveryPeople?: import('@shipbox/core').DeliveryPeople;
+  /** The last seven days. */
+  readonly week?: { readonly asked: number; readonly accepted: number; readonly decided: number; readonly overturned: number };
 };
 export type InboxLeadBucket = InboxOverviewStats['leadBuckets'][number];
 export type InboxOverviewHighlight = InboxOverviewStats['highlights'][number];
@@ -394,7 +400,6 @@ export type IntakeStep = Omit<IntakeIntent, 'kind'> & {
 
 export interface AcpTriageVerdict {
   readonly nextStep?: IntakeIntent;
-  readonly lookup?: readonly string[];
   readonly followUp?: import('@shipbox/core').AppPlan;
   readonly route: TriageRoute;
   readonly track: WorkOrderTrack;
@@ -455,7 +460,6 @@ export type DispatchTarget = 'acp-worker' | 'rex' | 'manual';
 
 export interface TriagePolicyConfig {
   readonly intakeMode?: 'legacy' | 'shadow' | 'live';
-  readonly projectEvidence?: boolean;
   readonly enabled: boolean;
   readonly engine: TriageEngine;
   readonly model: string;

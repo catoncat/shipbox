@@ -9,8 +9,6 @@ import { flushCloudOutbox } from '../src/cloud-outbox';
 import { createInboxAdminClient } from '../src/inbox-client';
 import { PluginBus } from '../src/plugin-bus';
 import type { DaemonEvent } from '../src/types';
-import { inspectTriage } from '../src/triage-investigation';
-import { projectIndex } from '../src/project-evidence';
 import { createAcpTriagePlugin, runSingleFeedbackTriage } from '../src/plugin-acp-triage';
 import { claimWorkOrderExecution } from '../src/work-order-transitions';
 import { defaultExecCmd, type ExecCmdFn } from '../src/plugin-rex';
@@ -30,71 +28,23 @@ import {
 const harness = createTestHarness();
 afterEach(() => harness.cleanupAll());
 
-test('review uses the committed project, never upgrades to dispatch, and reports waiting without leaking the brief', async () => {
+test('a waiting order reports its state without leaking the brief, and a dry run writes nothing', async () => {
   using store = new TestStore();
   using cloud = openInbox();
   const homeDir = harness.makeTempDir('snapshot');
   initGitRepo(homeDir);
-  writeFileSync(path.join(homeDir, 'README.md'), 'Reporting modules');
-  mkdirSync(path.join(homeDir, 'docs'));
-  writeFileSync(path.join(homeDir, 'docs/rules.md'), '双号码和手动改渠道\n已有 household lookup');
-  writeFileSync(path.join(homeDir, '.env.ts'), '双号码 hidden');
-  symlinkSync('.env.ts', path.join(homeDir, 'guide.ts'));
-  git(homeDir, 'add', '.');
-  git(homeDir, 'commit', '-m', 'rules');
-  writeFileSync(path.join(homeDir, 'docs/rules.md'), '双号码 uncommitted');
   const client = createInboxAdminClient(origin, adminToken, ((url: string, init: RequestInit) =>
     cloud.app.request(url, init)) as typeof fetch);
   const events: DaemonEvent[] = [];
   cloud.store.subscribeEvents(e => events.push(e));
   const { id } = await cloud.create('双号码和手动改渠道');
   const event = events[0]!;
-  const prompts: string[] = [];
-  const investigateCalls: string[] = [];
-  const index = await projectIndex(homeDir);
-  const firstOnly = await inspectTriage({
-    prompt: {
-      appId, cwd: homeDir, model: 'test-model', systemPromptAppend: '',
-      blocks: [{ type: 'text', text: '双号码和手动改渠道' }],
-    },
-    pool: triagePool(({ blocks }) => {
-      prompts.push(blocks.map(b => b.type === 'text' ? b.text : '').join(' '));
-      return { costCny: 0.2, text: JSON.stringify({ route: 'needs_human', track: 'B', title: '渠道', reason: '核对', lookup: ['上门组', '--help'] }) };
-    }),
-    dispatch: {
-      defaultTarget: 'acp-worker', runner: 'agy-acp', runnerCommand: null,
-      economyWorkerModel: 'test-inv', heavyWorkerModel: null,
-      workerModelByTrack: { A: '', B: '', C: '' }, runnerProfiles: {},
-      injectSkillsByRoute: { ignore: [], merge: [], append_rex: [], reply_user: [], needs_human: [], auto_acp: [], escalate_rex: [] },
-      maxConcurrentWorkers: 1, workerTimeoutMs: 60_000, allowAutoShip: false, autoRecover: false,
-      recoverBudgetCny: 10, shipCommand: null, deploymentCheckCommand: null, verifyCommand: null,
-      bootstrapCommand: null, highRiskReview: false, highRiskReviewModel: '',
-    },
-    homeDir, threadId: id, fallbackTitle: '渠道', maxAttempts: 1, usdToCny: 7.2, logger: silentLogger,
-  }, makeFeedback(id, { appId, message: '双号码和手动改渠道' }), client, false, async opts => {
-    investigateCalls.push(opts.blocks.map(b => b.type === 'text' ? b.text : '').join(' '));
-    expect(opts.model).toBe('test-inv');
-    expect(opts.index?.sha).toBe(index.sha);
-    return {
-      ok: true, text: '内部依据 docs/rules.md:1', rawText: '内部依据 docs/rules.md:1',
-      model: 'test-inv', accountSlot: 1, costCny: 0.2, headSha: index.sha,
-      mcpCalls: 2, citations: { total: 1, verified: 1, removed: [] },
-    };
-  });
-  expect(prompts).toHaveLength(1);
-  expect(prompts[0]).toContain('Reporting modules');
-  expect(investigateCalls).toHaveLength(1);
-  expect(firstOnly.verdict.route).toBe('needs_human');
-  expect(firstOnly.costCny).toBe(0.4);
-  expect(firstOnly.verdict.reason).toContain('内部依据 docs/rules.md:1');
-  expect(firstOnly.verdict.reason).not.toMatch(/hidden|uncommitted/);
-
   // Verify runSingleFeedbackTriage dryRun writes nothing and non-dryRun keeps waiting message private.
   const run = (dryRun: boolean) => runSingleFeedbackTriage({
     event, homeDir, store, logger: silentLogger, dryRun, loadGlobalConfig: createDefaultGlobalConfig,
     loadDaemonConfig: () => ({
       mode: 'acp-triage', repoPaths: { [appId]: homeDir },
-      triage: { engine: 'agy-acp', projectEvidence: false, autoReplyNeedsInfo: true, autonomousDefault: true },
+      triage: { engine: 'agy-acp', autoReplyNeedsInfo: true, autonomousDefault: true },
     }),
     inbox: client, triagePool: triagePool(() => ({
       costCny: 0.2, text: JSON.stringify({ route: 'needs_human', track: 'B', title: '渠道', reason: '内部依据 docs/rules.md:1' }),
@@ -251,9 +201,8 @@ test('triage, worker and human handoff see the same evidence without counting ca
   expect(prompts[1]).not.toContain('req_500_a');
 });
 
-test('triage system/user prompts enforce WORTH GATE, Track A economy examples, and no context.extra duplication; worker prompt keeps full protocol, head+tail messages, and async safe route hints', async () => {
+test('triage system/user prompts carry Track A economy examples, and no context.extra duplication; worker prompt keeps full protocol, head+tail messages, and async safe route hints', async () => {
   const sys = buildTriageSystemPrompt('', true, { economy: true, heavy: true });
-  expect(sys).toContain('WORTH GATE:');
   expect(sys).toContain('(Track A)');
   expect(sys).toContain('failedRequests/correlatedBackendErrors');
   expect(sys).toContain('upstream/model/provider generation failures');

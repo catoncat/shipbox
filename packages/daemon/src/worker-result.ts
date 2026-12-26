@@ -17,7 +17,7 @@ import {
   assertExecutionOwner, claimWorkOrderExecution, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata,
 } from './work-order-transitions';
 import { formatWorkerSummary, readWorkerDirectives } from './worker-directives';
-import { collectRequirement, isPersonReport, requirementFrom } from './requirement-handoff';
+import { parkForOwner, isPersonReport, requirementFrom } from './requirement-handoff';
 import { workerResult, WorkOrderCancelledError, type AcpWorkerRunResult } from './worker-runtime';
 import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, Git, readGitHead, sanitizeWorktreeBranch, type WorktreeCleanupResult,
@@ -99,6 +99,10 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const canDeferNotesToDelivery = Boolean(autoShip && opts.consumePendingNotes && protocol.kind !== 'invalid' && !question && !defer && !noCode);
   if (awaitingInput() && !canDeferNotesToDelivery) return hold();
   if (protocol.kind === 'invalid') return invalid(protocol.reason);
+  if (protocol.kind === 'valid' && protocol.result.action === 'deliver' && protocol.result.decided) store.recordWorkOrderEvent({
+    workOrderId: wo.id, runId: wo.activeRunId, kind: 'decided', fromStatus: wo.status, toStatus: wo.status, summary: protocol.result.decided,
+    model: opts.activeModel, accountSlot: opts.activeAccountSlot, acpSessionId: opts.acpSessionId, costCny: null, error: null,
+  });
 
   // Nobody watches an order that a check started, so a decision may not wait here either.
   const unattended = opts.autoRecover || store.listWorkOrderEvents(wo.id).some(event => event.kind === 'check_completed');
@@ -120,24 +124,23 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
         return false;
       });
     }
-    if (!delivered && unattended) {
-      const workOrder = await collectRequirement({
+    if (!delivered) {
+      const workOrder = await parkForOwner({
         store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
-        workerSummary: rawSummary + '\n\n[业务追问未能送达用户，已转入需求池]',
+        workerSummary: rawSummary + '\n\n[业务追问未能送达用户，等待负责人决定]',
       }, requirementFrom({ question, defer: null })!);
       return workerResult(workOrder, 'completed', costCny);
     }
-    const note = delivered ? '并发送给用户' : '待人工确认';
-    return park(delivered ? 'needs_info' : 'needs_human', rawSummary + '\n\n[Worker 提出业务追问，已暂停发布' + note + '：' + question.body + ']');
+    return park('needs_info', rawSummary + '\n\n[Worker 提出业务追问，已暂停发布并发送给用户：' + question.body + ']');
   }
 
   const head = await readGitHead(worktreePath, execCmd);
   const base = baseMainHead ?? await readGitHead(repoRoot, execCmd);
   const zeroCommits = Boolean(head && base && (head === base || await new Git(worktreePath, execCmd).contains(head, base)));
-  if (defer && protocol.kind === 'valid' && !zeroCommits && unattended && !wo.parentId) {
-    const workOrder = await collectRequirement({
+  if (defer && protocol.kind === 'valid' && !zeroCommits) {
+    const workOrder = await parkForOwner({
       store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
-      workerSummary: rawSummary + '\n\n[需要产品决定，已转入需求池 · 分支上的提交已保留]',
+      workerSummary: rawSummary + '\n\n[需要负责人决定 · 分支上的提交已保留]',
     }, defer);
     return workerResult(workOrder, 'completed', costCny);
   }
@@ -174,8 +177,8 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
   };
   if (defer && empty) {
-    const workOrder = await collectRequirement({
-      ...close, workerSummary: rawSummary + '\n\n[代码核查后转入需求池 · 0 提交 · 已附调查简报]',
+    const workOrder = await parkForOwner({
+      ...close, workerSummary: rawSummary + '\n\n[需要负责人决定 · 0 提交]',
     }, defer);
     return workerResult(workOrder, 'completed', costCny);
   }

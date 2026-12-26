@@ -24,7 +24,7 @@ export function validateDeliveryText(text: string): DeliveryUpdate {
   const { protocol: parsed, question, defer, noCode } = readWorkerDirectives(text);
   const need = requirementFrom({ question, defer });
   if (question) return { parsed, need, error: `提出业务追问，已暂停交付：${question.body}` };
-  if (defer) return { parsed, need, error: `建议转入需求池，已暂停交付：${defer.brief.slice(0, 160)}` };
+  if (defer) return { parsed, need, error: `需要负责人决定，已暂停交付：${defer.brief.slice(0, 160)}` };
   if (noCode && parsed.kind === 'absent') return { parsed, error: '当前分支有待合入提交，不能按无需改代码直接交付' };
   return { parsed, ...deliveryResult(parsed) };
 }

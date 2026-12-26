@@ -2230,7 +2230,7 @@ function DetailHeaderActions(wo, woId, isSplit, cloudStatus) {
         return startDevelopment(pending.runner);
       $metrix.invalidate();
     };
-    return h("Column", { key: "detail-actions", gap: 4, alignItems: "center", shrink: 0 }, tx("请先关闭 Rex 接管窗口", { fontSize: 12, textColor: "warning" }), h("Row", { gap: 6 }, h("Button", { key: "handback-cancel", text: "取消", onClick: () => finish(false) }), h("PrimaryButton", { key: "handback-confirm", text: `确认交还 ${pending.runner}`, disabled: Boolean(ui.busy), onClick: () => finish(true) })));
+    return h("Column", { key: "detail-actions", gap: 4, alignItems: "center", shrink: 0 }, tx("交还会关闭 Rex 接管窗口", { fontSize: 12, textColor: "warning" }), h("Row", { gap: 6 }, h("Button", { key: "handback-cancel", text: "取消", onClick: () => finish(false) }), h("PrimaryButton", { key: "handback-confirm", text: `确认交还 ${pending.runner}`, disabled: Boolean(ui.busy), onClick: () => finish(true) })));
   }
   const doAcp = () => requestDevelopment("ACP");
   const doOrb = () => requestDevelopment("Amp Orb");
@@ -2403,7 +2403,7 @@ function DetailHeaderActions(wo, woId, isSplit, cloudStatus) {
   return h("Row", { key: "detail-actions", gap: 6, alignItems: "center", shrink: 0 }, ...visibleButtons, h("PopoverMenuButton", {
     key: "act-more",
     label: manual && !isReq ? "交还 / 更多" : "更多",
-    tooltip: manual && !isReq ? "交还自动开发前，请先关闭 Rex 接管窗口" : "更多工单操作",
+    tooltip: manual && !isReq ? "交还自动开发时会关闭 Rex 接管窗口" : "更多工单操作",
     menu: overflowItems,
     height: 28,
     padding: [0, 10],

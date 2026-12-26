@@ -179,13 +179,15 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     && (ctx.continuation === 'check' || (!!existing.nextStep && event.eventType === 'feedback.replied'))
     && mode === 'triage' && eligibleIntake(feedback, existing);
   const retry = ctx.continuation === 'retry';
+  const asked = event.id === 0 && !ctx.continuation;
   const timeoutRetry = retry && triageTimedOut(existing?.workerError);
   const priorWork = retry && !!existing && store.runs.list(existing.id).length > 0;
   if (retry && (!existing || existing.status !== 'needs_human' || existing.nextStep?.kind !== 'retry'
     || !existing.nextStep.claimedAt || last?.id !== existing.nextStep.messageId || (priorWork && !timeoutRetry)
     || !eligibleIntake(feedback, existing) || !intakeEnabled(policy, timeoutRetry))) throw new Error('恢复条件已变化');
   if (ctx.continuation === 'check' && !checking) throw new Error('须为已收录、可核查且有提交人新消息的需求');
-  if (existing?.nextStep && !retry && (triage.intakeMode === 'live' || existing.nextStep.attempt != null)
+  // Only a replayed event repeats finished work. A person who asks again gets a new answer.
+  if (existing?.nextStep && !retry && (event.id > 0 || ctx.continuation) && (triage.intakeMode === 'live' || existing.nextStep.attempt != null)
     && (last?.id === existing.nextStep.messageId || last?.id === existing.nextStep.receipt)) {
     return result(existing, { route: 'needs_human', title, track: existing.track, reason: '本轮反馈已有处理记录' }, repoRoot, null);
   }
@@ -216,9 +218,8 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
 
   function record(wo: WorkOrderRecord, fromStatus: WorkOrderStatus | null, summary?: string) {
     if (!modelResult) return;
-    const { failure, model, accountSlot, sessionId, investigation } = modelResult;
-    const live = triage.intakeMode === 'live' ? ' · ' + [intakeEngine(policy),wo.nextStep?.kind ?? route,
-      investigation && JSON.stringify(investigation)].filter(Boolean).join(' · ') : '';
+    const { failure, model, accountSlot, sessionId } = modelResult;
+    const live = triage.intakeMode === 'live' ? ' · ' + [intakeEngine(policy), wo.nextStep?.kind ?? route].join(' · ') : '';
     store.recordWorkOrderEvent({
       workOrderId: wo.id, kind: failure ? 'triage_failed' : 'triage_completed',
       fromStatus, toStatus: wo.status, model, accountSlot, costCny, acpSessionId: sessionId,
@@ -306,6 +307,9 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     return finish(preserve(existing), { injectedSkills: existing.injectedSkills });
   }
 
+  // The reporter has not answered the last question yet, so asking again changes nothing.
+  if (existing?.status === 'needs_info' && route === 'reply_user' && last?.role === 'agent') return finish(preserve(existing));
+
   const followUp = canRun && !splitParent ? verdict.followUp : null;
   // An agent or a monitor will not answer. The order parks, and an automatic check takes it from there.
   const answerable = !checksEnabled(policy) || !feedback || isPersonReport(feedback);
@@ -314,8 +318,8 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   const live = triage.intakeMode === 'live';
   const trackFailure = !!modelResult?.failure && (timeout || timeoutRetry) && intakeEnabled(policy,true);
   const tracked = !!((live || trackFailure) && (dispatch || checking) && modelResult && !splitParent
-    && !closed && (event.id > 0 || ctx.continuation) && expectedMessageId && feedback?.id === threadId && feedback.appId === appId
-    && eligibleIntake(feedback, existing));
+    && !closed && expectedMessageId && feedback?.id === threadId && feedback.appId === appId
+    && eligibleIntake(feedback, existing, asked));
   const allowSend = !ctx.continuation || intakeEnabled(resolvePolicyForApp(ctx.loadDaemonConfig(), appId), timeoutRetry);
   if (!allowSend && existing) return finish(preserve(existing, '跟进已停用'));
   const queueQuestion = !!(live && tracked && draft?.body && !draft.plan);
@@ -361,10 +365,11 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   const source = feedback?.source ? '[' + (sourceLabels[feedback.source] || feedback.source) + '] ' : '';
   const category = verdict.followUp ? '[公共＋个人] ' : verdict.replyDraft?.plan ? '[个人定制] ' : '';
   const waiting = (dispatch || checking) && triage.autoReplyNeedsInfo && status === 'needs_human' && modelResult && !splitParent
-    && !active && !existing?.activeRunId && !existing?.parentId && expectedMessageId && (event.id > 0 || ctx.continuation)
+    && !active && !existing?.activeRunId && !existing?.parentId && expectedMessageId
     && (feedback?.source === 'user' || feedback?.source === 'delegated') && !isClosedFeedbackStatus(feedback.status)
-    && feedback.messages?.findLast(m => m.role !== 'system')?.role === 'reporter';
-  let nextStep = tracked && status === 'needs_human'
+    && (asked || last?.role === 'reporter');
+  // Clear work that only waits for a switch has no open question.
+  let nextStep = tracked && status === 'needs_human' && (route !== 'auto_acp' || modelResult?.failure)
     ? makeIntakeStep(verdict, expectedMessageId!, !!modelResult?.failure, policy, queueQuestion, existing?.nextStep) : null;
   const preserved = existing && (priorWork || (timeout && store.runs.list(id).length > 0)) ? existing : null;
   const publicDraft = nextStep ? safeDraft(verdict, feedback) : undefined;
@@ -386,7 +391,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
       if (expectedMessageId) store.recordThreadMessage(saved.id, threadId, expectedMessageId);
       record(saved, existing?.status ?? null);
       if (waiting && nextStep && live) pending = enqueueStep(store,saved,threadId,publicDraft,expectedMessageId!);
-      else if (waiting && !live) store.enqueueOutbox({
+      else if (waiting) store.enqueueOutbox({
         workOrderId: saved.id, threadId, action: 'update_status',
         payload: { expectedMessageId, status: 'open', progressNote: nextStep?.kind === 'retry'
           ? reporterNote('intakeRetry') : reporterNote('waitingOwner') },

@@ -1,11 +1,11 @@
 import type {
-  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorFamily, InboxItem, InboxOverviewStats, PipelineFault, PipelineFaultResumed, WorkOrderAction, WorkOrderActivityTimeline,
+  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorFamily, InboxItem, InboxOverviewStats, PipelineFault, PipelineFaultResumed, ResolutionKind, WorkOrderAction, WorkOrderActivityTimeline,
 } from '@shipbox/daemon/client';
 import { compressImageFileForUpload } from '../../../packages/widget/src/image-compress';
 import { MAX_UPLOAD_BYTES } from '../../../packages/widget/src/types-local';
 import { isNeed, toDetail, toFault, toLeads, toLive, toNeed, toNeedDetail, toOrder, type OrderResponse } from './adapt';
 import { readRules, writeRules, type PolicyResponse } from './rules';
-import { refusalOf } from './words';
+import { refusalOf, resolutionOf, verbs } from './words';
 import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Rules, Snapshot, Stats } from './types';
 
 /** 连不上 Shipbox，和它拒绝了某个操作是两回事。 */
@@ -127,10 +127,12 @@ export async function act(id: string, name: WorkOrderAction, text = '', files: F
   const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));
   // 补充说明只有负责人能看，附件留在运行 Shipbox 的电脑上，不进收件箱。
   const assetIds = await upload(files, name === 'note' ? `${order(id)}/note-assets` : '/api/assets', workOrder.appId);
-  const result = await post<{ message?: string }>(info.path, { ...info.body, ...input, ...(assetIds.length ? { assetIds } : {}) }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
+  const result = await post<{ message?: string; dispatched?: boolean; startsAfterRestart?: boolean; workOrder?: { resolutionKind?: ResolutionKind | null } }>(info.path, { ...info.body, ...input, ...(assetIds.length ? { assetIds } : {}) }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
   sending.delete(reply);
+  if (name === 'ship') return resolutionOf(result.workOrder?.resolutionKind);
+  if (name !== 'note') return;
   // 守护进程只在说明已保存、但工单暂时不能开始时才附带说明。
-  return result.message && name === 'note' ? '已保存，工单暂未开始' : undefined;
+  return result.startsAfterRestart ? '已保存，重启后开始' : result.message ? '已保存，工单暂未开始' : result.dispatched ? verbs.run.said : undefined;
 }
 
 /** 返回工单编号。分诊结束后，工单才会出现在列表里。 */

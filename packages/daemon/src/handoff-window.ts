@@ -31,6 +31,8 @@ export interface HandoffConnection {
   /** Type one line and submit it. */
   readonly send: (target: HandoffTarget, line: string) => Promise<HandoffReply>;
   readonly focus: (target: HandoffTarget) => Promise<HandoffReply>;
+  /** End what runs there when a person hands the order back. Without it, they close the window themselves. */
+  readonly close?: (target: HandoffTarget) => Promise<HandoffReply>;
   /** Places that could take a related report. Without it, reports never join an open window. */
   readonly list?: () => Promise<HandoffTarget[]>;
   /** The text on screen. Without it, a self-heal session counts as busy until its reuse window ends. */

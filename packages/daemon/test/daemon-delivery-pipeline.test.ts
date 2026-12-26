@@ -796,7 +796,7 @@ test('a worker may dispute a finding once, and the reviewer has the last word', 
   }
 });
 
-test('a product decision found during repair goes to requirements and keeps the commits', async () => {
+test('a decision found during repair waits for the owner and keeps the commits', async () => {
   const defer = ['```shipbox-worker', JSON.stringify({
     version: 1, action: 'defer', userSummary: '需要先确认谁能看到成本价。', deferReason: '店员是否可以看到成本价：可以则保留列，不可以则隐藏。',
   }), '```'].join('\n');
@@ -809,7 +809,7 @@ test('a product decision found during repair goes to requirements and keeps the 
       repairDeployGate: async () => ({ text: defer, costCny: 0.1 }),
     });
     expect(workOrder).toMatchObject(autoRecover
-      ? { status: 'collected', kind: 'requirement', triageSummary: expect.stringContaining('店员是否可以看到成本价'), worktreePath: f.worktreePath }
+      ? { status: 'needs_human', kind: 'feedback', nextStep: { kind: 'owner', issue: expect.stringContaining('店员是否可以看到成本价') }, worktreePath: f.worktreePath }
       : { status: 'ready_review' });
     expect(f.events.some(e => e.startsWith('deploy:'))).toBe(false);
   }

@@ -55,7 +55,7 @@ export interface RequirementsBriefInput {
 
 const DIGEST_INSTRUCTIONS = `整理需求，NEVER invoke tools。只读反馈和附件，不写代码、不派单、不追问。仅返回 JSON。
 {"topic":"最多30字的分类，不明填null","priority":"high|medium|low","aiSummary":"300字内概括诉求、各人补充（署名）、附件线索与已有方案","decisions":["负责人要决定的一件事"],"relatedIds":[]}
-aiSummary 和 decisions 直接显示给负责人，用来做决定。decisions 最多6条，每条150字内：写清问题、可选做法和各自影响；「已有分析」里有推荐的做法时，写明推荐哪个和理由，没有依据就不写推荐。没有要决定的事填 []，不要把决策点写进 aiSummary。用产品里的说法，不写文件名、字段名、提交号、工单编号和查证过程。
+aiSummary 和 decisions 直接显示给负责人，用来做决定。decisions 只写必须由负责人决定的事：让某些人看到或操作现在看不到的数据，改变真实收付款或工资、提成、绩效的算法，对真实数据做不可撤销的操作。每条150字内：写清问题、推荐哪个做法和理由、另一种做法的影响。阈值、口径、展示方式、提醒范围这类没说清的地方不要问，在 aiSummary 末尾用一句「默认做法：」写明会怎么做。没有要决定的事填 []，不要把决策点写进 aiSummary。用产品里的说法，不写文件名、字段名、提交号、工单编号和查证过程。
 阻碍工作或多人共识为 high，一般改进 medium，初步想法 low。最多关联下文其他工单的10个 ID。`;
 
 function related(digest: RequirementsDigestResponse | null | undefined, selfId?: string) {

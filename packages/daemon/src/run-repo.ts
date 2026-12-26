@@ -8,6 +8,10 @@ const selectRun = `SELECT run_id AS runId, work_order_id AS workOrderId, epoch,
   (SELECT SUM(p.billed_usd) FROM worker_prompts p WHERE p.run_id=work_order_runs.run_id) AS billedUsd,
   error, started_at AS startedAt, ended_at AS endedAt FROM work_order_runs`;
 
+/** The owner's first note after a question answers it. */
+const firstAnswer = `(SELECT n.body FROM operator_notes n WHERE n.work_order_id = e.work_order_id
+  AND n.source_thread_id IS NULL AND n.created_at >= e.created_at ORDER BY n.id LIMIT 1)`;
+
 export class RunRepo {
   constructor(private readonly db: Database) {
     db.exec(`
@@ -57,6 +61,28 @@ export class RunRepo {
       `SELECT wo.id FROM work_order_events e JOIN work_orders wo ON wo.id = e.work_order_id
        WHERE e.kind = 'check_started' AND wo.app_id = ? AND e.created_at >= ?`,
     ).all(appId, startedAt).map(row => row.id);
+  }
+
+  /** What the owner answered to earlier questions in this app, newest first. */
+  ownerAnswers(appId: string, limit = 12) {
+    return this.db.query<{ question: string; answer: string }, [string, number]>(
+      `SELECT question, answer FROM (SELECT e.id, e.summary AS question, ${firstAnswer} AS answer
+         FROM work_order_events e JOIN work_orders wo ON wo.id = e.work_order_id
+         WHERE e.kind = 'owner_asked' AND wo.app_id = ?)
+       WHERE question IS NOT NULL AND answer IS NOT NULL ORDER BY id DESC LIMIT ?`,
+    ).all(appId, limit);
+  }
+
+  /** How often the owner was asked and took the recommendation, on how many orders a worker chose by itself, and how many of those came back. */
+  ownerLoadSince(startedAt: string, appId = '') {
+    return this.db.query<{ asked: number; accepted: number; decided: number; overturned: number }, [string, string]>(
+      `SELECT COUNT(*) FILTER (WHERE e.kind = 'owner_asked') AS asked,
+         COUNT(*) FILTER (WHERE e.kind = 'owner_asked' AND ${firstAnswer} LIKE '按推荐%') AS accepted, COUNT(DISTINCT e.work_order_id) FILTER (WHERE e.kind = 'decided') AS decided,
+         COUNT(DISTINCT e.work_order_id) FILTER (WHERE e.kind = 'decided' AND EXISTS (SELECT 1 FROM work_order_events r
+           WHERE r.work_order_id = e.work_order_id AND r.id > e.id AND r.kind = 'reopened')) AS overturned
+       FROM work_order_events e JOIN work_orders wo ON wo.id = e.work_order_id
+       WHERE e.created_at >= ?1 AND e.kind IN ('owner_asked', 'decided') AND (?2 = '' OR wo.app_id = ?2)`,
+    ).get(startedAt, appId)!;
   }
 
   save(run: WorkOrderRun): void {

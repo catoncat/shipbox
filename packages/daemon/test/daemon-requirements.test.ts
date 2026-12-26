@@ -108,7 +108,7 @@ test('one read-only digest per conversation revision with verified references, e
   expect(sideEffects).toEqual([]);
 });
 
-test('deferral converts only empty worktrees, queues failed receipts and never discards a commit', async () => {
+test('a decision parks the order with one question, queues failed receipts and never discards a commit', async () => {
   using store = new TestStore();
   const homeDir = harness.makeTempDir('defer');
   const repoRoot = path.join(homeDir, 'repo');
@@ -146,10 +146,12 @@ test('deferral converts only empty worktrees, queues failed receipts and never d
     return result.workOrder;
   }
 
-  expect(await finish('empty')).toMatchObject({ status: 'collected', kind: 'requirement', worktreePath: null });
-  expect(patches).toMatchObject([{ kind: 'requirement', status: 'open', topic: '外部ERP集成' }]);
+  expect(await finish('empty')).toMatchObject({
+    status: 'needs_human', kind: 'feedback', worktreePath: null, nextStep: { kind: 'owner', issue: expect.stringContaining('金蝶') },
+  });
+  expect(patches).toMatchObject([{ status: 'open' }]);
   expect(replies).toMatchObject([{ status: 'open', body: '已收录至需求池，欢迎继续补充接口说明。' }]);
-  expect((await finish('offline')).status).toBe('collected');
+  expect((await finish('offline')).status).toBe('needs_human');
   const pending = store.listOutbox({ status: 'pending', workOrderId: 'offline' });
   expect(pending.map(o => o.action).sort()).toEqual(['reply', 'update_status']);
   const incidents: string[] = [];
@@ -230,7 +232,7 @@ test('reused worktree behind advancing base still accepts zero-commit split/defe
   }) + '\n```';
   const deferSetup = await setupBehindBase('stale_defer');
   const deferOk = await runFinalize(deferSetup, deferBlock);
-  expect(deferOk.workOrder).toMatchObject({ status: 'collected', kind: 'requirement', workerError: null, worktreePath: null });
+  expect(deferOk.workOrder).toMatchObject({ status: 'needs_human', kind: 'feedback', nextStep: { kind: 'owner' }, workerError: null, worktreePath: null });
   expect(existsSync(deferSetup.worktreePath)).toBe(false);
 
   const noCodeBlock = '```shipbox-worker\n' + JSON.stringify({

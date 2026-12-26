@@ -2,14 +2,21 @@ import { cleanOneLine } from './feedback-media';
 import { parseSplitProposal } from './work-order-split';
 import type { SplitProposalItem } from './types';
 
+/** The only decisions that wait for the owner. Workers, recovery and repair share this text. */
+export const OWNER_DECISION_RULE = [
+  'DECIDE AND DELIVER: when the request leaves something open (a definition, a report formula, a default, wording, layout, which of two readings), follow how the product already works, choose the reading that best serves the reporter’s goal, build it, and name the choice in "decided".',
+  'Return defer only when solving the request requires one of these: (1) someone could see or operate data they cannot today, (2) real payments or receipts change, or salary, commission or performance pay is calculated differently, (3) an operation on real data cannot be undone. Removing access, fixing a number that contradicts its own documented rule, and report definitions that feed none of these are yours to do. An operatorInstructions entry that answers the question, or tells you to follow your recommendation, settles it: go ahead.',
+  'Before defer, finish the investigation and commit the parts that need no decision. Then ask one question.',
+].join('\n');
+
 export const WORKER_PROTOCOL_PROMPT = [
   'End your reply with exactly one ```shipbox-worker JSON block using version 1. Put any implementation and verification notes before it.',
   '```shipbox-worker',
   '{"version":1,"action":"deliver","userSummary":"已修复列表显示问题。"}',
   '```',
-  'Pick one action. deliver and no_code require userSummary (1–2 plain-Chinese sentences for the reporter, without internal details). no_code requires zero commits.',
+  'Pick one action. deliver and no_code require userSummary (1–2 plain-Chinese sentences for the reporter, without internal details). no_code requires zero commits. deliver takes an optional "decided": one plain-Chinese sentence for the owner with what the request left open and what you chose. Omit it when nothing was open or the owner already answered it.',
   'needs_info requires needsInfo: {"body":"<question for the reporter>","quickReplies":["<optional short answer>"]}. Leave the change unshipped.',
-  'defer requires zero commits, userSummary, and deferReason. The owner reads deferReason in the requirements pool to decide: in Chinese, state the request, then a line 待决策点： and one numbered line per decision with its options, what each option changes for the people who use the product, and the option you recommend. Put file names, field names, commit ids and how you investigated before the block instead. topic is optional.',
+  'defer requires userSummary and deferReason. The owner answers deferReason in one line: in Chinese, state the request, then a line 待决策点： with one question, the option you recommend and why, and what the other option changes for the people who use the product. Put file names, field names, commit ids and how you investigated before the block instead.',
   'For deliver, if the actual changes introduce a material risk (e.g. relaxing a lookup limit), include reviewRisk with one sentence naming the changed behavior and its consequence for independent review. Otherwise omit it.',
   'Default: keep all related work in this single work order and implement it here; do not split small UI/style items or checklist entries into separate orders.',
   'Decide whether to split before editing. With existing commits or local edits, keep the work and never split or reset. For independent delivery units in an untouched worktree, immediately return action split_proposal with userSummary and splitItems: [{localKey, action, title, acceptance, scopePaths, mergeRejectionReason, dependsOn?, dedupeKey?, acceptanceSource?, targetWorkOrderId?, brief?}].',
@@ -42,7 +49,7 @@ interface WorkerProtocolBase {
 }
 
 export type WorkerProtocolResult = WorkerProtocolBase & (
-  | { readonly action: 'deliver'; readonly userSummary: string; readonly reviewRisk?: string }
+  | { readonly action: 'deliver'; readonly userSummary: string; readonly reviewRisk?: string; readonly decided?: string }
   | { readonly action: 'no_code'; readonly userSummary: string }
   | { readonly action: 'needs_info'; readonly needsInfo: WorkerNeedsInfo; readonly userSummary?: string }
   | { readonly action: 'defer'; readonly userSummary: string; readonly deferReason: string }
@@ -179,10 +186,10 @@ export function parseReviewDecision(text: string): { verdict: 'pass' | 'block'; 
   return decisions.at(-1)!;
 }
 
-const NULLABLE_OPTIONAL_FIELDS = new Set(['needsInfo', 'deferReason', 'reviewRisk', 'topic', 'splitItems', 'proofTarget']);
+const NULLABLE_OPTIONAL_FIELDS = new Set(['needsInfo', 'deferReason', 'reviewRisk', 'decided', 'topic', 'splitItems', 'proofTarget']);
 
 function readWorkerResult(value: unknown): WorkerProtocolResult {
-  const raw = readObject(value, 'Worker result', ['version', 'action', 'userSummary', 'reviewRisk', 'proofTarget', 'needsInfo', 'deferReason', 'topic', 'splitItems']);
+  const raw = readObject(value, 'Worker result', ['version', 'action', 'userSummary', 'reviewRisk', 'decided', 'proofTarget', 'needsInfo', 'deferReason', 'topic', 'splitItems']);
   const record: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(raw)) {
     if (val === null && (NULLABLE_OPTIONAL_FIELDS.has(key) || (key === 'userSummary' && raw.action === 'needs_info'))) continue;
@@ -216,9 +223,12 @@ function readWorkerResult(value: unknown): WorkerProtocolResult {
     return { ...base, action, userSummary, splitItems: plan.items };
   }
   if (action === 'defer') return { ...base, action, userSummary, deferReason: readMeaningfulText(record.deferReason, 'deferReason', 1600) };
-  const reviewRisk = cleanOneLine(record.reviewRisk, 400);
-  if (action === 'deliver' && reviewRisk && !PLACEHOLDER.test(reviewRisk)) return { ...base, action, userSummary, reviewRisk };
-  return { ...base, action, userSummary };
+  if (action === 'no_code') return { ...base, action, userSummary };
+  const optional = (name: 'reviewRisk' | 'decided') => {
+    const line = cleanOneLine(record[name], 400);
+    return line && !PLACEHOLDER.test(line) ? { [name]: line } : {};
+  };
+  return { ...base, action, userSummary, ...optional('reviewRisk'), ...optional('decided') };
 }
 
 /** Only the absent case permits the caller to read legacy directives. */

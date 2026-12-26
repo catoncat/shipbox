@@ -1,10 +1,10 @@
 import { createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import { OWNER_AUTHOR } from './adapt'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
-import { Resume } from './live'
+import { Resume, stuck } from './live'
 import { AttachButton, AttachedList, createAttachments } from './attach'
 import { about, clock, menuFor, money, railOf, showRail, span, toneOf, until, useConsole, verbFor } from './state'
-import { stages, verbs } from './words'
+import { accept, stages, verbs } from './words'
 import { Gallery } from './shots'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Part, Stage } from './types'
@@ -36,17 +36,17 @@ function Now(props: { order: Order }) {
   const fault = () => c.faults().find((f) => f.id === props.order.fault)
   const others = () => (fault()?.orders.length ?? 1) - 1
   const why = () => fault()?.apart.find((a) => a.id === props.order.id)?.why
-  /** 待确认的工单先回答问题。上线收在菜单里，不放在问题旁边。 */
+  /** 待确认的工单先回答问题，其他操作收在菜单里。 */
   const asks = () => props.order.gate === 'owner'
   /** 没有异常但需要处理的工单，主要操作是什么。 */
-  const next = createMemo((): WorkOrderAction | undefined => { const name = ({ held: (['split', 'ship', 'run', 'triage'] as const).find((name) => !(asks() && name === 'ship') && props.order.can.includes(name)), later: 'wake' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]; return name && props.order.can.includes(name) ? name : undefined })
+  const next = createMemo((): WorkOrderAction | undefined => { const name = ({ held: (props.order.advised ? ['note'] as const : asks() ? ['split', 'run'] as const : ['ship', 'run', 'triage'] as const).find((name) => props.order.can.includes(name)), later: 'run' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]; return name && props.order.can.includes(name) ? name : undefined })
   return (
     <section class={['now', toneOf(props.order)]}>
       <Show when={fault()} fallback={<>
         <strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show><Note order={props.order} />
         <Show when={next()} keyed>
           {(name) => <div class="acts">
-            <button type="button" class={asks() && name !== 'split' ? 'plain' : 'primary'} disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name)}>{verbFor(props.order, name)}</button>
+            <button type="button" class="primary" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name, name === 'note' ? accept : undefined)}>{name === 'note' ? accept : verbFor(props.order, name)}</button>
             <Show when={props.order.state === 'hand' && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>切换到窗口</button></Show>
             <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>自动化设置</button>}</Show>
           </div>}
@@ -58,8 +58,8 @@ function Now(props: { order: Order }) {
             <p>{[why() ?? (f().due ? `${until(f().due!, c.now())}重试` : f().text), others() && `另有 ${others()} 个工单受影响`].filter(Boolean).join(' · ')}</p>
             <Show when={f().error}><code class="error">{f().error}</code></Show>
             <div class="acts">
-              <Show when={f().fix}>{(fix) => <button type="button" class="primary" onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
-              <Resume fault={f()} class={f().fix ? 'plain' : 'primary'} />
+              <Show when={f().fix}>{(fix) => <button type="button" class={stuck(f()) ? 'primary' : 'plain'} onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
+              <Resume fault={f()} class={stuck(f()) ? 'plain' : 'primary'} />
             </div>
           </>
         )}
@@ -169,6 +169,7 @@ function Body(props: { order: Order }) {
           <div class="story">
             <Show when={showRail(props.order)}><Rail at={railOf(props.order)} /></Show>
             <Show when={props.order.live} fallback={<Now order={props.order} />}><Running order={props.order} /></Show>
+            <Show when={d().decided}><section><h2>AI 的取舍</h2><p class="lines">{d().decided}</p></section></Show>
             <Meters order={props.order} detail={d()} />
             <Show when={d().plan.length}><Plan parts={d().plan} /></Show>
             <Show when={d().children.length}><Children kids={d().children} parallel={d().parallel} /></Show>
@@ -182,7 +183,7 @@ function Body(props: { order: Order }) {
   )
 }
 
-/** 待确认、待补充、已搁置且支持只读调查时默认问 AI；否则交给 AI 处理。 */
+/** 默认交给 AI 处理：写给停着的工单就开始，写给进行中的工单就补充进去。 */
 function Composer(props: { order: Order; onAsk?: () => void }) {
   const c = useConsole()
   const [text, setText] = createSignal('')
@@ -192,26 +193,22 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
   )
   const canDiscuss = () => props.order.can.includes('discuss') || isAsking()
   const canReply = () => Boolean(props.order.person && props.order.person !== OWNER_AUTHOR && props.order.can.includes('reply'))
-  const defaultTarget = (): 'discuss' | 'note' =>
-    canDiscuss() && (props.order.state === 'held' || props.order.state === 'reply' || props.order.state === 'later')
-      ? 'discuss'
-      : 'note'
-  const [to, setTo] = createSignal<'discuss' | 'note' | 'reply'>(defaultTarget())
-  onSwitch(() => props.order.id, () => { setText(''); files.clear(); setTo(defaultTarget()) })
+  const [to, setTo] = createSignal<'discuss' | 'note' | 'reply'>('note')
+  onSwitch(() => props.order.id, () => { setText(''); files.clear(); setTo('note') })
   const targets = () => [
-    ...(canDiscuss() ? (['discuss'] as const) : []),
     'note' as const,
+    ...(canDiscuss() ? (['discuss'] as const) : []),
     ...(canReply() ? (['reply'] as const) : []),
   ]
   const activeTo = () => {
     const t = to()
-    return targets().includes(t) ? t : defaultTarget()
+    return targets().includes(t) ? t : 'note'
   }
   const targetLabel = (t: 'discuss' | 'note' | 'reply') =>
     t === 'discuss' ? '问 AI' : t === 'note' ? '交给 AI 处理' : props.order.person!
   const targetNote = (t: 'discuss' | 'note' | 'reply') =>
     t === 'discuss' ? '只读代码，仅负责人可见'
-      : t === 'note' ? (props.order.live ? '补充给进行中的 AI' : '交代 AI 开始处理')
+      : t === 'note' ? (props.order.live ? '补充给进行中的 AI' : '发送后开始处理')
         : '发送给提交人'
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
   const files = createAttachments()
@@ -224,7 +221,7 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
       ? '问 AI 代码现状'
       : activeTo() === 'reply'
         ? `回复 ${props.order.person}`
-        : props.order.state === 'done' ? '输入返工要求' : '补充说明'
+        : props.order.state === 'done' ? '输入返工要求' : props.order.gate === 'owner' ? '输入决定' : '补充要求'
   return (
     <form class="composer" onDragOver={files.over} onDrop={files.drop} onPaste={files.paste} onSubmit={async (e) => {
       e.preventDefault()
@@ -291,8 +288,7 @@ export function DetailPane() {
                       <button type="button" class={['item', { danger: name === 'drop' || name === 'cancel' }]} data-close onClick={() => c.run(order().id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbFor(order(), name)}</span></button>
                       <Show when={name === 'run' && !order().can.includes('split') && !order().round && !order().parent}>
                         <button type="button" class="item" data-close onClick={() => {
-                          if (order().can.includes('discuss')) { scrollBottom(); void c.ask(order().id, askToSplit) }
-                          else void c.run(order().id, 'note', askToSplit)
+                          void c.run(order().id, 'note', askToSplit)
                         }}><Icon name="split" size={17} /><span>生成拆分方案</span></button>
                       </Show>
                     </>}

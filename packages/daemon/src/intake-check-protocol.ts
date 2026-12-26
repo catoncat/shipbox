@@ -19,7 +19,7 @@ export interface CheckVerdict {
   readonly summary: string;
   readonly acceptance: string | null;
   readonly track: 'A' | 'B';
-  /** Which data or money rule a change would touch. Only the owner may decide that. */
+  /** Wider data access, or real payments and pay. Only the owner may decide that. */
   readonly reserved: string | null;
   readonly evidence: readonly CheckEvidence[];
   readonly question: string | null;
@@ -38,9 +38,9 @@ export const CHECK_INSTRUCTIONS = [
   'confirmed：代码证实问题存在，或这是一项明确、合理、不需要取舍的改进。必须写 acceptance。track：A 是修复缺陷，B 是小改进。',
   'unclear：像是真的，但只读代码无法证实。同样写 acceptance，后续由执行者先复现。',
   'rejected：代码证明问题不存在、已经修好，或现有行为本来就是这样设计的。必须给出 evidence，逐字引用能证明这一点的代码。没有直接证据就选 unclear，不要猜。',
-  'decision：需要负责人取舍的产品问题。写 question（只问一件事）、2–4 个 options（每项写明影响）和 recommendation。',
+  'decision：只用于必须扩大数据权限、改变真实收付款或工资、提成、绩效算法，或对真实数据做不可撤销操作的情况。写 question（只问一件事）、2–4 个 options（每项写明影响）和 recommendation。其他没说清的地方（口径、默认值、文案、布局）按最符合提交人目的的做法选定，写进 acceptance，仍用 confirmed。',
   'duplicate：与下面某个未完成工单是同一个问题，duplicateOf 填它的编号。只是相关不算。',
-  'changesAccess：解决它是否会改变谁能看到或操作哪些数据。changesMoney：是否会改变金额、计费、配额或结算的算法。拿不准就填 true。',
+  'changesAccess：解决它是否必须让某些人看到或操作现在看不到的数据。收紧权限填 false。changesMoney：是否必须改变真实收付款，或工资、提成、绩效的算法。只改报表口径、展示，或把算错的数改回既有规则，填 false。执行者动手前会再核对一次，只在有依据时填 true。',
   'reply：仅在 rejected 时填写，用 1–2 句中文向提交人说明结论，不出现路径、代码、编号或内部术语。',
 ].join('\n');
 
@@ -122,7 +122,7 @@ export function readCheckVerdict(reply: string): CheckVerdict {
   if (verdict === 'decision' && !question) throw new Error('核查结果没有写明需要决定的问题');
   const found: CheckVerdict = {
     verdict, title, summary, acceptance, track: raw.track === 'B' ? 'B' : 'A', evidence,
-    reserved: raw.changesAccess ? '谁能看到或操作哪些数据' : raw.changesMoney ? '金额或计费的算法' : null, question,
+    reserved: raw.changesAccess ? '谁能看到或操作哪些数据' : raw.changesMoney ? '真实收付款或工资、提成、绩效的算法' : null, question,
     options: (Array.isArray(raw.options) ? raw.options : []).slice(0, 4).flatMap(option => text(option, 300) ?? []),
     recommendation: text(raw.recommendation, 500), reply: text(raw.reply, 360), duplicateOf: text(raw.duplicateOf, 120),
   };

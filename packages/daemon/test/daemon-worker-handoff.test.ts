@@ -569,7 +569,7 @@ test('reconciliation waits for Rex handoff, with no false alarm if creating the 
   };
   await expect(attachWorkOrderRex({
     workOrderId: wo2.id, store, homeDir, workerManager: mgr, logger: silentLogger, execCmd: failingRexExec,
-  })).rejects.toThrow('rex attach spawn failed');
+  })).rejects.toThrow('Rex 未能打开窗口（rex server unavailable）');
   await p2;
   expect(mgr.isRunning(wo2.id)).toBe(false);
   expect(store.getWorkOrder(wo2.id)?.status).toBe('needs_human');

@@ -62,7 +62,7 @@ const repeats = (wo: WorkOrderRecord, action: 'close' | 'drop' | 'defer' | 'wake
 export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrderAction): Blocker<string> | null {
   const { store } = ctx;
   switch (action) {
-    case 'triage': return triageBlocker(wo);
+    case 'triage': return triageBlocker(wo) ?? drainBlocker(ctx.draining);
     case 'check':
       return wo.kind === 'requirement' && wo.status === 'collected' && !wo.manualControl && !wo.activeRunId && !wo.nextStep
         && wo.threadIds.length === 1 && ctx.checkEnabled(wo.appId)
@@ -152,7 +152,7 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
     case 'develop': return at('kind', { kind: 'feedback', dispatch: true });
     case 'split': return at('split/apply', { expectedPlanHash: wo.splitPlan?.planHash });
     case 'unsplit': return at('split/rollback');
-    case 'triage':
+    case 'triage': return at(action, { dispatch: true });
     case 'cancel':
     case 'ship':
     case 'digest':

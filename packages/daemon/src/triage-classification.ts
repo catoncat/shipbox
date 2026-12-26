@@ -1,6 +1,5 @@
-import { reporterNote, type GlobalShipboxConfig } from '@shipbox/core';
+import { type GlobalShipboxConfig } from '@shipbox/core';
 import { intakeInstruction } from './intake-step';
-import { inspectTriage } from './triage-investigation';
 import { runTriageModel, type TriageModelInput, type TriageModelResult } from './triage-model';
 import { fetchThreadImageBlocks } from './feedback-media';
 import { loadDaemonHooks, type ShipboxDaemonHooks } from './hooks';
@@ -93,7 +92,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     const append = [triage.intakeMode === 'live' && intakeInstruction,
       existing?.kind === 'requirement' && 'Check this collected requirement only. Only reply_user C or needs_human B allowed. Never develop, merge or close.', triage.promptAppend, before?.promptAppend, buildSkillInjectionPrompt(skills)].filter(Boolean).join('\n\n');
     const systemPromptAppend = buildTriageSystemPrompt(append, triage.autonomousDefault, {
-      economy: !!dispatch.economyWorkerModel, heavy: !!dispatch.heavyWorkerModel, guided: triage.intakeMode === 'live',
+      economy: !!dispatch.economyWorkerModel, heavy: !!dispatch.heavyWorkerModel,
     });
     const input: TriageModelInput = {
       prompt: {
@@ -104,9 +103,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
       pool: useCli ? null : ctx.triagePool!, dispatch, homeDir, threadId, fallbackTitle, maxAttempts: ctx.continuation === 'retry' ? 1 : triage.maxAttempts,
       usdToCny: globalConfig.usdToCny, pricing: globalConfig, resolveExecution: hooks?.resolveExecution, cliSpawnImpl: ctx.cliSpawnImpl, logger,
     };
-    modelResult = triage.projectEvidence && repoRoot && feedback && (feedback.source === 'user' || feedback.source === 'delegated')
-      && !existing?.activeRunId && !ctx.store.listChildWorkOrders(ctx.id).length && (!useCli || (triage.intakeMode === 'live' && dispatch.runner === 'pi'))
-      ? await inspectTriage(input, feedback, triage.includeScreenshot ? inbox : null, triage.intakeMode === 'live') : await runTriageModel(input);
+    modelResult = await runTriageModel(input);
     verdict = modelResult.verdict;
   }
 
@@ -119,12 +116,6 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
       if (triage.intakeMode === 'live')
         verdict = {route:'needs_human',track:'B',title:verdict.title,reason:'策略未能完成核对，请复核。'};
     }
-  }
-  if (triage.intakeMode === 'live' && verdict.route === 'auto_acp' && verdict.track === 'B'
-    && feedback?.messages?.some(m => m.role === 'reporter' && m.evidences?.some(e => /^(xlsx?|csv|ods)$/i.test(e.asset?.ext ?? '')))) {
-    verdict = { route:'needs_human',track:'B',title:verdict.title,reason:'需核实表格字段、公式和可见范围。' + verdict.reason,
-      nextStep:{kind:'verify',issue:'表格数据来源、公式和可见范围尚未确认，请复核。'},
-      replyDraft:{body:reporterNote('spreadsheetCheck')} };
   }
   if (verdict.route === 'auto_acp' && (verdict.track === 'C' || !verdict.acceptance)) {
     const gateReason = verdict.track === 'C'

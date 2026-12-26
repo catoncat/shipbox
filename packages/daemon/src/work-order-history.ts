@@ -106,6 +106,7 @@ function runRound(input: BuildWorkOrderHistoryInput, run: WorkOrderRun, latest: 
     model: run.model, accountSlot: run.accountSlot, acpSessionId: run.acpSessionId,
     outcome: run.status, error: run.error, costCny: run.costCny, billedUsd: run.billedUsd,
     resolutionKind, resultNote, userNote: null,
+    decided: input.events?.findLast(e => e.runId === run.runId && e.kind === 'decided')?.summary ?? null,
     deliveries,
   };
 }

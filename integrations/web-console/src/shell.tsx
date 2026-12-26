@@ -113,10 +113,10 @@ export const Board = (props: { name: string; class?: string; create?: boolean; t
   </section>
 )
 
-/** 只有需求池显示数字：那里的问题需要负责人回答。 */
+/** 只有工单显示数字：有几个在等负责人决定。 */
 function Badge(props: { place: Place }) {
   const c = useConsole()
-  const count = () => (props.place === 'needs' ? c.asking() : 0)
+  const count = () => (props.place === 'orders' ? c.asking() : 0)
   return <Loading><Show when={count()}><small class="hot">{count()}</small></Show></Loading>
 }
 

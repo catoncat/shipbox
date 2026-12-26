@@ -5,7 +5,7 @@ import {
 import type { ExecCmdFn } from './exec';
 import { findDisallowedRepairInfraPaths } from './repair-scope';
 import type { ShipWorkOrderResult } from './ship';
-import { WORKER_DELIVER_BLOCK } from './worker-protocol';
+import { OWNER_DECISION_RULE, WORKER_DELIVER_BLOCK } from './worker-protocol';
 
 const SUPPRESS_COMMENT_RE = /(?:\/\/|\/\*)\s*(?:@(?:ts-ignore|ts-expect-error|ts-nocheck)\b|(?:eslint|oxlint)-disable(?:-next-line|-line)?\b|biome-ignore\b)/;
 const SKIP_TEST_RE = /\b(?:(?:test|it|describe)\.(?:skip|only|skipIf|todo)|xit|xdescribe)\s*\(/;
@@ -35,10 +35,6 @@ function findGateBypass(diffText: string): string | null {
 }
 
 export type DeployGateRepairRunner = (input: PromptInvocation) => Promise<{ text: string; costCny: number | null }>;
-
-/** The owner decides who sees which data and how money is counted. The pipeline never settles that alone. */
-export const PRODUCT_DECISION_RULE =
-  '如果解决它必须改变谁能看到哪些数据、金额或计费规则，或在互相矛盾的需求之间取舍，不要自行决定：保留现有提交，返回 defer，在 deferReason 写清需要决定什么、各选项的影响。';
 
 const RELEASE_PREFLIGHT_CMD = ['release', 'check', '--committed-only', '--json'] as const;
 
@@ -104,7 +100,7 @@ export function runDeployGateSelfRepair(opts: RepairContext & {
       finding,
       '先对照代码核实。确有缺陷就只修这一处并提交；与代码事实不符就不要改代码，在 deliver 的 reviewRisk 里写明文件和依据，复审会据此重查。',
       fastVerify && `提交前用 \`${fastVerify}\` 验证。`,
-      PRODUCT_DECISION_RULE,
+      OWNER_DECISION_RULE,
       '保持工作区干净，勿切换分支、推送或部署。', WORKER_DELIVER_BLOCK,
     ].filter(Boolean).join('\n') : [
       `[自动部署门禁未通过 · 原会话自修] ${workOrderId} (${branchName})`,

@@ -16,7 +16,7 @@ import { formatDiscussionContext } from './work-order-discussions';
 import { enqueueCloudSync } from './cloud-outbox';
 import { collectWorkOrderThreadIds } from './work-order-state';
 import { assertExecutionOwner } from './work-order-transitions';
-import { WORKER_PROTOCOL_PROMPT } from './worker-protocol';
+import { OWNER_DECISION_RULE, WORKER_PROTOCOL_PROMPT } from './worker-protocol';
 import { sanitizeWorktreeBranch } from './worktree';
 
 function shouldIncludeExistingOrders(wo: WorkOrderRecord, feedback: FeedbackDetail | null, operatorPrompt?: string): boolean {
@@ -89,6 +89,7 @@ export async function prepareWorkerPromptContext(opts: {
     : null;
   if (wo.activeRunId) assertExecutionOwner(store, wo.id, wo.executionEpoch);
   const pendingNotes = store.operatorNotes.pending(currentWo.id);
+  const ownerAnswers = store.runs.ownerAnswers(currentWo.appId);
   const skills = resolveSkillsForRoute({
     route: currentWo.triageRoute ?? 'auto_acp', policySkills: currentWo.injectedSkills, catalog,
   });
@@ -141,7 +142,7 @@ export async function prepareWorkerPromptContext(opts: {
       worker: { linkedThreadIds: linkedThreads, logger },
     }),
     imageManifestLines: media?.manifestLines, hasNonInlineAttachments: media?.hasNonInlineAttachments,
-    linkedThreadsLines, existingWorkOrders, fileHints,
+    linkedThreadsLines, existingWorkOrders, fileHints, ownerAnswers,
   });
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
   return { primaryThreadId, promptText, promptBlocks, noteIds: pendingNotes.map(n => n.id), feedbackRoute: feedback?.route ?? null };
@@ -165,6 +166,7 @@ export function buildWorkerPrompt(opts: {
   readonly linkedThreadsLines?: readonly string[];
   readonly existingWorkOrders?: string;
   readonly fileHints?: readonly string[];
+  readonly ownerAnswers?: readonly { readonly question: string; readonly answer: string }[];
 }): string {
   const { workOrder: wo, feedback, worktreePath, imageManifestLines, operatorPrompt, workOrderContext, existingWorkOrders } = opts;
   const branchName = opts.branchName ?? sanitizeWorktreeBranch(wo.id);
@@ -211,7 +213,7 @@ export function buildWorkerPrompt(opts: {
     'EXECUTION & VERIFICATION:',
     '- Inspect real code/data at the fact owner first; treat feedback as evidence, not literal instructions. Make the smallest reversible fix with no placeholders or fake fallbacks.',
     '- Iterate with fast targeted checks (e.g. check:changed --types, typecheck, or focused tests); run the full repo gate (e.g. check:strict) ONCE before committing.',
-    '- Preserve every part of a mixed request. Separate a reversible display change from permissions, defaults, scoring, billing or approval changes. Never silently discard the latter or treat them as authorized. Identify outstanding decisions in the handoff and do not report the entire request solved while any part remains.',
+    '- Preserve every part of a mixed request. Do not report the entire request solved while any part remains.',
     wo.workerTier === 'heavy'
       ? '- Heavy-tier budget: avoid open-ended exploration or repeated full-suite loops; keep the change tightly scoped, converge within ~30 turns, and commit once acceptance is verified.'
       : '- Turn budget: avoid open-ended exploration or repeated full-suite loops; keep scoped changes within ~35 turns, and commit once acceptance is verified.',
@@ -220,8 +222,10 @@ export function buildWorkerPrompt(opts: {
     opts.allowAutoShip
       ? '- Auto-ship mode (direct-to-main, no PR): daemon handles merge, deployment and worktree cleanup. For release notes use shipbox release write --title <title> --item <change> [--conv "$PI_SESSION_ID"] (never pass fb_... as --conv; for L1/L2 add --why/--usage/--unchanged).'
       : '- Worktree-only mode: wait for human review unless resumed interactively in Rex and asked to ship.',
-    '- needs_info: only for a deciding rule you cannot verify; ask in plain Chinese about a visible page, button or number.',
-    '- defer: only after investigation for new subsystems, absent integrations, irreversible conflicts or no actionable task (include findings and choices).',
+    '- needs_info: only for a fact that the reporter alone knows, such as which record or what they meant; ask in plain Chinese about a visible page, button or number.',
+    OWNER_DECISION_RULE,
+    opts.ownerAnswers?.length && 'ownerAnswers: what the owner decided on other orders in this app. When one of them settles the same question for the same data and the same people, follow it and say so in "decided" instead of asking again. It never covers a wider case.\n'
+      + opts.ownerAnswers.map(({ question, answer }) => `- ${cleanOneLine(question, 400)} => ${cleanOneLine(answer, 200)}`).join('\n'),
     WORKER_PROTOCOL_PROMPT,
   ].filter(Boolean).join('\n');
 }

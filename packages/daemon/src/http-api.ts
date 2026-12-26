@@ -348,7 +348,10 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const scoped = appId ? orders.filter(w => w.appId === appId) : orders;
     const bucket = parseBucket(c.req.query('bucket'));
     const { entries, page } = orderList(scoped, feedback, bucket, progress);
-    const overview = { ...computeInboxOverviewStats(entries), deliveryPeople };
+    const overview = {
+      ...computeInboxOverviewStats(entries), deliveryPeople,
+      week: deps.store.runs.ownerLoadSince(new Date(Date.now() - 7 * 86_400_000).toISOString(), appId),
+    };
     const baseUrl = localBaseUrl();
     const notes = deps.store.operatorNotes.waiting();
     const items = page

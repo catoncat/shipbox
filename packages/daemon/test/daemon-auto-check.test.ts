@@ -250,13 +250,13 @@ test('a report is not closed on one opinion, on an invented quote, or after it c
   expect(await check(person, REJECTED)).toMatchObject(parked);
 });
 
-test('a reserved change becomes a requirement, and a report joins only an order it was shown', async () => {
+test('a reserved change waits for the owner, and a report joins only an order it was shown', async () => {
   const p = pipeline();
   const money = await p.report('agent', '折扣算法不对');
   p.answers({ changesMoney: true, options: ['按原价算', '按折后价算'], recommendation: '按折后价算' });
   expect(await p.step()).toBe('wo_' + money);
   const requirement = p.store.getWorkOrder('wo_' + money)!;
-  expect(requirement).toMatchObject({ kind: 'requirement', status: 'collected' });
+  expect(requirement).toMatchObject({ kind: 'feedback', status: 'needs_human', nextStep: { kind: 'owner' } });
   expect(JSON.stringify(requirement)).toContain('按折后价算');
   expect(p.store.runs.list(requirement.id)).toEqual([]);
 
@@ -304,7 +304,7 @@ test('nobody is asked who cannot answer, before a worker starts or after', async
   const finding = 'wo_' + await p.report('agent', '合计少了一行');
   await p.step();
   await p.step(0);
-  expect(p.store.getWorkOrder(finding)).toMatchObject({ kind: 'requirement', status: 'collected', triageSummary: expect.stringContaining('运费') });
+  expect(p.store.getWorkOrder(finding)).toMatchObject({ kind: 'feedback', status: 'needs_human', nextStep: { kind: 'owner', issue: expect.stringContaining('运费') } });
 
   p.work({ action: 'no_code', userSummary: '无法复现，现有代码正确。' }, ':');
   p.fail('合计失败', 5);

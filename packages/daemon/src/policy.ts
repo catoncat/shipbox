@@ -175,7 +175,7 @@ function appPatch(raw: unknown): AppPolicyOverride | undefined {
     autoReplyNeedsInfo: bool(t.autoReplyNeedsInfo), autoRunBugfix: bool(t.autoRunBugfix),
     autoAppendRex: bool(t.autoAppendRex), autonomousDefault: bool(t.autonomousDefault), autoCheck: bool(t.autoCheck),
     intakeMode: oneOf(t.intakeMode, ['legacy', 'shadow', 'live']),
-    projectEvidence: bool(t.projectEvidence), promptAppend: text(t.promptAppend), injectSkills: strings(t.injectSkills),
+    promptAppend: text(t.promptAppend), injectSkills: strings(t.injectSkills),
   }) : undefined;
   const dispatch = isPlainObject(d) ? defined({
     defaultTarget: oneOf(d.defaultTarget, ['acp-worker', 'rex', 'manual']),

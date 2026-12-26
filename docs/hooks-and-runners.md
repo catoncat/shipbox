@@ -88,7 +88,7 @@ Takeovers, requirement talks, feedback sent to an open session and self-heal all
 | `find`, `probe` | Tell whether it is still there |
 | `focus` | Bring it to the front |
 
-`list` and `read` are optional. Without `list`, a new report never joins an open session. Without `read`, a self-heal session counts as busy until its reuse window ends.
+`list`, `read` and `close` are optional. Without `close`, a person closes the window before handing the order back. Without `list`, a new report never joins an open session. Without `read`, a self-heal session counts as busy until its reuse window ends.
 
 - Give every window an ID that starts with `handoff:<host>:`. Shipbox stores it on the order.
 - Answer `closed` only with proof. After `closed`, a worker can take the order back and its worktree can be removed. A failed check is `unknown`.

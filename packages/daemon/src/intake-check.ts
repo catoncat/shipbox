@@ -2,7 +2,6 @@ import path from 'node:path';
 import { isClosedFeedbackStatus, isUnconfirmedObservation } from '@shipbox/core';
 import type { WorkOrderRecovery } from './client';
 import { closeWorkOrderAndSyncCloud } from './cloud-outbox';
-import { PRODUCT_DECISION_RULE } from './deploy-repair';
 import { errMsg } from './env';
 import { listErrorFamilies } from './error-families';
 import { defaultExecCmd } from './exec';
@@ -23,7 +22,7 @@ import type { AcpWorkerManager } from './plugin-acp-worker';
 import { selectWorkerModel } from './policy';
 import { runReadOnlyAgent } from './readonly-agent';
 import { DAILY_BUDGET_FACTOR, faultKey } from './recovery-plan';
-import { collectRequirement, isPersonReport } from './requirement-handoff';
+import { parkForOwner, isPersonReport } from './requirement-handoff';
 import type { ResolvedDaemonPolicy, SelfHealIncident, WorkOrderEventKind, WorkOrderRecord } from './types';
 import { triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
 import { collectWorkOrderThreadIds, isMergeableWorkOrder, resolvePrimaryThreadId, sameExecution } from './work-order-state';
@@ -184,7 +183,7 @@ export class IntakeCheck {
 
   private async start(order: WorkOrderRecord) {
     const { started } = await triggerWorkOrderAcpWorker({
-      ...this.opts, workOrderId: order.id, trigger: 'check', background: true, prompt: PRODUCT_DECISION_RULE,
+      ...this.opts, workOrderId: order.id, trigger: 'check', background: true,
     });
     if (!started) throw new Error('The worker did not start');
   }
@@ -353,7 +352,7 @@ export class IntakeCheck {
         `需要决定：${found.question}`, ...found.options.map((option, i) => `${i + 1}. ${option}`),
         found.recommendation && `建议：${found.recommendation}`, `背景：${found.summary}`, evidence,
       ].filter(Boolean).join('\n').slice(0, 2000);
-      await collectRequirement({
+      await parkForOwner({
         ...close, workOrder: { ...order, title: found.title }, beforeClose: () => { conclude('需要决定', {}); },
       }, { brief });
       return accept();

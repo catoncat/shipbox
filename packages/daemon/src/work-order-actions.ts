@@ -90,7 +90,14 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   if (opts.handback) {
     if (!wo.manualControl) throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
     const ownerRef = latestHandoffOwnerRef(opts.store, wo.id);
-    const windowState = await handoffProbe(resolveHandoffHost({ ...opts, homeDir }))(wo.sessionRef, ownerRef);
+    const host = resolveHandoffHost({ ...opts, homeDir });
+    const probe = () => handoffProbe(host)(wo.sessionRef, ownerRef);
+    let windowState = await probe();
+    if (windowState === 'open' && takesMessages(wo.sessionRef)) {
+      const windows = host!.connect(repoRoot, wo.appId);
+      const { target } = await windows.find(wo.sessionRef);
+      if (target && (await windows.close?.(target))?.ok) windowState = await probe();
+    }
     const targetRef = wo.sessionRef ?? ownerRef;
     const state = windowState ?? (targetRef ? await loadDaemonHooks(policy.hooksModule, repoRoot)
       .then(hooks => hooks?.onHandoffStatus?.({ workOrder: wo, targetRef, repoRoot, policy }))
@@ -119,12 +126,20 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   ].filter(Boolean).join('\n');
   const reopen = isTerminalWorkOrderStatus(wo.status);
   const effectiveRunner = opts.runner ?? dispatch.runner;
+  const requirement = wo.kind === 'requirement';
   const targetWo = transitionWorkOrder(opts.store, {
-    id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track,
+    id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track === 'C' ? 'B' : wo.track,
+    ...(requirement ? { kind: 'feedback' as const } : {}), deferReason: null,
     injectedSkills: resolvedSkillIds, workerError: null,
     ...(opts.workerTier ? { workerTier: opts.workerTier } : {}),
     ...(opts.handback || isHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
   }, { expectedEpoch: wo.executionEpoch, reopen });
+  if (requirement) {
+    await enqueueCloudSync({
+      store: opts.store, inbox: opts.inbox ?? null, workOrderId: wo.id, threadIds: collectWorkOrderThreadIds(targetWo),
+      action: 'update_status', payload: { kind: 'feedback' }, flushNow: Boolean(opts.inbox), logger: opts.logger,
+    });
+  }
   const workerModel = opts.model?.trim() || selectWorkerModel(dispatch, targetWo, effectiveRunner);
   const job = opts.workerManager.runWorkOrder(targetWo, {
     trigger: opts.trigger ?? (reopen ? 'rework' : wo.status === 'needs_info' ? 'followup' : wo.workerError ? 'retry' : 'manual'),
@@ -140,6 +155,26 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   }
   const result = await job;
   return { started: result.outcome !== 'already_running', workOrder: result.workOrder, result };
+}
+
+/** Start the orders whose owner replied while the daemon could not take new work. */
+export async function startAnsweredOrders(
+  opts: Omit<TriggerWorkOrderAcpWorkerOptions, 'workOrderId'>,
+): Promise<readonly string[]> {
+  const { store, logger } = opts;
+  const started: string[] = [];
+  for (const id of store.operatorNotes.waiting().keys()) {
+    const wo = store.getWorkOrder(id);
+    const latest = store.listWorkOrderEvents(id).at(-1);
+    // Recovery serves the requests without a note. It checks the last deployment first.
+    if (!wo || wo.activeRunId || wo.manualControl || latest?.kind !== 'resume_requested' || latest.summary !== 'note') continue;
+    try {
+      if ((await triggerWorkOrderAcpWorker({ ...opts, workOrderId: id, background: true })).started) started.push(id);
+    } catch (error) {
+      logger.warn('Could not start an answered order', { workOrderId: id, error: errMsg(error) });
+    }
+  }
+  return started;
 }
 
 interface RexTakeoverMeta {

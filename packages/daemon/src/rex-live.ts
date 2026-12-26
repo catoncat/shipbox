@@ -97,7 +97,7 @@ function connectRex(bin: string, opts: RexOptions, cwd?: string, appId = '') {
       const where = fresh ? ['session', 'new', appId, '--window', label] : ['window', 'new', ...sessionArgs(preferred)];
       const focusArgs = !fresh && focus !== undefined ? [`--focus=${focus}`] : [];
       const res = await run(...where, '--cwd', cwd, '--keep-open', ...focusArgs, '--json', '--', ...command);
-      if (res.exitCode !== 0) throw new Error(`(${res.exitCode}) ${res.stderr.trim() || res.stdout.trim()}`);
+      if (res.exitCode !== 0) throw new Error(`Rex 未能打开窗口（${res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`}）。`);
       const info = decode<WindowInfo>(res);
       const win = info?.window ?? info;
       const sessionId = info?.session_id || preferred || null;
@@ -121,6 +121,7 @@ function connectRex(bin: string, opts: RexOptions, cwd?: string, appId = '') {
       return reply(sent.exitCode === 0 ? await run('send-key', ...args, 'enter') : sent);
     },
     focus: async target => reply(await run('block', 'focus', target.blockId, '-s', target.sessionId)),
+    close: async target => reply(await run('block', 'close', target.blockId, '-s', target.sessionId)),
     list: async () => (await scan(undefined, undefined, true)).targets,
     async read(target) {
       const res = await run('capture', '-s', target.sessionId, '-b', target.blockId, '--trim', '--unwrap');

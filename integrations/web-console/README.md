@@ -1,6 +1,6 @@
 # Web console
 
-A browser console for a running `shipboxd`. It shows where every order is in the pipeline, what stopped and why, and resumes stopped orders together. Requirements wait there for your decision. The flow chart shows each step with its settings.
+A browser console for a running `shipboxd`. It shows where every order is in the pipeline, what stopped and why, and resumes stopped orders together. When an order needs your decision, it shows one question, and your answer starts the work. The flow chart shows each step with its settings.
 
 Open <http://127.0.0.1:4195/console/> while the daemon runs. There is nothing to install: the built page is in `dashboards/web/` and the daemon serves it.
 
@@ -8,7 +8,7 @@ The page has no rights of its own. It calls the same [daemon control API](../../
 
 ## Install it as an app
 
-Chrome and Edge offer **安装应用** in the connection menu at the bottom of the sidebar. In Safari on a Mac, choose File › Add to Dock. The app has its own window, and its icon shows how many requirements wait for an answer.
+Chrome and Edge offer **安装应用** in the connection menu at the bottom of the sidebar. In Safari on a Mac, choose File › Add to Dock. The app has its own window, and its icon shows how many orders wait for an answer.
 
 The page opens even while Shipbox is stopped and shows how to start it. Only the files of the page are kept in the browser. Orders and feedback are never stored there.
 

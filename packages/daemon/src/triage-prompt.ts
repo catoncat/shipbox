@@ -155,7 +155,6 @@ export function normalizeVerdictObj(obj: Record<string, unknown>, fallbackTitle:
     route,
     ...(route === 'needs_human' && issue && (step?.kind === 'owner' || step?.kind === 'verify')
       ? { nextStep: { kind: step.kind, issue, ...(step.kind === 'verify' && lookup && { query: lookup }) } } : {}),
-    ...(route === 'needs_human' && Array.isArray(obj.lookup) && { lookup: distinctStrings(obj.lookup, 48).slice(0, 6) }),
     track: WORK_ORDER_TRACKS.find(t => t === obj.track) ?? defaultTrackForRoute(route),
     title: cleanOneLine(obj.title, 140) || cleanOneLine(fallbackTitle, 140) || 'Untitled feedback',
     reason: cleanOneLine(obj.reason, 400) || (route === 'needs_human' ? 'Routed to human review' : `Classified as ${route}`),
@@ -183,9 +182,8 @@ export function readTriageVerdict(text: string, fallbackTitle: string): AcpTriag
 export function buildTriageSystemPrompt(
   policyAppend?: string,
   autonomousDefault = true,
-  tierRouting: boolean | { readonly economy?: boolean; readonly heavy?: boolean; readonly guided?: boolean } = false,
+  tierRouting: boolean | { readonly economy?: boolean; readonly heavy?: boolean } = false,
 ): string {
-  const guided = typeof tierRouting === 'object' && tierRouting.guided;
   const { economy, heavy } = typeof tierRouting === 'boolean' ? { economy: tierRouting } : tierRouting;
   const tiers = [economy && 'economy', 'standard', heavy && 'heavy'].filter(Boolean);
   const tierField = tiers.length > 1 ? `"workerTier":"${tiers.join('|')}|null",` : '';
@@ -194,13 +192,13 @@ export function buildTriageSystemPrompt(
     `Return one JSON object, omit unused fields: {${tierField}"route":"${TRIAGE_ROUTES.join('|')}","track":"A|B|C","title":"简短中文标题","reason":"用户原话、证据和推断","acceptance":"可观察的验收条件","mergeIntoWorkOrderId":"id","targetRexBlockId":"id","targetRexSessionId":"id","replyDraft":{"body":"中文回复","confirmResolution":false,"quickReplies":[],"plan":null},"followUp":null,"recommendedSkills":[],"confidence":0.0}`,
     'Find the user’s goal behind the proposed fix. Use exact page/button/number terms in replies, never internal IDs or jargon. Route in order:',
     '(1) ignore C for test noise or a courtesy reply needing no action.',
-    '(2) reply_user C for known usage. Give exact steps and set confirmResolution=true so the reporter can confirm they worked. Never claim resolution. For missing intent, screenshot-only, userTextStatus=MISSING or ' + (guided ? 'a factual detail only the reporter knows' : 'a deciding business rule') + ', ask one concrete question (2–4 quickReplies). Documents and omittedImages still exist, use engineering for inspection via feedback_get.',
+    '(2) reply_user C for known usage. Give exact steps and set confirmResolution=true so the reporter can confirm they worked. Never claim resolution. For missing intent, screenshot-only, userTextStatus=MISSING or a factual detail only the reporter knows, ask one concrete question (2–4 quickReplies). Documents and omittedImages still exist, use engineering for inspection via feedback_get.',
     'Use submitter context and evidence to distinguish a known filter or access boundary from unexplained missing data, incorrect numbers or unintended access. A filter does not enforce permissions. Route credible defects to auto_acp, ask if unclear.',
     '(3) append_rex A/B for the same issue in liveRexTargets. Copy the exact block and session IDs.',
     '(4) merge only strict duplicates covered by openWorkOrders. Copy mergeIntoWorkOrderId. No added scope on running tasks. Shipped orders are never merge targets. Only resolution=deployed indicates deployment. Distinguish a current regression from an old report.',
     '(5) auto_acp A for reproducible bugs with a clear target and observable acceptance. Recommend skills only from availableSkills.',
     autonomousDefault
-      ? 'WORTH GATE: Dispatch auto_acp B ONLY for bounded improvements fitting an existing shared workflow that serve a role/class of users while keeping shared defaults, rules, permissions, incentives and KPIs unchanged. Use needs_human B for product/preference calls' + (guided ? ' involving a change of default, additional cost, new authority, or shared rules. A single request can establish a reusable role need. Prefer a reversible optional control with unchanged defaults and permissions when evidence supports it. Keep every unresolved policy question visible. Route to needs_human for' : ' (one reporter saying "I want" is not a shared requirement),') + ' cross-cutting/multi-phase changes, new workflows/integrations, UI redesigns, or policy/default changes. Never invent requirements to make an unclear report dispatchable.'
+      ? 'Dispatch every other clear request as auto_acp B: improvements, features, reports, rule and policy changes, large or cross-cutting work. The worker reads the code, settles open details, and asks the owner itself before it widens access, changes real money or pay, or does something irreversible. When the request leaves a definition or a default open, choose the reading that best serves the stated goal and write it into acceptance. For one person’s preference, prefer an optional or additive change over a new default for everyone. Use needs_human B only when no worker could act on the request, and say in reason what is missing. Never invent requirements to make an unclear report dispatchable.'
       : 'Use needs_human B for design, features, product tradeoffs or unclear scope.',
     '(6) escalate_rex B for an urgent outage requiring immediate interactive intervention.',
     'Shared workflows, permissions, incentive rules and team KPIs stay on the platform. Preserve existing account-specific filters without changing global defaults.',

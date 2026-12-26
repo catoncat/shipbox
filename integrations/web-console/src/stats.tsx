@@ -25,7 +25,8 @@ const tiles = (s: Stats): [name: string, value: string, note: string][] => [
   ['已上线', `${s.deployedCount}`, `全自动 ${s.autoDeployedCount} · 人工/外部 ${s.assistedDeployedCount} · 进行中 ${s.openCount}`],
   ['解决用时中位数', s.medianLeadSec === null ? '—' : span(s.medianLeadSec), s.p90LeadSec === null ? '' : `P90 ${span(s.p90LeadSec)}`],
   ['一次通过率', s.oneShotRate === null ? '—' : `${Math.round(s.oneShotRate * 100)}%`, `返工 ${s.reworkOrders} 个工单`],
-  ['平均费用', s.avgCostCny === null ? '—' : money(s.avgCostCny), `合计 ${money(s.totalOwnCostCny)}`]
+  ['平均费用', s.avgCostCny === null ? '—' : money(s.avgCostCny), `合计 ${money(s.totalOwnCostCny)}`],
+  ...(s.week ? [['近 7 日待确认', `${s.week.asked}`, `按推荐 ${s.week.accepted} · AI 取舍 ${s.week.decided} · 返工 ${s.week.overturned}`] as [string, string, string]] : [])
 ]
 
 function Report() {

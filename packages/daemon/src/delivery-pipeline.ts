@@ -10,7 +10,7 @@ import type { ExecCmdFn } from './exec';
 import type { InboxAdminClient } from './inbox-client';
 import { formatLiveNotes, type OperatorNote } from './operator-notes';
 import { parseProofTarget, resolveProofConfig } from './proof-gate';
-import { collectRequirement } from './requirement-handoff';
+import { parkForOwner } from './requirement-handoff';
 import { isUnrelatedGateFailure, readBranchChangedFiles } from './repair-scope';
 import { formatRiskReviewNote, type RiskReviewPromptRunner } from './risk-review';
 import { shipWorkOrder } from './ship';
@@ -209,11 +209,11 @@ export async function runDeliveryPipeline(
   const park = (message: string, shipFailed = false) => complete(persist(message, shipFailed));
   // The branch keeps its commits. The owner decides, then development continues from there.
   const parkUpdate = async (update: DeliveryUpdate) => {
-    if (!input.autoRecover || !update.need || wo.parentId || priorShip?.merged) return park(update.error!);
+    if (!update.need || priorShip?.merged) return park(update.error!);
     const { inbox, logger } = input;
-    return complete(await collectRequirement({
+    return complete(await parkForOwner({
       store, workOrder: persist(), worktreePath, inbox, flushNow: Boolean(inbox), logger,
-      workerSummary: [rawSummary, ...repairs, '[需要产品决定，已转入需求池 · 分支上的提交已保留]'].join('\n\n'),
+      workerSummary: [rawSummary, ...repairs, '[需要负责人决定 · 分支上的提交已保留]'].join('\n\n'),
     }, update.need));
   };
   owner();

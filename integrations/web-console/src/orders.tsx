@@ -33,7 +33,7 @@ function Desk() {
       <div class="tools">
         <label class="search"><Icon name="search" size={16} /><input id="search" type="search" placeholder="搜索标题、提交人、编号" aria-label="搜索工单" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} /></label>
         <div class="buckets" role="group" aria-label="状态">
-          <For each={views}>{(v) => <button type="button" aria-pressed={!query() && view() === v.id ? 'true' : 'false'} onClick={() => { setQuery(''); setPicks([]); setView(v.id) }}>{v.name}<small>{inView(v.id).filter((o) => !o.split).length}</small></button>}</For>
+          <For each={views.filter((v) => v.id !== 'later' || inView('later').length)}>{(v) => <button type="button" aria-pressed={!query() && view() === v.id ? 'true' : 'false'} onClick={() => { setQuery(''); setPicks([]); setView(v.id) }}>{v.name}<small>{inView(v.id).filter((o) => !o.split).length}</small></button>}</For>
         </div>
         <span class="grow" />
         <Menu label="来源" class="filter" trigger={<>{source() || '全部来源'}<Icon name="updown" size={13} /></>}>
@@ -49,7 +49,7 @@ function Desk() {
       <Show when={picks().length}>
         <div class="bulk" role="group" aria-label="批量操作">
           <b>已选 {picks().length} 个</b>
-          <For each={['run', 'defer', 'drop'] as WorkOrderAction[]}>{(name) => <button type="button" class="plain" disabled={!able(name).length} onClick={() => all(name)}>{verbs[name].name}<Show when={able(name).length && able(name).length < picks().length}> {able(name).length}</Show></button>}</For>
+          <For each={['run', 'to_requirement', 'drop'] as WorkOrderAction[]}>{(name) => <button type="button" class="plain" disabled={!able(name).length} onClick={() => all(name)}>{verbs[name].name}<Show when={able(name).length && able(name).length < picks().length}> {able(name).length}</Show></button>}</For>
           <button type="button" class="round" aria-label="取消选择" onClick={() => setPicks([])}><Icon name="x" size={16} /></button>
         </div>
       </Show>

@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { startDelivery } from '../src/delivery-attempt';
+import { newDeploymentReceipt } from '../src/deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { DEFAULT_SELF_HEAL_POLICY, resolvePolicyForApp } from '../src/policy';
@@ -10,6 +12,7 @@ import { readHealState } from '../src/self-heal-state';
 import { checkRepair, findRepair, repairedAt, switchToRepair, type DaemonControl } from '../src/self-repair';
 import type { SelfHealIncident } from '../src/types';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
+import { resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness } from './helpers';
 import { git, initGitRepo, silentLogger as logger, TestStore } from './worker-fixture';
 
@@ -189,4 +192,88 @@ test('an order that recovery cannot get past is reported once, then runs once mo
   await Bun.sleep(2);
   fail('recover');
   expect(recovery.view(wo)).toMatchObject({ state: 'stopped', reason: 'attempts' });
+});
+
+test('after a self-heal repair, an exhausted deploy_unknown order schedules a guarded republish instead of resuming a worker', async () => {
+  const homeDir = harness.makeTempDir('repair-deploy-unknown');
+  const repoRoot = path.join(homeDir, 'repo');
+  const origin = path.join(homeDir, 'origin.git');
+  initGitRepo(repoRoot);
+  writeFileSync(path.join(repoRoot, 'base.txt'), 'base\n');
+  git(repoRoot, 'add', 'base.txt');
+  git(repoRoot, 'commit', '-qm', 'base');
+  const base = git(repoRoot, 'rev-parse', 'HEAD');
+  git(homeDir, 'init', '--bare', '-b', 'main', origin);
+  git(repoRoot, 'remote', 'add', 'origin', origin);
+  git(repoRoot, 'push', '-qu', 'origin', 'main');
+
+  const id = 'wo_deploy_unknown_repair';
+  const branch = sanitizeWorktreeBranch(id);
+  const worktreePath = resolveWorktreePath(homeDir, 'app', id);
+  mkdirSync(path.dirname(worktreePath), { recursive: true });
+  git(repoRoot, 'worktree', 'add', '-qb', branch, worktreePath, 'main');
+  writeFileSync(path.join(worktreePath, 'feature.txt'), 'done\n');
+  git(worktreePath, 'add', 'feature.txt');
+  git(worktreePath, 'commit', '-qm', 'feature');
+  const candidate = git(worktreePath, 'rev-parse', 'HEAD');
+  // Dirty main checkout forces isolated publishing, matching the incident setup.
+  writeFileSync(path.join(repoRoot, 'local-wip.txt'), 'wip\n');
+
+  const probe = '/mock/observe-live-sha';
+  mkdirSync(path.join(homeDir, '.config/shipbox'), { recursive: true });
+  writeFileSync(path.join(homeDir, '.config/shipbox/daemon.json'), JSON.stringify({
+    repoPaths: { app: repoRoot },
+    dispatch: { autoRecover: true, allowAutoShip: true, shipCommand: 'git push origin HEAD:main', deploymentCheckCommand: probe },
+  }));
+  let live = base;
+  const execCmd: ExecCmdFn = async (cmd, args, opts) => {
+    if (cmd === probe) return { exitCode: 0, stdout: `${live}\n`, stderr: '' };
+    if (cmd === 'sh') {
+      const res = await defaultExecCmd(cmd, args, opts);
+      live = git(origin, 'rev-parse', 'main');
+      return res;
+    }
+    return defaultExecCmd(cmd, args, opts);
+  };
+
+  using store = new TestStore();
+  let wo = transitionWorkOrder(store, { id, appId: 'app', title: 'ship feature', track: 'A', status: 'ready_review', worktreePath });
+  const initialRun = claimWorkOrderExecution(store, id, { ownerKind: 'acp', trigger: 'initial', expectedEpoch: wo.executionEpoch });
+  store.deliveries.save({
+    ...startDelivery(store, initialRun, candidate, base, []),
+    status: 'deployment_unknown', merged: false, pushed: false, deployed: false, deployCommand: 'git push origin HEAD:main',
+    receipt: JSON.stringify({ ...newDeploymentReceipt('f'.repeat(40)), observedSha: base, exitCode: 1 }),
+    error: '发布 fffffff 上线待核实：合入提交未确认落到主分支。保留现场，下次只核对目标版本。',
+    endedAt: new Date().toISOString(),
+  });
+  wo = transitionWorkOrder(store, {
+    id, appId: 'app', title: 'ship feature', track: 'A', status: 'ready_review',
+    workerError: '发布 fffffff 上线待核实：合入提交未确认落到主分支。保留现场，下次只核对目标版本。',
+  }, { expectedEpoch: initialRun.executionEpoch, eventKind: 'ship_failed' });
+  for (let i = 0; i < 4; i++) {
+    const run = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: 'recover', expectedEpoch: wo.executionEpoch });
+    wo = transitionWorkOrder(store, {
+      id, appId: 'app', title: 'ship feature', track: 'A', status: 'ready_review',
+      workerError: '发布 fffffff 上线待核实：此前合入提交未确认落到主分支，请先核对。',
+    }, { expectedEpoch: run.executionEpoch, eventKind: 'ship_failed' });
+  }
+
+  let repaired: number | null = null;
+  const recovery = new WorkRecovery({
+    store, logger, homeDir, execCmd, workerManager: new AcpWorkerManager({ store, homeDir }),
+    resolvePolicy: app => resolvePolicyForApp({
+      dispatch: {
+        autoRecover: true, allowAutoShip: true, shipCommand: 'git push origin HEAD:main', deploymentCheckCommand: probe,
+      },
+    }, app),
+    resolveRepoRoot: () => repoRoot, paused: () => false, repairedAt: () => repaired,
+  });
+
+  expect(recovery.view(wo)).toMatchObject({ state: 'stopped', reason: 'attempts', cause: 'deploy_unknown' });
+  await Bun.sleep(2);
+  repaired = Date.now();
+  expect(recovery.view(wo)).toMatchObject({ state: 'scheduled', action: 'ship', cause: 'deploy_unknown' });
+  expect(await recovery.runOnce()).toBe(id);
+  await recovery.settle();
+  expect(store.getWorkOrder(id)).toMatchObject({ status: 'shipped', resolutionKind: 'deployed' });
 });

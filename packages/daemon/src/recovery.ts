@@ -89,7 +89,11 @@ export class WorkRecovery {
     const at = repairedAt(faultKey(wo.appId, step, wo.workerError));
     const endedAt = Date.parse(store.runs.list(wo.id).at(-1)!.endedAt!);
     const { reason: _reason, ...rest } = step;
-    return at && at > endedAt ? { ...rest, state: 'scheduled', action: 'resume', nextAt: new Date(at).toISOString() } : step;
+    if (!at || at <= endedAt) return step;
+    const next = step.cause === 'deploy_unknown'
+      ? { action: 'ship' as const, ...(dispatch.deploymentCheckCommand?.trim() ? { republish: true } : {}) }
+      : { action: 'resume' as const };
+    return { ...rest, state: 'scheduled', ...next, nextAt: new Date(at).toISOString() };
   }
 
   /** Hand one order that recovery cannot get past to self-heal. */

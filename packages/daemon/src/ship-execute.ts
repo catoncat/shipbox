@@ -1,6 +1,6 @@
 import type { DeliveryAttempt } from './delivery-attempt';
 import { readDeliveryGit } from './delivery-git';
-import { newDeploymentReceipt, type deploymentToReconcile, observeDeployment, type DeploymentReceipt } from './deployment-receipt';
+import { newDeploymentReceipt, type deploymentToReconcile, observeDeployment, type DeploymentReceipt, unlandedReceipt } from './deployment-receipt';
 import { isNonFastForwardOutput } from './deploy-classifier';
 import type { ShipWorkOrderOptions } from './ship';
 import { resolveShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
@@ -71,9 +71,9 @@ export async function executeShip(
     new ShipFailure('deployment_unknown', `发布 ${head.slice(0, 7)} 上线待核实：${message}`, { outputTail });
 
   const confirmDeployment = async (
-    executable: string, receipt: DeploymentReceipt, landed: boolean, isolated: boolean,
+    executable: string, receipt: DeploymentReceipt, landed: boolean, isolated: boolean, knownObservedSha?: string | null,
   ) => {
-    const observedSha = await observeDeployment(repo.exec, executable, homeDir);
+    const observedSha = knownObservedSha !== undefined ? knownObservedSha : await observeDeployment(repo.exec, executable, homeDir);
     const match = landed && observedSha ? await liveRevisionMatch(repo, receipt.head, observedSha) : false;
     const deployed = match === 'exact' || match === 'descendant';
     attempt.save({
@@ -93,25 +93,34 @@ export async function executeShip(
   };
 
   /** The previous command did not finish, an older commit on the same line is live, and nobody took the change back. */
-  const neverTookEffect = async (receipt: DeploymentReceipt, landed: boolean) => {
+  const neverTookEffect = async (receipt: DeploymentReceipt, landed: boolean, pushed: boolean) => {
     if (!opts.republish || !probe || receipt.republished || receipt.exitCode === 0) return false;
     const live = await observeDeployment(repo.exec, probe, homeDir);
-    if (!live || live === receipt.head || !await repo.contains(live, receipt.head)) return false;
+    if (!live || live === receipt.head) return false;
     if (origin && (await repo.fetch(main)).exitCode) return false;
     const refs = [`refs/heads/${main}`, ...(origin ? [`refs/remotes/origin/${main}`] : [])];
-    if (!landed) return !(await Promise.all(refs.map(ref => repo.contains(receipt.head, ref)))).some(Boolean);
-    const tip = await repo.rev(plan.isolated ? refs.at(-1)! : refs[0]!);
+    if (!landed) {
+      if ((await Promise.all(refs.map(ref => repo.contains(receipt.head, ref)))).some(Boolean)) return false;
+      const tip = await repo.rev(refs.at(-1)!);
+      if (!tip || !await repo.contains(live, tip)) return false;
+      return !await repo.contains(sha, live) && !await repo.contains(sha, tip);
+    }
+    if (!await repo.contains(live, receipt.head)) return false;
+    const tip = await repo.rev(pushed || plan.isolated ? refs.at(-1)! : refs[0]!);
     const match = tip && await liveRevisionMatch(repo, receipt.head, tip);
     return match === 'exact' || match === 'descendant';
   };
 
   // A lost deploy response or daemon crash must probe the target instead of re-running the deploy command.
   let republished = false;
+  let previousLanded = false;
+  let clearedUnlanded = false;
   if (reconcile) {
     const { delivery: previous, receipt, probe: reconcileProbe } = reconcile;
     const pushed = previous.pushed || await pushedToOrigin(plan, repo, receipt.head);
     const landed = pushed || (!plan.isolated && await repo.contains(receipt.head, `refs/heads/${main}`));
-    republished = await neverTookEffect(receipt, landed);
+    previousLanded = landed;
+    republished = await neverTookEffect(receipt, landed, pushed);
     if (!republished) {
       if (!landed) throw unknown(receipt.head, '此前合入提交未确认落到主分支，请先核对。');
       await checkCandidate();
@@ -122,6 +131,8 @@ export async function executeShip(
       const result = await confirmDeployment(reconcileProbe, receipt, landed, plan.isolated);
       return { ...result, reconciled: true as const };
     }
+    clearedUnlanded = !landed;
+    if (clearedUnlanded) attempt.save({ receipt: unlandedReceipt(receipt.head) });
     opts.logger?.warn('Publishing again: the interrupted publish never took effect', { workOrderId: id, head: receipt.head });
   }
 
@@ -165,7 +176,7 @@ export async function executeShip(
       }
       const { cmd, deploys } = await resolveShipCommand(git.cwd, opts.shipCommand, main, Boolean(origin));
       if (!cmd && !count) throw new ShipFailure('nothing_to_ship', '没有待合入提交，也没有部署命令。');
-      attempt.save({ merged: true, receipt: `head=${head}` });
+      attempt.save({ merged: true, receipt: cmd && clearedUnlanded ? unlandedReceipt(head) : `head=${head}` });
       if (!cmd) {
         await checkCandidate();
         return { head, isolated, outputTail: null };
@@ -186,35 +197,55 @@ export async function executeShip(
         return { res, outputTail, pushed };
       };
 
+      let exitCode: number;
+      let outputTail: string | null;
       if (probe) {
-        const receipt = { ...newDeploymentReceipt(head), ...(republished ? { republished } : {}) };
-        const { res, outputTail, pushed } = await run(receipt);
-        const landed = pushed || (!isolated && await git.contains(head, `refs/heads/${main}`));
-        const withExit = { ...receipt, exitCode: res.exitCode, outputTail };
-        attempt.save({ pushed, receipt: JSON.stringify(withExit) });
-        assertOwner();
-        return confirmDeployment(probe, withExit, landed, isolated);
-      }
-
-      const { exitCode, outputTail } = await runDeployWithRecovery(git, isolated, opts.deployRecoveryTiming, assertOwner, async () => {
-        const { res, outputTail, pushed } = await run();
-        const landed = pushed || (!isolated && deploys);
-        // A command may finish after takeover. Save its actual effects before checking ownership.
-        attempt.save({
-          pushed: pushed || attempt.record.pushed, deployed: !res.exitCode && landed && deploys,
-          receipt: `head=${head} | exitCode=${res.exitCode}${outputTail ? '\n' + outputTail : ''}`,
-        });
-        assertOwner();
-        if (!res.exitCode && !landed) {
-          throw new ShipFailure('deploy_failed', `合并提交 ${head.slice(0, 7)} 未推送至 origin/${main}，已保留工单分支。`, {
-            outputTail, conflictTargetRef: `origin/${main}`,
+        let confirmed: Awaited<ReturnType<typeof confirmDeployment>> | null = null;
+        ({ exitCode, outputTail } = await runDeployWithRecovery(git, isolated, opts.deployRecoveryTiming, assertOwner, async () => {
+          const receipt = { ...newDeploymentReceipt(head), ...(republished ? { republished } : {}) };
+          const { res, outputTail: tail, pushed } = await run(receipt);
+          const landed = pushed || (!isolated && await git.contains(head, `refs/heads/${main}`));
+          const withExit = { ...receipt, exitCode: res.exitCode, outputTail: tail };
+          attempt.save({ pushed, receipt: JSON.stringify(withExit) });
+          assertOwner();
+          const observedSha = await observeDeployment(repo.exec, probe, homeDir);
+          // A non-zero exit before pushing to origin is a normal failure once the live target proves this merge never activated.
+          const unpushedFailure = res.exitCode !== 0 && Boolean(origin) && !pushed
+            && !(republished && previousLanded)
+            && Boolean(observedSha) && observedSha !== head && !await git.contains(head, observedSha!);
+          if (!unpushedFailure) {
+            confirmed = await confirmDeployment(probe, withExit, landed, isolated, observedSha);
+            return { exitCode: 0, outputTail: tail };
+          }
+          attempt.save({
+            pushed: false, deployed: false,
+            receipt: unlandedReceipt(head, `exitCode=${res.exitCode}${tail ? '\n' + tail : ''}`),
           });
+          assertOwner();
+          return { exitCode: res.exitCode, outputTail: tail };
+        }));
+        if (confirmed) return confirmed;
+      } else {
+        ({ exitCode, outputTail } = await runDeployWithRecovery(git, isolated, opts.deployRecoveryTiming, assertOwner, async () => {
+          const { res, outputTail: tail, pushed } = await run();
+          const landed = pushed || (!isolated && deploys);
+          // A command may finish after takeover. Save its actual effects before checking ownership.
+          attempt.save({
+            pushed: pushed || attempt.record.pushed, deployed: !res.exitCode && landed && deploys,
+            receipt: `head=${head} | exitCode=${res.exitCode}${tail ? '\n' + tail : ''}`,
+          });
+          assertOwner();
+          if (!res.exitCode && !landed) {
+            throw new ShipFailure('deploy_failed', `合并提交 ${head.slice(0, 7)} 未推送至 origin/${main}，已保留工单分支。`, {
+              outputTail: tail, conflictTargetRef: `origin/${main}`,
+            });
+          }
+          return { exitCode: res.exitCode, outputTail: tail };
+        }));
+        if (!exitCode) {
+          await checkCandidate();
+          return { head, isolated, outputTail };
         }
-        return { exitCode: res.exitCode, outputTail };
-      });
-      if (!exitCode) {
-        await checkCandidate();
-        return { head, isolated, outputTail };
       }
 
       const dirty = !isolated && await git.cleanHead(main) !== head;

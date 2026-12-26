@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startDelivery } from '../src/delivery-attempt';
 import { readDeliveryGit } from '../src/delivery-git';
+import { deploymentToReconcile, newDeploymentReceipt } from '../src/deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { shipWorkOrder } from '../src/ship';
 import { DaemonStore } from '../src/store';
@@ -646,4 +647,148 @@ test('a dropped fetch is retried, and an unreachable origin is not reported as a
   const workOrder = f.store.getWorkOrder(order.id)!;
   expect(await shipWorkOrder({ ...f.options, workOrder, execCmd: flaky, shipCommand: 'git push origin HEAD:main' })).toMatchObject({ ok: true });
   expect(dropped).toBe(true);
+});
+
+test('a pre-push failure with a configured probe retries transient checks, rolls back local main, and reports deploy_failed', async () => {
+  const f = fixture('isolated');
+  let calls = 0;
+  let live = f.base;
+  const execCmd: ExecCmdFn = async (cmd, args, opts) => {
+    if (cmd === fakeDeploymentProbe) return { exitCode: 0, stdout: `${live}\n`, stderr: '' };
+    if (cmd !== 'sh') return f.execCmd(cmd, args, opts);
+    calls++;
+    if (calls === 1) {
+      return {
+        exitCode: 1, stdout: '',
+        stderr: 'error: CDP Runtime.evaluate timed out after 30000ms\nerror: script "check:strict" exited with code 1',
+      };
+    }
+    const pushed = await f.execCmd(cmd, args, opts);
+    live = f.git(f.origin, 'rev-parse', 'main');
+    return pushed;
+  };
+  const shipped = await shipWorkOrder({
+    ...f.options, execCmd, shipCommand: 'git push origin HEAD:main', deploymentCheckCommand: fakeDeploymentProbe,
+  });
+  expect(shipped).toMatchObject({ ok: true, code: 'shipped', deployed: true });
+  expect(calls).toBe(2);
+
+  // Persistent pre-push failure in isolated mode reports deploy_failed without leaving a pending deployment_unknown receipt.
+  const persistent = f.sibling('persistent');
+  let probeUnreachable = false;
+  const failExec: ExecCmdFn = async (cmd, args, opts) => {
+    if (cmd === fakeDeploymentProbe) {
+      return probeUnreachable ? { exitCode: 1, stdout: '', stderr: 'ssh timeout' } : { exitCode: 0, stdout: `${live}\n`, stderr: '' };
+    }
+    if (cmd === 'sh') return { exitCode: 1, stdout: '', stderr: 'error TS2345: broken\nerror: script "check:strict" exited with code 1' };
+    return f.execCmd(cmd, args, opts);
+  };
+  const failed = await shipWorkOrder({
+    ...f.options, workOrder: persistent, execCmd: failExec, shipCommand: 'git push origin HEAD:main', deploymentCheckCommand: fakeDeploymentProbe,
+  });
+  expect(failed).toMatchObject({ ok: false, code: 'deploy_failed', merged: false, deployed: false });
+  expect(deploymentToReconcile(f.store.deliveries.list(persistent.id))).toBeNull();
+
+  // If the probe itself is unreachable after a failed publish, keep deployment_unknown conservatively.
+  const blind = f.sibling('blind');
+  probeUnreachable = true;
+  const uncertain = await shipWorkOrder({
+    ...f.options, workOrder: blind, execCmd: failExec, shipCommand: 'git push origin HEAD:main', deploymentCheckCommand: fakeDeploymentProbe,
+  });
+  expect(uncertain).toMatchObject({ ok: false, code: 'deployment_unknown', merged: false, deployed: false });
+  expect(deploymentToReconcile(f.store.deliveries.list(blind.id))).not.toBeNull();
+
+  // In a clean origin checkout, a confirmed pre-push failure rolls local main back instead of leaving an unpushed merge.
+  const clean = fixture('origin');
+  const cleanFailed = await shipWorkOrder({
+    ...clean.options,
+    shipCommand: 'git push origin HEAD:main',
+    deploymentCheckCommand: fakeDeploymentProbe,
+    execCmd: async (cmd, args, opts) => {
+      if (cmd === fakeDeploymentProbe) return { exitCode: 0, stdout: `${clean.base}\n`, stderr: '' };
+      if (cmd === 'sh') return { exitCode: 1, stdout: '', stderr: 'error TS2322: bad type\nerror: script "check:strict" exited with code 1' };
+      return clean.execCmd(cmd, args, opts);
+    },
+  });
+  expect(cleanFailed).toMatchObject({ ok: false, code: 'deploy_failed', merged: false, deployed: false, rolledBack: true });
+  expect(clean.git(clean.repoRoot, 'rev-parse', 'main')).toBe(clean.base);
+  expect(deploymentToReconcile(clean.store.deliveries.list(order.id))).toBeNull();
+});
+
+test('an unlanded vanished isolated receipt republishes onto newer origin/main, guards unrelated live deploys, and clears on conflict', async () => {
+  const f = fixture('isolated');
+  const peer = f.peer();
+  const newer = f.commit(peer, 'newer.ts', 'from peer\n');
+  f.git(peer, 'push');
+
+  const seedUnlanded = (wo: typeof f.workOrder, candidateSha: string, ghostHead: string) => {
+    const running = claimWorkOrderExecution(f.store, wo.id, { ownerKind: 'acp', trigger: 'initial', expectedEpoch: wo.executionEpoch });
+    f.store.deliveries.save({
+      ...startDelivery(f.store, running, candidateSha, f.base, []),
+      status: 'deployment_unknown', merged: false, pushed: false, deployed: false, deployCommand: 'git push origin HEAD:main',
+      receipt: JSON.stringify({ ...newDeploymentReceipt(ghostHead), observedSha: f.base, exitCode: 1, outputTail: 'CDP timed out' }),
+      error: `发布 ${ghostHead.slice(0, 7)} 上线待核实：合入提交未确认落到主分支。保留现场，下次只核对目标版本。`,
+      endedAt: new Date().toISOString(),
+    });
+    return transitionWorkOrder(f.store, {
+      id: wo.id, appId: wo.appId, title: wo.title, track: wo.track, status: 'ready_review',
+      workerError: `发布 ${ghostHead.slice(0, 7)} 上线待核实：此前合入提交未确认落到主分支，请先核对。`,
+    }, { expectedEpoch: running.executionEpoch, eventKind: 'ship_failed' });
+  };
+
+  let current = seedUnlanded(f.workOrder, f.candidate, 'f'.repeat(40));
+  let live = newer;
+  let publishes = 0;
+  const execCmd: ExecCmdFn = async (cmd, args, opts) => {
+    if (cmd === fakeDeploymentProbe) return { exitCode: 0, stdout: `${live}\n`, stderr: '' };
+    if (cmd !== 'sh') return f.execCmd(cmd, args, opts);
+    publishes++;
+    const pushed = await f.execCmd(cmd, args, opts);
+    live = f.git(f.origin, 'rev-parse', 'main');
+    return pushed;
+  };
+  const opts = { ...f.options, execCmd, shipCommand: 'git push origin HEAD:main', deploymentCheckCommand: fakeDeploymentProbe };
+
+  // Probe-only check still does not republish.
+  const checkOnly = await shipWorkOrder({ ...opts, workOrder: current, trigger: 'recover', republish: false });
+  expect(checkOnly.code).toBe('deployment_unknown');
+  expect(publishes).toBe(0);
+  current = checkOnly.workOrder;
+
+  // An unrelated hotfix branch on production still blocks republishing.
+  live = f.git(f.repoRoot, 'commit-tree', '-m', 'hotfix', `${f.base}^{tree}`);
+  const offMain = await shipWorkOrder({ ...opts, workOrder: current, trigger: 'recover', republish: true });
+  expect(offMain.code).toBe('deployment_unknown');
+  expect(publishes).toBe(0);
+  current = offMain.workOrder;
+
+  // Production running newer origin/main proves the vanished isolated commit never took effect and allows republishing.
+  live = newer;
+  const shipped = await shipWorkOrder({ ...opts, workOrder: current, trigger: 'recover', republish: true });
+  expect(shipped).toMatchObject({ ok: true, code: 'shipped', deployed: true });
+  expect(publishes).toBe(1);
+  expect(f.git(f.origin, 'merge-base', '--is-ancestor', newer, 'main')).toBe('');
+  expect(f.git(f.origin, 'merge-base', '--is-ancestor', f.candidate, 'main')).toBe('');
+
+  // If the new merge hits a conflict after proving the old unlanded receipt never took effect, clear deployment_unknown.
+  const conflicting = f.sibling('conflict_unlanded');
+  const conflictSha = f.commit(conflicting.worktreePath!, 'newer.ts', 'conflicting edit\n');
+  const parkedConflict = seedUnlanded(conflicting, conflictSha, 'e'.repeat(40));
+  const conflicted = await shipWorkOrder({ ...opts, workOrder: parkedConflict, trigger: 'recover', republish: true });
+  expect(conflicted.code).toBe('merge_conflict');
+  expect(deploymentToReconcile(f.store.deliveries.list(conflicting.id))).toBeNull();
+
+  // If someone already merged (or merged and reverted) the candidate on origin/main, refuse to republish it.
+  const manual = f.sibling('manual_merged');
+  const manualSha = f.git(manual.worktreePath!, 'rev-parse', 'HEAD');
+  f.git(peer, 'pull', '--ff-only');
+  f.git(peer, 'fetch', f.repoRoot, sanitizeWorktreeBranch(manual.id));
+  f.git(peer, 'merge', '--no-ff', 'FETCH_HEAD', '-m', 'manual merge');
+  f.git(peer, 'revert', '--no-edit', '-m', '1', 'HEAD');
+  live = f.git(peer, 'rev-parse', 'HEAD');
+  f.git(peer, 'push');
+  const parkedManual = seedUnlanded(manual, manualSha, 'd'.repeat(40));
+  const blocked = await shipWorkOrder({ ...opts, workOrder: parkedManual, trigger: 'recover', republish: true });
+  expect(blocked.code).toBe('deployment_unknown');
+  expect(publishes).toBe(1);
 });

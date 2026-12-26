@@ -3,6 +3,10 @@ import type { WorkOrderDelivery } from './types';
 
 const GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FORMAT = 'shipbox-deployment-v1';
+const UNLANDED_PREFIX = 'unlanded=';
+
+export const unlandedReceipt = (head: string, detail?: string | null) =>
+  `${UNLANDED_PREFIX}${head}${detail ? ` | ${detail}` : ''}`;
 
 export interface DeploymentReceipt {
   readonly format: typeof FORMAT;
@@ -36,6 +40,7 @@ export function deploymentToReconcile(records: readonly WorkOrderDelivery[], exc
   for (let i = records.length - 1; i >= 0; i--) {
     const delivery = records[i]!;
     if (delivery.deliveryId === exclude) continue;
+    if (delivery.receipt?.startsWith(UNLANDED_PREFIX)) return null;
     const receipt = readDeploymentReceipt(delivery.receipt);
     if (receipt) return !delivery.deployed ? { delivery, receipt } : null;
   }

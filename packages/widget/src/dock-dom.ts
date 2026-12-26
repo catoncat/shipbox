@@ -34,7 +34,6 @@ export interface DockDomRefs {
   readonly dockSheetBtn: HTMLButtonElement;
   readonly dockCloseBtn: HTMLButtonElement;
   readonly dockCnt: HTMLSpanElement;
-  readonly dockDot: HTMLSpanElement;
   readonly countdownHud: HTMLDivElement;
   readonly countdownNum: HTMLSpanElement;
   readonly toastEl: HTMLDivElement;
@@ -53,13 +52,13 @@ export function createDockDom(opts: {
   launcher.setAttribute('role', 'group');
   launcher.setAttribute('aria-label', opts.label);
   launcher.innerHTML =
-    `<button type="button" class="sb-launcher-btn" data-act="launcher-mark" data-tip="${escapeHtml(s.launcherMarkTip)}">${LAUNCHER_ICON_SVG}<span>${escapeHtml(s.launcherMark)}</span></button>`
+    `<button type="button" class="sb-launcher-btn" data-act="launcher-mark" data-tip="${escapeHtml(s.launcherMarkTip)}">${LAUNCHER_ICON_SVG}<span>${escapeHtml(s.launcherMark)}</span>`
+    + '<span class="sb-dock-count" data-role="l-cnt" style="display:none">0</span></button>'
     + '<span class="sb-launcher-sep"></span>'
     + `<button type="button" class="sb-launcher-btn" data-act="launcher-req" data-tip="${escapeHtml(s.launcherReqTip)}"><span>${escapeHtml(s.launcherReq)}</span></button>`
     + '<span class="sb-launcher-sep"></span>'
     + `<button type="button" class="sb-launcher-btn" data-act="launcher-sheet" data-tip="${escapeHtml(s.launcherSheetTip)}">`
     + `<span data-role="l-sheet-label">${escapeHtml(s.launcherHistory)}</span>`
-    + '<span class="sb-dock-count" data-role="l-cnt" style="display:none">0</span>'
     + '<span class="sb-dot-blue" data-role="l-dot"></span></button>';
   if (opts.triggerMode !== 'pill') launcher.style.display = 'none';
 
@@ -78,10 +77,9 @@ export function createDockDom(opts: {
     + `<button type="button" class="sb-dock-btn icon-only" data-act="redo" data-tip="${escapeHtml(s.dockRedoTip)}" aria-label="${escapeHtml(s.dockRedo)}" style="display:none">${REDO_SVG}</button>`
     + '<span class="sb-dock-sep"></span>'
     + `<button type="button" class="sb-dock-btn primary-blue" data-act="finish-target" style="display:none">${escapeHtml(s.dockFinishFollowup)}</button>`
-    + `<button type="button" class="sb-dock-btn" data-act="sheet" data-tip="${escapeHtml(s.dockSheetTip)}"><span>${escapeHtml(s.dockFeedback)}</span>`
-    + '<span class="sb-dock-count" data-role="d-cnt" style="display:none">0</span>'
-    + '<span class="sb-dot-blue" data-role="d-dot"></span></button>'
-    + `<button type="button" class="sb-dock-btn icon-only" data-act="close" data-tip="${escapeHtml(s.dockClose)}" aria-label="${escapeHtml(s.dockClose)}">${CLOSE_SVG}</button>`;
+    + `<button type="button" class="sb-dock-btn" data-act="sheet" data-tip="${escapeHtml(s.dockSheetTip)}" style="display:none"><span>${escapeHtml(s.dockFeedback)}</span>`
+    + '<span class="sb-dock-count" data-role="d-cnt" style="display:none">0</span></button>'
+    + `<button type="button" class="sb-dock-btn cancel" data-act="close" data-tip="${escapeHtml(s.dockClose)}" aria-label="${escapeHtml(s.dockClose)}">${CLOSE_SVG}<span>${escapeHtml(s.dockClose)}</span></button>`;
 
   const countdownHud = document.createElement('div');
   countdownHud.className = 'sb-countdown';
@@ -109,7 +107,6 @@ export function createDockDom(opts: {
     dockSheetBtn: dock.querySelector('[data-act="sheet"]') as HTMLButtonElement,
     dockCloseBtn: dock.querySelector('[data-act="close"]') as HTMLButtonElement,
     dockCnt: dock.querySelector('[data-role="d-cnt"]') as HTMLSpanElement,
-    dockDot: dock.querySelector('[data-role="d-dot"]') as HTMLSpanElement,
     countdownHud,
     countdownNum: countdownHud.querySelector('.num') as HTMLSpanElement,
     toastEl,

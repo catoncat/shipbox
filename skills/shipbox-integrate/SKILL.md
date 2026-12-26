@@ -29,7 +29,7 @@ Use the public ingest key returned above for `INGEST_KEY`. The script infers the
   data-locale="auto" data-error-reporting="false"></script>
 ```
 
-For a custom entry use `data-mode="menu"` and call `window.ShipboxFeedback.open()`. The API also exposes `openRequirements()`, `openThread(id)` and `subscribe(listener)`. See [theming](../../docs/widget-theming.md). Error beacons default to on when the attribute is omitted. Evaluate original error text, screenshots and diagnostics with the app owner before enabling collection.
+For custom host entries use `data-mode="menu"` and expose two separate entries: `window.ShipboxFeedback.open('history')` (showing `unreadCount`) for viewing submitted feedback and `window.ShipboxFeedback.open('mark')` (showing `cartCount`) for annotating the page in view. The API also exposes `openRequirements()`, `openThread(id)` and `subscribe(listener)`. See [theming](../../docs/widget-theming.md). Error beacons default to on when the attribute is omitted. Evaluate original error text, screenshots and diagnostics with the app owner before enabling collection.
 
 ## Sign identity on the backend
 

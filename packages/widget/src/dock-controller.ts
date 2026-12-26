@@ -287,7 +287,7 @@ export class DockController {
 
     const str = this.i18n.strings;
     this.dom.launcher.classList.toggle('hidden', this.dockOpen || s.sheetOpen);
-    this.dom.launcherSheetLabel.textContent = unread > 0 || cn === 0 ? str.launcherHistory : str.launcherDrafts;
+    this.dom.launcherSheetLabel.textContent = str.launcherHistory;
     this.dom.launcherCnt.textContent = String(cn);
     this.dom.launcherCnt.style.display = cn > 0 ? 'inline-grid' : 'none';
     this.dom.launcherDot.classList.toggle('show', unread > 0);
@@ -307,10 +307,9 @@ export class DockController {
     }
     this.dom.dockTargetEl.classList.toggle('show', hasTarget);
     this.dom.dockFinishBtn.style.display = hasTarget ? 'inline-flex' : 'none';
-    this.dom.dockSheetBtn.style.display = hasTarget ? 'none' : 'inline-flex';
+    this.dom.dockSheetBtn.style.display = !hasTarget && cn > 0 ? 'inline-flex' : 'none';
     this.dom.dockCnt.textContent = String(cn);
     this.dom.dockCnt.style.display = cn > 0 ? 'inline-grid' : 'none';
-    this.dom.dockDot.classList.toggle('show', unread > 0);
 
     const showUndo = this.dockMode === 'mark' && !hasTarget && (s.canUndo || s.canRedo);
     this.dom.dockUndoBtn.style.display = showUndo ? 'inline-flex' : 'none';

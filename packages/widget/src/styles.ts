@@ -27,9 +27,9 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
 .sb-dot-blue { width: 6px; height: 6px; border-radius: 50%; background: var(--sb-accent); display: none; flex-shrink: 0; }
 .sb-dot-blue.show { display: inline-block; }
 
-/* 2. Floating Bottom HUD Dock */
+/* 2. Floating Top HUD Dock */
 .sb-dock {
-  position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 14px); opacity: 0; pointer-events: none;
+  position: fixed; left: 50%; top: var(--shipbox-dock-top, 14px); transform: translate(-50%, -14px); opacity: 0; pointer-events: none;
   z-index: 2147483160; background: var(--sb-bar-bg);
   backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
   color: #f5f5f7; border: 1px solid var(--sb-bar-line); border-radius: 999px; padding: 4px;
@@ -65,6 +65,7 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
 }
 .sb-dock-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
 .sb-dock-btn.icon-only { width: 28px; padding: 0; }
+.sb-dock-btn.cancel { padding: 0 10px 0 8px; color: rgba(245, 245, 247, 0.94); }
 .sb-dock-btn.primary-blue { background: #f3f2ef; color: #141413; font-weight: 600; padding: 0 12px; }
 .sb-dock-btn.primary-blue:hover { background: #dcd9d2; color: #141413; }
 .sb-dock-btn:disabled { opacity: 0.32; cursor: default; }
@@ -599,6 +600,7 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
   transition: opacity 0.18s var(--sb-ease), transform 0.18s var(--sb-ease);
 }
 .sb-toast.show { opacity: 1; transform: translate(-50%, 0); }
+.sb-dock.show ~ .sb-toast { top: calc(var(--shipbox-dock-top, 14px) + 48px); }
 .sb-tooltip {
   position: fixed; left: 0; top: 0; z-index: 2147483550; pointer-events: none;
   background: rgba(28, 28, 30, 0.96); color: #f5f5f7; font-size: 11.5px; font-weight: 500; line-height: 1.4;
@@ -650,13 +652,18 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
 
 @media (display-mode: window-controls-overlay) and (min-width: 721px) {
   .sb-sheet { top: var(--shipbox-sheet-top, max(42px, env(titlebar-area-height, 42px))); }
+  .sb-dock { top: var(--shipbox-dock-top, max(44px, calc(env(titlebar-area-height, 42px) + 6px))); }
+  .sb-dock.show ~ .sb-toast { top: calc(var(--shipbox-dock-top, max(44px, calc(env(titlebar-area-height, 42px) + 6px))) + 48px); }
 }
 @media (max-width: 720px) {
   .sb-pop-key { display: none; }
   .sb-pop-foot button { min-height: 40px; min-width: 56px; justify-content: center; font-size: 14px !important; }
-  .sb-dock { padding: 3px; gap: 2px; bottom: 14px; }
+  .sb-dock { padding: 3px; gap: 2px; top: calc(10px + env(safe-area-inset-top, 0px)); }
+  .sb-dock.show ~ .sb-toast { top: calc(56px + env(safe-area-inset-top, 0px)); }
+  .sb-countdown { top: calc(56px + env(safe-area-inset-top, 0px)); right: 12px; }
   .sb-seg-btn { padding: 0 9px; }
   .sb-dock-btn { padding: 0 7px; gap: 4px; }
+  .sb-dock-btn.cancel { padding: 0 8px 0 6px; }
   .sb-dock-sep { margin: 0 1px; }
   .sb-target-label { max-width: 108px; padding: 0 6px; }
   .sb-sheet { top: auto; left: 0; right: 0; bottom: 0; width: 100%; height: 84vh; border-radius: 14px 14px 0 0; transform: translateY(105%); }

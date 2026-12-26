@@ -103,6 +103,10 @@ test('capture filters the widget, hidden nodes and offscreen descendants but kee
   const pos = computePopoverPosition({ x: 0.1, y: 0.85, w: 0.6, h: 0.1 }, 393, 793, 300);
   expect(pos.left + POPOVER_DEFAULT_WIDTH).toBeLessThanOrEqual(393 - 12);
   expect(pos.top + 300).toBeLessThanOrEqual(793 - 64);
+  const topBoxDesktop = computePopoverPosition({ x: 0.2, y: 0.01, w: 0.15, h: 0.05 }, 1280, 800, 240);
+  expect(topBoxDesktop.top).toBeGreaterThanOrEqual(64);
+  const topBoxPhone = computePopoverPosition({ x: 0.1, y: 0.01, w: 0.5, h: 0.05 }, 393, 793, 240);
+  expect(topBoxPhone.top).toBeGreaterThanOrEqual(60);
 });
 
 test('a stalled capture is a timeout, an empty result on immediate retry is distinct', async () => {

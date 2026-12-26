@@ -36,15 +36,17 @@ export function computePopoverPosition(
   const maxLeft = Math.max(12, vw - popW - 12);
   const left = Math.max(12, Math.min(maxLeft, preferredLeft));
   const effectiveH = Math.max(190, Math.min(popHeight, Math.max(190, vh - 82)));
-  const maxTop = Math.max(18, vh - effectiveH - 64);
-  if (!phone) return { left, top: Math.min(maxTop, Math.max(18, rect.y * vh)) };
+  const minTop = 64;
+  const maxTop = Math.max(minTop, vh - effectiveH - 18);
+  if (!phone) return { left, top: Math.min(maxTop, Math.max(minTop, rect.y * vh)) };
   // Phones have no room beside the box, so keep the marked spot visible above or below the note.
   // `visible` is the part of the page the on-screen keyboard leaves uncovered.
+  const phoneMinTop = visible.top + 60;
   const below = (rect.y + rect.h) * vh + 12;
   const above = rect.y * vh - effectiveH - 12;
-  const lowest = Math.max(visible.top + 8, visible.top + visible.height - effectiveH - (visible.height < vh ? 8 : 64));
-  if (below <= lowest) return { left, top: Math.max(visible.top + 8, below) };
-  return { left, top: above >= visible.top + 8 && above <= lowest ? above : lowest };
+  const lowest = Math.max(phoneMinTop, visible.top + visible.height - effectiveH - 12);
+  if (below <= lowest) return { left, top: Math.max(phoneMinTop, below) };
+  return { left, top: above >= phoneMinTop && above <= lowest ? above : lowest };
 }
 
 export function moveBoxRect(orig: BoxRect, dx: number, dy: number): BoxRect {

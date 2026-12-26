@@ -77,12 +77,45 @@ test('in menu mode the host button marks the page in one tap, without a floating
   await handle.open('mark');
   await flush();
   expect(fx.get('.sb-stage').classList.contains('show')).toBe(true);
+  // Before any annotation is added, the top dock hides the drafts button and shows a clear cancel label.
+  expect(fx.get('.sb-dock [data-act="sheet"]').style.display).toBe('none');
+  expect(fx.get('.sb-dock [data-act="close"]').textContent).toContain('取消');
+  // Pressing Escape with no drafts closes marking cleanly instead of leaving a lingering toolbar.
+  fx.window.dispatchEvent(event('keydown', { key: 'Escape' }));
+  expect(fx.get('.sb-dock').classList.contains('show')).toBe(false);
+  expect(fx.get('.sb-stage').classList.contains('show')).toBe(false);
+
+  await handle.open('mark');
+  await flush();
   fx.get('.sb-stage').dispatchEvent(pointer('pointerdown', 5, 5));
   fx.window.dispatchEvent(pointer('pointerup', 5, 5));
   fx.input('.sb-pop textarea', 'The totals row is missing');
   fx.get('[data-act="send-now"]').click();
   await flush();
   expect(submission(fx)).toMatchObject({ route: '/dashboard', message: 'The totals row is missing', items: [{ kind: 'frame' }] });
+});
+
+test('marking toolbar drafts button only tracks current annotations while pill keeps my-feedback separate', async () => {
+  using fx = browser();
+  const handle = await fx.mount({ mode: 'pill' });
+  expect(fx.get('[data-act="launcher-sheet"]').textContent).toContain('我的反馈');
+  await handle.open('mark');
+  await flush();
+  expect(fx.get('.sb-dock [data-act="sheet"]').style.display).toBe('none');
+  mark(fx);
+  fx.input('.sb-pop textarea', 'Button misaligned');
+  fx.get('[data-act="save"]').click();
+  await flush();
+  expect(fx.get('.sb-dock [data-act="sheet"]').style.display).toBe('inline-flex');
+  expect(fx.get('.sb-dock [data-act="sheet"]').textContent).toContain('待发送');
+  fx.get('.sb-dock [data-act="sheet"]').click();
+  expect(fx.active('cart')).toBe(true);
+  fx.get('.sb-close-x').click();
+  fx.get('.sb-dock [data-act="close"]').click();
+  // Even with a pending draft, the launcher's "我的反馈" entry stays dedicated to history.
+  expect(fx.get('[data-act="launcher-sheet"]').textContent).toContain('我的反馈');
+  fx.get('[data-act="launcher-sheet"]').click();
+  expect(fx.active('history')).toBe(true);
 });
 
 test('requirement attachments and markup stay separate from feedback, admins-only applies to one request', async () => {

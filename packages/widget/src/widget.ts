@@ -426,9 +426,9 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
       isDestroyed: () => destroyed,
       hideTooltip: () => hideTooltip(),
       syncUi,
-      onOpenSheetFromLauncher: () => openSheet('sheet'),
+      onOpenSheetFromLauncher: () => openSheet('history'),
       onOpenRequirementsFromLauncher: () => openSheet('req'),
-      onOpenSheetFromDock: () => openSheet(drafts.getCartCount() > 0 ? 'cart' : 'history', true),
+      onOpenSheetFromDock: () => openSheet('cart', true),
       onUndo,
       onRedo,
       onFinishTarget: (target) => {
@@ -485,7 +485,10 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     onCloseLightbox: () => sheet.closeLightbox(),
     onClosePopover: () => stage.closePop(true),
     onClearBoxSelection: () => stage.clearSelection(),
-    onSwitchBrowse: () => void dock.setMode('browse'),
+    onSwitchBrowse: () => {
+      if (drafts.getCartCount() === 0 && !dock.hasTarget()) dock.close();
+      else void dock.setMode('browse');
+    },
     onCloseSheet: closeSheet,
     onPasteImages: addFiles,
     onWindowFocus: () => void history.refresh(false),

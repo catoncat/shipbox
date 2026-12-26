@@ -114,7 +114,9 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
       });
     }
     const threadId = resolvePrimaryThreadId(owner()) ?? opts.primaryThreadId;
-    const ownerOnly = ('audience' in question && question.audience === 'owner') || Boolean(opts.hasOwnerInstructions);
+    // After the owner wrote to the worker, a question may quote that conversation. Only one about a named business standard goes out.
+    const asked = 'audience' in question ? question : null;
+    const ownerOnly = asked?.audience === 'owner' || Boolean(opts.hasOwnerInstructions && !asked?.standard);
     let delivered = false;
     if (!ownerOnly && (opts.autoReplyNeedsInfo ?? true) && inbox && threadId) {
       const source = await inbox.getFeedback(threadId).catch(() => null);

@@ -359,6 +359,24 @@ test('owner note blocks outbound needs_info reply even when Worker omits audienc
   }
 });
 
+test('a question about a named business standard reaches the reporter even after an owner note', async () => {
+  const { wo, store, opts } = fixture();
+  store.operatorNotes.add(wo.id, '按她的标准做，标准问她本人');
+  const { inbox, replies } = makeSpyInbox({ source: 'user', author: '张伟' });
+  const manager = new AcpWorkerManager(opts);
+  const body = '每单最多能送几张底片？12 月九成的单不超过 5 张。';
+  try {
+    const { workOrder } = await manager.runWorkOrder(wo, {
+      ...opts, inbox, allowAutoShip: true, autoReplyNeedsInfo: true,
+      runnerCommand: command(result('needs_info', { needsInfo: { audience: 'reporter', standard: '每单赠送上限', body } })),
+    });
+    expect(replies.map(r => r.body)).toMatchObject([{ body, status: 'needs_info' }]);
+    expect(workOrder).toMatchObject({ status: 'needs_info', pendingQuestion: { body } });
+  } finally {
+    await manager.dispose();
+  }
+});
+
 test('manual run blocks outbound needs_info reply for agent or owner-authored threads', async () => {
   for (const feedback of [{ source: 'agent', author: 'bot' }, { source: 'user', author: '负责人' }]) {
     const { wo, opts } = fixture();

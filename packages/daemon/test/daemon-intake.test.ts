@@ -55,7 +55,7 @@ async function fixture(collected=false) {
     store, cloud, id, woId, client, options, check, events,
     wo:()=>store.getWorkOrder(woId)!,
     messages:()=>cloud.store.getFeedback(id)!.messages!.filter(m=>m.role==='agent'),
-    run:(event=events[0]!)=>runSingleFeedbackTriage({...shared,event,...(collected && {continuation:'check' as const})}),
+    run:(event=events[0]!)=>runSingleFeedbackTriage({...shared,event,...(collected && store.getWorkOrder(woId)?.status==='collected' && {continuation:'check' as const})}),
     follow:(allowDispatch=false)=>followIntake({...shared,resumeQueuedWorkOrder:async()=>{
       options.dispatches++;
       if (!allowDispatch) throw Error('unexpected dispatch');
@@ -231,4 +231,20 @@ test('asking for triage again sends its question to the reporter once, and keeps
   await f.flush();
   expect(f.wo().status).toBe('needs_info');
   expect(f.messages().filter(m => m.body === ask.replyDraft.body)).toHaveLength(1);
+});
+
+test('a question after closing reopens a requirement, and the answer starts work instead of returning it to the pool', async () => {
+  using f = await fixture(true);
+  await f.cloud.patch(f.id, { status: 'resolved' });
+  transitionWorkOrder(f.store, { id: f.woId, appId, title: 't', track: 'C', status: 'shipped', resolutionKind: 'manual_closed' });
+  await f.client.replyFeedback(f.id, { author: '研发助手', body: '每单最多送几张？', status: 'needs_info', reopen: true });
+  const bus = new PluginBus({ store: f.store, logger: silentLogger, inbox: f.client, plugins: [] });
+  await bus.enqueue(f.events.findLast(e => e.eventType === 'feedback.replied')!);
+  expect(f.wo()).toMatchObject({ status: 'needs_info', kind: 'feedback', pendingQuestion: { body: '每单最多送几张？' } });
+  expect(f.cloud.store.getFeedback(f.id)).toMatchObject({ status: 'needs_info', kind: 'feedback' });
+
+  f.options.response = { route: 'auto_acp', track: 'A', title: '赠送上限', reason: '已说明标准', acceptance: '五张以内免审' };
+  const { decision } = await f.run(await f.reply('最多五张'));
+  expect(decision).toMatchObject({ route: 'auto_acp', action: 'dispatch' });
+  expect(f.wo().status).toBe('queued');
 });

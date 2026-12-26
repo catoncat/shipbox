@@ -4,7 +4,7 @@ import type { SplitProposalItem } from './types';
 
 /** The only decisions that wait for the owner. Workers, recovery and repair share this text. */
 export const OWNER_DECISION_RULE = [
-  'DECIDE AND DELIVER: when the request leaves something open (a definition, a report formula, a default, wording, layout, which of two readings), follow how the product already works, choose the reading that best serves the reporter’s goal, build it, and name the choice in "decided".',
+  'DECIDE AND DELIVER: when the request leaves something open that has no standard in use yet (a report definition, a default, wording, layout, which of two readings), follow how the product already works, choose the reading that best serves the reporter’s goal, build it, and name the choice in "decided".',
   'Return defer only when solving the request requires one of these: (1) someone could see or operate data they cannot today, (2) real payments or receipts change, or salary, commission or performance pay is calculated differently, (3) an operation on real data cannot be undone. Removing access, fixing a number that contradicts its own documented rule, and report definitions that feed none of these are yours to do. An operatorInstructions entry that answers the question, or tells you to follow your recommendation, settles it: go ahead.',
   'Before defer, finish the investigation and commit the parts that need no decision. Then ask one question.',
 ].join('\n');
@@ -15,7 +15,7 @@ export const WORKER_PROTOCOL_PROMPT = [
   '{"version":1,"action":"deliver","userSummary":"已修复列表显示问题。"}',
   '```',
   'Pick one action. deliver and no_code require userSummary (1–2 plain-Chinese sentences for the reporter, without internal details). no_code requires zero commits. deliver takes an optional "decided": one plain-Chinese sentence for the owner with what the request left open and what you chose. Omit it when nothing was open or the owner already answered it.',
-  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"]}. "reporter" is sent to the external submitter: plain Chinese, zero internal discussion. "owner" is shown only to the owner: use it to answer or clarify operatorInstructions. A decision for the owner uses defer. Leave the change unshipped.',
+  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"],"standard":"<only for UNSTATED STANDARD: its name>"}. "reporter" is sent to the external submitter: plain Chinese, zero internal discussion. "owner" is shown only to the owner: use it to answer or clarify operatorInstructions. A decision for the owner uses defer. Leave the change unshipped.',
   'defer requires userSummary and deferReason. The owner answers deferReason in one line: in Chinese, state the request, then a line 待决策点： with one question, the option you recommend and why, and what the other option changes for the people who use the product. Put file names, field names, commit ids and how you investigated before the block instead.',
   'For deliver, if the actual changes introduce a material risk (e.g. relaxing a lookup limit), include reviewRisk with one sentence naming the changed behavior and its consequence for independent review. Otherwise omit it.',
   'Default: keep all related work in this single work order and implement it here; do not split small UI/style items or checklist entries into separate orders.',
@@ -39,6 +39,8 @@ export interface ProofTarget {
 
 interface WorkerNeedsInfo {
   readonly audience?: 'reporter' | 'owner';
+  /** The business standard that the question asks the reporter to state. */
+  readonly standard?: string;
   readonly body: string;
   readonly quickReplies: readonly string[];
 }
@@ -108,7 +110,7 @@ function readProofTarget(value: unknown): Partial<ProofTarget> | undefined {
 }
 
 function readNeedsInfo(value: unknown): WorkerNeedsInfo {
-  const info = readObject(value, 'needsInfo', ['audience', 'body', 'quickReplies']);
+  const info = readObject(value, 'needsInfo', ['audience', 'body', 'quickReplies', 'standard']);
   let audience: 'reporter' | 'owner' | undefined;
   if (info.audience != null) {
     if (info.audience !== 'reporter' && info.audience !== 'owner') {
@@ -118,6 +120,7 @@ function readNeedsInfo(value: unknown): WorkerNeedsInfo {
   }
   return {
     ...(audience ? { audience } : {}),
+    ...(info.standard != null && audience === 'reporter' ? { standard: readMeaningfulText(info.standard, 'needsInfo.standard', 80) } : {}),
     body: readMeaningfulText(info.body, 'needsInfo.body', 1000),
     quickReplies: Object.hasOwn(info, 'quickReplies') ? readTextList(info.quickReplies, 'needsInfo.quickReplies', 60, 4) : [],
   };

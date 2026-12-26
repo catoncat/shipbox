@@ -16,7 +16,7 @@ const VISUAL_STYLE_CANDIDATES: readonly string[] = [
   'box-sizing', 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height', 'aspect-ratio',
   'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
   'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
-  'overflow-x', 'overflow-y', 'visibility', 'opacity', 'clip-path',
+  'overflow-x', 'overflow-y', 'scrollbar-width', 'visibility', 'opacity', 'clip-path',
 
   // Flexbox & CSS Grid
   'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis', 'order',

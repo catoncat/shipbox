@@ -5,6 +5,7 @@ import {
 import type { ExecCmdFn } from './exec';
 import { findDisallowedRepairInfraPaths } from './repair-scope';
 import type { ShipWorkOrderResult } from './ship';
+import { WORKER_DELIVER_BLOCK } from './worker-protocol';
 
 const SUPPRESS_COMMENT_RE = /(?:\/\/|\/\*)\s*(?:@(?:ts-ignore|ts-expect-error|ts-nocheck)\b|(?:eslint|oxlint)-disable(?:-next-line|-line)?\b|biome-ignore\b)/;
 const SKIP_TEST_RE = /\b(?:(?:test|it|describe)\.(?:skip|only|skipIf|todo)|xit|xdescribe)\s*\(/;
@@ -104,7 +105,7 @@ export function runDeployGateSelfRepair(opts: RepairContext & {
       '先对照代码核实。确有缺陷就只修这一处并提交；与代码事实不符就不要改代码，在 deliver 的 reviewRisk 里写明文件和依据，复审会据此重查。',
       fastVerify && `提交前用 \`${fastVerify}\` 验证。`,
       PRODUCT_DECISION_RULE,
-      '保持工作区干净，勿切换分支、推送或部署。返回 shipbox-worker v1 结果和最新 userSummary。',
+      '保持工作区干净，勿切换分支、推送或部署。', WORKER_DELIVER_BLOCK,
     ].filter(Boolean).join('\n') : [
       `[自动部署门禁未通过 · 原会话自修] ${workOrderId} (${branchName})`,
       ship.deployCommand && `失败命令 ${ship.deployCommand}`,
@@ -114,7 +115,8 @@ export function runDeployGateSelfRepair(opts: RepairContext & {
       conflictFiles.length && `请保留两边改动，解决冲突文件 ${conflictFiles.join(', ')} 后 git add 并 git commit --no-edit。`,
       fastVerify && `优先用 \`${fastVerify}\` 快速迭代定位，确认通过后再复跑失败门禁。`,
       '只修复本次报错。缺发布说明时用 shipbox release write，按当前会话归因。复跑对应检查并提交，保持工作区干净，勿切换分支、推送或部署。',
-      '若报错属本工单改动范围外的公共门禁/环境故障，不要改公共基础设施脚本；无法安全修复时中止活跃合并或还原改动并输出 CONFLICT_UNRESOLVED: <原因>。成功后返回 shipbox-worker v1 deliver、最新 userSummary。',
+      '若报错属本工单改动范围外的公共门禁/环境故障，不要改公共基础设施脚本；无法安全修复时中止活跃合并或还原改动并输出 CONFLICT_UNRESOLVED: <原因>。成功后保持最新 userSummary。',
+      WORKER_DELIVER_BLOCK,
     ].filter(Boolean).join('\n');
     return runRepair({
       ...repairTimeouts, promptText, preserveSession: Boolean(finding),

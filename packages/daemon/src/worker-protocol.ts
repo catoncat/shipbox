@@ -16,6 +16,13 @@ export const WORKER_PROTOCOL_PROMPT = [
   'Actions: spawn_ticket (max 3; every item needs non-empty acceptance, non-overlapping scopePaths and mergeRejectionReason), route_to_backlog (aggregate policy/decision items by theme, max 2), link_existing (targetWorkOrderId required), drop (audit only). Parallel is allowed only when scopePaths do not overlap and dependsOn is empty. Make zero code changes; the operator confirms before orders are created.',
 ].join('\n');
 
+export const WORKER_DELIVER_BLOCK = [
+  'End your reply with exactly one ```shipbox-worker JSON block, with your notes before it:',
+  '```shipbox-worker',
+  '{"version":1,"action":"deliver","userSummary":"<1–2 plain-Chinese sentences for the reporter>"}',
+  '```',
+].join('\n');
+
 export interface ProofTarget {
   readonly route: string;
   readonly role: string;

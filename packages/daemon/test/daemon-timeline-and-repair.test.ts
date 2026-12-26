@@ -230,5 +230,6 @@ describe('read-only activity timeline & same-worker deploy-gate self-repair', ()
     expect(observed).toMatchObject({ timeoutMs: 600_000, idleTimeoutMs: 180_000 });
     expect(observed!.promptText).toContain('bun run check:changed');
     expect(observed!.promptText).not.toContain('check:strict');
+    expect(observed!.promptText).toContain('```shipbox-worker\n{"version":1,"action":"deliver"');
   });
 });

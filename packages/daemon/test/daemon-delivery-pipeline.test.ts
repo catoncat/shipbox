@@ -169,6 +169,22 @@ test('a compiler failure in project verification is fixed before review in the s
   expect(f.store.runs.list(f.wo.id)).toMatchObject([{ status: 'shipped', costCny: 1.5 }]);
 });
 
+test('a repair reply without the shipbox-worker block keeps the previous deliver decision', async () => {
+  const f = fixture();
+  const verification = 'grep -q v3 web/src/auth/Profile.tsx || { echo "error TS2339: missing field" >&2; exit 1; }';
+  const { workOrder } = await f.run({
+    verifyCommand: verification,
+    execCmd: (cmd, args, opts) => args[1] === verification ? defaultExecCmd(cmd, args, opts) : f.execCmd(cmd, args, opts),
+    repairDeployGate: async () => {
+      f.commit(ui, 'v3');
+      return { text: '已补齐字段并通过检查。', costCny: 0.5 };
+    },
+  });
+  expect(workOrder.status).toBe('shipped');
+  expect(workOrder.workerError).toBeNull();
+  expect(f.store.listOutbox()[0]!.payload.resolutionNote).toBe('已调整资料页 v2。');
+});
+
 test('unconfirmed activation stays in review without a customer reply or agent-driven redeployment', async () => {
   const f = fixture();
   const deploymentCheckCommand = '/test/observe-deployment';

@@ -1,7 +1,7 @@
 import { repairTimeouts, runWorktreeConflictResolution, type ConflictResolvePromptRunner, type PromptInvocation } from './conflict-resolve';
 import { startDelivery } from './delivery-attempt';
 import { checkCandidate, isDeliveryInterrupted, planChecks, type CheckResults, type DeliveryFailure } from './delivery-checks';
-import { deliveryResult, validateDeliveryText, type DeliveryUpdate } from './delivery-update';
+import { deliveryResult, validateRepairText, type DeliveryUpdate } from './delivery-update';
 import { classifyDeployFailure } from './deploy-classifier';
 import {
   runDeployGateSelfRepair, type DeployGateRepairRunner,
@@ -305,9 +305,9 @@ export async function runDeliveryPipeline(
         unlock();
       }
     }
-    const update = validateDeliveryText(res.text);
+    const update = validateRepairText(res.text);
     if (update.error) return { park: update.error };
-    if (res.text) {
+    if (res.text && update.userSummary) {
       userSummary = update.userSummary;
       reviewRisk = update.reviewRisk ?? reviewRisk;
       rawSummary = formatWorkerSummary(res.text, update.parsed);
@@ -414,7 +414,7 @@ export async function runDeliveryPipeline(
       if (next !== candidate) checks = {};
       if (failure.source === 'review' && next === candidate && result.text) {
         // No new commit: the worker either needs a decision or disputes the finding. Each commit gets one second opinion.
-        const answer = validateDeliveryText(result.text);
+        const answer = validateRepairText(result.text);
         if (answer.need) return await parkUpdate(answer);
         if (!answer.error && answer.reviewRisk && disputed !== candidate) {
           disputed = candidate;
@@ -432,11 +432,13 @@ export async function runDeliveryPipeline(
       const text = result.text ?? '';
       if (next === candidate) return stop('（未产生新的修复提交）');
       if (text) {
-        const update = validateDeliveryText(text);
+        const update = validateRepairText(text);
         if (update.error) return await parkUpdate(update);
-        userSummary = update.userSummary;
-        reviewRisk = update.reviewRisk ?? reviewRisk;
-        rawSummary = formatWorkerSummary(text, update.parsed);
+        if (update.userSummary) {
+          userSummary = update.userSummary;
+          reviewRisk = update.reviewRisk ?? reviewRisk;
+          rawSummary = formatWorkerSummary(text, update.parsed);
+        }
       }
       candidate = next;
       if (result.note) repairs.push(result.note);

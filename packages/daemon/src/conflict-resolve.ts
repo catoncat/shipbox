@@ -2,6 +2,7 @@ import { projectScripts } from './package-manager';
 import type { ExecCmdFn } from './exec';
 import type { DaemonLogger, WorkOrderRecord } from './types';
 import { legacyFields } from './worker-directives';
+import { WORKER_DELIVER_BLOCK } from './worker-protocol';
 import { Git, resolveLatestMainTarget } from './worktree';
 
 export const repairTimeouts = { timeoutMs: 600_000, idleTimeoutMs: 180_000 };
@@ -63,7 +64,7 @@ export function buildConflictResolvePrompt(opts: Conflict & Merge & { verifyCmd?
       && 'Release note collision: git checkout --theirs <file> and write your note under a distinct slug.',
     `Resolve conflicts, run ${verifyCmd ?? 'the fast project checks'}, git add and git commit --no-edit. Do not push or deploy.`,
     'If the product decision is ambiguous, git merge --abort and end with CONFLICT_UNRESOLVED: <reason>.',
-    'Otherwise return shipbox-worker v1 deliver with the latest userSummary.',
+    'Otherwise keep the latest userSummary.', WORKER_DELIVER_BLOCK,
   ].filter(Boolean).join('\n');
 }
 

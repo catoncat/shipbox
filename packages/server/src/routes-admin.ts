@@ -3,6 +3,8 @@ import type { Hono } from 'hono';
 import {
   BoundaryValidationError,
   decodeAndVerifyScreenshot,
+  MAX_ASSET_BYTES,
+  normalizeAssetExt,
   parseAdminReplyInput,
   parseAppId,
   parseErrorEventIngest,
@@ -24,6 +26,7 @@ import {
   parseAllowedOrigins,
   parseJsonObject,
   parseOptionalNullableString,
+  readBoundedBody,
   safeEqual,
 } from './http-helpers';
 
@@ -228,6 +231,18 @@ export function mountAdminRoutes(
         'X-Content-Type-Options': 'nosniff',
       },
     });
+  });
+
+  app.post('/v1/admin/assets', async (c) => {
+    const appId = parseAppId(c.req.query('appId'));
+    if (!store.getApp(appId)) {
+      return c.json({ ok: false, code: 'unknown_app', error: 'App is not registered' }, 404);
+    }
+    const originalName = c.req.query('name') ?? '';
+    const ext = normalizeAssetExt(originalName.split('.').at(-1)!);
+    if (!ext) throw new BoundaryValidationError('unsupported_file_type', 'File type is not supported');
+    const bytes = await readBoundedBody(c, MAX_ASSET_BYTES);
+    return c.json({ ok: true, asset: store.createAsset({ appId, reporterKey: null, kind: 'attachment', ext, originalName, bytes }) }, 201);
   });
 
   app.get('/v1/admin/assets/:assetId', (c) => {

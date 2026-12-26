@@ -1,6 +1,8 @@
 import type {
   CloudFeedbackDetailLite, DaemonLocalConfig, ErrorFamily, InboxItem, InboxOverviewStats, PipelineFault, PipelineFaultResumed, WorkOrderAction, WorkOrderActivityTimeline,
 } from '@shipbox/daemon/client';
+import { compressImageFileForUpload } from '../../../packages/widget/src/image-compress';
+import { MAX_UPLOAD_BYTES } from '../../../packages/widget/src/types-local';
 import { isNeed, toDetail, toFault, toLeads, toLive, toNeed, toNeedDetail, toOrder, type OrderResponse } from './adapt';
 import { readRules, writeRules, type PolicyResponse } from './rules';
 import { refusalOf } from './words';
@@ -110,11 +112,24 @@ export async function act(id: string, name: WorkOrderAction, text = ''): Promise
   return result.message && name === 'note' ? '已保存，工单暂未开始' : undefined;
 }
 
+const base64 = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+  reader.onerror = () => reject(new Error('附件读取失败'));
+  reader.readAsDataURL(file);
+});
+
 /** 返回工单编号。分诊结束后，工单才会出现在列表里。 */
-export async function create(app: string, kind: 'feedback' | 'requirement', text: string): Promise<string> {
-  const draft = [app, kind, text].join('\n');
+export async function create(app: string, kind: 'feedback' | 'requirement', text: string, files: File[]): Promise<string> {
+  const draft = [app, kind, text, ...files.map(f => `${f.name} ${f.size} ${f.lastModified}`)].join('\n');
   if (!sending.has(draft)) sending.set(draft, crypto.randomUUID());
-  const { workOrderId } = await post<{ workOrderId: string }>('/api/feedback', { appId: app, kind, body: text }, { 'Idempotency-Key': sending.get(draft)! });
+  const assetIds: string[] = [];
+  for (const picked of files) {
+    const { file } = await compressImageFileForUpload(picked);
+    if (file.size > MAX_UPLOAD_BYTES) throw new Error(refusalOf({ code: 'asset_size_invalid', message: '' }));
+    assetIds.push((await post<{ assetId: string }>('/api/assets', { appId: app, name: file.name, data: await base64(file) })).assetId);
+  }
+  const { workOrderId } = await post<{ workOrderId: string }>('/api/feedback', { appId: app, kind, body: text, assetIds }, { 'Idempotency-Key': sending.get(draft)! });
   sending.delete(draft);
   return workOrderId;
 }

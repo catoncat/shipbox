@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { intakeEnabled } from './intake-step';
 import { registerWorkOrderActions } from './http-work-orders';
-import { isClosedFeedbackStatus, isUnconfirmedObservation, parseGlobalConfig, saveGlobalConfig, type GlobalShipboxConfig } from '@shipbox/core';
+import { isClosedFeedbackStatus, isUnconfirmedObservation, MAX_ASSET_BYTES, parseGlobalConfig, saveGlobalConfig, type GlobalShipboxConfig } from '@shipbox/core';
 import { ExecutionOwnershipError } from './work-order-transitions';
 import type { DeliveryPeople, FeedbackDiagnostics, FeedbackMessageRecord, FeedbackSummaryItem } from '@shipbox/core';
 import { Hono } from 'hono';
@@ -9,7 +9,7 @@ import { compress } from 'hono/compress';
 import { DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath, resolveHomeDir } from './env';
 import {
   HttpApiError, buildDetailShots, buildProofShots, countOrders, computeMetricsFromBatch, computeSingleWorkOrderHistory,
-  accessGuard, assertRemotePolicyPatch, filterAndSortByBucket, isRemoteRequest, jsonWithEtag, loadBatchHistorySources, optBool, optString, parseBucket, proxyBinary,
+  accessGuard, assertRemotePolicyPatch, filterAndSortByBucket, isRemoteRequest, jsonWithEtag, loadBatchHistorySources, optBool, optString, optStringList, parseBucket, proxyBinary,
   readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
 import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery } from './client';
@@ -128,6 +128,7 @@ export interface DaemonHttpServerDeps {
   readonly fetchCloudAsset?: InboxAdminClient['downloadAssetBytes'];
   readonly fetchCloudScreenshot?: InboxAdminClient['downloadScreenshotBytes'];
   readonly createFeedback?: InboxAdminClient['createFeedback'];
+  readonly uploadAsset?: InboxAdminClient['uploadAsset'];
   readonly reviewObservation?: InboxAdminClient['reviewObservation'];
   readonly errorInbox?: InboxAdminClient['errors'];
   readonly replyCloudFeedback?: InboxAdminClient['replyFeedback'];
@@ -158,6 +159,10 @@ export interface DaemonHttpServerDeps {
   readonly onTriggerWorkOrderSelfHeal?: (workOrderId: string) => Promise<SelfHealTriggerResult>;
   readonly logger?: DaemonLogger;
 }
+
+const rejected = (error: unknown): never => {
+  throw error instanceof InboxRejectedError ? new HttpApiError(502, error.code, error.message) : error;
+};
 
 export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: () => number): Hono {
   const app = new Hono();
@@ -434,6 +439,15 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   app.get('/api/feedback/:threadId/screenshot', c =>
     proxyBinary(c, deps.fetchCloudScreenshot, c.req.param('threadId'), 'Screenshot', deps.logger));
 
+  // Base64 in JSON, so the check that keeps other sites from posting here covers files too.
+  app.post('/api/assets', async c => {
+    if (!deps.uploadAsset) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
+    const body = await readJsonObject(c, false, MAX_ASSET_BYTES * 1.4);
+    const appId = optString(body.appId, 'appId'), name = optString(body.name, 'name'), data = optString(body.data, 'data');
+    if (!appId || !name || !data) throw new HttpApiError(400, 'invalid_asset', 'appId, name and data are required');
+    return c.json({ ok: true, assetId: await deps.uploadAsset({ appId, name, bytes: new Uint8Array(Buffer.from(data, 'base64')) }).catch(rejected) }, 201);
+  });
+
   // The inbox event starts triage, like any other report.
   app.post('/api/feedback', async c => {
     if (!deps.createFeedback) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
@@ -442,10 +456,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     if (!appId || !message) throw new HttpApiError(400, 'invalid_feedback', 'appId and body are required');
     if (message.length > 4000) throw new HttpApiError(400, 'body_too_long', 'body must be at most 4000 characters');
     if (body.kind !== 'feedback' && body.kind !== 'requirement') throw new HttpApiError(400, 'invalid_kind', 'kind must be feedback or requirement');
-    const id = await deps.createFeedback({ appId, kind: body.kind, message, clientMessageId: c.req.header('Idempotency-Key') }).catch(error => {
-      if (error instanceof InboxRejectedError) throw new HttpApiError(502, error.code, error.message);
-      throw error;
-    });
+    const id = await deps.createFeedback({
+      appId, kind: body.kind, message, clientMessageId: c.req.header('Idempotency-Key'), assetIds: optStringList(body.assetIds, 'assetIds'),
+    }).catch(rejected);
     return c.json({ ok: true, threadId: id, workOrderId: deps.store.findWorkOrderForThread(appId, id)?.id ?? `wo_${id}` });
   });
 

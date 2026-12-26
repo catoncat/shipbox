@@ -14,6 +14,7 @@ export class InboxRejectedError extends Error {
 
 export interface InboxCreateInput {
   readonly appId: string; readonly kind: FeedbackKind; readonly message: string; readonly clientMessageId?: string;
+  readonly assetIds?: readonly string[];
 }
 
 export interface InboxReplyInput {
@@ -49,6 +50,7 @@ export type InboxStatusUpdateInput = {
 export interface InboxAdminClient {
   readonly errors?: ErrorInbox;
   createFeedback?(input: InboxCreateInput): Promise<string>;
+  uploadAsset?(input: { readonly appId: string; readonly name: string; readonly bytes: Uint8Array<ArrayBuffer> }): Promise<string>;
   reviewObservation?(id: string, decision: 'confirm' | 'dismiss'): Promise<boolean>;
   getBoundFeedback?(id: string): Promise<{feedback: FeedbackDetail; subject: string | null}>;
   getFeedback(id: string): Promise<FeedbackDetail | null>;
@@ -86,6 +88,13 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
     }
     return res.ok;
   };
+  const created = async (path: string, init: RequestInit): Promise<string> => {
+    const res = await authed(path, { ...init, method: 'POST' });
+    const data = await res.json().catch(() => null) as { feedback?: { id: string }; asset?: { id: string }; code?: string; error?: string } | null;
+    const id = (data?.feedback ?? data?.asset)?.id;
+    if (!res.ok || !id) throw new InboxRejectedError(data?.code ?? 'cloud_create_failed', data?.error ?? `Inbox returned HTTP ${res.status}`);
+    return id;
+  };
   const errorUrl = (fingerprint: string) => `/v1/admin/errors/${encodeURIComponent(fingerprint)}`;
   return {
     errors: {
@@ -105,14 +114,14 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
         if (!await write(errorUrl(fingerprint), 'PATCH', patch)) throw new Error('Could not resolve error ' + fingerprint);
       },
     },
-    createFeedback: async input => {
-      const res = await authed('/v1/admin/feedback', {
-        method: 'POST', body: JSON.stringify({ ...input, adminsOnly: true, context: { user: OWNER_REPLY_AUTHOR } }),
-      });
-      const data = await res.json().catch(() => null) as { feedback?: { id: string }; code?: string; error?: string } | null;
-      if (!res.ok || !data?.feedback) throw new InboxRejectedError(data?.code ?? 'cloud_create_failed', data?.error ?? `Inbox returned HTTP ${res.status}`);
-      return data.feedback.id;
-    },
+    createFeedback: ({ assetIds = [], ...input }) => created('/v1/admin/feedback', {
+      body: JSON.stringify({
+        ...input, items: assetIds.map(assetId => ({ kind: 'file', assetId })), adminsOnly: true, context: { user: OWNER_REPLY_AUTHOR },
+      }),
+    }),
+    uploadAsset: ({ appId, name, bytes }) => created('/v1/admin/assets?' + new URLSearchParams({ appId, name }), {
+      body: bytes, headers: { 'Content-Type': 'application/octet-stream' },
+    }),
     reviewObservation: async (id, decision) => {
       const res = await authed(url(id) + '/review', {
         method: 'POST', body: JSON.stringify({ decision }),

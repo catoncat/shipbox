@@ -105,12 +105,12 @@ export const accessGuard = (access: () => Pick<DaemonLocalConfig, 'remoteUsers' 
   return next();
 };
 
-function checkSize(bytes: number) {
-  if (bytes > MAX_JSON_BODY_BYTES) throw new HttpApiError(413, 'payload_too_large', 'Request body exceeds 256 KiB limit');
+function checkSize(bytes: number, max: number) {
+  if (bytes > max) throw new HttpApiError(413, 'payload_too_large', `Request body exceeds ${max / 1024} KiB limit`);
 }
 
-export async function readJsonObject(c: Context, allowEmpty = true): Promise<Record<string, unknown>> {
-  checkSize(Number(c.req.header('content-length')));
+export async function readJsonObject(c: Context, allowEmpty = true, maxBytes = MAX_JSON_BODY_BYTES): Promise<Record<string, unknown>> {
+  checkSize(Number(c.req.header('content-length')), maxBytes);
   const chunks: Uint8Array[] = [];
   let total = 0;
   await c.req.raw.body?.pipeTo(new WritableStream({
@@ -118,7 +118,7 @@ export async function readJsonObject(c: Context, allowEmpty = true): Promise<Rec
       if (!chunk.byteLength) return;
       if (!total) requireJson(c);
       total += chunk.byteLength;
-      checkSize(total);
+      checkSize(total, maxBytes);
       chunks.push(chunk);
     },
   }));

@@ -57,6 +57,8 @@ const channelName = (from: SayFrom, channel: SayChannel) =>
         : channel === 'discuss' ? '问 AI · 仅负责人可见'
           : '仅负责人可见';
 
+export const Files = (props: { names?: string[] }) => <For each={props.names ?? []} keyed={false}>{(f) => <span class="file"><Icon name="file" size={14} />{f()}</span>}</For>
+
 /** 一条对话记录：负责人靠右，其他人靠左；说话人和可见范围仍用文字标明。 */
 export function Message(props: { from: SayFrom; channel: SayChannel; name?: string; at?: number; files?: string[]; children: JSX.Element }) {
   return (
@@ -69,7 +71,7 @@ export function Message(props: { from: SayFrom; channel: SayChannel; name?: stri
           <Show when={props.at}><time>{clock(props.at!)}</time></Show>
         </header>
         <div class="bubble">{props.children}</div>
-        <Show when={props.files?.length}><For each={props.files!} keyed={false}>{(f) => <span class="file"><Icon name="file" size={14} />{f()}</span>}</For></Show>
+        <Files names={props.files} />
       </div>
     </article>
   )

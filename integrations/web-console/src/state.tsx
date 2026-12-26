@@ -212,8 +212,8 @@ function createConsole() {
   const start = (n: Need) => { const { id } = n; setNeedOpen(false); return attempt(() => api.act(id, 'develop'), { text: verbs.develop.said, follow: id }) }
   /** 提交后还没出现在列表里的工单，出现时提示一次。 */
   const awaited = new Set<string>()
-  const create = (where: string, kind: 'feedback' | 'requirement', text: string) =>
-    attempt(async () => { awaited.add(await api.create(where, kind, text)) }, { text: kind === 'requirement' ? '已提交，等待整理' : '已提交，等待分诊' }, '提交中')
+  const create = (where: string, kind: 'feedback' | 'requirement', text: string, files: File[]) =>
+    attempt(async () => { awaited.add(await api.create(where, kind, text, files)) }, { text: kind === 'requirement' ? '已提交，等待整理' : '已提交，等待分诊' }, '提交中')
   const announce = () => {
     const id = [...awaited].find(nameOf)
     if (!id || untrack(notice)) return

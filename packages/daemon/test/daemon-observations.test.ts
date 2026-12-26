@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { MAX_ASSET_BYTES } from '@shipbox/core';
 import { createInboxApp } from '../../server/src/app';
 import { createDaemonHttpApp } from '../src/http-api';
 import { createInboxAdminClient } from '../src/inbox-client';
@@ -127,18 +128,31 @@ test('an order the owner writes reaches triage once and stays private to admins'
   const app = createDaemonHttpApp({
     store, port: 0, homeDir, getRuntimeState: () => ({ sseConnected: true, startedAtMs: 0, lastEventAt: null }),
     loadConfig: () => ({}), saveConfig() {}, onTriageWorkOrder: unused, onRunAcpWorker: unused, onAttachRex: unused,
-    createFeedback: inbox.createFeedback,
+    createFeedback: inbox.createFeedback, uploadAsset: inbox.uploadAsset,
+  });
+  const upload = (name: string, bytes: Uint8Array) => app.request('/api/assets', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appId, name, data: Buffer.from(bytes).toString('base64') }),
   });
   const create = (body: object, key: string) => app.request('/api/feedback', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body),
   });
   try {
-    const draft = { appId, kind: 'requirement', body: 'Export the monthly report as a spreadsheet' };
+    const largest = new Uint8Array(MAX_ASSET_BYTES).fill(65);
+    const uploaded = await upload('现状 1.csv', largest);
+    expect(uploaded.status).toBe(201);
+    const { assetId } = await uploaded.json() as { assetId: string };
+    expect((await inbox.downloadAssetBytes(assetId))!.bytes).toEqual(largest);
+    const tooBig = await upload('big.csv', new Uint8Array(MAX_ASSET_BYTES + 1).fill(65));
+    expect(await tooBig.json()).toMatchObject({ code: 'payload_too_large' });
+    expect(await (await upload('run.exe', largest.slice(0, 9))).json()).toMatchObject({ code: 'unsupported_file_type' });
+    expect(await (await upload('fake.png', largest.slice(0, 99))).json()).toMatchObject({ code: 'invalid_asset_magic' });
+
+    const draft = { appId, kind: 'requirement', body: 'Export the monthly report as a spreadsheet', assetIds: [assetId] };
     const first = await (await create(draft, 'draft-1')).json() as { threadId: string; workOrderId: string };
     expect(await (await create(draft, 'draft-1')).json()).toEqual(first as never);
     expect(first.workOrderId).toBe('wo_' + first.threadId);
     expect(events).toMatchObject([{ eventType: 'feedback.created', threadId: first.threadId, payload: { kind: 'requirement', author: '负责人' } }]);
-    expect(await inbox.getFeedback(first.threadId)).toMatchObject({ source: 'user', message: draft.body, messages: [{ role: 'reporter', author: '负责人' }] });
+    expect(await inbox.getFeedback(first.threadId)).toMatchObject({ source: 'user', message: draft.body, messages: [{ role: 'reporter', author: '负责人', evidences: [{ kind: 'file', asset: { id: assetId, originalName: '现状 1.csv' } }] }] });
     const visible = (viewScope: 'group' | 'all') => cloud.store.listReporterThreads(appId, 'sub:demo:staff', 50, { scope: 'team', viewScope, allowedShops: ['north'] }).items;
     expect(visible('group')).toHaveLength(0);
     expect(visible('all')).toHaveLength(1);

@@ -1,6 +1,6 @@
 import { createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import { Gallery } from './shots'
-import { Discuss, Message, PendingDiscuss } from './story'
+import { Discuss, Files, Message, PendingDiscuss } from './story'
 import { clock, menuForNeed, money, since, useConsole } from './state'
 import { verbs } from './words'
 import { AppMenu, Create, SettingsButton } from './shell'
@@ -89,7 +89,7 @@ function Extra(props: { detail: NeedDetail }) {
       <Show when={d().research}><section><h2>方案调研</h2><Long text={d().research!} /></section></Show>
       <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
       <Show when={d().quotes.length}>
-        <section><h2>原始反馈</h2><ul class="quotes"><For each={d().quotes} keyed={false}>{(q) => <li><p>{q().text}</p><small>{q().name} · {clock(q().at)}</small></li>}</For></ul></section>
+        <section><h2>原始反馈</h2><ul class="quotes"><For each={d().quotes} keyed={false}>{(q) => <li><p>{q().text}</p><Files names={q().files} /><small>{q().name} · {clock(q().at)}</small></li>}</For></ul></section>
       </Show>
       <Show when={d().related.length}>
         <section><h2>相关需求</h2><div class="group"><For each={d().related} keyed={(r) => r.id}>{(r) => <button type="button" class="line-row" onClick={() => c.open(r().id)}><span><strong>{r().title}</strong></span><Icon name="right" size={15} /></button>}</For></div></section>

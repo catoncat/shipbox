@@ -48,6 +48,7 @@ const paths: Record<string, string> = {
   down: '<path d="m6 9 6 6 6-6"/>',
   updown: '<path d="m7 15 5 5 5-5M7 9l5-5 5 5"/>',
   up: '<path d="m5 12 7-7 7 7M12 19V5"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',

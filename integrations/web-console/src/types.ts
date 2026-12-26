@@ -143,7 +143,7 @@ export interface NeedDetail {
   notes: { id: number; text: string; at: number }[];
   discussions: { id: number; question: string; answer: string; model: string; cost?: number; at: number }[];
   pendingDiscussion?: { question: string; at: number };
-  quotes: { name: string; at: number; text: string }[];
+  quotes: { name: string; at: number; text: string; files: string[] }[];
   shots: Shot[];
   related: { id: string; title: string }[];
   /** 预研写下的方案。 */

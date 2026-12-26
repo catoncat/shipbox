@@ -293,6 +293,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       fetchCloudAsset: inbox.downloadAssetBytes,
       fetchCloudScreenshot: inbox.downloadScreenshotBytes,
       createFeedback: inbox.createFeedback,
+      uploadAsset: inbox.uploadAsset,
       reviewObservation: inbox.reviewObservation,
       errorInbox: inbox.errors,
       replyCloudFeedback: inbox.replyFeedback,

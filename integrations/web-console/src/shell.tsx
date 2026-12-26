@@ -1,5 +1,7 @@
 import { createSignal, For, Loading, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
+import { isImageUploadFile, MAX_RAW_IMAGE_INPUT_BYTES } from '../../../packages/widget/src/image-compress'
+import { ALLOWED_UPLOAD_EXTS, MAX_UPLOAD_BYTES, UPLOAD_ACCEPT_ATTR } from '../../../packages/widget/src/types-local'
 import * as api from './api'
 import { applyUpdate, update } from './pwa'
 import { places, useConsole, type Look } from './state'
@@ -53,27 +55,55 @@ export function AppMenu() {
 /** 手机上没有侧栏，连接和外观放在每页右上角。 */
 export const SettingsButton = () => <span class="phone-only"><Menu label="设置" class="round" trigger={<Icon name="gear" size={20} />}><Settings /></Menu></span>
 
+interface Attached { file: File; url?: string }
+
 /** 新建工单或需求。草稿在提交成功前一直保留。 */
 export function Create(props: { kind: 'feedback' | 'requirement' }) {
   const c = useConsole()
   const [picked, setPicked] = createSignal<'feedback' | 'requirement'>()
   const [where, setWhere] = createSignal('')
   const [text, setText] = createSignal('')
+  const [files, setFiles] = createSignal<Attached[]>([])
+  const [refused, setRefused] = createSignal('')
   const [sending, setSending] = createSignal(false)
+  let picker!: HTMLInputElement
+  const attach = (list: Iterable<File>) => {
+    const room = 20 - files().length
+    const added: Attached[] = []
+    let why = ''
+    for (const file of list) {
+      const image = isImageUploadFile(file)
+      if (!image && !ALLOWED_UPLOAD_EXTS.has(file.name.split('.').at(-1)!.toLowerCase())) why = '不支持此文件类型'
+      else if (file.size > (image ? MAX_RAW_IMAGE_INPUT_BYTES : MAX_UPLOAD_BYTES)) why = image ? '图片不能超过 20 MB' : '附件不能超过 5 MB'
+      else if (added.length >= room) why = '附件不能超过 20 个'
+      else added.push({ file, url: image ? URL.createObjectURL(file) : undefined })
+    }
+    setRefused(why)
+    setFiles((now) => [...now, ...added])
+  }
+  const detach = (gone: Attached[]) => {
+    for (const { url } of gone) if (url) URL.revokeObjectURL(url)
+    setFiles((now) => now.filter((f) => !gone.includes(f)))
+    setRefused('')
+  }
   const kind = () => picked() ?? props.kind
   const app = () => where() || c.app() || (c.apps().length === 1 ? c.apps()[0]! : '')
   const ready = () => !!app() && !!text().trim() && !sending() && !c.offline()
   const submit = async (form: HTMLFormElement) => {
     if (!ready()) return
-    const draft = text()
+    const draft = text(), sent = files()
     form.closest<HTMLElement>('[popover]')?.hidePopover()
     setSending(true)
-    if (await c.create(app(), kind(), draft.trim())) { setText((now) => (now === draft ? '' : now)); setPicked(undefined); setWhere('') }
+    if (await c.create(app(), kind(), draft.trim(), sent.map((f) => f.file))) { detach(sent); setText((now) => (now === draft ? '' : now)); setPicked(undefined); setWhere('') }
     setSending(false)
   }
   return (
     <Menu label="新建" class="primary create-open" trigger={<><Icon name="plus" size={16} /><span class="wide-only">新建</span></>}>
-      <form class="create" onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget) }}>
+      <form
+        class="create" onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget) }}
+        onDragOver={(e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }}
+        onDrop={(e) => { if (e.dataTransfer?.files.length) { e.preventDefault(); attach(e.dataTransfer.files) } }}
+      >
         <Segments label="类型" value={kind()} options={[['feedback', '工单'], ['requirement', '需求']]} onPick={setPicked} />
         <p>{kind() === 'requirement' ? '进入需求池，确认后开始开发' : 'AI 分诊后按流程设置处理'}</p>
         <label class="pick"><span>项目</span>
@@ -87,7 +117,23 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
           rows={6} maxlength={4000} aria-label="内容" placeholder={kind() === 'requirement' ? '要解决的问题和期望结果' : '哪个页面、什么问题、期望结果'}
           value={text()} onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }}
+          onPaste={(e) => { const from = e.clipboardData; if (from?.files.length && !from.types.includes('text/plain')) { e.preventDefault(); attach(from.files) } }}
         />
+        <Show when={files().length}>
+          <ul class="attached" aria-label="附件">
+            <For each={files()}>
+              {(f) => (
+                <li>
+                  <Show when={f.url} fallback={<span class="file"><Icon name="file" size={14} /><span>{f.file.name}</span></span>}><img src={f.url} alt={f.file.name} /></Show>
+                  <button type="button" aria-label={`移除 ${f.file.name}`} disabled={sending()} onClick={() => detach([f])}><Icon name="x" size={12} /></button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <input ref={(el) => { picker = el }} type="file" multiple hidden accept={UPLOAD_ACCEPT_ATTR} onChange={(e) => { attach(e.currentTarget.files ?? []); e.currentTarget.value = '' }} />
+        <button type="button" class="item" disabled={sending()} onClick={() => picker.click()}><span>上传截图或附件<small>可粘贴或拖入</small></span><Icon name="clip" size={16} /></button>
+        <Show when={refused()}><p class="danger" role="alert">{refused()}</p></Show>
         <button type="submit" class="primary" disabled={!ready()}>{sending() ? '提交中' : kind() === 'requirement' ? '新建需求' : '新建工单'}</button>
       </form>
     </Menu>

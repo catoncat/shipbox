@@ -251,7 +251,7 @@ export const toNeedDetail = (r: OrderResponse, title: (id: string) => string | u
   notes: r.notes.filter(n => !n.deliveredAt).map(n => ({ id: n.id, text: n.body, at: ms(n.createdAt) })),
   discussions: (r.discussions ?? []).map(d => ({ id: d.id, question: d.question, answer: d.answer, model: d.model ?? '', cost: d.costCny ?? undefined, at: ms(d.createdAt) })),
   pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
-  quotes: [r.primaryThread, ...r.linkedThreads].flatMap(messagesOf).flatMap(e => e.kind === 'say' ? [{ name: e.name, at: e.at, text: e.text }] : []),
+  quotes: [r.primaryThread, ...r.linkedThreads].flatMap(messagesOf).flatMap(e => e.kind === 'say' ? [{ name: e.name, at: e.at, text: e.text, files: e.files }] : []),
   related: r.workOrder.relatedIds.flatMap(id => { const name = title(id); return name ? [{ id, title: name }] : []; }),
   research: original(r.rounds.findLast(x => x.trigger === 'research')?.resultNote) || undefined,
 });

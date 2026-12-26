@@ -35,13 +35,21 @@ test('image budget reduces quality then dimensions, falls back to JPEG and never
   });
   expect(jpeg.file.name).toBe('report.jpg');
   expect(jpeg.file.type).toBe('image/jpeg');
+  const tallSizes: string[] = [];
+  for (const [width, height] of [[1170, 2532], [2880, 12_000], [1170, 16_000]] as const) {
+    await compressImageFileForUpload(large, {
+      decode: async () => ({ ...await decode(), width, height }),
+      encode: async (_, w, h, type) => { tallSizes.push(`${w}x${h}`); return new Blob([new Uint8Array(500 * 1024)], { type }); },
+    });
+  }
+  expect(tallSizes).toEqual(['1170x2532', '1440x6000', '585x8000']);
   const tiny = image();
   const kept = await compressImageFileForUpload(tiny, {
     decode: async () => ({ ...await decode(), width: 8, height: 4 }),
     encode: async () => new Blob(['larger than source'], { type: 'image/webp' }),
   });
   expect(kept.file).toBe(tiny);
-  expect(disposed).toBe(3);
+  expect(disposed).toBe(6);
 });
 
 test('20 MB raw image budget is distinct from the 5 MB upload limit and the document allowlist', async () => {

@@ -1,8 +1,12 @@
 import { IMAGE_UPLOAD_EXTS, MAX_UPLOAD_BYTES } from './types-local.ts';
 
 export const MAX_RAW_IMAGE_INPUT_BYTES = 20 * 1024 * 1024;
-export const AI_IMAGE_MAX_EDGE = 1440;
 export const AI_IMAGE_TARGET_BYTES = 260 * 1024;
+
+/** Vision APIs refuse images with a longer side. */
+const TALL_MAX_HEIGHT = 8000;
+/** Triage leaves images above 1.5 MiB out of the prompt. */
+const TALL_MAX_BYTES = 1400 * 1024;
 
 export interface ImageCompressPass {
   readonly maxEdge: number;
@@ -70,9 +74,11 @@ export function computeFitDimensions(
 ): { readonly width: number; readonly height: number } {
   const safeW = Math.max(1, Math.round(srcW));
   const safeH = Math.max(1, Math.round(srcH));
-  const longest = Math.max(safeW, safeH);
-  if (longest <= maxEdge) return { width: safeW, height: safeH };
-  const ratio = maxEdge / longest;
+  // Fitting the height of a long page or phone screenshot would make its text unreadable.
+  const ratio = safeH > safeW * 2
+    ? Math.min(maxEdge / safeW, TALL_MAX_HEIGHT / safeH)
+    : maxEdge / Math.max(safeW, safeH);
+  if (ratio >= 1) return { width: safeW, height: safeH };
   return {
     width: Math.max(1, Math.round(safeW * ratio)),
     height: Math.max(1, Math.round(safeH * ratio)),
@@ -238,7 +244,10 @@ export async function compressImageFileForUpload(
       if (candidate && candidate.size > 0 && (!bestBlob || candidate.size < bestBlob.size)) {
         bestBlob = candidate;
       }
-      if (bestBlob && bestBlob.size <= pass.stopAtBytes) {
+      const budget = height > width * 2
+        ? Math.max(pass.stopAtBytes, Math.min(TALL_MAX_BYTES, pass.stopAtBytes * width * height / (1440 * 810)))
+        : pass.stopAtBytes;
+      if (bestBlob && bestBlob.size <= budget) {
         break;
       }
     }
@@ -250,8 +259,9 @@ export async function compressImageFileForUpload(
     return { file, compressed: false, originalBytes, outputBytes: originalBytes };
   }
 
-  const withinInitialEdge = Math.max(source.width, source.height) <= AI_IMAGE_MAX_EDGE;
-  if (withinInitialEdge && bestBlob.size >= originalBytes && originalBytes <= MAX_UPLOAD_BYTES) {
+  const initial = computeFitDimensions(source.width, source.height, AI_IMAGE_COMPRESS_PASSES[0]!.maxEdge);
+  const withinInitialFit = initial.width === source.width && initial.height === source.height;
+  if (withinInitialFit && bestBlob.size >= originalBytes && originalBytes <= MAX_UPLOAD_BYTES) {
     return { file, compressed: false, originalBytes, outputBytes: originalBytes };
   }
 

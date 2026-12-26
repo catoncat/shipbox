@@ -18,11 +18,14 @@ describe('worker protocol', () => {
       block('[]'),
       block('{"version":2,"action":"no_code","userSummary":"已说明原因。"}'),
       block('{"version":1,"action":"needs_info","act\\u0069on":"no_code","userSummary":"已说明原因。"}'),
-      `${valid}\n${valid}`,
       `${valid}\nNO_CODE_CHANGE: true`,
+      `${valid}\n${block('{broken')}`,
     ]) {
       expect(parseWorkerProtocol(`${prose}\n${marked}`)).toMatchObject({ kind: 'invalid' });
     }
+    // A note that arrives as the worker finishes makes it answer again.
+    const later = block('{"version":1,"action":"deliver","userSummary":"已按补充要求改好。"}');
+    expect(parseWorkerProtocol(`${valid}\n补充已处理。\n${later}`)).toMatchObject({ kind: 'valid', result: { action: 'deliver' } });
   });
 
   test.each([

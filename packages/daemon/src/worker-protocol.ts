@@ -243,13 +243,11 @@ function readWorkerResult(value: unknown): WorkerProtocolResult {
 /** Only the absent case permits the caller to read legacy directives. */
 export function parseWorkerProtocol(text: string): WorkerProtocolParseResult {
   const lines = text.split(/\r?\n/);
-  const start = lines.findIndex(line => WORKER_FENCE_CANDIDATE.test(line.trim()));
+  // A late note or background task can make the worker answer twice. The last result counts.
+  const start = lines.findLastIndex(line => WORKER_FENCE_CANDIDATE.test(line.trim()));
   if (start < 0) return { kind: 'absent' };
   const fence = WORKER_FENCE.exec(lines[start].trim())?.[1];
   if (!fence) return { kind: 'invalid', reason: 'Malformed worker result opening fence' };
-  if (lines.slice(start + 1).some(line => WORKER_FENCE_CANDIDATE.test(line.trim()))) {
-    return { kind: 'invalid', reason: 'Multiple worker result blocks' };
-  }
   const closeRe = fence[0] === '~' ? /^~{3,}$/ : /^`{3,}$/;
   const end = lines.findIndex((line, index) => index > start && closeRe.test(line.trim()) && line.trim().length >= fence.length);
   if (end < 0) return { kind: 'invalid', reason: 'Unclosed worker result block' };

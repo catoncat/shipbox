@@ -6,7 +6,7 @@ import { stages, verbs } from './words'
 import { Gallery } from './shots'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Part, Stage } from './types'
-import { Guard, Icon, Long, Menu, onSwitch } from './ui'
+import { agentLocator, copyText, Guard, Icon, Long, Menu, onSwitch } from './ui'
 
 const stageName: Record<Stage, string> = { done: '完成', now: '进行中', fail: '异常', todo: '未开始', skip: '跳过' }
 const Rail = (props: { at: Stage[] }) => (
@@ -159,6 +159,7 @@ function Meters(props: { order: Order; detail: Detail }) {
 
 function Body(props: { order: Order }) {
   const c = useConsole()
+  const pending = () => c.askingFor(props.order.id) ?? (c.detail()?.id === props.order.id ? c.detail()?.pendingDiscussion : undefined)
   return (
     <Show when={c.detail()?.id === props.order.id && c.detail()} fallback={<div class="empty"><Icon name="alert" size={30} /><b>{c.detailError()}</b><button type="button" class="plain" onClick={c.reload}>重试</button></div>}>
       {(d) => (
@@ -170,7 +171,7 @@ function Body(props: { order: Order }) {
             <Show when={d().plan.length}><Plan parts={d().plan} /></Show>
             <Show when={d().children.length}><Children kids={d().children} parallel={d().parallel} /></Show>
             <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
-            <Show when={d().story.length}><Story entries={d().story} /></Show>
+            <Show when={d().story.length || pending()}><Story entries={d().story} pending={pending()} /></Show>
           </div>
           <Facts order={props.order} detail={d()} />
         </div>
@@ -180,10 +181,14 @@ function Body(props: { order: Order }) {
 }
 
 /** 待确认、待补充、已搁置且支持只读调查时默认问 AI；否则交给 AI 处理。 */
-function Composer(props: { order: Order }) {
+function Composer(props: { order: Order; onAsk?: () => void }) {
   const c = useConsole()
   const [text, setText] = createSignal('')
-  const canDiscuss = () => props.order.can.includes('discuss')
+  const isAsking = () => Boolean(
+    c.askingFor(props.order.id)
+    || (c.detail()?.id === props.order.id && (c.detail()?.pendingDiscussion || c.detail()!.blocked.some((b) => b.name === 'discuss' && b.why.includes('稍候')))),
+  )
+  const canDiscuss = () => props.order.can.includes('discuss') || isAsking()
   const canReply = () => Boolean(props.order.person && props.order.can.includes('reply'))
   const defaultTarget = (): 'discuss' | 'note' =>
     canDiscuss() && (props.order.state === 'held' || props.order.state === 'reply' || props.order.state === 'later')
@@ -206,20 +211,27 @@ function Composer(props: { order: Order }) {
     t === 'discuss' ? '只读代码，仅负责人可见'
       : t === 'note' ? (props.order.live ? '补充给进行中的 AI' : '交代 AI 开始处理')
         : '发送给提交人'
-  const hint = () => activeTo() === 'discuss'
-    ? '问 AI 代码现状'
-    : activeTo() === 'reply'
-      ? `回复 ${props.order.person}`
-      : props.order.state === 'done' ? '输入返工要求' : '补充说明'
-  const sending = () => activeTo() === 'discuss' && c.busy()[props.order.id] === 'discuss'
+  const waitingAsk = () => activeTo() === 'discuss' && isAsking()
+  const hint = () => waitingAsk()
+    ? 'AI 正在查看代码'
+    : activeTo() === 'discuss'
+      ? '问 AI 代码现状'
+      : activeTo() === 'reply'
+        ? `回复 ${props.order.person}`
+        : props.order.state === 'done' ? '输入返工要求' : '补充说明'
   return (
     <form class="composer" onSubmit={async (e) => {
       e.preventDefault()
       const body = text().trim()
-      if (!body || sending()) return
+      if (!body || waitingAsk()) return
       const { id } = props.order
       const target = activeTo()
       onFlush(() => setText(''))
+      if (target === 'discuss') {
+        props.onAsk?.()
+        if (!(await c.ask(id, body)) && props.order.id === id) setText(body)
+        return
+      }
       // 等结果时可能已经换了一单，别把这句话放进另一单的输入框。
       if (!(await c.run(id, target, body)) && props.order.id === id) setText(body)
     }}>
@@ -231,7 +243,7 @@ function Composer(props: { order: Order }) {
         </Menu>
       </Show>
       <input id="reply" autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      <button type="submit" class="send" aria-label="发送" disabled={!text().trim() || sending()}><Icon name="up" size={17} /></button>
+      <button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>
     </form>
   )
 }
@@ -242,8 +254,14 @@ const askToSplit = '拆分成多个子工单，先查看代码，不做修改，
 export function DetailPane() {
   const c = useConsole()
   let scroller: HTMLDivElement | undefined
+  const scrollBottom = () => requestAnimationFrame(() => scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }))
   onSwitch(() => c.currentId(), () => scroller?.scrollTo(0, 0))
   const parent = createMemo(() => c.orders().find((o) => o.id === c.current()?.parent))
+  const copyLocator = async (order: Order) => {
+    const route = c.detail()?.id === order.id ? c.detail()?.facts.find((f) => f.name === '页面')?.value : undefined
+    const ok = await copyText(agentLocator({ id: order.id, app: order.app, title: order.title, route }))
+    c.say(ok ? { text: '已复制，可粘贴给 Agent' } : { text: '复制失败，请重试', fail: true })
+  }
   return (
     <aside class="detail" aria-label="工单详情" data-open={c.opened() && c.currentId() ? '' : undefined}>
       <Guard back={c.close}><Loading>
@@ -254,11 +272,15 @@ export function DetailPane() {
                 <button type="button" class="round" aria-label="关闭" onClick={c.close}><span class="phone-only"><Icon name="back" size={22} /></span><span class="wide-only"><Icon name="x" size={17} /></span></button>
                 <p class="crumb"><Show when={parent()} fallback={`${order().app} · ${order().source}`}>{(p) => <button type="button" onClick={() => c.open(p().id)}><Icon name="split" size={14} />{p().title}</button>}</Show></p>
                 <Menu label="更多操作" class="round" trigger={<Icon name="more" size={20} />}>
+                  <button type="button" class="item" data-close onClick={() => void copyLocator(order())}><Icon name="copy" size={17} /><span>复制给本地 Agent</span></button>
                   <For each={menuFor(order())}>
                     {(name) => <>
                       <button type="button" class={['item', { danger: name === 'drop' || name === 'cancel' }]} data-close onClick={() => c.run(order().id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbFor(order(), name)}</span></button>
                       <Show when={name === 'run' && !order().can.includes('split') && !order().round && !order().parent}>
-                        <button type="button" class="item" data-close onClick={() => c.run(order().id, order().can.includes('discuss') ? 'discuss' : 'note', askToSplit)}><Icon name="split" size={17} /><span>生成拆分方案</span></button>
+                        <button type="button" class="item" data-close onClick={() => {
+                          if (order().can.includes('discuss')) { scrollBottom(); void c.ask(order().id, askToSplit) }
+                          else void c.run(order().id, 'note', askToSplit)
+                        }}><Icon name="split" size={17} /><span>生成拆分方案</span></button>
                       </Show>
                     </>}
                   </For>
@@ -269,7 +291,7 @@ export function DetailPane() {
                 <h1>{order().title}</h1>
                 <Loading on={c.currentId()} fallback={<div class="empty slow">加载中</div>}><Body order={order()} /></Loading>
               </div>
-              <footer><Composer order={order()} /></footer>
+              <footer><Composer order={order()} onAsk={scrollBottom} /></footer>
             </>
           )}
         </Show>

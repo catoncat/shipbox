@@ -1,10 +1,11 @@
 import { createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import { Gallery } from './shots'
-import { about, clock, menuForNeed, money, since, useConsole } from './state'
+import { Discuss, PendingDiscuss } from './story'
+import { clock, menuForNeed, money, since, useConsole } from './state'
 import { verbs } from './words'
 import { AppMenu, SettingsButton } from './shell'
 import type { Need, NeedDetail } from './types'
-import { Icon, Long, Menu, onSwitch } from './ui'
+import { agentLocator, copyText, Icon, Long, Menu, onSwitch } from './ui'
 
 const groups: { id: Need['state']; name: string }[] = [{ id: 'ask', name: '待确认' }, { id: 'ready', name: '待开发' }, { id: 'raw', name: '待整理' }]
 
@@ -41,23 +42,29 @@ function List() {
 }
 
 /** 写一句话发出去。需求支持问 AI 时默认只读查代码。 */
-function Say(props: { need: Need; id: string; hint: string; button?: string; allowDiscuss?: boolean }) {
+function Say(props: { need: Need; id: string; hint: string; button?: string; allowDiscuss?: boolean; onAsk?: () => void }) {
   const c = useConsole()
   const [text, setText] = createSignal('')
-  const canDiscuss = () => Boolean(props.allowDiscuss && props.need.can.includes('discuss'))
+  const isAsking = () => Boolean(c.askingFor(props.need.id) || (c.needDetail()?.id === props.need.id && c.needDetail()?.pendingDiscussion))
+  const canDiscuss = () => Boolean(props.allowDiscuss && (props.need.can.includes('discuss') || isAsking()))
   const [to, setTo] = createSignal<'discuss' | 'note'>(canDiscuss() ? 'discuss' : 'note')
   onSwitch(() => props.need.id, () => { setText(''); setTo(canDiscuss() ? 'discuss' : 'note') })
   const activeTo = () => (canDiscuss() ? to() : 'note')
-  const hint = () => (activeTo() === 'discuss' ? '问 AI 代码现状' : props.hint)
-  const sending = () => activeTo() === 'discuss' && c.busy()[props.need.id] === 'discuss'
+  const waitingAsk = () => activeTo() === 'discuss' && isAsking()
+  const hint = () => (waitingAsk() ? 'AI 正在查看代码' : activeTo() === 'discuss' ? '问 AI 代码现状' : props.hint)
   return (
     <form class="composer" onSubmit={async (e) => {
       e.preventDefault()
       const body = text().trim()
-      if (!body || sending()) return
+      if (!body || waitingAsk()) return
       const { id } = props.need
       const action = activeTo()
       onFlush(() => setText(''))
+      if (action === 'discuss') {
+        props.onAsk?.()
+        if (!(await c.ask(id, body)) && props.need.id === id) setText(body)
+        return
+      }
       if (!(await c.run(id, action, body)) && props.need.id === id) setText(body)
     }}>
       <Show when={canDiscuss()}>
@@ -67,8 +74,8 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
         </Menu>
       </Show>
       <input id={props.id} autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim() || sending()}><Icon name="up" size={17} /></button>}>
-        <button type="submit" class="primary" disabled={!text().trim() || sending()}>{props.button}</button>
+      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>}>
+        <button type="submit" class="primary" disabled={!text().trim() || waitingAsk()}>{props.button}</button>
       </Show>
     </form>
   )
@@ -112,8 +119,11 @@ function Paper(props: { need: Need }) {
         <Show when={detail()?.notes.length}>
           <section><h2>补充说明</h2><ul class="quotes"><For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <li><p>{x().text}</p><small>{clock(x().at)}</small></li>}</For></ul></section>
         </Show>
-        <Show when={detail()?.discussions.length}>
-          <section><h2>问 AI 记录</h2><div class="talk"><For each={detail()!.discussions} keyed={(x) => x.id}>{(d) => <div class="discuss"><div class="say ask"><small>问 AI · 仅负责人可见 · {clock(d().at)}</small><p>{d().question}</p></div><div class="discuss-answer"><p class="lines">{d().answer}</p><Show when={d().cost !== undefined || d().model}><small>{[d().cost !== undefined && about(d().cost!), d().model].filter(Boolean).join(' · ')}</small></Show></div></div>}</For></div></section>
+        <Show when={detail()?.discussions.length || c.askingFor(n().id) || detail()?.pendingDiscussion}>
+          <section><h2>问 AI 记录</h2><div class="talk">
+            <For each={detail()?.discussions ?? []} keyed={(x) => x.id}>{(d) => <Discuss entry={d()} />}</For>
+            <Show when={c.askingFor(n().id) ?? detail()?.pendingDiscussion}>{(p) => <PendingDiscuss question={p().question} at={p().at} />}</Show>
+          </div></section>
         </Show>
         <Show when={detail()} fallback={<Show when={c.needError()}><p class="none">原始反馈加载失败：{c.needError()}</p></Show>}>{(d) => <Extra detail={d()} />}</Show>
       </Loading>
@@ -126,14 +136,20 @@ function Paper(props: { need: Need }) {
 function Desk(props: { need: Need }) {
   const c = useConsole()
   let scroller: HTMLDivElement | undefined
+  const scrollBottom = () => requestAnimationFrame(() => scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }))
   onSwitch(() => props.need.id, () => scroller?.scrollTo(0, 0))
   const ready = () => props.need.can.includes('develop') && !c.busy()[props.need.id]
+  const copyLocator = async (need: Need) => {
+    const ok = await copyText(agentLocator({ id: need.id, app: need.app, title: need.title }))
+    c.say(ok ? { text: '已复制，可粘贴给 Agent' } : { text: '复制失败，请重试', fail: true })
+  }
   return (
     <main class="need">
       <header class="bar">
         <button type="button" class="round phone-only" aria-label="返回" onClick={c.close}><Icon name="back" size={22} /></button>
         <h1>{props.need.title}</h1>
         <Menu label="更多操作" class="round" trigger={<Icon name="more" size={20} />}>
+          <button type="button" class="item" data-close onClick={() => void copyLocator(props.need)}><Icon name="copy" size={17} /><span>复制给本地 Agent</span></button>
           <For each={menuForNeed(props.need)}>
             {(name) => <button type="button" class={['item', { danger: name === 'drop' }]} data-close onClick={() => c.run(props.need.id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbs[name].name}</span></button>}
           </For>
@@ -146,7 +162,7 @@ function Desk(props: { need: Need }) {
         </Show>
       </header>
       <div class="scroll" ref={(el) => { scroller = el }}><Paper need={props.need} /></div>
-      <Show when={props.need.state !== 'ask'}><footer><Say need={props.need} id="tell" hint="补充说明" allowDiscuss /></footer></Show>
+      <Show when={props.need.state !== 'ask'}><footer><Say need={props.need} id="tell" hint="补充说明" allowDiscuss onAsk={scrollBottom} /></footer></Show>
     </main>
   )
 }

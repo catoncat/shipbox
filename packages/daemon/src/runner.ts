@@ -38,7 +38,7 @@ import {
   analyzeBacklogInRex, analyzeRequirementsInRex, applyTriageOverride, digestWorkOrderRequirement,
   discussWorkOrderQuestion, researchWorkOrderRequirement, resolveEngineOverride, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
 } from './inbox-actions';
-import { isDiscussionActive } from './investigate';
+import { getPendingDiscussion, isDiscussionActive } from './investigate';
 import {
   attachWorkOrderRex, forwardOperatorNoteToRex, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, triggerWorkOrderAcpWorker,
 } from './work-order-actions';
@@ -298,6 +298,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       updateCloudFeedbackStatus: inbox.updateFeedbackStatus,
       isWorkerActive,
       isDiscussionActive,
+      getPendingDiscussion,
       getWorkerProgress: id => workerManager.getProgress(id),
       listWorkerProgress: () => workerManager.listProgress(),
       onTriageWorkOrder: (id, opts) => triageWorkOrderOrFeedback({

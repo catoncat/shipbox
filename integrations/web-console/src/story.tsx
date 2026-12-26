@@ -1,5 +1,6 @@
 import { For, Show } from 'solid-js'
 import { about, clock, money, span } from './state'
+import { Markdown } from './markdown'
 import type { Delivery, Entry } from './types'
 import { Icon } from './ui'
 
@@ -47,7 +48,7 @@ const Judge = (props: { entry: Of<'judge'> }) => (
 )
 
 /** 负责人与 AI 的只读问答，仅负责人可见。 */
-function Discuss(props: { entry: Of<'discuss'> }) {
+export function Discuss(props: { entry: { at: number; question: string; answer: string; model?: string; cost?: number } }) {
   const e = () => props.entry
   const meta = () => [e().cost !== undefined && about(e().cost!), e().model].filter(Boolean).join(' · ')
   return (
@@ -57,15 +58,28 @@ function Discuss(props: { entry: Of<'discuss'> }) {
         <p>{e().question}</p>
       </div>
       <div class="discuss-answer">
-        <p class="lines">{e().answer}</p>
+        <Markdown text={e().answer} />
         <Show when={meta()}><small>{meta()}</small></Show>
       </div>
     </div>
   )
 }
 
+export const PendingDiscuss = (props: { question: string; at: number }) => (
+  <div class="discuss">
+    <div class="say ask">
+      <small>问 AI · 仅负责人可见 · {clock(props.at)}</small>
+      <p>{props.question}</p>
+    </div>
+    <div class="discuss-answer thinking" role="status">
+      <i class="spin" />
+      <span>AI 正在查看代码</span>
+    </div>
+  </div>
+)
+
 /** 对话、分诊和每一轮处理按时间排在一起。 */
-export function Story(props: { entries: Entry[] }) {
+export function Story(props: { entries: Entry[]; pending?: { question: string; at: number } }) {
   const last = () => props.entries.findLastIndex((e) => e.kind === 'round')
   return (
     <section class="talk">
@@ -83,6 +97,7 @@ export function Story(props: { entries: Entry[] }) {
           </>
         )}
       </For>
+      <Show when={props.pending}>{(p) => <PendingDiscuss question={p().question} at={p().at} />}</Show>
     </section>
   )
 }

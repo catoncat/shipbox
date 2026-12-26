@@ -96,6 +96,7 @@ export interface Detail {
   retry: number;
   spent: { total?: number; work?: number; wait?: number };
   story: Entry[];
+  pendingDiscussion?: { question: string; at: number };
   children: Child[];
   /** 子工单同时处理，不依次处理。 */
   parallel: boolean;
@@ -139,6 +140,7 @@ export interface NeedDetail {
   /** 你补充过的，开工时一起交给 AI。 */
   notes: { id: number; text: string; at: number }[];
   discussions: { id: number; question: string; answer: string; model: string; cost?: number; at: number }[];
+  pendingDiscussion?: { question: string; at: number };
   quotes: { name: string; at: number; text: string }[];
   shots: Shot[];
   related: { id: string; title: string }[];

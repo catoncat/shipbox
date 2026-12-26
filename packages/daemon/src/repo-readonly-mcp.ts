@@ -105,8 +105,25 @@ function toolResult(text: string, maxBytes: number, isError = false) {
   };
 }
 
+function readStr(args: Record<string, unknown>, keys: readonly string[]): string {
+  for (const k of keys) {
+    const v = args[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return '';
+}
+
+function readInt(args: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (const k of keys) {
+    const v = args[k];
+    if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+    if (typeof v === 'string' && /^\s*\d+\s*$/.test(v)) return Math.trunc(Number(v));
+  }
+  return undefined;
+}
+
 function runFind(index: ProjectIndex, args: Record<string, unknown>, maxBytes: number) {
-  const pattern = typeof args.pattern === 'string' ? args.pattern.trim() : '';
+  const pattern = readStr(args, ['pattern', 'query', 'glob', 'path']);
   if (!pattern) return toolResult('pattern must be a non-empty string.', maxBytes, true);
   const hits: string[] = [];
   let total = 0;
@@ -121,8 +138,8 @@ function runFind(index: ProjectIndex, args: Record<string, unknown>, maxBytes: n
 }
 
 async function runGrep(index: ProjectIndex, args: Record<string, unknown>, maxBytes: number) {
-  const query = typeof args.query === 'string' ? args.query.trim() : '';
-  const pathGlob = typeof args.pathGlob === 'string' ? args.pathGlob.trim() : '';
+  const query = readStr(args, ['query', 'pattern', 'text', 'q']);
+  const pathGlob = readStr(args, ['pathGlob', 'path_glob', 'path', 'glob', 'dir']);
   if (!query || query.length < 2) return toolResult('query must be at least 2 characters.', maxBytes, true);
   if (isSensitiveLine(query)) return toolResult('query rejected by sensitive content filter.', maxBytes, true);
 
@@ -170,23 +187,24 @@ async function runGrep(index: ProjectIndex, args: Record<string, unknown>, maxBy
 }
 
 async function runRead(index: ProjectIndex, args: Record<string, unknown>, maxBytes: number) {
-  const filePath = typeof args.path === 'string' ? args.path.trim().replace(/^\.\//, '') : '';
+  const filePath = readStr(args, ['path', 'file', 'filePath', 'file_path']).replace(/^\.\//, '');
   if (!filePath || !index.files.has(filePath)) {
     return toolResult(`File "${filePath}" is not in committed snapshot ${index.sha.slice(0, 10)} or is excluded.`, maxBytes, true);
   }
   const content = await gitBlob(index.repoRoot, index.sha, filePath);
   const lines = content.split(/\r?\n/);
   const totalLines = lines.length;
-  const rawStart = typeof args.start === 'number' && Number.isFinite(args.start) ? Math.trunc(args.start) : 1;
+  const rawStart = readInt(args, ['start', 'startLine', 'start_line', 'fromLine', 'from']) ?? 1;
   const start = Math.max(1, Math.min(totalLines, rawStart));
   const defaultEnd = start + DEFAULT_READ_LINES - 1;
-  const rawEnd = typeof args.end === 'number' && Number.isFinite(args.end) ? Math.trunc(args.end) : defaultEnd;
+  const rawEnd = readInt(args, ['end', 'endLine', 'end_line', 'toLine', 'to']) ?? defaultEnd;
   const end = Math.max(start, Math.min(totalLines, rawEnd, start + MAX_READ_LINES - 1));
   const body = lines
     .slice(start - 1, end)
     .map((line, i) => `L${start + i}: ${isSensitiveLine(line) ? '[REDACTED]' : line}`)
     .join('\n');
-  const header = `${filePath} (lines ${start}-${end} of ${totalLines}, snapshot ${index.sha.slice(0, 10)})`;
+  const nextHint = end < totalLines ? ` （后续行请传 start=${end + 1}, end=${Math.min(totalLines, end + 150)}）` : '';
+  const header = `${filePath} (lines ${start}-${end} of ${totalLines}, snapshot ${index.sha.slice(0, 10)})${nextHint}`;
   return toolResult(`${header}\n${body}`, maxBytes);
 }
 

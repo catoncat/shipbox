@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { discussWorkOrder, isDiscussionActive } from '../src/investigate';
+import { discussWorkOrder, getPendingDiscussion, isDiscussionActive } from '../src/investigate';
 import { DEFAULT_DISPATCH_POLICY, selectInvestigateModel } from '../src/policy';
 import { projectIndex } from '../src/project-evidence';
 import { startReadOnlyRepoMcp, verifyFileCitations } from '../src/repo-readonly-mcp';
@@ -129,6 +129,12 @@ test('discussWorkOrder persists answers, charges triageCostCny, enforces concurr
   // Wait a microtask until lock is held
   await Promise.resolve();
   expect(isDiscussionActive(wo.id)).toBe(true);
+  expect(getPendingDiscussion(wo.id)?.question).toBe('当前订单列表函数在哪？');
+  using pendingApi = controlApi(store, { getPendingDiscussion });
+  const pendingDetail = await pendingApi.get(`work-orders/${wo.id}`);
+  const pendingData = pendingDetail.data as any;
+  expect(pendingData.pendingDiscussion?.question).toBe('当前订单列表函数在哪？');
+  expect(pendingData.actions.find((a: any) => a.action === 'discuss')?.blocked?.code).toBe('discussion_active');
   await expect(discussWorkOrder({
     workOrder: wo, question: '重复问', repoRoot: repo, store,
     dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
@@ -137,6 +143,7 @@ test('discussWorkOrder persists answers, charges triageCostCny, enforces concurr
   release();
   const out = await first;
   expect(isDiscussionActive(wo.id)).toBe(false);
+  expect(getPendingDiscussion(wo.id)).toBeNull();
   expect(out.discussion.answer).toBe('在 src/orders.ts:1。');
   expect(out.workOrder.status).toBe('needs_human');
   expect(out.workOrder.triageCostCny).toBe(0.8);
@@ -150,4 +157,39 @@ test('discussWorkOrder persists answers, charges triageCostCny, enforces concurr
   expect(detail.status).toBe(200);
   expect(detail.data.discussions).toHaveLength(1);
   expect(selectInvestigateModel({ ...DEFAULT_DISPATCH_POLICY, investigateModel: 'custom-inv', economyWorkerModel: 'eco' }, 'triage')).toBe('custom-inv');
+});
+
+test('repo-readonly-mcp accepts common alias args and string line numbers for pagination', async () => {
+  const dir = harness.makeTempDir('ro-mcp-page-');
+  initGitRepo(dir);
+  mkdirSync(path.join(dir, 'src'), { recursive: true });
+  writeFileSync(path.join(dir, 'src/long.ts'), Array.from({ length: 200 }, (_, i) => `export const line_${i + 1} = ${i + 1};`).join('\n'));
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-m', 'long');
+  const index = await projectIndex(dir);
+  const mcp = startReadOnlyRepoMcp(index, { maxCalls: 10, maxResponseBytes: 12_288 });
+  try {
+    const authHeaders = { [mcp.headers[0]!.name]: mcp.headers[0]!.value, 'Content-Type': 'application/json' };
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const res = await fetch(mcp.url, {
+        method: 'POST', headers: authHeaders,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      });
+      const json = await res.json() as any;
+      return json.result.content[0].text as string;
+    };
+    const paged = await call('repo_read', { path: 'src/long.ts', startLine: '151', endLine: '175' });
+    expect(paged).toContain('lines 151-175 of 200');
+    expect(paged).toContain('L151: export const line_151 = 151;');
+    expect(paged).toContain('L175: export const line_175 = 175;');
+    expect(paged).toContain('start=176');
+
+    const grepAlias = await call('repo_grep', { pattern: 'line_160', path: 'src' });
+    expect(grepAlias).toContain('src/long.ts:160');
+
+    const findAlias = await call('repo_find', { query: 'long' });
+    expect(findAlias).toContain('src/long.ts');
+  } finally {
+    mcp.stop();
+  }
 });

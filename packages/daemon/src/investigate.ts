@@ -19,7 +19,7 @@ import { formatDiscussionContext } from './work-order-discussions';
 import { updateWorkOrderMetadata } from './work-order-transitions';
 import type { FeedbackDetail } from './triage-prompt';
 import type {
-  AgentRunnerKind, DaemonLogger, DaemonStoreApi, DispatchPolicyConfig, WorkOrderDiscussion, WorkOrderRecord,
+  AgentRunnerKind, DaemonLogger, DaemonStoreApi, DispatchPolicyConfig, PendingWorkOrderDiscussion, WorkOrderDiscussion, WorkOrderRecord,
 } from './types';
 import { selectInvestigateModel } from './policy';
 
@@ -29,13 +29,15 @@ const DEFAULT_MAX_MCP_CALLS = 12;
 const DEFAULT_MAX_RESPONSE_BYTES = 12_288;
 const MAX_ANSWER_CHARS = 8_000;
 
-const activeDiscussions = new Set<string>();
+const activeDiscussions = new Map<string, PendingWorkOrderDiscussion>();
 export const isDiscussionActive = (workOrderId: string): boolean => activeDiscussions.has(workOrderId);
+export const getPendingDiscussion = (workOrderId: string): PendingWorkOrderDiscussion | null =>
+  activeDiscussions.get(workOrderId) ?? null;
 
 export const READONLY_INVESTIGATION_INSTRUCTIONS = [
   '你是 Shipbox 的【受控只读代码调查员】（STRICT READ-ONLY）。',
   '硬约束：',
-  '1. 只能调用 `repo_ro` MCP 服务器上的 3 个只读工具：`repo_find`、`repo_grep`、`repo_read`（工作目录是空只读目录，不要用 read_file 读本地路径，也不要调用 run_command/write_file/edit_file/invoke_subagent）。',
+  '1. 只能调用 `repo_ro` MCP 服务器上的 3 个只读工具：repo_find({ pattern })、repo_grep({ query, pathGlob? })、repo_read({ path, start?, end? })（工作目录是空只读目录，不要用 read_file 读本地路径，也不要调用 run_command/write_file/edit_file/invoke_subagent）。',
   `2. 工具硬预算：最多 ${DEFAULT_MAX_MCP_CALLS} 次 MCP 调用！先用 repo_grep / repo_find 定位，再用 repo_read 读核心行段，迅速收敛。`,
   '3. 每个代码事实必须来自你亲自通过 repo_ro 读到的文件，标注精确的 `相对路径:行号`（例如 `src/foo.ts:123`）；未读到的不要猜测。',
   '4. 严格区分“代码里能证实的现状”与“必须查线上数据库/运行态或由负责人拍板的事项”。',
@@ -282,7 +284,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
   if (opts.workerActive?.(wo.id) || wo.activeRunId) {
     throw new HttpApiError(409, 'worker_active', '工单正在处理中，暂不能同时问 AI。');
   }
-  activeDiscussions.add(wo.id);
+  activeDiscussions.set(wo.id, { question: opts.question, startedAt: new Date().toISOString() });
   try {
     const index = await projectIndex(opts.repoRoot);
     const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? null;

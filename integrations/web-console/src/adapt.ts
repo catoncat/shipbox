@@ -1,7 +1,7 @@
 // 把守护进程的事实换成页面要显示的内容。用词在 words.ts，能不能做什么由守护进程决定。
 import {
   extractConciseResolution, readRequirementBrief, type CloudFeedbackDetailLite, type ErrorFamily, type InboxItem, type OperatorNote, type PipelineFault,
-  type WorkOrderActionInfo, type WorkOrderActivityTimeline, type WorkOrderDiscussion, type WorkOrderRound,
+  type WorkOrderActionInfo, type WorkOrderActivityTimeline, type PendingWorkOrderDiscussion, type WorkOrderDiscussion, type WorkOrderRound,
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Need, NeedDetail, Order, Part, Shot, Source, Stage, State, Tone } from './types';
 import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, stageAt, triggers } from './words';
@@ -14,6 +14,7 @@ export interface OrderResponse {
   readonly rounds: readonly WorkOrderRound[];
   readonly notes: readonly OperatorNote[];
   readonly discussions?: readonly WorkOrderDiscussion[];
+  readonly pendingDiscussion?: PendingWorkOrderDiscussion | null;
   readonly primaryThread: CloudFeedbackDetailLite | null;
   readonly linkedThreads: readonly CloudFeedbackDetailLite[];
   readonly splitChildren: readonly (Pick<InboxItem, 'title' | 'status' | 'childSeq' | 'scopePaths' | 'resolutionKind'> & { readonly id: string })[];
@@ -217,6 +218,7 @@ export function toDetail(r: OrderResponse): Detail {
     billed: r.rounds.some(x => x.billedUsd != null) ? r.rounds.reduce((sum, x) => sum + (x.billedUsd ?? 0), 0) : undefined, rework: m.reworkCount, retry: m.retryCount,
     spent: { total: m.totalLeadSec ?? (ms(m.reportedAt) ? (Date.now() - ms(m.reportedAt)) / 1000 : undefined), work: m.firstDispatchedAt ? m.activeWorkSec ?? undefined : undefined, wait: m.userWaitSec || undefined },
     story: storyOf(r),
+    pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
     blocked: r.actions.flatMap(a => a.blocked && a.blocked.code !== 'not_applicable' ? [{ name: a.action, why: refusalOf(a.blocked) }] : []),
     children: r.splitChildren.map((c): Child => { const [state, label] = childState(c); return { id: c.id, seq: c.childSeq ?? 0, title: c.title, state, label, paths: [...c.scopePaths ?? []] }; }).sort((a, b) => a.seq - b.seq),
     parallel: wo.splitMode === 'parallel', plan: partsOf(wo),
@@ -242,6 +244,7 @@ export const toNeedDetail = (r: OrderResponse, title: (id: string) => string | u
   id: 'id' in r.workOrder ? String(r.workOrder.id) : r.workOrder.workOrderId, shots: shotsOf(r),
   notes: r.notes.filter(n => !n.deliveredAt).map(n => ({ id: n.id, text: n.body, at: ms(n.createdAt) })),
   discussions: (r.discussions ?? []).map(d => ({ id: d.id, question: d.question, answer: d.answer, model: d.model ?? '', cost: d.costCny ?? undefined, at: ms(d.createdAt) })),
+  pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
   quotes: [r.primaryThread, ...r.linkedThreads].flatMap(messagesOf).flatMap(e => e.kind === 'say' ? [{ name: e.name, at: e.at, text: e.text }] : []),
   related: r.workOrder.relatedIds.flatMap(id => { const name = title(id); return name ? [{ id, title: name }] : []; }),
   research: original(r.rounds.findLast(x => x.trigger === 'research')?.resultNote) || undefined,

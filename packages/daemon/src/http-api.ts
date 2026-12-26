@@ -36,7 +36,7 @@ import { computeInboxOverviewStats } from './work-order-history';
 import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
   WORK_ORDER_STATUSES, type DaemonLocalConfig, type DaemonLogger, type DaemonStoreApi,
-  type TriageDecision, type WorkerLiveProgress, type WorkOrderDiscussion, type WorkOrderRecord,
+  type PendingWorkOrderDiscussion, type TriageDecision, type WorkerLiveProgress, type WorkOrderDiscussion, type WorkOrderRecord,
 } from './types';
 
 export type { WorkerLiveProgress } from './types';
@@ -115,6 +115,7 @@ export interface DaemonHttpServerDeps {
   readonly loadAvailableModels?: (opts?: { refresh?: boolean; wait?: boolean }) => Promise<AvailableModelsSnapshot>;
   readonly isWorkerActive?: (workOrderId: string) => boolean;
   readonly isDiscussionActive?: (workOrderId: string) => boolean;
+  readonly getPendingDiscussion?: (workOrderId: string) => PendingWorkOrderDiscussion | null;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
   readonly listFaults?: (appId?: string) => PipelineFault[];
   readonly onResumeFault?: (id: string) => PipelineFaultResumed | null;
@@ -173,7 +174,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return {
       store: deps.store, draining,
       workerActive: deps.isWorkerActive ?? (id => activeWorkers?.includes(id) ?? false),
-      discussionActive: deps.isDiscussionActive,
+      discussionActive: deps.isDiscussionActive ?? (id => Boolean(deps.getPendingDiscussion?.(id))),
       checkEnabled: appId => intakeEnabled(resolvePolicyForApp(deps.loadConfig(), appId)),
     };
   };
@@ -400,6 +401,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
       discussions: deps.store.discussions.list(wo.id),
+      pendingDiscussion: deps.getPendingDiscussion?.(wo.id) ?? null,
       primaryThread, linkedThreads,
       splitChildren: deps.store.listChildWorkOrders(wo.id).map(withState),
       parentWorkOrder: parent && withState(parent),

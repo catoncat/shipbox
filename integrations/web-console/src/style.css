@@ -259,8 +259,18 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .discuss { display: grid; gap: 8px; }
 .discuss .say.ask p { background: var(--fill); color: var(--label); }
 .discuss-answer { justify-self: start; display: grid; gap: 6px; min-width: 0; max-width: 95%; padding: 10px 14px; border-radius: 14px 14px 14px 6px; background: var(--card); border: 0.5px dashed var(--sep); }
-.discuss-answer p { font-size: var(--read); line-height: 1.55; text-wrap: pretty; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.discuss-answer.thinking { display: flex; align-items: center; gap: 8px; padding: 9px 14px; font-size: var(--read); color: var(--label-2); }
 .discuss-answer small { font-size: var(--note); color: var(--label-2); }
+.md { display: grid; gap: 7px; font-size: var(--read); line-height: 1.55; color: var(--label); min-width: 0; overflow-wrap: anywhere; }
+.md h3 { margin: 4px 0 0; font-size: var(--read); font-weight: 600; }
+.md h4 { margin: 2px 0 0; font-size: var(--note); font-weight: 600; color: var(--label-2); }
+.md p { margin: 0; text-wrap: pretty; }
+.md ul, .md ol { margin: 0; padding-left: 1.25em; display: grid; gap: 4px; }
+.md li { text-wrap: pretty; }
+.md hr { border: 0; border-top: 0.5px solid var(--sep); margin: 2px 0; }
+.md blockquote { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--sep); color: var(--label-2); font-size: var(--note); }
+.md code { padding: 1px 5px; border-radius: 5px; background: var(--fill); font-size: 0.88em; overflow-wrap: anywhere; }
+.md strong { font-weight: 600; }
 
 .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 /* 分诊记录里的验收标准 */

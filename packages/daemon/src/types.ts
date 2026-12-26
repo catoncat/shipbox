@@ -266,6 +266,11 @@ export interface ProcessedEventRecord extends Omit<ProcessedEventInput, 'process
   readonly processedAt: string;
 }
 
+export interface PendingWorkOrderDiscussion {
+  readonly question: string;
+  readonly startedAt: string;
+}
+
 export interface WorkOrderDiscussion {
   readonly id: number;
   readonly workOrderId: string;

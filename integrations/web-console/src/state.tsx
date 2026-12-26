@@ -66,7 +66,7 @@ interface Notice { text: string; fail?: boolean; follow?: string; busy?: boolean
 interface Read<T> { item?: T; error?: string }
 const phone = matchMedia('(width < 44rem)')
 const urgency: State[] = ['run', 'hand', 'queue', 'stuck', 'heal', 'held', 'reply', 'later', 'done']
-const slow = new Set<WorkOrderAction>(['digest', 'research', 'check', 'triage', 'ship', 'discuss'])
+const slow = new Set<WorkOrderAction>(['digest', 'research', 'check', 'triage', 'ship'])
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
 const read = async <T,>(work: Promise<T>): Promise<Read<T>> => { try { return { item: await work } } catch (error) { return { error: messageOf(error) } } }
 const nothing: Snapshot = { orders: [], faults: [], needs: [], apps: [], health: { version: '', connected: false, draining: false, healing: false } }
@@ -116,6 +116,8 @@ function createConsole() {
   const [installer, setInstaller] = createSignal<InstallPrompt>()
   /** 每一单正在做的操作，做完才有结果。 */
   const [busy, setBusy] = createSignal<Readonly<Record<string, WorkOrderAction | undefined>>>({})
+  /** 每一单正在问 AI 的局部状态，不弹全站胶囊。 */
+  const [askingMap, setAskingMap] = createSignal<Readonly<Record<string, { question: string; at: number } | undefined>>>({})
 
   const mine = <T extends { app: string }>(list: readonly T[]) => list.filter((x) => !app() || x.app === app())
   const inApp = createMemo(() => mine(board.orders))
@@ -183,6 +185,21 @@ function createConsole() {
     setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }
+  async function ask(id: string, body: string) {
+    setAskingMap((m) => ({ ...m, [id]: { question: body, at: Date.now() } }))
+    try {
+      await api.act(id, 'discuss', body)
+      const viewing = untrack(currentId) === id || (untrack(place) === 'needs' && untrack(needId) === id)
+      if (!viewing) say({ text: verbs.discuss.said, follow: id })
+      return true
+    } catch (error) {
+      say({ text: messageOf(error), fail: true })
+      return false
+    } finally {
+      setAskingMap((m) => ({ ...m, [id]: undefined }))
+      reload()
+    }
+  }
   /** 一单一单来。有一单不行，其余的照做，最后说清几单没成。 */
   const runAll = (ids: string[], name: WorkOrderAction) => attempt(async () => {
     const failed: string[] = []
@@ -239,6 +256,8 @@ function createConsole() {
         if (document.hidden || !alive) continue
         await refresh(board).catch(() => {})
         if (untrack(working)) await refresh(watching).catch(() => {})
+        if (untrack(() => opening.item?.pendingDiscussion)) await refresh(opening).catch(() => {})
+        if (untrack(() => needing.item?.pendingDiscussion)) await refresh(needing).catch(() => {})
         if (turn % 20 === 0) void refresh(waiting)
       }
     }
@@ -256,7 +275,7 @@ function createConsole() {
   return {
     place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.needs.filter((n) => n.state === 'ask').length, need, needOpen, start, leads, review,
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
-    open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, runAll, recover,
+    open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }

@@ -96,7 +96,8 @@ function runRound(input: BuildWorkOrderHistoryInput, run: WorkOrderRun, latest: 
   let resultNote = event?.summary ?? null;
   if (!resultNote && current) {
     if (run.status === 'shipped') resultNote = clipHistoryText(input.cloudResolutionNote?.replace(/^已上线[:：]\s*/, ''), 240);
-    if (run.status === 'needs_info' || run.status === 'dropped') resultNote = clipHistoryText(wo.triageReason);
+    if (run.status === 'needs_info') resultNote = clipHistoryText(wo.pendingQuestion?.body || wo.triageReason);
+    if (run.status === 'dropped') resultNote = clipHistoryText(wo.triageReason);
     if (run.status === 'shipped' || run.status === 'ready_review') resultNote ??= extractConciseResolution(wo.workerSummary);
   }
 

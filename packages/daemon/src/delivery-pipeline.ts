@@ -45,6 +45,7 @@ export interface DeliveryPipelineInput {
   /** Rerun an unfinished review, return findings to the worker and hand product decisions to the owner. */
   readonly autoRecover?: boolean;
   readonly autoReplyNeedsInfo?: boolean;
+  readonly hasOwnerInstructions?: boolean;
   readonly replyOnShip?: boolean;
   readonly shipCommand: string | null | undefined;
   readonly deploymentCheckCommand?: string | null;

@@ -18,6 +18,7 @@ import {
 } from './work-order-transitions';
 import { formatWorkerSummary, readWorkerDirectives } from './worker-directives';
 import { collectRequirement, isPersonReport, requirementFrom } from './requirement-handoff';
+import { OWNER_REPLY_AUTHOR } from './inbox-client';
 import { workerResult, WorkOrderCancelledError, type AcpWorkerRunResult } from './worker-runtime';
 import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, Git, readGitHead, sanitizeWorktreeBranch, type WorktreeCleanupResult,
@@ -71,9 +72,10 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const keptPath = () => existsSync(worktreePath) ? worktreePath : null;
   const park = (
     status: 'needs_info' | 'needs_human' | 'ready_review', workerSummary: string,
-    { error, commit, splitPlan, pendingQuestion }: {
+    { error, commit, splitPlan, pendingQuestion, nextStep }: {
       error?: string; commit?: string | null; splitPlan?: SplitProposal | null;
       pendingQuestion?: { body: string; quickReplies: readonly string[] } | null;
+      nextStep?: WorkOrderRecord['nextStep'];
     } = {},
   ) => {
     const { id, appId, title, track } = owner();
@@ -82,6 +84,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
       // A run that did not propose a split replaces an older plan nobody applied.
       workerError: error ?? null, splitPlan: splitPlan ?? null,
       ...(pendingQuestion !== undefined ? { pendingQuestion } : {}),
+      ...(nextStep !== undefined ? { nextStep } : {}),
     }, { expectedEpoch, eventKind: error ? 'run_failed' : undefined });
     return workerResult(updated, error ? 'failed' : 'completed', costCny, error);
   };
@@ -109,26 +112,39 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
       });
     }
     const threadId = resolvePrimaryThreadId(owner()) ?? opts.primaryThreadId;
+    const ownerOnly = ('audience' in question && question.audience === 'owner') || Boolean(opts.hasOwnerInstructions);
     let delivered = false;
-    const source = unattended && threadId ? await inbox?.getFeedback(threadId).catch(() => null) : null;
-    if ((opts.autoReplyNeedsInfo ?? true) && inbox && threadId && (!source || isPersonReport(source))) {
-      delivered = await inbox.replyFeedback(threadId, {
-        body: question.body, status: 'needs_info', expectedMessageId: store.lastThreadMessageId(wo.id, threadId),
-        ...(question.quickReplies.length ? { quickReplies: question.quickReplies } : {}),
-      }).catch(error => {
-        logger?.warn('Worker question delivery failed', { workOrderId: wo.id, threadId, error: String(error) });
-        return false;
-      });
+    if (!ownerOnly && (opts.autoReplyNeedsInfo ?? true) && inbox && threadId) {
+      const source = await inbox.getFeedback(threadId).catch(() => null);
+      if (!source || (isPersonReport(source) && source.author !== OWNER_REPLY_AUTHOR)) {
+        delivered = await inbox.replyFeedback(threadId, {
+          body: question.body, status: 'needs_info', expectedMessageId: store.lastThreadMessageId(wo.id, threadId),
+          ...(question.quickReplies.length ? { quickReplies: question.quickReplies } : {}),
+        }).catch(error => {
+          logger?.warn('Worker question delivery failed', { workOrderId: wo.id, threadId, error: String(error) });
+          return false;
+        });
+      }
     }
-    if (!delivered && unattended) {
+    if (!delivered && unattended && !ownerOnly) {
       const workOrder = await collectRequirement({
         store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
         workerSummary: rawSummary + '\n\n[业务追问未能送达用户，已转入需求池]',
       }, requirementFrom({ question, defer: null })!);
       return workerResult(workOrder, 'completed', costCny);
     }
-    const note = delivered ? '并发送给用户' : '待人工确认';
-    return park(delivered ? 'needs_info' : 'needs_human', rawSummary + '\n\n[Worker 提出业务追问，已暂停发布' + note + '：' + question.body + ']');
+    if (delivered) {
+      return park('needs_info', rawSummary + '\n\n[Worker 提出业务追问，已暂停发布并发送给用户：' + question.body + ']', {
+        pendingQuestion: { body: question.body, quickReplies: question.quickReplies },
+      });
+    }
+    const label = ownerOnly
+      ? 'Worker 回复/待负责人确认（仅内部可见，未发送给提交人）'
+      : 'Worker 提出业务追问，已暂停发布待人工确认';
+    const messageId = (threadId && store.lastThreadMessageId(wo.id, threadId)) ?? wo.activeRunId ?? wo.id;
+    return park('needs_human', rawSummary + '\n\n[' + label + '：' + question.body + ']', {
+      nextStep: { kind: 'owner', issue: question.body, messageId, since: new Date().toISOString() },
+    });
   }
 
   const head = await readGitHead(worktreePath, execCmd);

@@ -8,7 +8,7 @@ export const WORKER_PROTOCOL_PROMPT = [
   '{"version":1,"action":"deliver","userSummary":"已修复列表显示问题。"}',
   '```',
   'Pick one action. deliver and no_code require userSummary (1–2 plain-Chinese sentences for the reporter, without internal details). no_code requires zero commits.',
-  'needs_info requires needsInfo: {"body":"<question for the reporter>","quickReplies":["<optional short answer>"]}. Leave the change unshipped.',
+  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"]}. Use audience "owner" whenever answering operatorInstructions, discussing internal trade-offs, or asking the owner for a policy/product decision (shown only to the owner, never sent to the reporter). Use audience "reporter" only for a plain-Chinese question about a visible page/button/number meant for the external submitter, with zero internal discussion. Leave the change unshipped.',
   'defer requires zero commits, userSummary, and deferReason. The owner reads deferReason in the requirements pool to decide: in Chinese, state the request, then a line 待决策点： and one numbered line per decision with its options, what each option changes for the people who use the product, and the option you recommend. Put file names, field names, commit ids and how you investigated before the block instead. topic is optional.',
   'For deliver, if the actual changes introduce a material risk (e.g. relaxing a lookup limit), include reviewRisk with one sentence naming the changed behavior and its consequence for independent review. Otherwise omit it.',
   'Default: keep all related work in this single work order and implement it here; do not split small UI/style items or checklist entries into separate orders.',
@@ -31,6 +31,7 @@ export interface ProofTarget {
 }
 
 interface WorkerNeedsInfo {
+  readonly audience?: 'reporter' | 'owner';
   readonly body: string;
   readonly quickReplies: readonly string[];
 }
@@ -100,8 +101,16 @@ function readProofTarget(value: unknown): Partial<ProofTarget> | undefined {
 }
 
 function readNeedsInfo(value: unknown): WorkerNeedsInfo {
-  const info = readObject(value, 'needsInfo', ['body', 'quickReplies']);
+  const info = readObject(value, 'needsInfo', ['audience', 'body', 'quickReplies']);
+  let audience: 'reporter' | 'owner' | undefined;
+  if (info.audience != null) {
+    if (info.audience !== 'reporter' && info.audience !== 'owner') {
+      throw new Error('Invalid needsInfo.audience');
+    }
+    audience = info.audience;
+  }
   return {
+    ...(audience ? { audience } : {}),
     body: readMeaningfulText(info.body, 'needsInfo.body', 1000),
     quickReplies: Object.hasOwn(info, 'quickReplies') ? readTextList(info.quickReplies, 'needsInfo.quickReplies', 60, 4) : [],
   };

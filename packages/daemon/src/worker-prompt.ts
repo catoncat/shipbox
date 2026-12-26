@@ -220,7 +220,7 @@ export function buildWorkerPrompt(opts: {
     opts.allowAutoShip
       ? '- Auto-ship mode (direct-to-main, no PR): daemon handles merge, deployment and worktree cleanup. For release notes use shipbox release write --title <title> --item <change> [--conv "$PI_SESSION_ID"] (never pass fb_... as --conv; for L1/L2 add --why/--usage/--unchanged).'
       : '- Worktree-only mode: wait for human review unless resumed interactively in Rex and asked to ship.',
-    '- needs_info: only for a deciding rule you cannot verify; ask in plain Chinese about a visible page, button or number.',
+    '- needs_info: when answering operatorInstructions or asking the owner for a policy/product decision, set needsInfo.audience to "owner" (internal only, never sent to the reporter). Set "reporter" only for a deciding rule you cannot verify from the external submitter, in plain Chinese about a visible page, button or number with no internal context.',
     '- defer: only after investigation for new subsystems, absent integrations, irreversible conflicts or no actionable task (include findings and choices).',
     WORKER_PROTOCOL_PROMPT,
   ].filter(Boolean).join('\n');

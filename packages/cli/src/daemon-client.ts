@@ -55,14 +55,20 @@ export async function getOrder(id: string) {
 }
 
 /** Runs an action exactly as the daemon published it. The daemon checks again, so an order that changed since the read is refused. */
-export async function runOrderAction(id: string, name: string, text?: string, key?: string) {
+export async function runOrderAction(id: string, name: string, text?: string, key?: string, commit?: string) {
   const { actions } = await api<OrderResponse>(orderPath(id));
   const info = actions.find(a => a.action === name);
   if (!info) throw new CliUsageError(`Unknown action '${name}'. Expected one of: ${actions.map(a => a.action).join(', ')}`);
   if (info.blocked) throw new CliUsageError(`${info.blocked.code}: ${info.blocked.message}`);
+  const closeWithMeta = name === 'close';
   if (info.input && !text) throw new CliUsageError(`'${name}' needs text`);
-  if (!info.input && text) throw new CliUsageError(`'${name}' takes no text. Use 'note' to tell the worker something, or 'reply' to answer the reporter.`);
-  const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));
+  if (!info.input && !closeWithMeta && text) throw new CliUsageError(`'${name}' takes no text. Use 'note' to tell the worker something, or 'reply' to answer the reporter.`);
+  if (!closeWithMeta && commit) throw new CliUsageError(`'${name}' takes no commit. Pass commit only with 'close'.`);
+  const input: Record<string, unknown> = info.input
+    ? Object.fromEntries(info.input.map(field => [field, text]))
+    : closeWithMeta
+      ? { ...(text ? { resolutionNote: text } : {}), ...(commit ? { resolvedCommit: commit } : {}) }
+      : {};
   // Shipping runs the project's checks and deployment before it answers.
   const { message } = await api<{ message?: string }>(info.path, { ...info.body, ...input }, { key, timeoutMs: 600_000 });
   return { ok: true, action: name, message, order: await orderAfter(id) };

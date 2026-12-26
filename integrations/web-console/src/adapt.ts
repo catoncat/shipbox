@@ -53,7 +53,22 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   const live = i.liveProgress;
   const judged = unjudged(i.triageReason) ? '' : original(i.triageReason);
   const held = (gate: Gate, note = judged): Standing => ({ state: 'held', label: gates[gate].label, now: gates[gate].note, gate, note });
-  if (i.status === 'shipped') return { state: 'done', label: resolutionOf(i.resolutionKind), now: resultOf(i.workerSummary) };
+  if (i.status === 'shipped') {
+    const summary = resultOf(i.workerSummary);
+    const cloudNote = original(i.cloudResolutionNote?.replace(/^已上线[:：]\s*/, ''));
+    const fallbackNow = i.resolutionKind === 'deployed'
+      ? (!i.metrics.firstDispatchedAt ? '外部上线，已确认版本' : '')
+      : i.resolutionKind === 'merged_only' ? '已合并，未确认上线'
+      : i.resolutionKind === 'answered_no_code' ? '无需改代码'
+      : i.resolutionKind === 'cloud_resolved' ? '外部已结单，未确认上线'
+      : i.resolutionKind === 'manual_closed' ? '人工已结单，未确认上线'
+      : '早期记录，无上线核验';
+    return {
+      state: 'done', label: resolutionOf(i.resolutionKind),
+      now: summary || fallbackNow,
+      note: !summary && cloudNote ? cloudNote : undefined,
+    };
+  }
   if (i.status === 'dropped') return { state: 'done', label: '已关闭', note: judged };
   if (i.manualControl || i.takeover === 'open') return { state: 'hand', label: '人工处理中', now: i.takeover === 'open' ? '接管窗口已打开' : '' };
   if (live && live.phase !== 'queued') return { state: 'run', label: live.phase === 'shipping' && i.stage !== 'check' ? '上线中' : phases[live.phase], note: text(live.lastActivity) };
@@ -86,7 +101,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   const live = !!i.liveProgress && i.liveProgress.phase !== 'queued';
   return {
     id: i.workOrderId, title: i.title, app: i.appId, source: sourceOf(i), person: i.author ?? i.contributors[0], stage: stageAt[i.stage],
-    state, label, now, gate, note: note || undefined, at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
+    state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, note: note || undefined, at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),
   };
 }
@@ -201,7 +216,9 @@ export function toDetail(r: OrderResponse): Detail {
     children: r.splitChildren.map((c): Child => { const [state, label] = childState(c); return { id: c.id, seq: c.childSeq ?? 0, title: c.title, state, label, paths: [...c.scopePaths ?? []] }; }).sort((a, b) => a.seq - b.seq),
     parallel: wo.splitMode === 'parallel', plan: partsOf(wo),
     facts: [
-      ...(thread?.route ? [{ name: '页面', value: thread.route }] : []), ...(model ? [{ name: 'Agent', value: model }] : []), { name: '工单编号', value: id, copy: true },
+      ...(thread?.route ? [{ name: '页面', value: thread.route }] : []), ...(model ? [{ name: 'Agent', value: model }] : []),
+      ...((thread?.resolvedCommit ?? wo.resolvedCommit) ? (() => { const sha = (thread?.resolvedCommit ?? wo.resolvedCommit)!; return [{ name: '对应提交', value: sha, short: sha.slice(0, 8), copy: true }]; })() : []),
+      { name: '工单编号', value: id, copy: true },
       ...(wo.worktreePath ? [{ name: '代码目录', value: wo.worktreePath, short: '…/' + wo.worktreePath.split('/').slice(-2).join('/'), copy: true }] : []), ...(wo.acpSessionId ? [{ name: '会话编号', value: wo.acpSessionId, copy: true }] : []),
     ],
     logs: [...(thread?.diagnostics?.consoleErrors ?? []).map(e => e.message), ...(thread?.diagnostics?.failedRequests ?? []).map(q => `${q.method} ${q.path} ${q.status}`)],

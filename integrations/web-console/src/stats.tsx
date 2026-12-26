@@ -22,7 +22,7 @@ function Spans(props: { list: Stats['leadBuckets'] }) {
 }
 
 const tiles = (s: Stats): [name: string, value: string, note: string][] => [
-  ['已上线', `${s.deployedCount}`, `进行中 ${s.openCount}`],
+  ['已上线', `${s.deployedCount}`, `全自动 ${s.autoDeployedCount} · 人工/外部 ${s.assistedDeployedCount} · 进行中 ${s.openCount}`],
   ['解决用时中位数', s.medianLeadSec === null ? '—' : span(s.medianLeadSec), s.p90LeadSec === null ? '' : `P90 ${span(s.p90LeadSec)}`],
   ['一次通过率', s.oneShotRate === null ? '—' : `${Math.round(s.oneShotRate * 100)}%`, `返工 ${s.reworkOrders} 个工单`],
   ['平均费用', s.avgCostCny === null ? '—' : money(s.avgCostCny), `合计 ${money(s.totalOwnCostCny)}`]

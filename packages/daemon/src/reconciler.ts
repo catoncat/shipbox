@@ -1,6 +1,7 @@
 import { errMsg } from './env';
 import { isSplitParent } from './work-order-split-schedule';
-import { ExecutionOwnershipError, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
+import { canUpgradeResolution, ExecutionOwnershipError, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
+import { verifyExternalCommitResolution } from './external-resolution';
 import { cleanupWorkOrderWorktreeIfSafe, settleInterruptedRun } from './worker-result';
 import { existsSync } from 'node:fs';
 import { isClosedFeedbackStatus, type FeedbackSummaryItem, reporterNote } from '@shipbox/core';
@@ -29,6 +30,8 @@ import {
 const DEFAULT_RECONCILE_INTERVAL_MS = 15_000;
 const DEFAULT_REX_DEAD_GRACE_MS = 30_000;
 const DEFAULT_COST_SYNC_INTERVAL_MS = 30_000;
+const CLOSURE_VERIFY_WINDOW_MS = 30 * 86_400_000;
+const CLOSURE_VERIFY_RETRY_MS = 5 * 60_000;
 
 const appendNoteOnce = (summary: string | null, note: string): string => {
   const base = summary?.trim() ?? '';
@@ -42,7 +45,7 @@ function existingWorktree(home: string, wo: WorkOrderRecord) {
   return existsSync(managed) ? managed : null;
 }
 
-type CloudState = Pick<CloudFeedbackSummaryLite, 'id' | 'appId' | 'status' | 'kind'>;
+type CloudState = Pick<CloudFeedbackSummaryLite, 'id' | 'appId' | 'status' | 'kind' | 'resolvedCommit'>;
 
 export function normalizeCloudFeedbackSummary(fb: Partial<FeedbackSummaryItem>): CloudFeedbackSummaryLite | null {
   if (!fb?.id || !fb.appId) return null;
@@ -103,6 +106,7 @@ export interface DaemonReconcilerOptions {
   readonly allowIntake?: (appId: string) => boolean;
   readonly store: DaemonStoreApi; readonly inbox: InboxAdminClient | null; readonly homeDir: string;
   readonly appId?: string; readonly resolveRepoRoot?: (appId: string) => string | null;
+  readonly resolveDeploymentCheck?: (appId: string) => string | null;
   readonly listCloudFeedback?: (filter?: CloudFeedbackFilter) => Promise<readonly CloudState[]>;
   readonly rexBin?: string | null; readonly rexGraceMs?: number; readonly handoffHost?: HandoffHost | null;
   readonly execCmd?: ExecCmdFn; readonly logger?: DaemonLogger; readonly nowFn?: () => number;
@@ -127,6 +131,7 @@ export class DaemonReconciler {
   private running = false;
   private didInitialCostBackfill = false;
   private lastCostSyncAtMs = -Infinity;
+  private lastVerifiedClosureAt = new Map<string, number>();
 
   constructor(private readonly opts: DaemonReconcilerOptions) {}
 
@@ -140,7 +145,11 @@ export class DaemonReconciler {
     const { store, appId, listCloudFeedback, logger } = this.opts;
     if (!listCloudFeedback) return 0;
     const openWorkOrders = store.listWorkOrders(appId ? { appId } : {}).filter(wo => wo.status !== 'shipped' && wo.status !== 'dropped');
-    if (openWorkOrders.length === 0) return 0;
+    const cutoffMs = (this.opts.nowFn ?? Date.now)() - CLOSURE_VERIFY_WINDOW_MS;
+    const hasVerifiableClosed = Boolean(this.opts.resolveRepoRoot) && store.listWorkOrders(appId ? { appId, status: 'shipped' } : { status: 'shipped' })
+      .some(wo => (wo.resolutionKind === 'cloud_resolved' || wo.resolutionKind === 'manual_closed' || wo.resolutionKind === 'merged_only')
+        && Math.max(Date.parse(wo.updatedAt) || 0, Date.parse(wo.createdAt) || 0) >= cutoffMs);
+    if (openWorkOrders.length === 0 && !hasVerifiableClosed) return 0;
 
     const list = (filter: CloudFeedbackFilter) => listCloudFeedback({ ...filter, appId, limit: 200 });
     const states = new Map<string, CloudState>();
@@ -155,6 +164,18 @@ export class DaemonReconciler {
       return 0;
     }
     const pending = new Set(store.listOutbox({ status: 'pending' }).filter(r => r.payload.status).map(r => r.workOrderId));
+    const observedShaCache = new Map<string, string | null>();
+    const verify = async (order: WorkOrderRecord, resolvedCommit: string | null | undefined, allowFetch: boolean) =>
+      verifyExternalCommitResolution({
+        repoRoot: this.opts.resolveRepoRoot?.(order.appId) ?? null,
+        resolvedCommit,
+        deploymentCheckCommand: this.opts.resolveDeploymentCheck?.(order.appId) ?? null,
+        homeDir: this.opts.homeDir,
+        execCmd: this.opts.execCmd,
+        fallback: 'cloud_resolved',
+        observedShaCache,
+        allowFetch,
+      });
     let converged = 0;
     for (const wo of openWorkOrders) {
       if (pending.has(wo.id)) continue;
@@ -170,7 +191,12 @@ export class DaemonReconciler {
           continue;
         }
         if (closed) {
-          applyReportedStatus(store, wo, closed, 'cloud_resolved');
+          const commit = closed === 'shipped'
+            ? ids.map(id => states.get(id)?.resolvedCommit?.trim()).find(Boolean) ?? null
+            : null;
+          const verified = closed === 'shipped' ? await verify(wo, commit, true) : undefined;
+          if (!sameExecution(wo, store.getWorkOrder(wo.id))) continue;
+          applyReportedStatus(store, wo, closed, 'cloud_resolved', undefined, undefined, verified);
         } else {
           if (this.opts.isWorkerActive?.(wo.id)) continue;
           if (wo.manualControl || wo.activeRunId || wo.status === 'deferred') continue;
@@ -190,7 +216,56 @@ export class DaemonReconciler {
       }
       converged++;
     }
+    converged += await this.reconcileClosureVerifications(states, observedShaCache);
     return converged;
+  }
+
+  private async reconcileClosureVerifications(
+    states: ReadonlyMap<string, CloudState>,
+    observedShaCache: Map<string, string | null>,
+  ): Promise<number> {
+    const { store, appId, logger } = this.opts;
+    if (!this.opts.resolveRepoRoot) return 0;
+    const nowMs = (this.opts.nowFn ?? Date.now)();
+    const cutoffMs = nowMs - CLOSURE_VERIFY_WINDOW_MS;
+    const shipped = store.listWorkOrders(appId ? { appId, status: 'shipped' } : { status: 'shipped' });
+    let upgraded = 0;
+    for (const wo of shipped) {
+      if (wo.resolutionKind !== 'cloud_resolved' && wo.resolutionKind !== 'manual_closed' && wo.resolutionKind !== 'merged_only') continue;
+      if (Math.max(Date.parse(wo.updatedAt) || 0, Date.parse(wo.createdAt) || 0) < cutoffMs) continue;
+      const repoRoot = this.opts.resolveRepoRoot(wo.appId);
+      if (!repoRoot) continue;
+      const probe = this.opts.resolveDeploymentCheck?.(wo.appId) ?? null;
+      if (wo.resolutionKind === 'merged_only' && !probe) continue;
+      const commit = wo.summaryCommitSha?.trim()
+        || collectWorkOrderThreadIds(wo).map(id => states.get(id)?.resolvedCommit?.trim()).find(Boolean)
+        || null;
+      if (!commit) continue;
+      const cacheKey = `${wo.id}|${commit}`;
+      const lastAt = this.lastVerifiedClosureAt.get(cacheKey);
+      if (lastAt !== undefined && nowMs - lastAt < CLOSURE_VERIFY_RETRY_MS) continue;
+      this.lastVerifiedClosureAt.set(cacheKey, nowMs);
+      try {
+        const verified = await verifyExternalCommitResolution({
+          repoRoot,
+          resolvedCommit: commit,
+          deploymentCheckCommand: probe,
+          homeDir: this.opts.homeDir,
+          execCmd: this.opts.execCmd,
+          fallback: wo.resolutionKind === 'manual_closed' ? 'manual_closed' : 'cloud_resolved',
+          observedShaCache,
+          allowFetch: true,
+        });
+        const current = store.getWorkOrder(wo.id);
+        if (!sameExecution(wo, current) || !canUpgradeResolution(current.resolutionKind, verified.resolutionKind)) continue;
+        applyReportedStatus(store, current, 'shipped', current.resolutionKind === 'manual_closed' ? 'manual_closed' : 'cloud_resolved',
+          undefined, undefined, { resolutionKind: verified.resolutionKind, commitSha: verified.commitSha, verifyClosure: true });
+        upgraded++;
+      } catch (error) {
+        logger?.warn('Skipped one closure verification upgrade', { workOrderId: wo.id, error: errMsg(error) });
+      }
+    }
+    return upgraded;
   }
 
   async reconcileClosedWorktrees(): Promise<number> {

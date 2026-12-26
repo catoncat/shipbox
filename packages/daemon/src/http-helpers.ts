@@ -182,6 +182,8 @@ export function serializeWorkOrder(
     accountSlot: wo.accountSlot !== null && Number.isInteger(wo.accountSlot) && wo.accountSlot >= 0 ? wo.accountSlot : null,
     workerModel: nonEmpty(wo.workerModel),
     cloudStatus: nonEmpty(cloud?.status), cloudProgressNote: nonEmpty(cloud?.progressNote), source: source ?? undefined,
+    resolvedCommit: nonEmpty(cloud?.resolvedCommit) ?? nonEmpty(wo.summaryCommitSha),
+    cloudResolutionNote: nonEmpty(cloud?.resolutionNotePreview),
     topic: nonEmpty(cloud?.topic), priority: cloud?.priority ?? null, aiSummary: nonEmpty(cloud?.aiSummary),
     relatedIds: cloud?.relatedIds ?? [], contributors: cloud?.contributors ?? [],
     messageCount: cloud?.messageCount, evidenceCount: cloud?.evidenceCount, digestUpdatedAt,

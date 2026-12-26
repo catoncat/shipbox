@@ -4,7 +4,10 @@ import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-tra
 import { isSplitParent } from './work-order-split-schedule';
 import { DAEMON_REPLY_AUTHOR, type InboxAdminClient } from './inbox-client';
 import { emitSelfHealIncident } from './self-heal';
-import { applyReportedStatus, canCloudStatusOverwriteLocal, collectWorkOrderThreadIds, resolveCloudClosure, sameExecution } from './work-order-state';
+import { applyReportedStatus, canCloudStatusOverwriteLocal, collectWorkOrderThreadIds, resolveCloudClosure, resolveCloudClosureCommit, sameExecution } from './work-order-state';
+import { verifyExternalCommitResolution } from './external-resolution';
+import type { ExecCmdFn } from './exec';
+import { resolveHomeDir } from './env';
 import type {
   DaemonEvent,
   DaemonLogger,
@@ -23,6 +26,10 @@ export interface PluginBusOptions {
   readonly logger: DaemonLogger;
   readonly dryRun?: boolean;
   readonly appIdFilter?: string;
+  readonly homeDir?: string;
+  readonly execCmd?: ExecCmdFn;
+  readonly resolveRepoRoot?: (appId: string) => string | null;
+  readonly resolveDeploymentCheck?: (appId: string) => string | null;
   readonly inbox?: Pick<InboxAdminClient, 'getFeedback'> | null;
   readonly onIncident?: SelfHealIncidentHandler;
 }
@@ -140,7 +147,22 @@ export class PluginBus {
     }
     if (!target || (reply && (target === 'in_progress' || target === wo.status))) return ignored;
     if (!canCloudStatusOverwriteLocal(wo.status, target, wo.kind)) return ignored;
-    const updated = applyReportedStatus(store, wo, target, 'cloud_resolved');
+    let verified: { resolutionKind?: import('./types').ResolutionKind; commitSha?: string | null } | undefined;
+    if (target === 'shipped') {
+      const payloadCommit = typeof payload.resolvedCommit === 'string' ? payload.resolvedCommit : null;
+      const resolvedCommit = await resolveCloudClosureCommit(threads, this.opts.inbox ?? null, payloadCommit);
+      const res = await verifyExternalCommitResolution({
+        repoRoot: this.opts.resolveRepoRoot?.(wo.appId) ?? null,
+        resolvedCommit,
+        deploymentCheckCommand: this.opts.resolveDeploymentCheck?.(wo.appId) ?? null,
+        homeDir: this.opts.homeDir ?? resolveHomeDir(),
+        execCmd: this.opts.execCmd,
+        fallback: 'cloud_resolved',
+      });
+      if (!sameExecution(wo, store.getWorkOrder(wo.id))) return 'ignored:still_open';
+      verified = res;
+    }
+    const updated = applyReportedStatus(store, wo, target, 'cloud_resolved', undefined, undefined, verified);
     if (target === 'shipped') await this.notifyShipped(updated);
     return target === 'shipped' ? 'shipped' : `synced:${target}`;
   }

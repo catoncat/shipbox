@@ -89,7 +89,7 @@ export function effect(name: WorkOrderAction): Partial<Order> | undefined {
     case 'split': return { ...idle, state: 'run', label: '子工单处理中', now: '', at };
     case 'takeover': return { ...idle, state: 'hand', label: '人工处理中', now: '', at };
     case 'defer': return { ...idle, state: 'later', label: '已搁置', now: '', at };
-    case 'close': return { ...idle, state: 'done', label: '已解决', now: '', at };
+    case 'close': return { ...idle, state: 'done', label: '已结单', now: '', at };
     case 'drop': return { ...idle, state: 'done', label: '已关闭', now: '', at };
   }
 }

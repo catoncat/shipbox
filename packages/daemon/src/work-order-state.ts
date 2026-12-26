@@ -5,11 +5,12 @@ import type { InboxAdminClient } from './inbox-client';
 import type { CloudFeedbackSummaryLite } from './http-api';
 import type {
   DaemonLogger, DaemonStoreApi,
+  ResolutionKind,
   WorkOrderDelivery,
   WorkOrderRecord,
   WorkOrderStatus,
 } from './types';
-import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
+import { canUpgradeResolution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 
 export { isTerminalWorkOrderStatus, TERMINAL_WORK_ORDER_STATUSES } from './work-order-transitions';
 
@@ -71,7 +72,7 @@ export function clusterResolution(statuses: readonly unknown[]): 'shipped' | 'dr
 
 export async function resolveCloudClosure(
   threads: readonly string[], inbox: Pick<InboxAdminClient, 'getFeedback'> | null,
-  event?: { threadId: string; status: unknown },
+  event?: { threadId: string; status: unknown; resolvedCommit?: string | null },
 ): Promise<'shipped' | 'dropped' | null> {
   const statuses: string[] = [];
   for (const id of threads) {
@@ -80,6 +81,19 @@ export async function resolveCloudClosure(
     statuses.push(status);
   }
   return clusterResolution(statuses);
+}
+
+export async function resolveCloudClosureCommit(
+  threads: readonly string[], inbox: Pick<InboxAdminClient, 'getFeedback'> | null,
+  primaryCommit?: string | null,
+): Promise<string | null> {
+  if (primaryCommit?.trim()) return primaryCommit.trim();
+  if (!inbox) return null;
+  for (const id of threads) {
+    const fb = await inbox.getFeedback(id).catch(() => null);
+    if (fb?.resolvedCommit?.trim()) return fb.resolvedCommit.trim();
+  }
+  return null;
 }
 
 export function importCloudFeedback(store: DaemonStoreApi, fb: CloudFeedbackSummaryLite): WorkOrderRecord {
@@ -123,17 +137,26 @@ export async function syncUntrackedFeedback(
 export function applyReportedStatus(
   store: DaemonStoreApi, wo: WorkOrderRecord, status: WorkOrderStatus, source: 'manual_closed' | 'cloud_resolved',
   resolutionNote?: string | null, deferReason?: string | null,
+  opts?: { readonly resolutionKind?: ResolutionKind; readonly commitSha?: string | null; readonly verifyClosure?: boolean },
 ): WorkOrderRecord {
-  if (wo.status === status && (status !== 'deferred' || deferReason === undefined)) return wo;
+  const nextKind = status === 'shipped' ? (opts?.resolutionKind ?? source) : undefined;
+  const upgrading = Boolean(opts?.verifyClosure && wo.status === 'shipped' && status === 'shipped'
+    && canUpgradeResolution(wo.resolutionKind, nextKind));
+  if (wo.status === status && !upgrading && (status !== 'deferred' || deferReason === undefined)) return wo;
   const closed = isTerminalWorkOrderStatus(wo.status);
   return transitionWorkOrder(store, {
     id: wo.id, appId: wo.appId, title: wo.title, track: wo.track, status,
     deferReason: status === 'deferred' ? (deferReason ?? wo.deferReason ?? null) : null,
-    ...(status === 'shipped' ? { resolutionKind: source, workerError: null } : {}),
+    ...(status === 'shipped' ? {
+      resolutionKind: nextKind,
+      workerError: null,
+      ...(opts?.commitSha ? { summaryCommitSha: opts.commitSha } : {}),
+    } : {}),
   }, {
     expectedEpoch: wo.executionEpoch, resolutionNote,
     reopen: closed && !isTerminalWorkOrderStatus(status),
-    correctClosure: closed && isTerminalWorkOrderStatus(status) && source === 'manual_closed',
+    correctClosure: closed && isTerminalWorkOrderStatus(status) && !upgrading && source === 'manual_closed',
+    verifyClosure: upgrading,
   });
 }
 

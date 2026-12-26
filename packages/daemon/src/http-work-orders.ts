@@ -3,7 +3,8 @@ import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-tra
 import { MAX_OPERATOR_NOTE_LEN } from './operator-notes';
 import { FEEDBACK_STATUSES, type FeedbackStatus, reporterNote } from '@shipbox/core';
 import type { Context, Hono } from 'hono';
-import { errMsg } from './env';
+import { errMsg, resolveHomeDir } from './env';
+import { verifyExternalCommitResolution } from './external-resolution';
 import {
   assertUnblocked, HttpApiError, optBool, optString, optStringList, readJsonObject,
 } from './http-helpers';
@@ -332,17 +333,30 @@ export function registerWorkOrderActions(
       assertAllowed(wo, status === 'shipped' ? 'close' : status === 'dropped' ? 'drop' : status === 'deferred' ? 'defer' : 'wake');
     }
     const resolutionNote = optString(payload.resolutionNote, 'resolutionNote');
+    const resolvedCommit = optString(payload.resolvedCommit, 'resolvedCommit') ?? optString(payload.commit, 'commit');
     const deferReason = optString(payload.reason, 'reason') ?? optString(payload.deferReason, 'deferReason');
+    const verified = status === 'shipped' && resolvedCommit
+      ? await verifyExternalCommitResolution({
+          repoRoot: deps.resolveRepoRoot?.(wo.appId) ?? null,
+          resolvedCommit,
+          deploymentCheckCommand: deps.resolveDeploymentCheck?.(wo.appId) ?? null,
+          homeDir: deps.homeDir ?? resolveHomeDir(),
+          fallback: 'manual_closed',
+        })
+      : null;
     const cloudPatch = syncCloudStatus
       ? {
           status: syncCloudStatus, ...(resolutionNote ? { resolutionNote } : {}),
+          ...(resolvedCommit ? { resolvedCommit: verified?.commitSha ?? resolvedCommit } : {}),
           ...(isTerminalWorkOrderStatus(wo.status) && status !== wo.status ? { reopen: true } : {}),
         }
       : status === 'deferred' && deferReason
         ? { progressNote: reporterNote('shelved', { reason: deferReason }) }
         : undefined;
     const workOrder = await changeAndSync(
-      () => applyReportedStatus(store, wo, status, 'manual_closed', resolutionNote, deferReason),
+      () => applyReportedStatus(store, wo, status, 'manual_closed', resolutionNote, deferReason, verified
+        ? { resolutionKind: verified.resolutionKind, commitSha: verified.commitSha, verifyClosure: wo.status === 'shipped' }
+        : undefined),
       cloudPatch,
     );
     return c.json({ ok: true, workOrder });

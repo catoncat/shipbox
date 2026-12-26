@@ -26,6 +26,10 @@ export const verbFor = (o: Order, name: WorkOrderAction) =>
   name !== 'run' ? verbs[name].name : o.state === 'done' ? '返工' : o.state === 'reply' ? '直接开始' : o.state === 'held' ? '开始处理' : o.fault ? '重试此工单' : verbs.run.name
 
 /** 走到哪一步，由所在环节和状态推出来。没有单独核实过的单，核实那一格空着。 */
+export function showRail(o: Order): boolean {
+  if (o.state !== 'done') return true
+  return o.round > 0 && (o.resolution === 'deployed' || o.resolution === 'merged_only')
+}
 export function railOf(o: Order): Stage[] {
   const at: Stage = o.state === 'run' || o.state === 'hand' ? 'now' : o.state === 'heal' || o.state === 'stuck' ? 'fail' : 'todo'
   const done = o.state === 'done'

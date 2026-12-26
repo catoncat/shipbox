@@ -255,7 +255,8 @@ const TOOL_DEFINITIONS = [
       properties: {
         id: { type: 'string', description: 'Work order ID.' },
         action: { type: 'string', description: 'An action listed for this order by orders_list or order_get, such as run, note, defer, ship or close.' },
-        text: { type: 'string', maxLength: 4000, description: 'Required by actions that list an input: note (to the worker) and reply (to the reporter).' },
+        text: { type: 'string', maxLength: 4000, description: 'Required by actions that list an input: note (to the worker) and reply (to the reporter). Optional resolution note for close.' },
+        commit: { type: 'string', maxLength: 80, description: 'Optional resolved commit SHA for close so Shipbox can verify mainline/live deployment.' },
         idempotencyKey: { type: 'string', minLength: 1, description: 'For reply. Generate one key per send and reuse it only to retry that send.' },
       },
       additionalProperties: false,
@@ -610,7 +611,7 @@ async function callTool(name: string, rawArgs: unknown): Promise<unknown> {
     if (name === 'lead_review') return reviewLead(id, readOptionalString(args.decision, 'decision') ?? '');
     const action = readOptionalString(args.action, 'action');
     if (!action) throw new Error('action is required');
-    return runOrderAction(id, action, readOptionalString(args.text, 'text'), readOptionalString(args.idempotencyKey, 'idempotencyKey'));
+    return runOrderAction(id, action, readOptionalString(args.text, 'text'), readOptionalString(args.idempotencyKey, 'idempotencyKey'), readOptionalString(args.commit, 'commit'));
   }
 
   throw Object.assign(new Error(`Unknown tool: ${name}`), { rpcCode: -32602 });

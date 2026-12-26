@@ -167,7 +167,7 @@ export function buildWorkOrderHistory(input: BuildWorkOrderHistoryInput) {
   const count = (trigger: WorkOrderRoundTrigger) => rounds.filter(r => r.trigger === trigger).length;
   const reworkCount = count('rework');
   const retryCount = count('retry') + count('recover') + count('rebuild');
-  const oneShot = wo.resolutionKind === 'deployed' && !reworkCount && !retryCount
+  const oneShot = wo.resolutionKind === 'deployed' && runs.length > 0 && !reworkCount && !retryCount
     && !input.deliveries?.some(d => !d.deployed);
 
   return {

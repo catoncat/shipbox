@@ -43,6 +43,26 @@ export type TransitionWorkOrderInput = Omit<UpsertWorkOrderInput, 'executionEpoc
   /** Cumulative for this run only, when prompt-level billing is unavailable. */
   readonly runCostCny?: number | null;
 };
+const RESOLUTION_RANK: Readonly<Partial<Record<ResolutionKind, number>>> = {
+  cloud_resolved: 1,
+  manual_closed: 1,
+  merged_only: 2,
+  deployed: 3,
+};
+
+/** Monotonic verification upgrade only: never downgrade deployed or touch answered_no_code. */
+export function canUpgradeResolution(
+  from: ResolutionKind | null | undefined,
+  to: ResolutionKind | null | undefined,
+): boolean {
+  if (!to) return false;
+  const toRank = RESOLUTION_RANK[to];
+  if (!toRank || toRank < 2) return false;
+  if (!from) return true;
+  const fromRank = RESOLUTION_RANK[from];
+  return fromRank !== undefined && toRank > fromRank;
+}
+
 export interface TransitionWorkOrderOptions {
   readonly expectedEpoch?: number;
   readonly eventKind?: 'run_failed' | 'ship_failed' | 'rex_attached';
@@ -50,6 +70,7 @@ export interface TransitionWorkOrderOptions {
   readonly answeredRun?: WorkOrderRun;
   readonly reopen?: boolean;
   readonly correctClosure?: boolean;
+  readonly verifyClosure?: boolean;
   readonly cancelled?: boolean;
   readonly skipParentSync?: boolean;
 }
@@ -253,6 +274,8 @@ function validateTransition(
   if (status !== 'shipped' && resolutionKind != null) throw new Error('Only shipped work orders have a resolutionKind');
   const closed = current && isTerminalWorkOrderStatus(current.status);
   if (closed && isTerminalWorkOrderStatus(status) && options.correctClosure && current.status !== status) return;
+  if (closed && current.status === 'shipped' && status === 'shipped' && options.verifyClosure
+    && canUpgradeResolution(current.resolutionKind, resolutionKind)) return;
   if (closed && (!options.reopen || isTerminalWorkOrderStatus(status))) {
     throw new Error(`Cannot transition a terminal work order from ${current.status} to ${status} without a valid reopen`);
   }
@@ -281,6 +304,7 @@ function transitionFact(
   current: WorkOrderRecord | null, status: WorkOrderStatus, options: TransitionWorkOrderOptions,
 ): WorkOrderEventKind | null {
   if (options.reopen) return 'reopened';
+  if (options.verifyClosure) return 'status_changed';
   if (isTerminalWorkOrderStatus(status)) return status === 'shipped' ? 'shipped' : 'dropped';
   if (options.eventKind) return options.eventKind;
   if (!current || current.status === status) return null;
@@ -332,25 +356,26 @@ function transitionWorkOrderAtomic(
     const release = Boolean(run && (reopened || options.correctClosure || (outcome !== 'running' && outcome !== 'queued')));
     const runDelta = delta(input.runCostCny, run?.costCny);
     const reported = input.resolutionKind === 'manual_closed' || input.resolutionKind === 'cloud_resolved';
+    const verified = Boolean(options.verifyClosure);
     const saved = store.upsertWorkOrder({
       ...input,
       nextStep: input.nextStep !== undefined ? input.nextStep
         : current?.status !== input.status || input.manualControl || (input.kind && current?.kind !== input.kind) || reopened ? null : undefined,
       workerCostCny: runDelta === null ? input.workerCostCny : (current?.workerCostCny ?? 0) + runDelta,
       resolutionKind: input.resolutionKind ?? null,
-      executionEpoch: (current?.executionEpoch ?? 0) + (release || reopened || options.correctClosure ? 1 : 0),
+      executionEpoch: (current?.executionEpoch ?? 0) + (release || reopened || options.correctClosure || verified ? 1 : 0),
       activeRunId: release ? null : run?.runId ?? null,
       manualControl: isTerminalWorkOrderStatus(input.status) ? false : input.manualControl,
       deliveryGit: input.status === 'shipped' ? input.deliveryGit : null,
       proof: reopened || (startsWork(input.status) && input.proof === undefined) ? null : input.proof,
-      workerSummary: reported ? input.workerSummary ?? null : input.workerSummary,
+      workerSummary: verified ? input.workerSummary ?? current?.workerSummary : reported ? input.workerSummary ?? null : input.workerSummary,
       workerError: reopened ? input.workerError ?? null : input.workerError,
       acpSessionId: reopened ? input.acpSessionId ?? null : input.acpSessionId,
       sessionRef: reopened ? input.sessionRef ?? null : input.sessionRef,
       accountSlot: reopened ? input.accountSlot ?? null : input.accountSlot,
       workerRunner: reopened ? input.workerRunner ?? null : input.workerRunner,
       workerModel: reopened ? input.workerModel ?? null : input.workerModel,
-      summaryCommitSha: reopened ? input.summaryCommitSha ?? null : input.summaryCommitSha,
+      summaryCommitSha: reopened ? input.summaryCommitSha ?? null : verified ? input.summaryCommitSha ?? current?.summaryCommitSha : input.summaryCommitSha,
       worktreePath: reopened ? input.worktreePath ?? null : input.worktreePath,
     });
     const cost = delta(saved.workerCostCny, current?.workerCostCny);

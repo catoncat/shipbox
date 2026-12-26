@@ -167,12 +167,20 @@ test('only deployments contribute to first-time success, all closed orders contr
     medianLeadSec: 60, firstShipMedianSec: 60,
   });
   const shipped = row('deployed', 'deployed');
+  const external = row('deployed', 'external');
   const rework = row('deployed', 'reworked');
-  const stats = computeInboxOverviewStats([...old, shipped, {
+  const stats = computeInboxOverviewStats([...old, {
+    workOrder: { ...shipped.workOrder, triageRoute: 'auto_acp' },
+    metrics: buildWorkOrderHistory({ workOrder: shipped.workOrder, runs: [run] }).metrics,
+  }, external, {
     workOrder: rework.workOrder,
     metrics: buildWorkOrderHistory({ workOrder: rework.workOrder, runs: [{ ...run, trigger: 'rework' }] }).metrics,
   }]);
-  expect(stats).toMatchObject({ shippedCount: 7, deployedCount: 2, oneShotCount: 1, oneShotRate: 0.5, reworkOrders: 1 });
+  expect(stats).toMatchObject({
+    shippedCount: 8, deployedCount: 3, autoDeployedCount: 1, assistedDeployedCount: 2,
+    oneShotCount: 1, oneShotRate: 0.333, reworkOrders: 1,
+  });
+  expect(external.metrics.oneShot).toBe(false);
   expect(stats.highlights.find(item => item.workOrderId === 'merge')?.resolutionKind).toBe('merged_only');
 });
 

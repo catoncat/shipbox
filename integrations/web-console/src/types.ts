@@ -1,4 +1,4 @@
-import type { AgentRunnerKind, InboxOverviewStats, ResolvedDaemonPolicy, WorkOrderAction } from '@shipbox/daemon/client';
+import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemonPolicy, WorkOrderAction } from '@shipbox/daemon/client';
 
 export type Place = 'live' | 'orders' | 'needs' | 'stats' | 'flow';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
@@ -23,6 +23,8 @@ export interface Order {
   stage: number;
   state: State;
   label: string;
+  resolution?: ResolutionKind | null;
+  commit?: string;
   /** 为什么是这个状态，一个短语。没有要说的就空着。 */
   now: string;
   /** AI 或系统留下的原文，只在详情里显示。 */

@@ -63,6 +63,8 @@ export function computeInboxOverviewStats(entries: readonly Entry[]) {
   // The historical "shipped" status also covers answers and manual closure.
   const closed = rows.filter(r => r.workOrder.status === 'shipped');
   const deployed = closed.filter(r => r.workOrder.resolutionKind === 'deployed');
+  const autoDeployedCount = deployed.filter(e => e.workOrder.triageRoute === 'auto_acp' && e.metrics.firstDispatchedAt !== null).length;
+  const assistedDeployedCount = deployed.length - autoDeployedCount;
   const recentDeployments = deployed
     .sort((a, b) => (b.metrics.shippedAt ?? b.workOrder.updatedAt).localeCompare(a.metrics.shippedAt ?? a.workOrder.updatedAt))
     .slice(0, 5)
@@ -97,6 +99,8 @@ export function computeInboxOverviewStats(entries: readonly Entry[]) {
     totalCount: rows.length,
     shippedCount: closed.length,
     deployedCount: deployed.length,
+    autoDeployedCount,
+    assistedDeployedCount,
     mergedOnlyCount: closed.filter(r => r.workOrder.resolutionKind === 'merged_only').length,
     answeredCount: closed.filter(r => r.workOrder.resolutionKind === 'answered_no_code').length,
     openCount: rows.length - closed.length - droppedCount,

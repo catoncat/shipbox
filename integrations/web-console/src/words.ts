@@ -35,7 +35,7 @@ export const verbs: Record<WorkOrderAction, { name: string; icon: string; said: 
   to_requirement: { name: '移至需求池', icon: 'layers', said: '已移至需求池' },
   to_feedback: { name: '移至工单', icon: 'inbox', said: '已移至工单' },
   wake: { name: '取消搁置', icon: 'redo', said: '已取消搁置' },
-  close: { name: '标为已解决', icon: 'check', said: '已标为已解决' },
+  close: { name: '标为已结单', icon: 'check', said: '已标为已结单' },
   defer: { name: '搁置', icon: 'pause', said: '已搁置' },
   cancel: { name: '中止', icon: 'x', said: '已中止' },
   split: { name: '按方案拆分', icon: 'split', said: '已拆分' },
@@ -72,8 +72,8 @@ export const gaveUp: Record<WorkOrderRecoveryStop, string> = {
 };
 export const recovering: Record<Exclude<PipelineFault['state'], 'stopped'>, string> = { trying: '正在重试', resuming: '等待执行', waiting: '将自动重试' };
 
-const resolutions: Record<ResolutionKind, string> = { deployed: '已上线', merged_only: '已合并', answered_no_code: '已回复', cloud_resolved: '已解决', manual_closed: '已解决' };
-export const resolutionOf = (kind: ResolutionKind | null | undefined) => (kind && resolutions[kind]) || '已解决';
+const resolutions: Record<ResolutionKind, string> = { deployed: '已上线', merged_only: '已合并', answered_no_code: '已回复', cloud_resolved: '已结单', manual_closed: '已结单' };
+export const resolutionOf = (kind: ResolutionKind | null | undefined) => (kind && resolutions[kind]) || '已结单';
 
 export const triggers: Record<WorkOrderRoundTrigger, string> = {
   initial: '首次处理', rework: '返工', followup: '补充反馈', retry: '重试', rex: '人工接管', manual: '手动开始', research: '方案调研', recover: '自动恢复', rebuild: '自动重做', check: '核实通过',

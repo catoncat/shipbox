@@ -73,6 +73,8 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const resolvePolicy = (app = appId) => resolvePolicyForApp(readConfig(), app);
   const resolveRepoRoot = (app: string) =>
     resolveRepoRootForApp(app, { globalConfig: loadGlobalConfig(), daemonConfig: readConfig(), store, homeDir });
+  const resolveDeploymentCheck = (app: string) =>
+    resolvePolicy(app).dispatch.deploymentCheckCommand?.trim() || null;
   const executionResolver = (ctx: ExecutionResolveContext) => resolveHooksExecution(cfgPath, ctx.appId ?? appId, ctx, logger);
   const modelCatalog = createModelCatalog({
     homeDir, executionResolver, execCmd, fallbackModels: DEFAULT_AVAILABLE_MODELS,
@@ -110,6 +112,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const shared = { loadGlobalConfig, loadDaemonConfig: () => syncConcurrency(readConfig()), homeDir, dryRun, inbox };
   const bus = new PluginBus({
     store, logger, dryRun, appIdFilter: appId, inbox, onIncident,
+    homeDir, execCmd, resolveRepoRoot, resolveDeploymentCheck,
     plugins: [
       createDaemonHooksPlugin({ resolvePolicy, resolveRepoRoot, logger }),
       createAcpTriagePlugin({
@@ -205,7 +208,8 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       const p = resolvePolicy(app);
       return p.mode === 'acp-triage' && p.triage.enabled && p.triage.intakeMode === 'live' && p.triage.autoReplyNeedsInfo;
     },
-    ...local, inbox, appId, onIncident, isWorkerActive, resumeQueuedWorkOrder, currentGuiSessionId: guiSessionId, resolveRepoRoot,
+    ...local, inbox, appId, onIncident, isWorkerActive, resumeQueuedWorkOrder, currentGuiSessionId: guiSessionId,
+    resolveRepoRoot, resolveDeploymentCheck,
     listCloudFeedback: filter => listCloudFeedback({ ...filter, source: 'all' }),
   });
 
@@ -269,7 +273,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   function serve() {
     void modelCatalog.load({ wait: false }).catch(() => {});
     return startDaemonHttpServer({
-      ...local, port, appId,
+      ...local, port, appId, resolveRepoRoot, resolveDeploymentCheck,
       getRuntimeState: () => ({
         sseConnected, startedAtMs, lastEventAt, draining: !!restart, drainRequestedAt: restart?.at,
         activeWorkers: workerManager.getActiveWorkOrderIds(),

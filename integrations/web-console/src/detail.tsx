@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { Resume } from './live'
-import { about, clock, menuFor, money, railOf, span, toneOf, until, useConsole, verbFor } from './state'
+import { about, clock, menuFor, money, railOf, showRail, span, toneOf, until, useConsole, verbFor } from './state'
 import { stages, verbs } from './words'
 import { Gallery } from './shots'
 import { Story } from './story'
@@ -164,7 +164,7 @@ function Body(props: { order: Order }) {
       {(d) => (
         <div class="page">
           <div class="story">
-            <Rail at={railOf(props.order)} />
+            <Show when={showRail(props.order)}><Rail at={railOf(props.order)} /></Show>
             <Show when={props.order.live} fallback={<Now order={props.order} />}><Running order={props.order} /></Show>
             <Meters order={props.order} detail={d()} />
             <Show when={d().plan.length}><Plan parts={d().plan} /></Show>

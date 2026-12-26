@@ -143,6 +143,8 @@ export interface DaemonHttpServerDeps {
   readonly onResearchWorkOrder?: (id: string, opts?: { readonly model?: string; readonly prompt?: string }) => Promise<Omit<RunRequirementResearchResult, 'ok'>>;
   readonly onAnalyzeRequirementsRex?: (opts?: { appId?: string; workOrderId?: string; forceNew?: boolean }) => Promise<AnalyzeRequirementsRexResult>;
   readonly onWorkOrderClosed?: (wo: WorkOrderRecord) => Promise<WorkOrderRecord | void>;
+  readonly resolveRepoRoot?: (appId: string) => string | null;
+  readonly resolveDeploymentCheck?: (appId: string) => string | null;
   readonly onRequestRestart?: (opts?: { readonly cancel?: boolean; readonly drain?: boolean }) => Promise<DaemonRestartResponse> | DaemonRestartResponse;
   readonly getSelfHealStatus?: (opts?: { readonly fresh?: boolean }) => Promise<SelfHealStatusSnapshot>;
   readonly onFocusSelfHeal?: () => Promise<SelfHealFocusResult>;

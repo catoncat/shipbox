@@ -4,15 +4,27 @@ import * as api from './api'
 import { applyUpdate, update } from './pwa'
 import { places, useConsole, type Look } from './state'
 import type { Place } from './types'
-import { Icon, Menu, Segments } from './ui'
+import { copyText, Icon, Menu, Segments } from './ui'
+
+const shortRemote = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/console\/?$/, '')
 
 export function Settings() {
   const c = useConsole()
+  const copyRemote = async (url: string) => {
+    const ok = await copyText(url)
+    c.say(ok ? { text: '已复制远程链接' } : { text: '复制失败，请重试', fail: true })
+  }
   return (
     <Loading>
       <p class="menu-title">Shipbox</p>
       <div class="cell"><span>Shipbox</span><b class={c.offline() ? 'fail' : 'ok'}>{c.offline() ? '未连接' : c.health().draining ? '等待重启' : c.health().version}</b></div>
       <div class="cell"><span>收件箱</span><b class={c.offline() ? '' : c.health().connected ? 'ok' : 'fail'}>{c.offline() ? '—' : c.health().connected ? '已连接' : '未连接'}</b></div>
+      <Show when={c.health().remoteUrl}>{(url) => (
+        <button type="button" class="item" data-close onClick={() => void copyRemote(url())}>
+          <Icon name="copy" size={17} />
+          <span>远程链接<small>{shortRemote(url())}</small></span>
+        </button>
+      )}</Show>
       <div class="cell"><span>外观</span>
         <Segments<Look> label="外观" value={c.look()} options={[['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onPick={c.setLook} />
       </div>

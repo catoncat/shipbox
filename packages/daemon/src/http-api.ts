@@ -30,6 +30,7 @@ import type { AttachWorkOrderRexOptions, ShipWorkOrderActionOptions, SplitWorkOr
 import type { SelfHealTriggerResult } from './self-heal';
 import type { SelfHealDismissResult, SelfHealFocusResult, SelfHealStatusSnapshot } from './self-heal-status';
 import { discoverInstalledSkills } from './skills';
+import { createRemoteUrlReader } from './remote-url';
 import type { AvailableModelsSnapshot } from './model-discovery';
 import { registerWebConsole } from './web-console';
 import { computeInboxOverviewStats } from './work-order-history';
@@ -116,6 +117,7 @@ export interface DaemonHttpServerDeps {
   readonly isWorkerActive?: (workOrderId: string) => boolean;
   readonly isDiscussionActive?: (workOrderId: string) => boolean;
   readonly getPendingDiscussion?: (workOrderId: string) => PendingWorkOrderDiscussion | null;
+  readonly getRemoteUrl?: () => string | null;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
   readonly listFaults?: (appId?: string) => PipelineFault[];
   readonly onResumeFault?: (id: string) => PipelineFaultResumed | null;
@@ -160,6 +162,8 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   const app = new Hono();
   const resolvePort = () => getActualPort?.() ?? deps.port;
   const localBaseUrl = () => `http://127.0.0.1:${resolvePort()}`;
+  const defaultRemoteUrl = createRemoteUrlReader();
+  const readRemoteUrl = () => deps.getRemoteUrl ? deps.getRemoteUrl() : defaultRemoteUrl(resolvePort());
 
   const requireWorkOrder = (id: string): WorkOrderRecord => {
     const wo = deps.store.getWorkOrder(id);
@@ -270,8 +274,10 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const progress = deps.listWorkerProgress?.();
     const activeWorkers = rt.activeWorkers ?? Object.keys(progress ?? {});
     const counts = countOrders(deps.store.listWorkOrders(), Object.keys(deps.loadConfig().repoPaths ?? {}), undefined, progress);
+    const remoteUrl = readRemoteUrl();
     return c.json({
       ok: true, service: 'shipboxd', version: deps.version ?? DAEMON_VERSION, port: resolvePort(),
+      remoteUrl: remoteUrl ?? undefined,
       sseConnected: rt.sseConnected, cursor: deps.store.getCursor(deps.appId),
       uptimeSec: Math.max(0, Math.floor((Date.now() - rt.startedAtMs) / 1000)),
       lastEventAt: rt.lastEventAt, ...counts,

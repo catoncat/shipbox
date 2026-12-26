@@ -5,6 +5,7 @@ import { discussWorkOrder, getPendingDiscussion, isDiscussionActive } from '../s
 import { DEFAULT_DISPATCH_POLICY, selectInvestigateModel } from '../src/policy';
 import { projectIndex } from '../src/project-evidence';
 import { startReadOnlyRepoMcp, verifyFileCitations } from '../src/repo-readonly-mcp';
+import { parseTailscaleServeUrl } from '../src/remote-url';
 import { formatDiscussionContext } from '../src/work-order-discussions';
 import { createTestHarness } from './helpers';
 import { controlApi, git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
@@ -192,4 +193,17 @@ test('repo-readonly-mcp accepts common alias args and string line numbers for pa
   } finally {
     mcp.stop();
   }
+});
+
+test('parseTailscaleServeUrl resolves matching local port without hardcoding hosts', () => {
+  const sample = JSON.stringify({
+    Web: {
+      'box.example.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:5173' } } },
+      'box.example.ts.net:8447': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4195/' } } },
+    },
+  });
+  expect(parseTailscaleServeUrl(sample, 4195)).toBe('https://box.example.ts.net:8447/console/');
+  expect(parseTailscaleServeUrl(sample, 5173)).toBe('https://box.example.ts.net/console/');
+  expect(parseTailscaleServeUrl(sample, 9999)).toBeNull();
+  expect(parseTailscaleServeUrl('not-json', 4195)).toBeNull();
 });

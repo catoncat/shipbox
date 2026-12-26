@@ -151,7 +151,7 @@ export interface NeedDetail {
 /** 还没有变成工单的线索和报错。 */
 export interface Lead { id: string; kind: '线索' | '报错'; title: string; app: string; at: number; count: number }
 
-export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean }
+export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean; remoteUrl?: string }
 export interface Snapshot { orders: Order[]; faults: Fault[]; needs: Need[]; apps: string[]; health: Health }
 export type Stats = InboxOverviewStats;
 

@@ -39,7 +39,7 @@ const order = (id: string) => `/api/work-orders/${encodeURIComponent(id)}`;
 const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURIComponent(app)}` : path;
 
 interface InboxResponse { items: InboxItem[]; apps: string[]; overview: InboxOverviewStats }
-interface HealthResponse { version: string; sseConnected: boolean; draining: boolean; selfHeal?: { activeSession: { alive: boolean } | null } }
+interface HealthResponse { version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; selfHeal?: { activeSession: { alive: boolean } | null } }
 
 let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
 
@@ -59,7 +59,7 @@ export async function snapshot(): Promise<Snapshot> {
   }
   return {
     orders: lastBoard.orders, needs: lastBoard.needs, faults: lastBoard.stopped, apps: inbox.apps,
-    health: { version: health.version, connected: health.sseConnected, draining: health.draining, healing: !!health.selfHeal?.activeSession?.alive },
+    health: { version: health.version, connected: health.sseConnected, draining: health.draining, healing: !!health.selfHeal?.activeSession?.alive, remoteUrl: health.remoteUrl },
   };
 }
 /** 只要统计，不要工单，所以选一个最小的列表。 */

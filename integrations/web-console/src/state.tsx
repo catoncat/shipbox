@@ -1,6 +1,7 @@
 import { action, createContext, createEffect, createMemo, createOptimisticStore, createSignal, flush, onSettled, refresh, untrack, useContext, type ParentProps } from 'solid-js'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import * as api from './api'
+import { setAutoReloadGuard } from './pwa'
 import { play } from './sound'
 import { stages, verbs, views } from './words'
 import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Place, Rules, Snapshot, Stage, State, Tone } from './types'
@@ -118,6 +119,7 @@ function createConsole() {
   const [busy, setBusy] = createSignal<Readonly<Record<string, WorkOrderAction | undefined>>>({})
   /** 每一单正在问 AI 的局部状态，不弹全站胶囊。 */
   const [askingMap, setAskingMap] = createSignal<Readonly<Record<string, { question: string; at: number } | undefined>>>({})
+  setAutoReloadGuard(() => !Object.values(busy()).some(Boolean) && !Object.values(askingMap()).some(Boolean))
 
   const mine = <T extends { app: string }>(list: readonly T[]) => list.filter((x) => !app() || x.app === app())
   const inApp = createMemo(() => mine(board.orders))

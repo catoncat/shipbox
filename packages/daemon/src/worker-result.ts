@@ -18,6 +18,7 @@ import {
 } from './work-order-transitions';
 import { formatWorkerSummary, readWorkerDirectives } from './worker-directives';
 import { parkForOwner, isPersonReport, requirementFrom } from './requirement-handoff';
+import { OWNER_REPLY_AUTHOR } from './inbox-client';
 import { workerResult, WorkOrderCancelledError, type AcpWorkerRunResult } from './worker-runtime';
 import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, Git, readGitHead, sanitizeWorktreeBranch, type WorktreeCleanupResult,
@@ -113,25 +114,30 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
       });
     }
     const threadId = resolvePrimaryThreadId(owner()) ?? opts.primaryThreadId;
+    const ownerOnly = ('audience' in question && question.audience === 'owner') || Boolean(opts.hasOwnerInstructions);
     let delivered = false;
-    const source = unattended && threadId ? await inbox?.getFeedback(threadId).catch(() => null) : null;
-    if ((opts.autoReplyNeedsInfo ?? true) && inbox && threadId && (!source || isPersonReport(source))) {
-      delivered = await inbox.replyFeedback(threadId, {
-        body: question.body, status: 'needs_info', expectedMessageId: store.lastThreadMessageId(wo.id, threadId),
-        ...(question.quickReplies.length ? { quickReplies: question.quickReplies } : {}),
-      }).catch(error => {
-        logger?.warn('Worker question delivery failed', { workOrderId: wo.id, threadId, error: String(error) });
-        return false;
-      });
+    if (!ownerOnly && (opts.autoReplyNeedsInfo ?? true) && inbox && threadId) {
+      const source = await inbox.getFeedback(threadId).catch(() => null);
+      if (!source || (isPersonReport(source) && source.author !== OWNER_REPLY_AUTHOR)) {
+        delivered = await inbox.replyFeedback(threadId, {
+          body: question.body, status: 'needs_info', expectedMessageId: store.lastThreadMessageId(wo.id, threadId),
+          ...(question.quickReplies.length ? { quickReplies: question.quickReplies } : {}),
+        }).catch(error => {
+          logger?.warn('Worker question delivery failed', { workOrderId: wo.id, threadId, error: String(error) });
+          return false;
+        });
+      }
     }
     if (!delivered) {
       const workOrder = await parkForOwner({
         store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
-        workerSummary: rawSummary + '\n\n[业务追问未能送达用户，等待负责人决定]',
+        workerSummary: rawSummary + (ownerOnly ? '\n\n[等待负责人决定，未发送给提交人]' : '\n\n[业务追问未能送达用户，等待负责人决定]'),
       }, requirementFrom({ question, defer: null })!);
       return workerResult(workOrder, 'completed', costCny);
     }
-    return park('needs_info', rawSummary + '\n\n[Worker 提出业务追问，已暂停发布并发送给用户：' + question.body + ']');
+    return park('needs_info', rawSummary + '\n\n[Worker 提出业务追问，已暂停发布并发送给用户：' + question.body + ']', {
+      pendingQuestion: { body: question.body, quickReplies: question.quickReplies },
+    });
   }
 
   const head = await readGitHead(worktreePath, execCmd);

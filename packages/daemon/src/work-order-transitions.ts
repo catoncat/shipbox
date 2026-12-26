@@ -138,7 +138,8 @@ function recordFact(
     : kind === 'shipped' || kind === 'ready_review' ? extractConciseResolution(saved.workerSummary)
     : kind === 'created' ? saved.triageReason || saved.title
     : kind === 'owner_asked' ? saved.nextStep?.issue
-    : kind === 'needs_info' || kind === 'reopened' || kind === 'followup_started' ? saved.triageReason : null;
+    : kind === 'needs_info' ? saved.pendingQuestion?.body || saved.triageReason
+    : kind === 'reopened' || kind === 'followup_started' ? saved.triageReason : null;
   store.recordWorkOrderEvent({
     runId: run?.runId, resolutionKind: kind === 'shipped' ? saved.resolutionKind : null,
     workOrderId: saved.id, kind, fromStatus: before?.status ?? null, toStatus: saved.status,

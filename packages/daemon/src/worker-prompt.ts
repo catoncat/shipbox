@@ -222,7 +222,7 @@ export function buildWorkerPrompt(opts: {
     opts.allowAutoShip
       ? '- Auto-ship mode (direct-to-main, no PR): daemon handles merge, deployment and worktree cleanup. For release notes use shipbox release write --title <title> --item <change> [--conv "$PI_SESSION_ID"] (never pass fb_... as --conv; for L1/L2 add --why/--usage/--unchanged).'
       : '- Worktree-only mode: wait for human review unless resumed interactively in Rex and asked to ship.',
-    '- needs_info: only for a fact that the reporter alone knows, such as which record or what they meant; ask in plain Chinese about a visible page, button or number.',
+    '- needs_info: with audience "reporter", only for a fact that the reporter alone knows, such as which record or what they meant; ask in plain Chinese about a visible page, button or number, with no internal context. With audience "owner", to answer or clarify operatorInstructions; it is never sent to the reporter.',
     OWNER_DECISION_RULE,
     opts.ownerAnswers?.length && 'ownerAnswers: what the owner decided on other orders in this app. When one of them settles the same question for the same data and the same people, follow it and say so in "decided" instead of asking again. It never covers a wider case.\n'
       + opts.ownerAnswers.map(({ question, answer }) => `- ${cleanOneLine(question, 400)} => ${cleanOneLine(answer, 200)}`).join('\n'),

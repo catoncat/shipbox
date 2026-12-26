@@ -157,6 +157,9 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     const started = transitionWorkOrder(store, {
       id, appId, title, track, status: 'in_progress', worktreePath, workerError: null,
     }, { expectedEpoch });
+    const previouslyDeliveredOwnerNoteIds = new Set(
+      store.operatorNotes.list(id).filter(n => n.deliveredAt !== null).map(n => n.id),
+    );
     const { primaryThreadId, promptBlocks, feedbackRoute, noteIds } = await prepareWorkerPromptContext({
       wo: started, worktreePath, repoRoot, branchName, allowAutoShip,
       operatorPrompt, homeDir, catalog: opts.skillsCatalog ?? discoverInstalledSkills(homeDir), store, inbox, logger,
@@ -217,10 +220,13 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     if (runner === 'amp-orb') await pullAmpOrbBranch(worktreePath, branchName, guardedExec, logger);
     releaseSlot?.();
     releaseSlot = undefined;
+    const runTrigger = wo.activeRunId ? store.runs.get(wo.activeRunId)?.trigger : undefined;
+    const hasOwnerInstructions = (runTrigger !== 'check' && !wo.parentId && Boolean(opts.operatorPrompt?.trim()))
+      || store.operatorNotes.list(id).some(n => n.deliveredAt !== null && !previouslyDeliveredOwnerNoteIds.has(n.id));
     return await finalizeWorkerRun({
       wo: check(), repoRoot, homeDir, worktreePath, branchName, baseMainHead, installError, costsPosted,
       acpSessionId: session.sid, activeAccountSlot: session.account.slot, activeModel: session.model, modelText, costCny: runCostCny,
-      allowAutoShip, autoRecover: opts.autoRecover, autoReplyNeedsInfo: opts.autoReplyNeedsInfo ?? false, replyOnShip: opts.replyOnShip,
+      allowAutoShip, autoRecover: opts.autoRecover, autoReplyNeedsInfo: opts.autoReplyNeedsInfo ?? false, hasOwnerInstructions, replyOnShip: opts.replyOnShip,
       shipCommand: opts.shipCommand, deploymentCheckCommand: opts.deploymentCheckCommand, verifyCommand: opts.verifyCommand, canAutoShipNow: !signal.aborted,
       primaryThreadId, store, inbox, execCmd, logger, feedbackRoute, isAborted: () => signal.aborted,
       ...deliveryTurns(session),

@@ -47,6 +47,24 @@ test('a requirement that nobody has read yet is not ready to start', () => {
   expect(toNeed(item({ status: 'collected', triageReason: brief, pendingNotes: 1 }))).toMatchObject({ state: 'ready', goal: brief });
 });
 
+test('the story keeps the reporter, the owner, Shipbox and private notes apart', () => {
+  const thread = {
+    createdAt: '2026-01-01T00:00:00Z', message: '', author: '提交人',
+    messages: [
+      { id: 'm1', role: 'reporter', author: 'money（Agent 代记）', body: '原始反馈', createdAt: '2026-01-01T00:00:00Z' },
+      { id: 'm2', role: 'agent', author: '负责人', body: '回复提交人', createdAt: '2026-01-01T00:01:00Z' },
+      { id: 'm3', role: 'agent', author: 'shipboxd', body: '自动回复', createdAt: '2026-01-01T00:02:00Z' },
+    ],
+  };
+  const detail = toDetail({
+    workOrder: item({}), actions: [], metrics: {}, linkedThreads: [], splitChildren: [], screenshotUrls: [], rounds: [], primaryThread: thread,
+    notes: [{ id: 1, workOrderId: 'wo', body: '补充说明', createdAt: '2026-01-01T00:03:00Z', deliveredAt: null, delivery: null }],
+  } as unknown as OrderResponse);
+  expect(detail.story.map((e) => e.kind === 'say' ? [e.from, e.channel, e.name] : [e.kind])).toEqual([
+    ['reporter', 'thread', 'money（Agent 代记）'], ['owner', 'thread', '负责人'], ['shipbox', 'thread', 'Shipbox'], ['owner', 'note', '负责人'],
+  ]);
+});
+
 test('a missing cost stays unknown, a recorded zero stays zero, and credits are not added to the estimate', () => {
   expect(toOrder(item({ triageCostCny: null, workerCostCny: null })).cost).toBeUndefined();
   expect(toOrder(item({ triageCostCny: null, workerCostCny: 0 })).cost).toBe(0);

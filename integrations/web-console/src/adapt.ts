@@ -159,16 +159,22 @@ function toDelivery(d: RoundDelivery): Delivery {
   };
 }
 
+/** 负责人从看板回复提交人时，守护进程写进 thread 的作者名。 */
+const OWNER_AUTHOR = '负责人';
+
 function messagesOf(thread: CloudFeedbackDetailLite | null): Entry[] {
   if (!thread) return [];
-  if (!thread.messages?.length) return thread.message ? [{ at: ms(thread.createdAt), kind: 'say', from: 'person', name: thread.author ?? '提交人', text: thread.message, files: [] }] : [];
-  return thread.messages.map((m): Entry => m.role === 'system'
-    ? { at: ms(m.createdAt), kind: 'gap', text: m.body }
-    : {
-      at: ms(m.createdAt), kind: 'say', from: m.role === 'reporter' || m.role === 'user' ? 'person' : 'us',
-      name: m.role === 'reporter' || m.role === 'user' ? m.author ?? '提交人' : !m.author || m.author === 'shipboxd' ? 'Shipbox' : m.author, text: m.body,
+  if (!thread.messages?.length) return thread.message ? [{ at: ms(thread.createdAt), kind: 'say', from: 'reporter', channel: 'thread', name: thread.author ?? '提交人', text: thread.message, files: [] }] : [];
+  return thread.messages.map((m): Entry => {
+    if (m.role === 'system') return { at: ms(m.createdAt), kind: 'gap', text: m.body };
+    const reporter = m.role === 'reporter' || m.role === 'user';
+    const owner = !reporter && m.author === OWNER_AUTHOR;
+    return {
+      at: ms(m.createdAt), kind: 'say', from: reporter ? 'reporter' : owner ? 'owner' : 'shipbox', channel: 'thread',
+      name: reporter ? m.author ?? '提交人' : owner ? OWNER_AUTHOR : !m.author || m.author === 'shipboxd' ? 'Shipbox' : m.author, text: m.body,
       files: (m.evidences ?? []).flatMap(e => e.kind === 'file' && e.originalName ? [e.originalName] : []),
-    });
+    };
+  });
 }
 
 function storyOf(r: OrderResponse): Entry[] {
@@ -179,7 +185,7 @@ function storyOf(r: OrderResponse): Entry[] {
   const judged = original(wo.triageSummary) || (unjudged(wo.triageReason) ? '' : original(wo.triageReason));
   const entries: Entry[] = [
     ...said,
-    ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'ai', name: '补充说明', text: n.body, files: [] })),
+    ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: '负责人', text: n.body, files: [] })),
     ...(r.discussions ?? []).map((d): Entry => ({
       at: ms(d.createdAt), kind: 'discuss', question: d.question, answer: d.answer,
       model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,

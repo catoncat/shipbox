@@ -312,6 +312,7 @@ test('retrying a delivered reply cannot close a reopened order or its linked thr
     { body: 'Report restored', status: 'shipped', expectedMessageId }, { 'Idempotency-Key': key });
   const first = await send('send-1', initial);
   expect(first.data).toMatchObject({ replayed: false, messageId: expect.any(String), workOrder: { status: 'shipped' } });
+  expect(cloud.store.getFeedback(id)?.messages?.at(-1)).toMatchObject({ role: 'agent', author: '负责人', body: 'Report restored' });
   await api.post('work-orders/report/status', { status: 'needs_human', syncCloudStatus: 'open' });
   const before = store.listOutbox();
   expect((await send('send-1', initial)).data).toMatchObject({ replayed: true, messageId: first.data.messageId, workOrder: { status: 'needs_human' } });

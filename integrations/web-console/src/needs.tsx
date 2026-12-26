@@ -1,6 +1,6 @@
 import { createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import { Gallery } from './shots'
-import { Discuss, PendingDiscuss } from './story'
+import { Discuss, Message, PendingDiscuss } from './story'
 import { clock, menuForNeed, money, since, useConsole } from './state'
 import { verbs } from './words'
 import { AppMenu, SettingsButton } from './shell'
@@ -117,7 +117,9 @@ function Paper(props: { need: Need }) {
       </Show>
       <Loading on={n().id} fallback={<div class="empty slow">加载中</div>}>
         <Show when={detail()?.notes.length}>
-          <section><h2>补充说明</h2><ul class="quotes"><For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <li><p>{x().text}</p><small>{clock(x().at)}</small></li>}</For></ul></section>
+          <section><h2>补充说明</h2><div class="talk">
+            <For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <Message from="owner" channel="note" name="负责人" at={x().at}><p>{x().text}</p></Message>}</For>
+          </div></section>
         </Show>
         <Show when={detail()?.discussions.length || c.askingFor(n().id) || detail()?.pendingDiscussion}>
           <section><h2>问 AI 记录</h2><div class="talk">

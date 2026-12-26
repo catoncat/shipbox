@@ -2,7 +2,7 @@ import { errMsg } from './env';
 import { isClosedFeedbackStatus, isUnconfirmedObservation } from '@shipbox/core';
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { isSplitParent } from './work-order-split-schedule';
-import { DAEMON_REPLY_AUTHOR, type InboxAdminClient } from './inbox-client';
+import { DAEMON_REPLY_AUTHOR, OWNER_REPLY_AUTHOR, type InboxAdminClient } from './inbox-client';
 import { emitSelfHealIncident } from './self-heal';
 import { applyReportedStatus, canCloudStatusOverwriteLocal, collectWorkOrderThreadIds, resolveCloudClosure, resolveCloudClosureCommit, sameExecution } from './work-order-state';
 import { verifyExternalCommitResolution } from './external-resolution';
@@ -113,7 +113,7 @@ export class PluginBus {
     const reply = ev.eventType === 'feedback.replied';
     const ignored = reply ? `ignored:reply_role_${payload.role ?? 'non_reporter'}` : 'ignored:updated';
     // Our own reply event can precede HTTP 201. Its sender records the outcome.
-    if (dryRun || (reply && payload.author === DAEMON_REPLY_AUTHOR)) return ignored;
+    if (dryRun || (reply && (payload.author === DAEMON_REPLY_AUTHOR || payload.author === OWNER_REPLY_AUTHOR))) return ignored;
     const wo = store.findOpenWorkOrderForThread(ev.appId, threadId);
     if (!wo) return ignored;
     const mapped = mapFeedbackToWorkOrderStatus(payload.status);

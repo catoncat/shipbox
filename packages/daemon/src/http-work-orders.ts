@@ -8,7 +8,7 @@ import { verifyExternalCommitResolution } from './external-resolution';
 import {
   assertUnblocked, HttpApiError, optBool, optString, optStringList, readJsonObject,
 } from './http-helpers';
-import { FeedbackChangedError, type InboxAdminClient, type InboxStatusUpdateInput } from './inbox-client';
+import { FeedbackChangedError, OWNER_REPLY_AUTHOR, type InboxAdminClient, type InboxStatusUpdateInput } from './inbox-client';
 import { isAgentRunnerKind } from './policy';
 import { parseSplitProposal, SplitError } from './work-order-split';
 import { actionBlocker, drainBlocker, type ActionContext } from './work-order-eligibility';
@@ -246,7 +246,7 @@ export function registerWorkOrderActions(
     const expectedMessageId = optString(payload.expectedMessageId, 'expectedMessageId');
     let receipt: { messageId?: string; replayed: boolean } = { replayed: false };
     const ok = await deps.replyCloudFeedback(threadId, {
-      body: replyBody, status: mapped?.cloud, quickReplies, resolutionNote, reopen, expectedMessageId, idempotencyKey,
+      body: replyBody, author: OWNER_REPLY_AUTHOR, status: mapped?.cloud, quickReplies, resolutionNote, reopen, expectedMessageId, idempotencyKey,
       onReceipt: idempotencyKey ? (messageId, replayed) => { receipt = { messageId, replayed }; } : undefined,
     }).catch(error => {
       if (error instanceof FeedbackChangedError) throw new HttpApiError(412, 'feedback_changed', error.message);

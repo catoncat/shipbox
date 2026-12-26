@@ -3,6 +3,8 @@ import type { ErrorInbox } from './error-families';
 import type { FeedbackDetail } from './triage-prompt';
 
 export const DAEMON_REPLY_AUTHOR = 'shipboxd';
+/** 负责人从看板回复提交人时写进 thread 的作者名。 */
+export const OWNER_REPLY_AUTHOR = '负责人';
 
 export class FeedbackChangedError extends Error {}
 

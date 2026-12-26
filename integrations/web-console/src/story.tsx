@@ -1,7 +1,8 @@
 import { For, Show } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import { about, clock, money, span } from './state'
 import { Markdown } from './markdown'
-import type { Delivery, Entry } from './types'
+import type { Delivery, Entry, SayChannel, SayFrom } from './types'
 import { Icon } from './ui'
 
 type Of<K extends Entry['kind']> = Extract<Entry, { kind: K }>
@@ -47,34 +48,56 @@ const Judge = (props: { entry: Of<'judge'> }) => (
   </details>
 )
 
+const speaker = (from: SayFrom, name: string) => from === 'owner' ? '负责人' : from === 'ai' ? 'AI' : name;
+const channelName = (from: SayFrom, channel: SayChannel) =>
+  from === 'reporter' ? '提交人'
+    : channel === 'thread' ? (from === 'shipbox' ? '自动回复提交人' : '回复提交人')
+      : channel === 'note' ? '补充说明 · 仅负责人可见'
+        : channel === 'discuss' ? '问 AI · 仅负责人可见'
+          : '仅负责人可见';
+
+/** 一条对话记录：说话的人、这句话给谁看，都不靠左右位置表示。 */
+export function Message(props: { from: SayFrom; channel: SayChannel; name?: string; at?: number; files?: string[]; children: JSX.Element }) {
+  return (
+    <article class="msg" data-from={props.from} data-channel={props.channel}>
+      <span class="avatar"><Icon name={props.from === 'shipbox' ? 'box' : props.from === 'ai' ? 'bulb' : 'user'} size={14} /></span>
+      <div class="body">
+        <header>
+          <strong>{speaker(props.from, props.name ?? '')}</strong>
+          <span class="channel">{channelName(props.from, props.channel)}</span>
+          <Show when={props.at}><time>{clock(props.at!)}</time></Show>
+        </header>
+        <div class="bubble">{props.children}</div>
+        <Show when={props.files?.length}><For each={props.files!} keyed={false}>{(f) => <span class="file"><Icon name="file" size={14} />{f()}</span>}</For></Show>
+      </div>
+    </article>
+  )
+}
+
 /** 负责人与 AI 的只读问答，仅负责人可见。 */
 export function Discuss(props: { entry: { at: number; question: string; answer: string; model?: string; cost?: number } }) {
   const e = () => props.entry
   const meta = () => [e().cost !== undefined && about(e().cost!), e().model].filter(Boolean).join(' · ')
   return (
     <div class="discuss">
-      <div class="say ask">
-        <small>问 AI · 仅负责人可见 · {clock(e().at)}</small>
-        <p>{e().question}</p>
-      </div>
-      <div class="discuss-answer">
+      <Message from="owner" channel="discuss" name="负责人" at={e().at}><p>{e().question}</p></Message>
+      <Message from="ai" channel="answer" name="AI">
         <Markdown text={e().answer} />
         <Show when={meta()}><small>{meta()}</small></Show>
-      </div>
+      </Message>
     </div>
   )
 }
 
 export const PendingDiscuss = (props: { question: string; at: number }) => (
   <div class="discuss">
-    <div class="say ask">
-      <small>问 AI · 仅负责人可见 · {clock(props.at)}</small>
-      <p>{props.question}</p>
-    </div>
-    <div class="discuss-answer thinking" role="status">
-      <i class="spin" />
-      <span>AI 正在查看代码</span>
-    </div>
+    <Message from="owner" channel="discuss" name="负责人" at={props.at}><p>{props.question}</p></Message>
+    <Message from="ai" channel="answer" name="AI">
+      <div class="thinking" role="status">
+        <i class="spin" />
+        <span>AI 正在查看代码</span>
+      </div>
+    </Message>
   </div>
 )
 
@@ -88,7 +111,7 @@ export function Story(props: { entries: Entry[]; pending?: { question: string; a
         {(e, i) => (
           <>
             <Show when={e().kind === 'say' && (e() as Of<'say'>)}>
-              {(m) => <div class={['say', m().from]}><small>{m().name} · {clock(m().at)}</small><p>{m().text}</p><For each={m().files} keyed={false}>{(f) => <span class="file"><Icon name="file" size={14} />{f()}</span>}</For></div>}
+              {(m) => <Message from={m().from} channel={m().channel} name={m().name} at={m().at} files={m().files}><p>{m().text}</p></Message>}
             </Show>
             <Show when={e().kind === 'discuss' && (e() as Of<'discuss'>)}>{(m) => <Discuss entry={m()} />}</Show>
             <Show when={e().kind === 'judge' && (e() as Of<'judge'>)}>{(m) => <Judge entry={m()} />}</Show>

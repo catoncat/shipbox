@@ -125,8 +125,8 @@ export async function act(id: string, name: WorkOrderAction, text = '', files: F
   const reply = name === 'reply' ? [id, text, ...files.map(identity)].join('\n') : '';
   if (reply && !sending.has(reply)) sending.set(reply, crypto.randomUUID());
   const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));
-  // 补充说明只有负责人能看，附件留在运行 Shipbox 的电脑上，不进收件箱。
-  const assetIds = await upload(files, name === 'note' ? `${order(id)}/note-assets` : '/api/assets', workOrder.appId);
+  // 补充说明和问 AI 只有负责人能看，附件留在运行 Shipbox 的电脑上，不进收件箱。
+  const assetIds = await upload(files, name === 'note' || name === 'discuss' ? `${order(id)}/note-assets` : '/api/assets', workOrder.appId);
   const result = await post<{ message?: string; dispatched?: boolean; startsAfterRestart?: boolean; workOrder?: { resolutionKind?: ResolutionKind | null } }>(info.path, { ...info.body, ...input, ...(assetIds.length ? { assetIds } : {}) }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
   sending.delete(reply);
   if (name === 'ship') return resolutionOf(result.workOrder?.resolutionKind);

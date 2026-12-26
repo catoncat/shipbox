@@ -102,6 +102,7 @@ export function initStoreSchema(db: Database): void {
     ['work_orders', WORK_ORDER_MIGRATION_COLUMNS],
     ['work_order_threads', [['last_message_id', 'TEXT']]],
     ['work_order_events', [['run_id', 'TEXT'], ['resolution_kind', 'TEXT']]],
+    ['work_order_discussions', [['files_json', 'TEXT']]],
   ] as const) {
     const existing = new Set(db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map(c => c.name));
     for (const [col, sqlType] of columns) {

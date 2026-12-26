@@ -268,6 +268,7 @@ export interface ProcessedEventRecord extends Omit<ProcessedEventInput, 'process
 
 export interface PendingWorkOrderDiscussion {
   readonly question: string;
+  readonly files?: readonly string[];
   readonly startedAt: string;
 }
 
@@ -275,6 +276,8 @@ export interface WorkOrderDiscussion {
   readonly id: number;
   readonly workOrderId: string;
   readonly question: string;
+  /** Paths on this computer, like the files of a note. */
+  readonly files?: readonly string[];
   readonly answer: string;
   readonly model: string | null;
   readonly accountSlot: number | null;

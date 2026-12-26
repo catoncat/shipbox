@@ -175,6 +175,30 @@ test('coordinating parent is not claimed by workers or demoted by the reconciler
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a split parent closes and answers the reporter only when every child is live', async () => {
+  for (const [last, allowAutoShip, note, closes] of [
+    ['deployed', true, false, true], ['merged_only', true, false, false], ['deployed', false, false, false], ['deployed', true, true, false],
+  ] as const) {
+    using store = new TestStore();
+    const parent = seedParent(store);
+    proposeSplit(store, { workOrderId: parent.id, plan: plan([spawnItem('a'), spawnItem('b')]) });
+    const { children } = applySplit(store, { workOrderId: parent.id, expectedPlanHash: savedHash(store, parent.id) });
+    const reconciler = new DaemonReconciler({ store, inbox: null, homeDir: os.tmpdir(), logger: silentLogger, allowAutoShip: () => allowAutoShip });
+    const ship = (index: number, resolutionKind: 'deployed' | 'merged_only') => transitionWorkOrder(store, {
+      id: children[index]!.id, appId: parent.appId, title: children[index]!.title, track: 'B', status: 'shipped', resolutionKind,
+      workerSummary: `内部细节\nUSER_SUMMARY: 结果 ${index}`,
+    });
+    ship(0, 'deployed');
+    expect(await reconciler.concludeSplitParents()).toBe(0);
+    ship(1, last);
+    if (note) store.operatorNotes.add(parent.id, '再改一下', new Date().toISOString());
+    expect(await reconciler.concludeSplitParents()).toBe(closes ? 1 : 0);
+    expect(store.getWorkOrder(parent.id)!.status).toBe(closes ? 'shipped' : 'ready_review');
+    expect(store.listOutbox().map(row => [row.threadId, row.payload.status, row.payload.resolutionNote]))
+      .toEqual(closes ? [['fb_parent', 'resolved', '结果 0\n结果 1']] : []);
+  }
+});
+
 test('rollback removes children and split-created requirements but refuses after a child ships', async () => {
   using store = new TestStore();
   const parent = seedParent(store);

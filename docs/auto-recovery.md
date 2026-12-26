@@ -24,6 +24,7 @@ A worker settles what a request leaves open and says what it chose. It stops for
 | Daemon stopped | Continue in the same worktree. A new session reads what is already there | 8 |
 | Any other worker failure | Continue twice, then one rebuild | 3 |
 | The deployment command failed | A network error or a held lock is retried. An unknown failure is retried once, then a worker reads the output | 8, or 1 |
+| Another deployment held the lock after the push | The command stopped before it reached the target. Wait for the lock and run it again | As above |
 | Deployment interrupted or its result unknown | Run `deploymentCheckCommand`. Record the delivery if the new version is live. Otherwise see [publishing twice](#side-effects-and-guards) | 4 checks, 1 publish |
 | Deployment unknown and no `deploymentCheckCommand` | Stop. Nothing can prove which version is live | 0 |
 | The environment refuses (permission, disk) | Stop | 0 |

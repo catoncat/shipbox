@@ -214,7 +214,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       return p.mode === 'acp-triage' && p.triage.enabled && p.triage.intakeMode === 'live' && p.triage.autoReplyNeedsInfo;
     },
     ...local, inbox, appId, onIncident, isWorkerActive, resumeQueuedWorkOrder, currentGuiSessionId: guiSessionId,
-    resolveRepoRoot, resolveDeploymentCheck,
+    resolveRepoRoot, resolveDeploymentCheck, allowAutoShip: app => resolvePolicy(app).dispatch.allowAutoShip,
     listCloudFeedback: filter => listCloudFeedback({ ...filter, source: 'all' }),
   });
 

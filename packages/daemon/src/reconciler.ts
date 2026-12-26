@@ -9,6 +9,7 @@ import type { CloudFeedbackDetailLite, CloudFeedbackFilter, CloudFeedbackSummary
 import type { FeedbackDetail } from './triage-prompt';
 import type { InboxAdminClient } from './inbox-client';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
+import { extractUserFacingResolutionNote } from './ship-command';
 import { dropSupersededRefs } from './recovery-rebuild';
 import { handoffProbe, resolveHandoffHost } from './handoff-host';
 import { isHandoffRef, latestHandoffOwnerRef, type HandoffHost } from './handoff-window';
@@ -107,6 +108,7 @@ export interface DaemonReconcilerOptions {
   readonly store: DaemonStoreApi; readonly inbox: InboxAdminClient | null; readonly homeDir: string;
   readonly appId?: string; readonly resolveRepoRoot?: (appId: string) => string | null;
   readonly resolveDeploymentCheck?: (appId: string) => string | null;
+  readonly allowAutoShip?: (appId: string) => boolean;
   readonly listCloudFeedback?: (filter?: CloudFeedbackFilter) => Promise<readonly CloudState[]>;
   readonly rexBin?: string | null; readonly rexGraceMs?: number; readonly handoffHost?: HandoffHost | null;
   readonly execCmd?: ExecCmdFn; readonly logger?: DaemonLogger; readonly nowFn?: () => number;
@@ -495,6 +497,30 @@ export class DaemonReconciler {
     });
   }
 
+  /** Every child is live, so the parent has nothing left to review. A dropped or undeployed child still needs a person. */
+  async concludeSplitParents(): Promise<number> {
+    const { store, appId, inbox, logger, nowFn, onIncident } = this.opts;
+    let concluded = 0;
+    for (const wo of store.listWorkOrders(appId ? { appId, status: 'ready_review' } : { status: 'ready_review' })) {
+      if (wo.coordinationReason !== 'completion_ready' || wo.manualControl || wo.activeRunId || !this.opts.allowAutoShip?.(wo.appId)) continue;
+      const children = store.listChildWorkOrders(wo.id);
+      if (!children.length || children.some(child => child.status !== 'shipped' || child.resolutionKind !== 'deployed')) continue;
+      if (store.operatorNotes.pending(wo.id).length) continue;
+      const resolutionNote = children.map(child => extractUserFacingResolutionNote(child.workerSummary, child.title, true)).join('\n');
+      try {
+        await closeWorkOrderAndSyncCloud({
+          store, inbox, logger, nowFn, onIncident, flushNow: Boolean(inbox),
+          workOrder: wo, status: 'shipped', resolutionKind: 'deployed', workerSummary: `USER_SUMMARY: ${resolutionNote}`,
+          updateStatusPayload: { status: 'resolved', resolutionNote },
+        });
+        concluded++;
+      } catch (error) {
+        logger?.warn('Could not close a split parent', { workOrderId: wo.id, error: errMsg(error) });
+      }
+    }
+    return concluded;
+  }
+
   async reconcileOnce(): Promise<ReconcileCycleResult> {
     if (this.running) return { outbox: { processed: 0, delivered: 0, retried: 0, dead: 0 }, cloudConverged: 0, rexConverged: 0, worktreesCleaned: 0, costsSynced: 0 };
     this.running = true;
@@ -503,6 +529,7 @@ export class DaemonReconciler {
       const cloudConverged = await this.reconcileCloudClosedStatus();
       const rexConverged = await this.reconcileRexWorkOrders();
       const orphanedWorkersDemoted = await this.reconcileOrphanedWorkers();
+      await this.concludeSplitParents();
       const worktreesCleaned = await this.reconcileClosedWorktrees();
       const costsSynced = await this.reconcileWorkerCosts();
       await this.opts.followIntake?.();

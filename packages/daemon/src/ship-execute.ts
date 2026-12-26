@@ -1,7 +1,7 @@
 import type { DeliveryAttempt } from './delivery-attempt';
 import { readDeliveryGit } from './delivery-git';
 import { newDeploymentReceipt, type deploymentToReconcile, observeDeployment, type DeploymentReceipt, unlandedReceipt } from './deployment-receipt';
-import { isNonFastForwardOutput } from './deploy-classifier';
+import { detectDeployLockContention, isNonFastForwardOutput } from './deploy-classifier';
 import type { ShipWorkOrderOptions } from './ship';
 import { resolveShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
 import { changedBranch, onMainline, type Checkout, type ShipPlan } from './ship-main';
@@ -85,7 +85,10 @@ export async function executeShip(
       const detail = !landed ? '合入提交未确认落到主分支'
         : match === 'reverted' ? `目标运行 ${observedSha!.slice(0, 7)}，但合入提交 ${receipt.head.slice(0, 7)} 的改动已被回退`
         : match === 'overwritten' ? `目标运行 ${observedSha!.slice(0, 7)}，但合入提交 ${receipt.head.slice(0, 7)} 的改动已被后续提交改写`
-        : observedSha ? `目标仍报告 ${observedSha.slice(0, 7)}` : '目标版本不可读取';
+        : !observedSha ? '目标版本不可读取'
+        : origin && !await repo.contains(observedSha, `refs/remotes/origin/${main}`)
+          ? `目标运行的 ${observedSha.slice(0, 7)} 不在 origin/${main} 上，直接发布会覆盖它。请先把它合入 origin/${main} 再上线`
+        : `目标仍报告 ${observedSha.slice(0, 7)}`;
       throw unknown(receipt.head, `${detail}。保留现场，下次只核对目标版本。`, receipt.outputTail);
     }
     await checkCandidate();
@@ -213,6 +216,14 @@ export async function executeShip(
           const unpushedFailure = res.exitCode !== 0 && Boolean(origin) && !pushed
             && !(republished && previousLanded)
             && Boolean(observedSha) && observedSha !== head && !await git.contains(head, observedSha!);
+          // Another deployment held the lock, so this command stopped before it touched the target. Wait and run it again.
+          const lockedOut = res.exitCode !== 0 && landed && detectDeployLockContention(tail)
+            && Boolean(observedSha) && !await git.contains(head, observedSha!);
+          if (lockedOut) {
+            attempt.save({ deployed: false, receipt: `head=${head} | exitCode=${res.exitCode}\n${tail}` });
+            assertOwner();
+            return { exitCode: res.exitCode, outputTail: tail };
+          }
           if (!unpushedFailure) {
             confirmed = await confirmDeployment(probe, withExit, landed, isolated, observedSha);
             return { exitCode: 0, outputTail: tail };

@@ -485,6 +485,7 @@ test('an interrupted publish is repeated once, and only while the live version p
   // Another line of history is live: somebody published something else.
   live = f.git(f.repoRoot, 'commit-tree', '-m', 'elsewhere', `${f.base}^{tree}`);
   expect(await check(true)).toBe('deployment_unknown');
+  expect(current.workerError).toContain(`${live.slice(0, 7)} 不在 origin/main 上`);
   // The change was taken back on main.
   live = f.base;
   const merged = f.git(f.repoRoot, 'rev-parse', 'HEAD');
@@ -511,6 +512,34 @@ test('an interrupted publish is repeated once, and only while the live version p
   publishes = 0;
   await shipWorkOrder({ ...accepted, workOrder: first.workOrder, trigger: 'recover', republish: true });
   expect(publishes).toBe(0);
+});
+
+test('a publish that another deployment locked out after its push waits for the lock and runs again', async () => {
+  const f = fixture('origin');
+  let live = f.base;
+  let held = true;
+  let publishes = 0;
+  const execCmd: ExecCmdFn = async (cmd, args, opts) => {
+    if (cmd === fakeDeploymentProbe) return { exitCode: 0, stdout: live, stderr: '' };
+    if (cmd !== 'sh') return f.execCmd(cmd, args, opts);
+    publishes++;
+    await f.execCmd(cmd, args, opts);
+    if (held) return { exitCode: 1, stdout: '', stderr: 'deploy lock already held by pid 89550 (lock=/tmp/app-deploy.lock)' };
+    live = f.git(f.origin, 'rev-parse', 'main');
+    return { exitCode: 0, stdout: '', stderr: '' };
+  };
+  const opts = { ...f.options, execCmd, shipCommand: 'git push origin main', deploymentCheckCommand: fakeDeploymentProbe };
+  const timing = (release: boolean) => ({
+    maxLockWaitMs: 10, checkPidAlive: () => true, checkLockExists: () => held,
+    sleep: async () => { if (release) held = false; },
+  });
+  const locked = await shipWorkOrder({ ...opts, deployRecoveryTiming: timing(false) });
+  expect(locked).toMatchObject({ code: 'deploy_failed', merged: true, deployed: false });
+  expect(locked.message).toContain('并发部署锁占用');
+  expect(publishes).toBe(1);
+  const shipped = await shipWorkOrder({ ...opts, workOrder: locked.workOrder, trigger: 'recover', deployRecoveryTiming: timing(true) });
+  expect(shipped).toMatchObject({ code: 'shipped', deployed: true });
+  expect(publishes).toBe(3);
 });
 
 test('an uncertain interrupted publish cannot be replayed by removing the configured probe', async () => {

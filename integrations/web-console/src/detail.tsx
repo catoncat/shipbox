@@ -39,7 +39,7 @@ function Now(props: { order: Order }) {
   /** 待确认的工单先回答问题，其他操作收在菜单里。 */
   const asks = () => props.order.gate === 'owner'
   /** 没有异常但需要处理的工单，主要操作是什么。 */
-  const next = createMemo((): WorkOrderAction | undefined => { const name = ({ held: (props.order.advised ? ['note'] as const : asks() ? ['split', 'run'] as const : ['ship', 'run', 'triage'] as const).find((name) => props.order.can.includes(name)), later: 'run' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]; return name && props.order.can.includes(name) ? name : undefined })
+  const next = createMemo((): WorkOrderAction | undefined => { const name = ({ held: (props.order.advised ? ['note'] as const : asks() ? ['split', 'run'] as const : ['ship', 'run', props.order.gate === 'merge' ? 'close' : 'triage'] as const).find((name) => props.order.can.includes(name)), later: 'run' as const, hand: 'handback' as const } as Partial<Record<Order['state'], WorkOrderAction>>)[props.order.state]; return name && props.order.can.includes(name) ? name : undefined })
   return (
     <section class={['now', toneOf(props.order)]}>
       <Show when={fault()} fallback={<>

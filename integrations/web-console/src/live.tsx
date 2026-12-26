@@ -58,7 +58,8 @@ export function Resume(props: { fault: Fault; class: string }) {
   const f = () => props.fault
   const busy = () => f().state === 'trying' || f().state === 'resuming'
   const name = () => (f().state === 'trying' ? '重试中' : f().state === 'resuming' ? '等待执行' : f().state === 'waiting' ? '立即重试' : f().orders.length - f().apart.length > 1 ? '全部恢复' : '恢复')
-  return <button type="button" class={busy() ? 'plain' : props.class} disabled={busy() || stuck(f())} onClick={() => c.recover(f())}>{name()}</button>
+  // 每个工单都不能一起恢复时，原因已经写在旁边，不再放一个点不了的按钮。
+  return <Show when={!stuck(f())}><button type="button" class={busy() ? 'plain' : props.class} disabled={busy()} onClick={() => c.recover(f())}>{name()}</button></Show>
 }
 
 /** 数量跟在标题后面，右侧只放按钮，每行有没有按钮都对得齐。 */

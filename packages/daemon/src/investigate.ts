@@ -267,7 +267,7 @@ function buildDiscussPrompt(
     lines.push(
       '',
       `反馈线程：${feedback.id} | 路由：${feedback.route || '/'} | 提交人：${feedback.author || 'unknown'}`,
-      ...formatFeedbackConversationLines(feedback, { maxMessages: 12, maxBodyChars: 900, header: '原始反馈对话' }),
+      ...formatFeedbackConversationLines(feedback, '原始反馈对话'),
       ...formatFeedbackAttachmentsLines(feedback),
     );
   }

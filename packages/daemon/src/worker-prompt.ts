@@ -176,10 +176,6 @@ export function buildWorkerPrompt(opts: {
   const clustered = wo.threadIds.length > 1;
   const researchBrief = formatResearchBriefContext(wo.workerSummary, 1400);
   const previous = !researchBrief && operatorPrompt && wo.workerSummary?.split(/\n(?:git status:|workerCostCny:)/i)[0]?.trim().slice(0, 900);
-  const compactMessages = !clustered && Boolean(wo.triageSummary) && Boolean(wo.acceptance);
-  const messages = formatFeedbackConversationLines(feedback, compactMessages
-    ? { maxMessages: 4, maxBodyChars: 400, header: 'recentMessages:' }
-    : { maxMessages: 12, maxBodyChars: 500, header: 'conversationMessages:' });
   const needDownload = opts.hasNonInlineAttachments || (attachments.length && !imageManifestLines);
 
   return [
@@ -193,7 +189,7 @@ export function buildWorkerPrompt(opts: {
     wo.triageSummary && wo.triageSummary !== wo.triageReason && 'triageSummary: ' + wo.triageSummary.slice(0, MAX_BRIEF_CHARS),
     wo.acceptance && 'acceptance: ' + wo.acceptance,
     clustered && 'Verify every linked acceptance condition. All reporters receive one resolution. Omit personal details and thread IDs.',
-    ...messages, ...attachments,
+    ...formatFeedbackConversationLines(feedback, 'conversationMessages:'), ...attachments,
     ...(opts.linkedThreadsLines ?? []),
     existingWorkOrders,
     opts.fileHints?.length

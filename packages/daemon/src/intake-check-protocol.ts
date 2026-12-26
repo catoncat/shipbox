@@ -68,7 +68,7 @@ export function buildCheckPrompt({ order, feedback, error, openOrders, notes, ea
   const report = [
     ...error ? errorLines(error) : [
       `标题：${feedback?.title || order.title}`, feedback?.route && `页面：${feedback.route}`,
-      ...formatFeedbackConversationLines(feedback, { maxMessages: 10, maxBodyChars: 900, header: '对话：' }),
+      ...formatFeedbackConversationLines(feedback, '对话：'),
       ...formatFeedbackDiagnosticsLines(feedback), ...formatFeedbackAttachmentsLines(feedback),
     ],
   ].filter(Boolean).join('\n').slice(0, MAX_REPORT);

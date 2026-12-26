@@ -243,7 +243,7 @@ test('triage system/user prompts carry Track A economy examples, and no context.
     messages: [
       { id: 'm1', role: 'reporter', author: 'Alice', body: 'FIRST_REPRO_STEP_ORIGINAL', quickReplies: [], evidences: [], createdAt: '2026-12-19T00:00:00Z' },
       { id: 'm2', role: 'system', author: 'Ops', body: 'MIDDLE_REPLY_2', quickReplies: [], evidences: [], createdAt: '2026-12-19T00:01:00Z' },
-      { id: 'm3', role: 'reporter', author: 'Alice', body: 'MIDDLE_REPLY_3', quickReplies: [], evidences: [], createdAt: '2026-12-19T00:02:00Z' },
+      { id: 'm3', role: 'reporter', author: 'Alice', body: '补充口径。'.repeat(300) + 'END_OF_LONG_MIDDLE_REPLY', quickReplies: [], evidences: [], createdAt: '2026-12-19T00:02:00Z' },
       { id: 'm4', role: 'system', author: 'Ops', body: 'TAIL_4', quickReplies: [], evidences: [], createdAt: '2026-12-19T00:03:00Z' },
       { id: 'm5', role: 'reporter', author: 'Alice', body: 'TAIL_5', quickReplies: [], evidences: [], createdAt: '2026-12-19T00:04:00Z' },
       { id: 'm6', role: 'reporter', author: 'Alice', body: 'TAIL_6_LATEST', quickReplies: [], evidences: [], createdAt: '2026-12-19T00:05:00Z' },
@@ -263,6 +263,9 @@ test('triage system/user prompts carry Track A economy examples, and no context.
   expect(compactPrompt).toContain('splitItems: [{localKey');
   expect(compactPrompt).toContain('FIRST_REPRO_STEP_ORIGINAL');
   expect(compactPrompt).toContain('TAIL_6_LATEST');
+  // A requirement in the middle of a long conversation reaches both models whole.
+  const triagePrompt = buildTriageUserPrompt({ event: makeEvent(1), feedback: longFb, repoRoot: repoDir });
+  for (const prompt of [compactPrompt, triagePrompt]) expect(prompt).toContain('END_OF_LONG_MIDDLE_REPLY');
   expect(compactPrompt).not.toContain('Heavy-tier budget:');
 
   const heavyOrder = store.seed('heavyOrder', 'in_progress', {

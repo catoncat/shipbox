@@ -80,7 +80,7 @@ function evidenceTags(evidences: readonly FeedbackEvidenceRecord[] = [], body: s
   const tags = [];
   for (const { asset, kind, anchorLabel, note } of evidences) {
     const name = cleanOneLine(asset?.originalName || anchorLabel, 80) || (asset && `${asset.id}.${asset.ext}`);
-    const text = note && !body.includes(note) ? cleanOneLine(note, 240) : '';
+    const text = note && !body.includes(note) ? cleanOneLine(note, Infinity) : '';
     if (name || text) tags.push([name && `${kind} "${name}"`, text].filter(Boolean).join(' '));
   }
   return tags.length ? ` [附件: ${tags.join('; ')}]` : '';
@@ -96,29 +96,26 @@ export function formatReporterNoteBody(body: string, evidences?: readonly Feedba
 export function formatSecondaryThreadLines(threadId: string, feedback: FeedbackDetailRecord): string[] {
   const title = cleanOneLine(feedback.title, 120);
   const header = `- ${threadId}${title ? ` | ${title}` : ''}`;
-  const msgs = formatFeedbackConversationLines(feedback, { maxMessages: 4, maxBodyChars: 240, header: '  messages:' })
+  const msgs = formatFeedbackConversationLines(feedback, '  messages:')
     .map(line => (line.startsWith('  ') ? line : '  ' + line));
   const atts = formatFeedbackAttachmentsLines(feedback).map(line => '  ' + line);
   const hint = atts.length ? [`  (Use MCP feedback_get(id="${threadId}") to read secondary thread attachments if needed.)`] : [];
   return [header, ...msgs, ...atts, ...hint];
 }
 
+/** The whole conversation. A shortened one hides requirements, and the reporter has to repeat them. */
 export function formatFeedbackConversationLines(
   feedback: FeedbackDetailRecord | null | undefined,
-  opts: { maxMessages: number; maxBodyChars: number; header: string },
+  header: string,
 ): string[] {
   if (!feedback) return [];
   const initial = feedback.message;
-  const all = feedback.messages ?? [];
-  const msgs = all.length > opts.maxMessages && opts.maxMessages >= 2
-    ? [all[0]!, ...all.slice(-(opts.maxMessages - 1))]
-    : all.slice(-opts.maxMessages);
+  const msgs = feedback.messages ?? [];
   const lines = [];
-  if (initial && initial !== msgs[0]?.body) lines.push('message: ' + initial.slice(0, 1500));
-  if (msgs.length) lines.push(opts.header);
-  for (const [idx, m] of msgs.entries()) {
-    const cap = idx === 0 && all.length > opts.maxMessages ? Math.max(opts.maxBodyChars, 1000) : opts.maxBodyChars;
-    const body = m.body === initial ? initial.slice(0, 1500) : cleanOneLine(m.body, cap);
+  if (initial && initial !== msgs[0]?.body) lines.push('message: ' + initial);
+  if (msgs.length) lines.push(header);
+  for (const m of msgs) {
+    const body = m.body === initial ? initial : cleanOneLine(m.body, Infinity);
     lines.push(`- [${m.role}/${cleanOneLine(m.author, 60) || 'unknown'}] ${body}${evidenceTags(m.evidences, body)}`);
   }
   return lines;

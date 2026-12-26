@@ -127,7 +127,7 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
       [feedback?.route, feedback?.author, feedback?.contributors?.join(', '), feedback?.topic, feedback?.priority].filter(Boolean).join(' | '),
       cleanOneLine(feedback?.aiSummary, MAX_BRIEF_CHARS),
       workOrder.workerSummary && `已有分析：${cleanOneLine(workOrder.workerSummary, MAX_ANALYSIS_CHARS)}`,
-      ...formatFeedbackConversationLines(feedback, { maxMessages: 30, maxBodyChars: 500, header: '对话' }),
+      ...formatFeedbackConversationLines(feedback, '对话'),
       ...media?.manifestLines ?? formatFeedbackAttachmentsLines(feedback),
       ...digestContext(rows),
     ].filter(Boolean).join('\n');

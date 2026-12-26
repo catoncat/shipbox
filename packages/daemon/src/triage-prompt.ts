@@ -258,7 +258,7 @@ export function buildTriageUserPrompt(input: TriageUserPromptInput): string {
         ? resolution[existingWorkOrder.resolutionKind] : 'Historical closure. Deployment unknown.'));
     }
   }
-  lines.push(...formatFeedbackConversationLines(feedback, { maxMessages: 8, maxBodyChars: 300, header: 'recentMessages:' }));
+  lines.push(...formatFeedbackConversationLines(feedback, 'conversationMessages:'));
   lines.push(...imageManifestLines ?? formatFeedbackAttachmentsLines(feedback));
   lines.push(...(input.diagnostics ?? formatFeedbackDiagnosticsLines(feedback)));
   if (workOrderContext) lines.push(workOrderContext);

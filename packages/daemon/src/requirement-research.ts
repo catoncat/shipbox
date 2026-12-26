@@ -106,7 +106,7 @@ export function buildRequirementResearchPrompt(
     lines.push(
       '',
       `反馈线程：${feedback.id} | 路由：${feedback.route || '/'} | 提报人：${feedback.author || 'unknown'}`,
-      ...formatFeedbackConversationLines(feedback, { maxMessages: 16, maxBodyChars: 1200, header: '对话记录' }),
+      ...formatFeedbackConversationLines(feedback, '对话记录'),
       ...formatFeedbackAttachmentsLines(feedback),
     );
   }

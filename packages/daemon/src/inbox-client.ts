@@ -28,6 +28,7 @@ export interface InboxReplyInput {
   readonly reopen?: boolean;
   readonly confirmResolution?: boolean;
   readonly plan?: import('@shipbox/core').AppPlan;
+  readonly assetIds?: readonly string[];
   readonly body: string; readonly role?: 'agent' | 'system'; readonly author?: string;
   readonly status?: FeedbackStatus; readonly quickReplies?: readonly string[];
 }
@@ -62,6 +63,8 @@ export interface InboxAdminClient {
     readonly appId?: string; readonly limit?: number; readonly historyLimit?: number;
   }): Promise<RequirementsDigestResponse | null>;
 }
+const filesOf = (assetIds: readonly string[] = []) => assetIds.map(assetId => ({ kind: 'file', assetId }));
+
 export function createInboxAdminClient(baseUrl: string, adminToken: string, fetchImpl: typeof fetch = fetch): InboxAdminClient {
   const [root, token] = [baseUrl.trim().replace(/\/+$/, ''), adminToken.trim()];
   const authed = (endpoint: string, init: RequestInit = {}) => {
@@ -114,9 +117,9 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
         if (!await write(errorUrl(fingerprint), 'PATCH', patch)) throw new Error('Could not resolve error ' + fingerprint);
       },
     },
-    createFeedback: ({ assetIds = [], ...input }) => created('/v1/admin/feedback', {
+    createFeedback: ({ assetIds, ...input }) => created('/v1/admin/feedback', {
       body: JSON.stringify({
-        ...input, items: assetIds.map(assetId => ({ kind: 'file', assetId })), adminsOnly: true, context: { user: OWNER_REPLY_AUTHOR },
+        ...input, items: filesOf(assetIds), adminsOnly: true, context: { user: OWNER_REPLY_AUTHOR },
       }),
     }),
     uploadAsset: ({ appId, name, bytes }) => created('/v1/admin/assets?' + new URLSearchParams({ appId, name }), {
@@ -143,8 +146,8 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
     },
     downloadAssetBytes: (id, signal) => fetchBytes(`/v1/admin/assets/${encodeURIComponent(id)}`, signal),
     downloadScreenshotBytes: id => fetchBytes(url(id) + '/screenshot'),
-    replyFeedback: (id, { idempotencyKey, onReceipt, ...message }) =>
-      write(url(id) + '/messages', 'POST', { role: 'agent', author: DAEMON_REPLY_AUTHOR, ...message }, idempotencyKey, onReceipt),
+    replyFeedback: (id, { idempotencyKey, onReceipt, assetIds, ...message }) =>
+      write(url(id) + '/messages', 'POST', { role: 'agent', author: DAEMON_REPLY_AUTHOR, items: filesOf(assetIds), ...message }, idempotencyKey, onReceipt),
     updateFeedbackStatus: (id, patch) => write(url(id), 'PATCH', patch),
     getRequirementsDigest: async (opts = {}) => {
       try {

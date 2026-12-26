@@ -1,3 +1,4 @@
+import { noteText, type OperatorNote } from './operator-notes';
 import { researchDigest } from './research-context';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -85,7 +86,7 @@ const RESEARCH_INSTRUCTIONS = [
 export function buildRequirementResearchPrompt(
   wo: WorkOrderRecord,
   feedback: FeedbackDetail | null,
-  notes: readonly { readonly body: string; readonly createdAt: string }[],
+  notes: readonly Pick<OperatorNote, 'body' | 'createdAt' | 'files'>[],
   focusPrompt?: string | null,
 ): string {
   const lines = [
@@ -98,7 +99,7 @@ export function buildRequirementResearchPrompt(
   ].filter(Boolean);
 
   if (notes.length > 0) {
-    lines.push('', '负责人补充说明：', ...notes.slice(-5).map(n => `- [${n.createdAt.slice(0, 16)}] ${n.body}`));
+    lines.push('', '负责人补充说明：', ...notes.slice(-5).map(n => `- [${n.createdAt.slice(0, 16)}] ${noteText(n)}`));
   }
 
   if (feedback) {

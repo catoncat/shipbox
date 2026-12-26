@@ -177,6 +177,8 @@ function messagesOf(thread: CloudFeedbackDetailLite | null): Entry[] {
   });
 }
 
+const noteFiles = (n: OperatorNote) => (n.files ?? []).map(file => file.split('/').at(-1)!);
+
 function storyOf(r: OrderResponse): Entry[] {
   const { workOrder: wo } = r;
   const said = messagesOf(r.primaryThread);
@@ -185,7 +187,7 @@ function storyOf(r: OrderResponse): Entry[] {
   const judged = original(wo.triageSummary) || (unjudged(wo.triageReason) ? '' : original(wo.triageReason));
   const entries: Entry[] = [
     ...said,
-    ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: '负责人', text: n.body, files: [] })),
+    ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: '负责人', text: n.body, files: noteFiles(n) })),
     ...(r.discussions ?? []).map((d): Entry => ({
       at: ms(d.createdAt), kind: 'discuss', question: d.question, answer: d.answer,
       model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,
@@ -248,7 +250,7 @@ export const toLive = (t: WorkOrderActivityTimeline): Live => ({
 
 export const toNeedDetail = (r: OrderResponse, title: (id: string) => string | undefined): NeedDetail => ({
   id: 'id' in r.workOrder ? String(r.workOrder.id) : r.workOrder.workOrderId, shots: shotsOf(r),
-  notes: r.notes.filter(n => !n.deliveredAt).map(n => ({ id: n.id, text: n.body, at: ms(n.createdAt) })),
+  notes: r.notes.filter(n => !n.deliveredAt).map(n => ({ id: n.id, text: n.body, at: ms(n.createdAt), files: noteFiles(n) })),
   discussions: (r.discussions ?? []).map(d => ({ id: d.id, question: d.question, answer: d.answer, model: d.model ?? '', cost: d.costCny ?? undefined, at: ms(d.createdAt) })),
   pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
   quotes: [r.primaryThread, ...r.linkedThreads].flatMap(messagesOf).flatMap(e => e.kind === 'say' ? [{ name: e.name, at: e.at, text: e.text, files: e.files }] : []),

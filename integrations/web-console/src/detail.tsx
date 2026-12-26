@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import { OWNER_AUTHOR } from './adapt'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { Resume } from './live'
+import { AttachButton, AttachedList, createAttachments } from './attach'
 import { about, clock, menuFor, money, railOf, showRail, span, toneOf, until, useConsole, verbFor } from './state'
 import { stages, verbs } from './words'
 import { Gallery } from './shots'
@@ -196,7 +197,7 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
       ? 'discuss'
       : 'note'
   const [to, setTo] = createSignal<'discuss' | 'note' | 'reply'>(defaultTarget())
-  onSwitch(() => props.order.id, () => { setText(''); setTo(defaultTarget()) })
+  onSwitch(() => props.order.id, () => { setText(''); files.clear(); setTo(defaultTarget()) })
   const targets = () => [
     ...(canDiscuss() ? (['discuss'] as const) : []),
     'note' as const,
@@ -213,6 +214,10 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
       : t === 'note' ? (props.order.live ? '补充给进行中的 AI' : '交代 AI 开始处理')
         : '发送给提交人'
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
+  const files = createAttachments()
+  /** 问 AI 只读代码，看不到附件。 */
+  const unsendable = () => activeTo() === 'discuss' && files.list().length > 0
+  const why = () => files.refused() || (unsendable() ? '问 AI 不支持附件' : '')
   const hint = () => waitingAsk()
     ? 'AI 正在查看代码'
     : activeTo() === 'discuss'
@@ -221,10 +226,10 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
         ? `回复 ${props.order.person}`
         : props.order.state === 'done' ? '输入返工要求' : '补充说明'
   return (
-    <form class="composer" onSubmit={async (e) => {
+    <form class="composer" onDragOver={files.over} onDrop={files.drop} onPaste={files.paste} onSubmit={async (e) => {
       e.preventDefault()
       const body = text().trim()
-      if (!body || waitingAsk()) return
+      if (!body || waitingAsk() || unsendable()) return
       const { id } = props.order
       const target = activeTo()
       onFlush(() => setText(''))
@@ -234,8 +239,14 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
         return
       }
       // 等结果时可能已经换了一单，别把这句话放进另一单的输入框。
-      if (!(await c.run(id, target, body)) && props.order.id === id) setText(body)
+      const sent = files.take()
+      if (await c.run(id, target, body, sent.map((f) => f.file))) return files.free(sent)
+      if (props.order.id !== id) return files.free(sent)
+      setText(body)
+      files.restore(sent)
     }}>
+      <AttachedList of={files} />
+      <Show when={why()}><p class="danger" role="alert">{why()}</p></Show>
       <Show when={targets().length > 1}>
         <Menu label="发送对象" class="target" side="up" trigger={<>{targetLabel(activeTo())}<Icon name="updown" size={12} /></>}>
           <For each={targets()}>
@@ -244,7 +255,8 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
         </Menu>
       </Show>
       <input id="reply" autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      <button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>
+      <Show when={activeTo() !== 'discuss'}><AttachButton of={files} /></Show>
+      <button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk() || unsendable()}><Icon name="up" size={17} /></button>
     </form>
   )
 }

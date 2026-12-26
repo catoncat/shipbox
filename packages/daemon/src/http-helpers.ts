@@ -1,5 +1,5 @@
 import { errMsg, isPlainObject } from './env';
-import { REQUIREMENT_PRIORITIES, type FeedbackKind } from '@shipbox/core';
+import { MAX_ASSET_BYTES, REQUIREMENT_PRIORITIES, type FeedbackKind } from '@shipbox/core';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
@@ -10,6 +10,7 @@ import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServe
 import { buildWorkOrderHistory } from './work-order-history';
 import { extractConciseResolution } from './work-order-overview';
 import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
+import type { OperatorNote } from './operator-notes';
 import { workOrderStage } from './work-order-stage';
 import { isErrorOrder } from './intake-sources';
 import type { WorkOrderActionInfo, WorkOrderRecovery } from './client';
@@ -128,6 +129,14 @@ export async function readJsonObject(c: Context, allowEmpty = true, maxBytes = M
   try { parsed = JSON.parse(text); } catch { throw new HttpApiError(400, 'invalid_json', 'Request body must be valid JSON'); }
   if (!isPlainObject(parsed)) throw new HttpApiError(400, 'invalid_body', 'Request body must be a JSON object');
   return parsed;
+}
+
+/** Base64 in JSON, so the check that keeps other sites from posting here covers files too. */
+export async function readAsset(c: Context) {
+  const body = await readJsonObject(c, false, MAX_ASSET_BYTES * 1.4);
+  const name = optString(body.name, 'name'), data = optString(body.data, 'data');
+  if (!name || !data) throw new HttpApiError(400, 'invalid_asset', 'name and data are required');
+  return { appId: optString(body.appId, 'appId'), name, bytes: new Uint8Array(Buffer.from(data, 'base64')) };
 }
 
 export const optString = (raw: unknown, field: string): string | undefined => {
@@ -354,6 +363,13 @@ export function buildDetailShots(baseUrl: string, thread: CloudFeedbackDetailLit
   }
   return out;
 }
+
+export const buildNoteShots = (baseUrl: string, workOrderId: string, notes: readonly OperatorNote[]) => notes.flatMap(note => note.files ?? [])
+  .filter(file => IMAGE_SHOT_EXTS.has(file.split('.').at(-1)!.toLowerCase()))
+  .map((file, i) => ({
+    label: `补充说明图片 #${i + 1}`, note: null, route: null,
+    url: `${baseUrl}/api/work-orders/${encodeURIComponent(workOrderId)}/note-assets/${file.split('/').slice(-2).map(encodeURIComponent).join('/')}`,
+  }));
 
 export function buildProofShots(baseUrl: string, wo: WorkOrderRecord) {
   const proof = wo.proof;

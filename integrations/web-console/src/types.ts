@@ -140,7 +140,7 @@ export interface Need {
 export interface NeedDetail {
   id: string;
   /** 你补充过的，开工时一起交给 AI。 */
-  notes: { id: number; text: string; at: number }[];
+  notes: { id: number; text: string; at: number; files: string[] }[];
   discussions: { id: number; question: string; answer: string; model: string; cost?: number; at: number }[];
   pendingDiscussion?: { question: string; at: number };
   quotes: { name: string; at: number; text: string; files: string[] }[];

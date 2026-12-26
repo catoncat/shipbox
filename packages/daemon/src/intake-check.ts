@@ -7,7 +7,8 @@ import { errMsg } from './env';
 import { listErrorFamilies } from './error-families';
 import { defaultExecCmd } from './exec';
 import { AgentResponseFailureError, sumCostCny, type ExecutionResolverFn } from './execution';
-import { fetchThreadImageBlocks } from './feedback-media';
+import { cleanOneLine, fetchThreadImageBlocks } from './feedback-media';
+import { noteText } from './operator-notes';
 import type { InboxAdminClient } from './inbox-client';
 import {
   CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isOutage, planCheck, waitAfter,
@@ -244,7 +245,7 @@ export class IntakeCheck {
     const { store, inbox } = this.opts;
     const threadId = resolvePrimaryThreadId(order);
     const shared = {
-      order, notes: store.operatorNotes.list(order.id).slice(-5).map(note => note.body),
+      order, notes: store.operatorNotes.list(order.id).slice(-5).map(note => noteText({ ...note, body: cleanOneLine(note.body, 500) })),
       // An order that nobody has checked yet may turn out to be wrong, and would take this one with it.
       openOrders: store.listOpenWorkOrders(order.appId).filter(o => o.id !== order.id && isMergeableWorkOrder(o)
         && (o.triageRoute === 'auto_acp' || store.runs.list(o.id).length > 0)).slice(0, MAX_OPEN_ORDERS),

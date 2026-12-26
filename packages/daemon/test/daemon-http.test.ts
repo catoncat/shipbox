@@ -1,7 +1,10 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { adminToken, openInbox, origin } from '../../server/test/helpers';
+import { statSync } from 'node:fs';
+import { adminToken, appId, openInbox, origin } from '../../server/test/helpers';
 import type { CloudFeedbackSummaryLite, WorkerLiveProgress } from '../src/http-api';
 import { createInboxAdminClient } from '../src/inbox-client';
+import { toCloudFeedbackDetailLite } from '../src/reconciler';
+import { formatLiveNotes } from '../src/operator-notes';
 import type { DaemonLocalConfig } from '../src/types';
 import { createTestHarness, REAL_PNG_BYTES, runBin, SHIPBOX_BIN } from './helpers';
 import { controlApi, TestStore } from './worker-fixture';
@@ -321,6 +324,53 @@ test('retrying a delivered reply cannot close a reopened order or its linked thr
   expect(cloud.store.getFeedback(linked.id)?.status).toBe('open');
   expect((await send('send-2', first.data.messageId)).data).toMatchObject({ replayed: false, workOrder: { status: 'shipped' } });
   expect(cloud.store.getFeedback(id)?.messages).toHaveLength(3);
+});
+
+test('files of a reply reach the reporter, and files of a note stay on this computer', async () => {
+  using cloud = openInbox();
+  using store = new TestStore();
+  const [mia, stranger] = [cloud.reporter('mia'), cloud.reporter('other')];
+  const { id } = await cloud.create('Missing report', {}, mia);
+  for (const order of ['report', 'another']) store.seed(order, 'needs_human', { appId, threadIds: order === 'report' ? [id] : [] });
+  const inbox = createInboxAdminClient(origin, adminToken, ((url: string, init: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
+  using api = controlApi(store, {
+    homeDir: harness.makeTempDir('note files'), replyCloudFeedback: inbox.replyFeedback, uploadAsset: inbox.uploadAsset,
+    getCloudFeedback: async threadId => toCloudFeedbackDetailLite((await inbox.getFeedback(threadId))!),
+  });
+  const png = REAL_PNG_BYTES, data = Buffer.from(png).toString('base64');
+
+  const { assetId } = (await api.post('assets', { appId, name: '示例.png', data })).data;
+  const reply = () => api.request('work-orders/report/reply', 'POST', { body: 'See the example', assetIds: [assetId] }, { 'Idempotency-Key': 'once' });
+  expect((await reply()).status).toBe(200);
+  expect((await reply()).data).toMatchObject({ replayed: true });
+  const messages = cloud.store.getFeedback(id)!.messages!;
+  expect(messages).toHaveLength(2);
+  expect(messages[1]).toMatchObject({ role: 'agent', evidences: [{ kind: 'file', asset: { id: assetId, originalName: '示例.png' } }] });
+  const asset = `me/assets/${assetId}?appId=${appId}`;
+  expect([(await cloud.get(asset, mia)).status, (await cloud.get(asset, stranger)).status]).toEqual([200, 404]);
+
+  const upload = (name: string, content = data) => api.post('work-orders/report/note-assets', { name, data: content });
+  const saved = (await upload('../目标 "效果".png')).data.assetId as string;
+  expect((await upload('../目标 "效果".png')).data.assetId).toBe(saved);
+  expect(await upload('run.exe')).toMatchObject({ status: 400, data: { code: 'unsupported_file_type' } });
+  expect(await upload('fake.pdf')).toMatchObject({ status: 400, data: { code: 'invalid_asset_magic' } });
+  const note = (order: string, file: string) => api.post(`work-orders/${order}/notes`, { body: 'Make it look like this', dispatch: false, assetIds: [file] });
+  for (const [order, file] of [['another', saved], ['report', '../../daemon.json'], ['report', saved.slice(0, 13) + '..']] as const) {
+    expect(await note(order, file)).toMatchObject({ status: 400, data: { code: 'asset_not_found' } });
+  }
+  expect(store.operatorNotes.list('report')).toEqual([]);
+  expect((await note('report', saved)).status).toBe(200);
+
+  const [file] = store.operatorNotes.list('report')[0]!.files!;
+  expect(formatLiveNotes(store.operatorNotes.pending('report'))).toContain(`Make it look like this（附件在本机，先打开查看："${file}"）`);
+  expect(new Uint8Array(await Bun.file(file!).arrayBuffer())).toEqual(new Uint8Array(png));
+  expect(statSync(file!).mode & 0o077).toBe(0);
+  expect(cloud.store.getFeedback(id)!.messages).toHaveLength(2);
+  const shots = (await api.get('work-orders/report')).data.screenshotUrls as { url: string; label: string }[];
+  expect(shots.map(shot => shot.label)).toEqual(['上传图片 #1', '补充说明图片 #1']);
+  const served = await fetch(shots[1]!.url);
+  expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/png']);
+  expect((await fetch(shots[1]!.url.replace('/report/', '/another/'))).status).toBe(404);
 });
 
 test('inbox supports conditional ETag polling and trims archived prose without breaking search or detail', async () => {

@@ -424,6 +424,7 @@ export interface ParsedAdminReplyInput {
   readonly confirmResolution?: boolean;
   readonly plan?: import('./delivery').AppPlan;
   readonly body: string;
+  readonly items?: readonly FeedbackEvidenceInput[];
   readonly role: Exclude<MessageRole, 'reporter'>;
   readonly author: string;
   readonly status?: FeedbackStatus;
@@ -449,7 +450,7 @@ export function parseAdminReplyInput(rawBody: unknown): ParsedAdminReplyInput {
   const resolvedCommit = parseOptionalNullableText(body.resolvedCommit, 80);
   const releaseNoteId = parseOptionalNullableText(body.releaseNoteId, 120);
   return {
-    body: text, role, author, quickReplies,
+    items: parseEvidenceItems(body.items), body: text, role, author, quickReplies,
     ...(role === 'agent' && status === 'needs_info' && body.confirmResolution === true ? { confirmResolution: true } : {}),
     ...(role === 'agent' && status === 'needs_info' && body.plan ? { plan: parseAppPlan(body.plan) } : {}),
     ...(status !== undefined ? { status } : {}),

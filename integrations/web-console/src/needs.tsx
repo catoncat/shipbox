@@ -1,6 +1,7 @@
 import { createSignal, For, Loading, onFlush, Show } from 'solid-js'
 import { Gallery } from './shots'
 import { Discuss, Files, Message, PendingDiscuss } from './story'
+import { AttachButton, AttachedList, createAttachments } from './attach'
 import { clock, menuForNeed, money, since, useConsole } from './state'
 import { verbs } from './words'
 import { AppMenu, Create, SettingsButton } from './shell'
@@ -48,15 +49,19 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
   const isAsking = () => Boolean(c.askingFor(props.need.id) || (c.needDetail()?.id === props.need.id && c.needDetail()?.pendingDiscussion))
   const canDiscuss = () => Boolean(props.allowDiscuss && (props.need.can.includes('discuss') || isAsking()))
   const [to, setTo] = createSignal<'discuss' | 'note'>(canDiscuss() ? 'discuss' : 'note')
-  onSwitch(() => props.need.id, () => { setText(''); setTo(canDiscuss() ? 'discuss' : 'note') })
+  onSwitch(() => props.need.id, () => { setText(''); files.clear(); setTo(canDiscuss() ? 'discuss' : 'note') })
   const activeTo = () => (canDiscuss() ? to() : 'note')
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
+  const files = createAttachments()
+  /** 问 AI 只读代码，看不到附件。 */
+  const unsendable = () => activeTo() === 'discuss' && files.list().length > 0
+  const why = () => files.refused() || (unsendable() ? '问 AI 不支持附件' : '')
   const hint = () => (waitingAsk() ? 'AI 正在查看代码' : activeTo() === 'discuss' ? '问 AI 代码现状' : props.hint)
   return (
-    <form class="composer" onSubmit={async (e) => {
+    <form class="composer" onDragOver={files.over} onDrop={files.drop} onPaste={files.paste} onSubmit={async (e) => {
       e.preventDefault()
       const body = text().trim()
-      if (!body || waitingAsk()) return
+      if (!body || waitingAsk() || unsendable()) return
       const { id } = props.need
       const action = activeTo()
       onFlush(() => setText(''))
@@ -65,8 +70,14 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
         if (!(await c.ask(id, body)) && props.need.id === id) setText(body)
         return
       }
-      if (!(await c.run(id, action, body)) && props.need.id === id) setText(body)
+      const sent = files.take()
+      if (await c.run(id, action, body, sent.map((f) => f.file))) return files.free(sent)
+      if (props.need.id !== id) return files.free(sent)
+      setText(body)
+      files.restore(sent)
     }}>
+      <AttachedList of={files} />
+      <Show when={why()}><p class="danger" role="alert">{why()}</p></Show>
       <Show when={canDiscuss()}>
         <Menu label="发送对象" class="target" side="up" trigger={<>{activeTo() === 'discuss' ? '问 AI' : '补充说明'}<Icon name="updown" size={12} /></>}>
           <button type="button" class="item" data-close onClick={() => setTo('discuss')}><span>问 AI<small>只读代码，仅负责人可见</small></span><Show when={activeTo() === 'discuss'}><Icon name="check" size={16} /></Show></button>
@@ -74,8 +85,9 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
         </Menu>
       </Show>
       <input id={props.id} autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>}>
-        <button type="submit" class="primary" disabled={!text().trim() || waitingAsk()}>{props.button}</button>
+      <Show when={activeTo() !== 'discuss'}><AttachButton of={files} /></Show>
+      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk() || unsendable()}><Icon name="up" size={17} /></button>}>
+        <button type="submit" class="primary" disabled={!text().trim() || waitingAsk() || unsendable()}>{props.button}</button>
       </Show>
     </form>
   )
@@ -118,7 +130,7 @@ function Paper(props: { need: Need }) {
       <Loading on={n().id} fallback={<div class="empty slow">加载中</div>}>
         <Show when={detail()?.notes.length}>
           <section><h2>补充说明</h2><div class="talk">
-            <For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <Message from="owner" channel="note" name="负责人" at={x().at}><p>{x().text}</p></Message>}</For>
+            <For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <Message from="owner" channel="note" name="负责人" at={x().at} files={x().files}><p>{x().text}</p></Message>}</For>
           </div></section>
         </Show>
         <Show when={detail()?.discussions.length || c.askingFor(n().id) || detail()?.pendingDiscussion}>

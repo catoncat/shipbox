@@ -48,7 +48,7 @@ Browser credentials follow. Backend events use a separate signature.
 | `GET` | `/v1/admin/feedback/:id` | Get full feedback detail with messages, evidences, diagnostics, and anchors |
 | `PATCH` | `/v1/admin/feedback/:id` | Update status, `kind`, `topic`, `priority`, `aiSummary`, `relatedIds`, `resolutionNote`, `resolvedCommit`, `releaseNoteId` |
 | `POST` | `/v1/admin/feedback` | Create a thread without an ingest key or reporter. Takes the same body as `POST /v1/feedback`. A repeated `clientMessageId` returns the first thread. An unknown app returns `404 unknown_app` |
-| `POST` | `/v1/admin/feedback/:id/messages` | Post a reply (`role`, `body`, optional `status`, `quickReplies[]`, `resolvedCommit`, `releaseNoteId`). Send the same `Idempotency-Key` header on retries |
+| `POST` | `/v1/admin/feedback/:id/messages` | Post a reply (`role`, `body`, optional `items[]` with uploaded assets, `status`, `quickReplies[]`, `resolvedCommit`, `releaseNoteId`). Send the same `Idempotency-Key` header on retries |
 | `POST` | `/v1/admin/feedback/:id/review` | Accept an observation with `{"decision":"confirm"}` or dismiss it with `{"decision":"dismiss"}`. A conflicting decision returns HTTP 409 |
 | `GET` | `/v1/admin/feedback/:id/screenshot` | Download primary legacy screenshot binary |
 | `POST` | `/v1/admin/assets?appId=<id>&name=<file name>` | Upload an attachment as the raw request body, up to 5 MiB. Use its `asset.id` as an `assetId` in `items` |
@@ -128,7 +128,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/api/work-orders?app=<id>&status=<status>&bucket=<bucket>` | List local work orders. An unknown status or bucket returns `400` |
 | `GET` | `/api/work-orders/:id` | Detailed work order, its `actions`, `discussions`, screenshot URLs, rounds ledger, live progress, and cloud thread |
 | `GET` | `/api/work-orders/:id/activity` | Structured worker timeline (steps, milestones, subagents, changed files) |
-| `POST` | `/api/assets` | Upload an attachment with `{ appId, name, data }`, where `data` is base64 of up to 5 MiB. Pass the returned `assetId` to `POST /api/feedback` |
+| `POST` | `/api/assets` | Upload an attachment with `{ appId, name, data }`, where `data` is base64 of up to 5 MiB. Pass the returned `assetId` to `POST /api/feedback` or to a reply |
 | `GET` | `/api/assets/:assetId` | Proxy/cache asset image for local UI clients |
 | `GET` / `PATCH` | `/api/policy?app=<id>` | Inspect or update `~/.config/shipbox/daemon.json` policy (deep-merged & clamped) |
 | `POST` | `/api/sync-inbox` | Pull open cloud feedback into local daemon store (optional `{ autoTriage: true }`) |
@@ -136,12 +136,14 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `POST` | `/api/work-orders/:id/run-acp` | Start a worker. For `manualControl: true`, close the interactive session first and pass `{ "handback": true }` (CLI: `shipbox daemon run-acp <id> --handback`). Returns `409` if the takeover session is still open or unverifiable. |
 | `POST` | `/api/work-orders/:id/cancel` | Cancel a queued/in-progress worker |
 | `POST` | `/api/work-orders/:id/ship` | Check the chosen revision, merge it and run the configured delivery command. See `resolutionKind` for the outcome |
-| `POST` | `/api/work-orders/:id/reply` | Reply to the primary thread with `{ body, status?, quickReplies?, expectedMessageId? }`. Retry with the same `Idempotency-Key` header. Replays leave the current work order and linked threads untouched |
+| `POST` | `/api/work-orders/:id/reply` | Reply to the primary thread with `{ body, assetIds?, status?, quickReplies?, expectedMessageId? }`. Retry with the same `Idempotency-Key` header. Replays leave the current work order and linked threads untouched |
 | `POST` | `/api/work-orders/:id/status` | Transition local/cloud work-order status |
 | `POST` | `/api/work-orders/:id/attach-rex` | Stop the worker and take manual control until explicit handback or closure. Reading the activity timeline does not take control. |
 | `GET` | `/api/work-orders/:id/proof/:file` | Inspect internal capture evidence |
 | `GET` | `/api/feedback/:threadId/screenshot` | Retrieve a thread screenshot |
-| `POST` | `/api/work-orders/:id/notes` | Save an operator note and start or steer the worker when the order can run. Otherwise it stays `queued` and `message` says why |
+| `POST` | `/api/work-orders/:id/note-assets` | Save a file for a note with `{ name, data }`, where `data` is base64 of up to 5 MiB. It stays on this computer. Pass the returned `assetId` to `notes` |
+| `GET` | `/api/work-orders/:id/note-assets/:hash/:name` | Read a file of a saved note |
+| `POST` | `/api/work-orders/:id/notes` | Save an operator note from `{ body, assetIds? }` and start or steer the worker when the order can run. Otherwise it stays `queued` and `message` says why |
 | `POST` | `/api/work-orders/:id/discuss` | Ask a read-only question against the committed snapshot (`{ body, model? }`). Never modifies files, status or the cloud thread |
 | `POST` | `/api/work-orders/:id/kind` | Change work order type |
 | `POST` | `/api/work-orders/:id/digest` | Edit the requirement digest |

@@ -96,22 +96,6 @@ export function effect(name: WorkOrderAction): Partial<Order> | undefined {
   }
 }
 
-/** 同一条回复失败后再发，用同一个编号，提交人不会收到两遍。 */
-const sending = new Map<string, string>();
-/** 能不能做、发到哪里，都以守护进程当时给的为准。返回值代替默认提示。 */
-export async function act(id: string, name: WorkOrderAction, text = ''): Promise<string | undefined> {
-  const info = (await call<OrderResponse>(order(id))).actions.find(a => a.action === name);
-  if (!info) throw new Error('当前版本不支持此操作');
-  if (info.blocked) throw new Error(refusalOf(info.blocked));
-  const reply = name === 'reply' ? `${id}\n${text}` : '';
-  if (reply && !sending.has(reply)) sending.set(reply, crypto.randomUUID());
-  const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));
-  const result = await post<{ message?: string }>(info.path, { ...info.body, ...input }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
-  sending.delete(reply);
-  // 守护进程只在说明已保存、但工单暂时不能开始时才附带说明。
-  return result.message && name === 'note' ? '已保存，工单暂未开始' : undefined;
-}
-
 const base64 = (file: File) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
@@ -119,16 +103,41 @@ const base64 = (file: File) => new Promise<string>((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-/** 返回工单编号。分诊结束后，工单才会出现在列表里。 */
-export async function create(app: string, kind: 'feedback' | 'requirement', text: string, files: File[]): Promise<string> {
-  const draft = [app, kind, text, ...files.map(f => `${f.name} ${f.size} ${f.lastModified}`)].join('\n');
-  if (!sending.has(draft)) sending.set(draft, crypto.randomUUID());
-  const assetIds: string[] = [];
+const identity = (f: File) => `${f.name} ${f.size} ${f.lastModified}`;
+async function upload(files: File[], path: string, appId: string): Promise<string[]> {
+  const ids: string[] = [];
   for (const picked of files) {
     const { file } = await compressImageFileForUpload(picked);
     if (file.size > MAX_UPLOAD_BYTES) throw new Error(refusalOf({ code: 'asset_size_invalid', message: '' }));
-    assetIds.push((await post<{ assetId: string }>('/api/assets', { appId: app, name: file.name, data: await base64(file) })).assetId);
+    ids.push((await post<{ assetId: string }>(path, { appId, name: file.name, data: await base64(file) })).assetId);
   }
+  return ids;
+}
+
+/** 同一条回复失败后再发，用同一个编号，提交人不会收到两遍。 */
+const sending = new Map<string, string>();
+/** 能不能做、发到哪里，都以守护进程当时给的为准。返回值代替默认提示。 */
+export async function act(id: string, name: WorkOrderAction, text = '', files: File[] = []): Promise<string | undefined> {
+  const { workOrder, actions } = await call<OrderResponse>(order(id));
+  const info = actions.find(a => a.action === name);
+  if (!info) throw new Error('当前版本不支持此操作');
+  if (info.blocked) throw new Error(refusalOf(info.blocked));
+  const reply = name === 'reply' ? [id, text, ...files.map(identity)].join('\n') : '';
+  if (reply && !sending.has(reply)) sending.set(reply, crypto.randomUUID());
+  const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));
+  // 补充说明只有负责人能看，附件留在运行 Shipbox 的电脑上，不进收件箱。
+  const assetIds = await upload(files, name === 'note' ? `${order(id)}/note-assets` : '/api/assets', workOrder.appId);
+  const result = await post<{ message?: string }>(info.path, { ...info.body, ...input, ...(assetIds.length ? { assetIds } : {}) }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
+  sending.delete(reply);
+  // 守护进程只在说明已保存、但工单暂时不能开始时才附带说明。
+  return result.message && name === 'note' ? '已保存，工单暂未开始' : undefined;
+}
+
+/** 返回工单编号。分诊结束后，工单才会出现在列表里。 */
+export async function create(app: string, kind: 'feedback' | 'requirement', text: string, files: File[]): Promise<string> {
+  const draft = [app, kind, text, ...files.map(identity)].join('\n');
+  if (!sending.has(draft)) sending.set(draft, crypto.randomUUID());
+  const assetIds = await upload(files, '/api/assets', app);
   const { workOrderId } = await post<{ workOrderId: string }>('/api/feedback', { appId: app, kind, body: text, assetIds }, { 'Idempotency-Key': sending.get(draft)! });
   sending.delete(draft);
   return workOrderId;

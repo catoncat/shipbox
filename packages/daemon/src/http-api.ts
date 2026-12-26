@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { intakeEnabled } from './intake-step';
 import { registerWorkOrderActions } from './http-work-orders';
-import { isClosedFeedbackStatus, isUnconfirmedObservation, MAX_ASSET_BYTES, parseGlobalConfig, saveGlobalConfig, type GlobalShipboxConfig } from '@shipbox/core';
+import { isClosedFeedbackStatus, isUnconfirmedObservation, parseGlobalConfig, saveGlobalConfig, type GlobalShipboxConfig } from '@shipbox/core';
 import { ExecutionOwnershipError } from './work-order-transitions';
 import type { DeliveryPeople, FeedbackDiagnostics, FeedbackMessageRecord, FeedbackSummaryItem } from '@shipbox/core';
 import { Hono } from 'hono';
@@ -10,7 +10,7 @@ import { DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath
 import {
   HttpApiError, buildDetailShots, buildProofShots, countOrders, computeMetricsFromBatch, computeSingleWorkOrderHistory,
   accessGuard, assertRemotePolicyPatch, filterAndSortByBucket, isRemoteRequest, jsonWithEtag, loadBatchHistorySources, optBool, optString, optStringList, parseBucket, proxyBinary,
-  readJsonObject, serializeWorkOrder, toInboxItem,
+  buildNoteShots, readAsset, readJsonObject, serializeWorkOrder, toInboxItem,
 } from './http-helpers';
 import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery } from './client';
 import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from './work-order-eligibility';
@@ -417,7 +417,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       primaryThread, linkedThreads,
       splitChildren: deps.store.listChildWorkOrders(wo.id).map(withState),
       parentWorkOrder: parent && withState(parent),
-      screenshotUrls: [...feedbackShots, ...proofShots],
+      screenshotUrls: [...feedbackShots, ...buildNoteShots(baseUrl, wo.id, deps.store.operatorNotes.list(wo.id)), ...proofShots],
       proofScreenshots: proofShots,
     });
   });
@@ -439,13 +439,11 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   app.get('/api/feedback/:threadId/screenshot', c =>
     proxyBinary(c, deps.fetchCloudScreenshot, c.req.param('threadId'), 'Screenshot', deps.logger));
 
-  // Base64 in JSON, so the check that keeps other sites from posting here covers files too.
   app.post('/api/assets', async c => {
     if (!deps.uploadAsset) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
-    const body = await readJsonObject(c, false, MAX_ASSET_BYTES * 1.4);
-    const appId = optString(body.appId, 'appId'), name = optString(body.name, 'name'), data = optString(body.data, 'data');
-    if (!appId || !name || !data) throw new HttpApiError(400, 'invalid_asset', 'appId, name and data are required');
-    return c.json({ ok: true, assetId: await deps.uploadAsset({ appId, name, bytes: new Uint8Array(Buffer.from(data, 'base64')) }).catch(rejected) }, 201);
+    const { appId, name, bytes } = await readAsset(c);
+    if (!appId) throw new HttpApiError(400, 'invalid_asset', 'appId is required');
+    return c.json({ ok: true, assetId: await deps.uploadAsset({ appId, name, bytes }).catch(rejected) }, 201);
   });
 
   // The inbox event starts triage, like any other report.

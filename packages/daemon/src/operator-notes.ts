@@ -5,6 +5,10 @@
  * worker sidecar and the HTTP API (separate processes) share one queue.
  */
 import type { Database } from 'bun:sqlite';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { BoundaryValidationError, normalizeAssetExt, sanitizeOriginalFilename, verifyAssetBytes } from '@shipbox/core';
 
 export type OperatorNoteDelivery = 'live' | 'next_round';
 
@@ -12,6 +16,8 @@ export interface OperatorNote {
   readonly id: number;
   readonly workOrderId: string;
   readonly body: string;
+  /** Paths on this computer. Notes are private, so their files never reach the inbox. */
+  readonly files?: readonly string[];
   /** Reporter messages are evidence, never operator instructions. */
   readonly sourceThreadId?: string;
   readonly createdAt: string;
@@ -21,11 +27,12 @@ export interface OperatorNote {
 }
 
 interface NoteRow {
-  id: number; work_order_id: string; body: string; source_thread_id: string | null; created_at: string; delivered_at: string | null; delivery: string | null;
+  id: number; work_order_id: string; body: string; source_thread_id: string | null; created_at: string; delivered_at: string | null; delivery: string | null; files_json: string | null;
 }
 
 const toNote = (r: NoteRow): OperatorNote => ({
   id: r.id, workOrderId: r.work_order_id, body: r.body, createdAt: r.created_at, deliveredAt: r.delivered_at,
+  ...(r.files_json ? { files: JSON.parse(r.files_json) as string[] } : {}),
   ...(r.source_thread_id ? { sourceThreadId: r.source_thread_id } : {}),
   delivery: r.delivery === 'live' || r.delivery === 'next_round' ? r.delivery : null,
 });
@@ -46,15 +53,17 @@ export class OperatorNotesRepo {
       );
       CREATE INDEX IF NOT EXISTS idx_operator_notes_wo ON operator_notes (work_order_id, id);
     `);
-    if (!db.query("SELECT 1 FROM pragma_table_info('operator_notes') WHERE name = 'source_thread_id'").get()) {
-      db.exec('ALTER TABLE operator_notes ADD COLUMN source_thread_id TEXT');
+    for (const column of ['source_thread_id', 'files_json']) {
+      if (!db.query("SELECT 1 FROM pragma_table_info('operator_notes') WHERE name = ?").get(column)) {
+        db.exec(`ALTER TABLE operator_notes ADD COLUMN ${column} TEXT`);
+      }
     }
   }
 
-  add(workOrderId: string, body: string, nowIso = new Date().toISOString(), sourceThreadId?: string): OperatorNote {
-    const row = this.db.query<NoteRow, [string, string, string, string | null]>(
-      'INSERT INTO operator_notes (work_order_id, body, created_at, source_thread_id) VALUES (?, ?, ?, ?) RETURNING *',
-    ).get(workOrderId, body, nowIso, sourceThreadId ?? null)!;
+  add(workOrderId: string, body: string, nowIso = new Date().toISOString(), sourceThreadId?: string, files: readonly string[] = []): OperatorNote {
+    const row = this.db.query<NoteRow, [string, string, string, string | null, string | null]>(
+      'INSERT INTO operator_notes (work_order_id, body, created_at, source_thread_id, files_json) VALUES (?, ?, ?, ?, ?) RETURNING *',
+    ).get(workOrderId, body, nowIso, sourceThreadId ?? null, files.length ? JSON.stringify(files) : null)!;
     return toNote(row);
   }
 
@@ -90,7 +99,26 @@ export class OperatorNotesRepo {
   }
 }
 
-type NoteInput = Pick<OperatorNote, 'body' | 'sourceThreadId'>;
+type NoteInput = Pick<OperatorNote, 'body' | 'sourceThreadId' | 'files'>;
+
+/** What an agent reads. It opens the files itself, so this works for every runner and for a terminal. */
+export const noteText = ({ body, files }: Pick<OperatorNote, 'body' | 'files'>): string =>
+  body.trim() + (files?.length ? `（附件在本机，先打开查看：${files.map(file => `"${file}"`).join(' ')}）` : '');
+
+/** The hash keeps equal names apart and makes a repeated upload reuse the file. */
+export function saveNoteFile(homeDir: string, workOrderId: string, name: string, bytes: Uint8Array): string {
+  const ext = normalizeAssetExt(name.split('.').at(-1)!);
+  if (!ext) throw new BoundaryValidationError('unsupported_file_type', 'File type is not supported');
+  verifyAssetBytes(bytes, ext, 'attachment');
+  const id = createHash('sha256').update(bytes).digest('hex').slice(0, 12) + '/' + sanitizeOriginalFilename(name, ext).replace(/[\s"]+/g, '_');
+  const file = noteFilePath(homeDir, workOrderId, id);
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, bytes, { mode: 0o600 });
+  return id;
+}
+
+export const noteFilePath = (homeDir: string, workOrderId: string, id: string) =>
+  path.join(homeDir, '.local', 'state', 'shipbox', 'note-files', workOrderId, id);
 
 export function formatReporterNotes(notes: readonly NoteInput[]): string {
   const reports = notes.filter(n => n.sourceThreadId).map(n => ({ threadId: n.sourceThreadId, message: n.body }));
@@ -98,7 +126,7 @@ export function formatReporterNotes(notes: readonly NoteInput[]): string {
 }
 
 export function formatOperatorNotes(notes: readonly NoteInput[], live: boolean): string {
-  const lines = notes.filter(n => !n.sourceThreadId).map(n => `- ${n.body.trim()}`).join('\n');
+  const lines = notes.filter(n => !n.sourceThreadId).map(n => `- ${noteText(n)}`).join('\n');
   if (!lines) return '';
   return live
     ? `【运营者插话】以下是负责人刚补充的要求，请纳入当前任务：\n${lines}`

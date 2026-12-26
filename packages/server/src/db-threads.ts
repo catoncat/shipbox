@@ -561,6 +561,10 @@ export class ThreadRepo {
           clientMessageId ?? null, now,
         ],
       );
+      if (reply.items?.length) {
+        this.assets.assertAndLinkAssets(reply.items.flatMap(it => it.assetId ?? []), existing.app_id, null, existing.id);
+        this.insertEvidences(existing.id, messageId, reply.items, existing.route, existing.page_title, now);
+      }
 
       if (reply.plan) {
         this.db.run('INSERT INTO app_deliveries (thread_id,data) VALUES (?,?)',

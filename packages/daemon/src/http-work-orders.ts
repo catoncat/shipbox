@@ -1,12 +1,13 @@
 import type { DaemonHttpServerDeps } from './http-api';
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
-import { MAX_OPERATOR_NOTE_LEN } from './operator-notes';
-import { FEEDBACK_STATUSES, type FeedbackStatus, reporterNote } from '@shipbox/core';
+import { MAX_OPERATOR_NOTE_LEN, noteFilePath, noteText, saveNoteFile } from './operator-notes';
+import { BoundaryValidationError, FEEDBACK_STATUSES, type FeedbackStatus, mimeForAssetExt, normalizeAssetExt, reporterNote } from '@shipbox/core';
+import { statSync } from 'node:fs';
 import type { Context, Hono } from 'hono';
 import { errMsg, resolveHomeDir } from './env';
 import { verifyExternalCommitResolution } from './external-resolution';
 import {
-  assertUnblocked, HttpApiError, optBool, optString, optStringList, readJsonObject,
+  assertUnblocked, HttpApiError, optBool, optString, optStringList, readAsset, readJsonObject,
 } from './http-helpers';
 import { FeedbackChangedError, OWNER_REPLY_AUTHOR, type InboxAdminClient, type InboxStatusUpdateInput } from './inbox-client';
 import { isAgentRunnerKind } from './policy';
@@ -39,6 +40,7 @@ export function registerWorkOrderActions(
   actionContext: () => ActionContext,
 ): void {
   const { store } = deps;
+  const homeDir = deps.homeDir ?? resolveHomeDir();
   const request = async (c: Context, allowEmpty = true) => {
     const body = await readJsonObject(c, allowEmpty);
     return { body, wo: requireWorkOrder(c.req.param('id')!) };
@@ -101,16 +103,43 @@ export function registerWorkOrderActions(
     return c.json({ ok: true, started, workOrder });
   });
 
+  app.post('/api/work-orders/:id/note-assets', async c => {
+    const wo = requireWorkOrder(c.req.param('id'));
+    const { name, bytes } = await readAsset(c);
+    try {
+      return c.json({ ok: true, assetId: saveNoteFile(homeDir, wo.id, name, bytes) }, 201);
+    } catch (error) {
+      throw error instanceof BoundaryValidationError ? new HttpApiError(400, error.code, error.message) : error;
+    }
+  });
+
+  app.get('/api/work-orders/:id/note-assets/:hash/:name', async c => {
+    const { id, hash, name } = c.req.param();
+    const file = store.operatorNotes.list(id).flatMap(note => note.files ?? []).find(file => file.endsWith(`/${hash}/${name}`));
+    const ext = file && normalizeAssetExt(file.split('.').at(-1)!);
+    if (!ext || !await Bun.file(file).exists()) throw new HttpApiError(404, 'not_found', 'Note file not found');
+    return new Response(Bun.file(file), {
+      headers: { 'Content-Type': mimeForAssetExt(ext), 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' },
+    });
+  });
+
   // Operator note: delivered live into a running ACP worker or live Rex block, or auto-dispatches rework on idle feedback orders.
   app.post('/api/work-orders/:id/notes', async c => {
     const { wo, body: payload } = await request(c, false);
     const body = requiredBody(payload.body, 'invalid_note_body', MAX_OPERATOR_NOTE_LEN);
     const dispatch = optBool(payload.dispatch, 'dispatch');
-    const note = store.operatorNotes.add(wo.id, body);
+    const files = (optStringList(payload.assetIds, 'assetIds') ?? []).map(id => {
+      const file = noteFilePath(homeDir, wo.id, id);
+      if (!/^[0-9a-f]{12}\/[^/]+$/.test(id) || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
+        throw new HttpApiError(400, 'asset_not_found', 'Upload the file to this work order first');
+      }
+      return file;
+    });
+    const note = store.operatorNotes.add(wo.id, body, undefined, undefined, files);
     const queued = { ok: true, note, running: false, dispatched: false, delivery: 'queued', workOrder: wo };
     if (actionContext().workerActive(wo.id)) return c.json({ ...queued, running: true });
     if (wo.sessionRef?.startsWith('block:') && deps.onForwardOperatorNoteToRex) {
-      const forwarded = await deps.onForwardOperatorNoteToRex(wo.id, body).catch(err => {
+      const forwarded = await deps.onForwardOperatorNoteToRex(wo.id, noteText(note)).catch(err => {
         deps.logger?.warn('Failed forwarding operator note to live Rex block', { workOrderId: wo.id, error: errMsg(err) });
         return { delivered: false as const };
       });
@@ -247,6 +276,7 @@ export function registerWorkOrderActions(
     let receipt: { messageId?: string; replayed: boolean } = { replayed: false };
     const ok = await deps.replyCloudFeedback(threadId, {
       body: replyBody, author: OWNER_REPLY_AUTHOR, status: mapped?.cloud, quickReplies, resolutionNote, reopen, expectedMessageId, idempotencyKey,
+      assetIds: optStringList(payload.assetIds, 'assetIds'),
       onReceipt: idempotencyKey ? (messageId, replayed) => { receipt = { messageId, replayed }; } : undefined,
     }).catch(error => {
       if (error instanceof FeedbackChangedError) throw new HttpApiError(412, 'feedback_changed', error.message);
@@ -350,7 +380,7 @@ export function registerWorkOrderActions(
           repoRoot: deps.resolveRepoRoot?.(wo.appId) ?? null,
           resolvedCommit,
           deploymentCheckCommand: deps.resolveDeploymentCheck?.(wo.appId) ?? null,
-          homeDir: deps.homeDir ?? resolveHomeDir(),
+          homeDir,
           fallback: 'manual_closed',
         })
       : null;

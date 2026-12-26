@@ -423,9 +423,11 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .text .plain { height: 32px; } .lacks { background: var(--red-soft); } .lacks small { color: var(--red); }
 
 .detail footer { position: absolute; inset: auto 0 0; padding: 0 20px 16px; pointer-events: none; } .detail footer :is(form, button, .menu) { pointer-events: auto; }
-.composer { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 6px 0 16px; border-radius: 22px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); }
+.composer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 44px; padding: 0 6px 0 16px; border-radius: 22px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); }
 .composer:has(.target) { padding-left: 6px; }
-.composer input { flex: 1; align-self: stretch; }
+.composer input { flex: 1; min-width: 0; height: 44px; }
+.composer .attached { flex: 0 0 100%; padding: 12px 6px 0; } .composer > p { flex: 0 0 100%; padding: 6px 8px 0; font-size: var(--note); }
+.clip { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; color: var(--label-2); }
 .target { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px 0 12px; border-radius: 16px; background: var(--fill); font-weight: 600; white-space: nowrap; }
 .send { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--lead); color: var(--on); }
 .send:disabled { background: var(--fill); color: var(--label-2); }
@@ -563,8 +565,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .shots.pair { gap: 10px; }
   .facts { padding: 4px 16px; border-radius: 20px; background: var(--card); } .facts div { padding: 12px 0; }
   .detail footer { padding: 14px 16px var(--bottom); background: linear-gradient(#0000, var(--ground) 34%); }
-  .composer { height: 48px; border-radius: 24px; } .composer input, .text input { font-size: 16px; }
-  .send, .target { height: 36px; } .send { width: 36px; } .target { border-radius: 18px; }
+  .composer { min-height: 48px; border-radius: 24px; } .composer input { height: 48px; } .composer input, .text input { font-size: 16px; }
+  .send, .target, .clip { height: 36px; } .send, .clip { width: 36px; } .target { border-radius: 18px; }
   .viewer { width: 96vw; }
   .offline { top: auto; bottom: calc(var(--bottom) + 72px); width: calc(100% - 32px); animation-name: rise; } .offline p { flex: 1; } .offline .plain { display: none; }
 

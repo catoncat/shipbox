@@ -172,18 +172,18 @@ function createConsole() {
       reload()
     }
   }
-  const send = action(function* (id: string, name: WorkOrderAction, text?: string): Generator<Promise<string | undefined>, string | undefined, string | undefined> {
+  const send = action(function* (id: string, name: WorkOrderAction, text?: string, files?: File[]): Generator<Promise<string | undefined>, string | undefined, string | undefined> {
     setBoard((b) => {
       const order = b.orders.find((o) => o.id === id)
       if (order) Object.assign(order, api.effect(name))
     })
-    const told = yield api.act(id, name, text)
+    const told = yield api.act(id, name, text, files)
     void refresh(board)
     return told
   })
-  async function run(id: string, name: WorkOrderAction, text?: string) {
+  async function run(id: string, name: WorkOrderAction, text?: string, files?: File[]) {
     setBusy((b) => ({ ...b, [id]: name }))
-    const ok = await attempt(() => send(id, name, text), { text: verbs[name].said }, name === 'ship' ? '上线中' : slow.has(name) ? 'AI 处理中' : undefined)
+    const ok = await attempt(() => send(id, name, text, files), { text: verbs[name].said }, name === 'ship' ? '上线中' : slow.has(name) ? 'AI 处理中' : undefined)
     setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }

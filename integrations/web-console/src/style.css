@@ -194,8 +194,13 @@ h2 .more, .prose + .more { color: var(--tint); } .prose + .more { justify-self: 
 .bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px 8px; }
 .crumb { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label-2); }
 .crumb button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; color: var(--tint); }
-.detail > .scroll { padding: 4px 24px 90px; }
-.page { display: grid; gap: 28px 36px; padding-top: 20px; animation: appear 0.25s; }
+.bar .plain { height: 34px; padding-inline: 13px; }
+/* 状态和按钮固定在上面，处理记录自己滚动 */
+.top { display: grid; gap: 11px; flex: none; max-height: 62%; padding: 2px 24px 14px; overflow: hidden auto; scrollbar-width: thin; box-shadow: 0 0.5px var(--sep); }
+.top h1 { font-size: 19px; }
+.sum { margin-top: -7px; font-size: var(--note); color: var(--label-2); }
+.detail > .scroll { padding: 18px 24px 20px; }
+.detail .story { animation: appear 0.25s; }
 .meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .meters div { display: grid; grid-template-rows: auto auto 1fr; gap: 1px; padding-right: 14px; }
 .meters div + div { padding-left: 16px; box-shadow: inset 0.5px 0 var(--sep); }
@@ -227,11 +232,18 @@ section.now strong { font-size: 16px; }
 section.now p { line-height: 1.6; text-wrap: pretty; }
 section.now.wait { background: var(--amber-soft); } section.now.wait strong { color: var(--amber); }
 section.now.fail { background: var(--red-soft); } section.now.fail strong { color: var(--red); }
+section.now.run .plain { background: var(--press); }
 section.now.done strong { color: var(--green); }
 .now .acts { margin-top: 9px; }
+.top section.now { display: flex; align-items: center; gap: 8px 14px !important; padding: 11px 12px 11px 15px; border-radius: 14px; }
+.top .now > :first-child { flex: 1; } .top .now > div:first-child { display: grid; gap: 3px; } .top .now .acts { flex: none; margin: 0; }
+.top .now .lines, .top .now p, .top .now code { max-height: 9.6em; overflow: auto; }
+.top .now > header:first-child { display: flex; align-items: center; gap: 9px; }
+.top .logs { box-shadow: none; padding: 0; } .top .logs summary { justify-content: start; align-items: center; gap: 5px; } .top .logs summary small { margin-left: auto; } .top .logs[open] summary .icon { rotate: 180deg; } .top .logs small { color: var(--label-2); } .family ol { margin-top: 8px; }
+.latest { position: absolute; bottom: calc(100% + 6px); left: 50%; padding: 6px 14px; border-radius: 99px; background: var(--pop); backdrop-filter: var(--blur); box-shadow: var(--float); font-size: var(--note); translate: -50%; }
+@container (width < 30rem) { .top section.now:has(.acts > :nth-child(2)) { flex-wrap: wrap; } .top section.now:has(.acts > :nth-child(2)) > :first-child { flex-basis: 100%; } }
+@media (height < 34rem) { .top .rail { display: none; } }
 .running { padding: 14px 16px; border-radius: 16px; background: var(--card); gap: 11px !important; }
-.running header { display: flex; align-items: center; gap: 9px; }
-.running header time { margin-left: auto; }
 .running h3 { margin-top: 5px; }
 .running .plan li, .helpers li, .files li { display: flex; align-items: center; gap: 10px; min-height: 27px; }
 .running .files li, .helpers li { align-items: baseline; }
@@ -338,7 +350,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .plan .todo i { box-shadow: inset 0 0 0 1.5px var(--label-3); }
 .add { color: var(--green) !important; }
 
-.facts { align-self: start; }
+.menu:has(.facts) { width: 24rem; } .menu .facts { padding: 4px 10px 8px; }
 .facts div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; }
 .facts div + div { box-shadow: inset 0 0.5px var(--sep); }
 .facts dt { flex: none; color: var(--label-2); }
@@ -370,7 +382,6 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .file { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 9px; background: var(--card); font-size: var(--note); }
 .offline { position: fixed; z-index: 8; top: 14px; left: 50%; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 18px; background: var(--pop); backdrop-filter: var(--blur); box-shadow: var(--float); translate: -50%; animation: drop 0.5s var(--spring); }
 .offline > .icon { color: var(--red); } .offline p { display: grid; white-space: nowrap; } .offline .plain { white-space: nowrap; }
-@container (width >= 47rem) { .page { grid-template-columns: minmax(0, 1fr) 13.5rem; } }
 
 /* 需求池：列表、需求、对话 */
 .needs { display: grid; grid-template: minmax(0, 1fr) / clamp(15rem, 22vw, 19rem) minmax(0, 1fr); min-height: 0; }
@@ -422,7 +433,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .text input { flex: 1; height: 32px; padding: 0 10px; border-radius: 9px; background: var(--fill); font: 12.5px ui-monospace, 'SF Mono', Menlo, monospace; } .text input:focus-visible { outline: 2px solid var(--tint); }
 .text .plain { height: 32px; } .lacks { background: var(--red-soft); } .lacks small { color: var(--red); }
 
-.detail footer { position: absolute; inset: auto 0 0; padding: 0 20px 16px; pointer-events: none; } .detail footer :is(form, button, .menu) { pointer-events: auto; }
+.detail footer { position: relative; flex: none; padding: 4px 20px 16px; }
 .composer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 44px; padding: 0 6px 0 16px; border-radius: 22px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); }
 .composer:has(.target) { padding-left: 6px; }
 .composer input { flex: 1; min-width: 0; height: 44px; }
@@ -555,16 +566,16 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .tabs small { position: absolute; top: 4px; left: calc(50% + 7px); min-width: 17px; padding: 0 4px; border-radius: 9px; background: var(--tint-fill); color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
 
   .bar, .need .bar { padding: 6px 16px; } .need .bar h1 { font-size: 19px; }
-  .detail > .scroll { padding: 6px 16px calc(var(--bottom) + 80px); scrollbar-width: none; }
-  .detail h1 { padding: 0 4px; font-size: 24px; } .crumb { text-align: center; }
+  .top { padding: 2px 16px 12px; } .top h1 { font-size: 20px; } .detail > .scroll { padding: 14px 16px; scrollbar-width: none; }
+  .crumb { text-align: center; }
   .rail { font-size: 12px; } .rail li { font-size: 12px; }
   .meters { padding: 12px 0; border-radius: 20px; background: var(--card); } .meters div { padding-inline: 14px 8px; } .meters dd { font-size: 18px; }
   .tiles { grid-template-columns: 1fr 1fr; } .tiles div:nth-child(3) { box-shadow: none; padding-left: 14px; } .tiles dd { font-size: 24px; }
   .round-card, section.now, .running, .group, .ask { border-radius: 20px; }
   .round-card > summary { flex-wrap: wrap; padding-block: 12px; } .round-card > summary > strong { flex-basis: 60%; } .round-card > summary > small { order: 1; margin-left: 18px; } .round-card > summary .icon { order: 2; margin-left: auto; }
   .shots.pair { gap: 10px; }
-  .facts { padding: 4px 16px; border-radius: 20px; background: var(--card); } .facts div { padding: 12px 0; }
-  .detail footer { padding: 14px 16px var(--bottom); background: linear-gradient(#0000, var(--ground) 34%); }
+ .menu:has(.facts) { width: 100%; } .facts div { padding: 12px 0; }
+  .detail footer { padding: 6px 16px var(--bottom); }
   .composer { min-height: 48px; border-radius: 24px; } .composer input { height: 48px; } .composer input, .text input { font-size: 16px; }
   .send, .target, .clip { height: 36px; } .send, .clip { width: 36px; } .target { border-radius: 18px; }
   .viewer { width: 96vw; }

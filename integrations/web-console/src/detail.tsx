@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
+import { createMemo, createSignal, For, Loading, onFlush, onSettled, Show } from 'solid-js'
 import { OWNER_AUTHOR } from './adapt'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { Resume, stuck } from './live'
@@ -26,7 +26,7 @@ const Rail = (props: { at: Stage[] }) => (
 /** AI 或系统留下的原文。要人确认时直接展开，其余收起。 */
 const Note = (props: { order: Order }) => (
   <Show when={props.order.note}>
-    {(note) => <Show when={props.order.gate !== 'owner'} fallback={<p class="lines">{note()}</p>}><details class="logs"><summary>详细说明</summary><p class="lines">{note()}</p></details></Show>}
+    {(note) => <Show when={props.order.gate !== 'owner'} fallback={<p class="lines">{note()}</p>}><details class="logs"><summary>详细说明<Icon name="down" size={14} /></summary><p class="lines">{note()}</p></details></Show>}
   </Show>
 )
 
@@ -43,7 +43,7 @@ function Now(props: { order: Order }) {
   return (
     <section class={['now', toneOf(props.order)]}>
       <Show when={fault()} fallback={<>
-        <strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show><Note order={props.order} />
+        <div><strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show><Note order={props.order} /></div>
         <Show when={next()} keyed>
           {(name) => <div class="acts">
             <button type="button" class="primary" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name, name === 'note' ? accept : undefined)}>{name === 'note' ? accept : verbFor(props.order, name)}</button>
@@ -54,9 +54,9 @@ function Now(props: { order: Order }) {
       </>}>
         {(f) => (
           <>
-            <strong>{f().title}</strong>
+            <div><strong>{f().title}</strong>
             <p>{[why() ?? (f().due ? `${until(f().due!, c.now())}重试` : f().text), others() && `另有 ${others()} 个工单受影响`].filter(Boolean).join(' · ')}</p>
-            <Show when={f().error}><code class="error">{f().error}</code></Show>
+            <Show when={f().error}><details class="logs"><summary>报错原文<Icon name="down" size={14} /></summary><code class="error">{f().error}</code></details></Show></div>
             <div class="acts">
               <Show when={f().fix}>{(fix) => <button type="button" class={stuck(f()) ? 'primary' : 'plain'} onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
               <Resume fault={f()} class={stuck(f()) ? 'plain' : 'primary'} />
@@ -73,7 +73,6 @@ function Running(props: { order: Order }) {
   const live = (): Live => { const l = c.live(); return l?.id === props.order.id ? l : { id: '', steps: [], helpers: [], files: [] } }
   return (
     <section class="running">
-      <header><i class="spin" /><strong>{props.order.round ? `第 ${props.order.round} 轮 · ` : ''}{props.order.label}</strong><time>{span((c.now() - props.order.at) / 1000)}</time></header>
       <ul class="plan"><For each={live().steps} keyed={false}>{(step) => <li class={step().state}><i><Show when={step().state === 'done'}><Icon name="check" size={14} /></Show></i>{step().title}</li>}</For></ul>
       <Show when={live().said ?? props.order.note}>{(said) => <div class="said"><Long text={said()} /></div>}</Show>
       <Show when={live().helpers.length}><h3>子代理</h3>
@@ -82,6 +81,17 @@ function Running(props: { order: Order }) {
       <Show when={live().files.length}><h3>改动文件</h3>
         <ul class="files"><For each={live().files} keyed={false}>{(f) => <li><b class={added(f().mark) ? 'add' : ''}>{added(f().mark) ? '新增' : f().mark === 'D' ? '删除' : '修改'}</b><code>{f().path}</code></li>}</For></ul>
       </Show>
+    </section>
+  )
+}
+
+/** 进行中的工单，状态和中止留在上面，步骤和改动放在处理记录末尾。 */
+function RunningNow(props: { order: Order }) {
+  const c = useConsole()
+  return (
+    <section class="now run">
+      <header><i class="spin" /><strong>{props.order.round ? `第 ${props.order.round} 轮 · ` : ''}{props.order.label}</strong><time>{span((c.now() - props.order.at) / 1000)}</time></header>
+      <Show when={props.order.can.includes('cancel')}><div class="acts"><button type="button" class="plain" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, 'cancel')}>{verbs.cancel.name}</button></div></Show>
     </section>
   )
 }
@@ -112,7 +122,7 @@ const Plan = (props: { parts: Part[] }) => (
 function Children(props: { kids: Child[]; parallel: boolean }) {
   const c = useConsole()
   return (
-    <section><h2>子工单<span>{props.parallel ? '同时处理' : '依次处理'}</span></h2>
+    <details class="logs family"><summary>子工单 {props.kids.filter((k) => k.state === 'done').length}/{props.kids.length} 已完成<Icon name="down" size={14} /><small>{props.parallel ? '同时处理' : '依次处理'}</small></summary>
       <ol class={['group kids chain', { apart: props.parallel }]}>
         <For each={props.kids} keyed={(k) => k.id}>
           {(kid) => (
@@ -126,13 +136,21 @@ function Children(props: { kids: Child[]; parallel: boolean }) {
           )}
         </For>
       </ol>
-    </section>
+    </details>
   )
 }
 
 function Facts(props: { order: Order; detail: Detail }) {
   const c = useConsole()
-  const rows = (): Detail['facts'] => [...(props.order.person ? [{ name: '提交人', value: props.order.person }] : []), { name: '项目', value: props.order.app }, ...props.detail.facts]
+  const d = () => props.detail
+  const list = (...parts: (string | false | 0 | undefined)[]) => parts.filter(Boolean).join(' · ')
+  const rows = (): Detail['facts'] => [
+    ...(props.order.person ? [{ name: '提交人', value: props.order.person }] : []), { name: '项目', value: props.order.app },
+    { name: '费用', value: list(props.order.cost === undefined ? d().unknownCosts ? '未记录' : '—' : about(props.order.cost), d().triage && `分诊 ${money(d().triage)}`, d().unknownCosts && props.order.cost !== undefined && `另有 ${d().unknownCosts} 轮未记录`, d().billed !== undefined && `Amp 实扣 $${d().billed!.toFixed(2)}`) },
+    ...(d().spent.total === undefined ? [] : [{ name: '用时', value: list(span(d().spent.total!), d().spent.work && `AI 执行 ${span(d().spent.work!)}`, d().spent.wait && `等待提交人 ${span(d().spent.wait!)}`) }]),
+    ...(props.order.round ? [{ name: '轮次', value: list(`${props.order.round} 轮`, d().rework && `返工 ${d().rework} 次`, d().retry && `重试 ${d().retry} 次`) }] : []),
+    ...d().facts,
+  ]
   return (
     <div class="facts">
       <dl>
@@ -146,18 +164,10 @@ function Facts(props: { order: Order; detail: Detail }) {
   )
 }
 
-function Meters(props: { order: Order; detail: Detail }) {
-  const d = () => props.detail
-  const redo = () => [d().rework && `返工 ${d().rework} 次`, d().retry && `重试 ${d().retry} 次`].filter(Boolean).join(' · ')
-  const costs = () => [d().triage && `分诊 ${money(d().triage)}`, d().unknownCosts && props.order.cost !== undefined && `另有 ${d().unknownCosts} 轮未记录`, d().billed !== undefined && `Amp 实扣 $${d().billed!.toFixed(2)}`].filter(Boolean).join(' · ')
-  return (
-    <dl class="meters">
-      <div><dt>费用</dt><dd>{props.order.cost === undefined ? d().unknownCosts ? '未记录' : '—' : about(props.order.cost)}</dd><small>{costs()}</small></div>
-      <div><dt>用时</dt><dd>{d().spent.total === undefined ? '—' : span(d().spent.total!)}</dd><small>{[d().spent.work && `AI 执行 ${span(d().spent.work!)}`, d().spent.wait && `等待提交人 ${span(d().spent.wait!)}`].filter(Boolean).join(' · ')}</small></div>
-      <div><dt>轮次</dt><dd>{props.order.round ? `${props.order.round} 轮` : '—'}</dd><small>{redo()}</small></div>
-    </dl>
-  )
-}
+/** 上面一行只写最常看的几项，其余在「详情」里。 */
+const summary = (order: Order, d?: Detail) => [
+  order.person && `${order.person} 提交`, order.cost === undefined ? '' : about(order.cost), d?.spent.total !== undefined && span(d.spent.total), order.round && `${order.round} 轮`,
+].filter(Boolean).join(' · ')
 
 function Body(props: { order: Order }) {
   const c = useConsole()
@@ -165,18 +175,12 @@ function Body(props: { order: Order }) {
   return (
     <Show when={c.detail()?.id === props.order.id && c.detail()} fallback={<div class="empty"><Icon name="alert" size={30} /><b>{c.detailError()}</b><button type="button" class="plain" onClick={c.reload}>重试</button></div>}>
       {(d) => (
-        <div class="page">
-          <div class="story">
-            <Show when={showRail(props.order)}><Rail at={railOf(props.order)} /></Show>
-            <Show when={props.order.live} fallback={<Now order={props.order} />}><Running order={props.order} /></Show>
-            <Show when={d().decided}><section><h2>AI 的取舍</h2><p class="lines">{d().decided}</p></section></Show>
-            <Meters order={props.order} detail={d()} />
-            <Show when={d().plan.length}><Plan parts={d().plan} /></Show>
-            <Show when={d().children.length}><Children kids={d().children} parallel={d().parallel} /></Show>
-            <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
-            <Show when={d().story.length || pending()}><Story entries={d().story} pending={pending()} /></Show>
-          </div>
-          <Facts order={props.order} detail={d()} />
+        <div class="story">
+          <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
+          <Show when={d().story.length || pending()}><Story entries={d().story} pending={pending()} /></Show>
+          <Show when={d().decided}><section><h2>AI 的取舍</h2><p class="lines">{d().decided}</p></section></Show>
+          <Show when={d().plan.length}><Plan parts={d().plan} /></Show>
+          <Show when={props.order.live}><Running order={props.order} /></Show>
         </div>
       )}
     </Show>
@@ -257,8 +261,16 @@ const askToSplit = '拆分成多个子工单，先查看代码，不做修改，
 export function DetailPane() {
   const c = useConsole()
   let scroller: HTMLDivElement | undefined
-  const scrollBottom = () => requestAnimationFrame(() => scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }))
-  onSwitch(() => c.currentId(), () => scroller?.scrollTo(0, 0))
+  /** 停在末尾时跟着新内容走，往回翻看时不动。 */
+  let follow = true
+  const [away, setAway] = createSignal(false)
+  const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 60
+  const settle = () => { if (!scroller) return; if (follow) scroller.scrollTop = scroller.scrollHeight; setAway(!atEnd(scroller)) }
+  const scrollBottom = () => { follow = true; requestAnimationFrame(settle) }
+  const sizes = new ResizeObserver(settle)
+  onSettled(() => () => sizes.disconnect())
+  onSwitch(() => c.currentId(), scrollBottom)
+  const loaded = (id: string) => { const d = c.detail(); return d?.id === id ? d : undefined }
   const parent = createMemo(() => c.orders().find((o) => o.id === c.current()?.parent))
   const copyLocator = async (order: Order) => {
     const route = c.detail()?.id === order.id ? c.detail()?.facts.find((f) => f.name === '页面')?.value : undefined
@@ -274,6 +286,9 @@ export function DetailPane() {
               <header class="bar">
                 <button type="button" class="round" aria-label="关闭" onClick={c.close}><span class="phone-only"><Icon name="back" size={22} /></span><span class="wide-only"><Icon name="x" size={17} /></span></button>
                 <p class="crumb"><Show when={parent()} fallback={`${order().app} · ${order().source}`}>{(p) => <button type="button" onClick={() => c.open(p().id)}><Icon name="split" size={14} />{p().title}</button>}</Show></p>
+                <Menu label="详情" class="plain" trigger="详情">
+                  <Loading><Show when={loaded(order().id)} fallback={<p class="menu-note">加载中</p>}>{(d) => <Facts order={order()} detail={d()} />}</Show></Loading>
+                </Menu>
                 <Menu label="更多操作" class="round" trigger={<Icon name="more" size={20} />}>
                   <button type="button" class="item" data-close onClick={() => void copyLocator(order())}><Icon name="copy" size={17} /><span>复制给本地 Agent</span></button>
                   <For each={menuFor(order())}>
@@ -289,11 +304,18 @@ export function DetailPane() {
                   <Loading><Show when={c.detail()?.id === order().id && c.detail()!.blocked.find((b) => b.name === 'run')}>{(b) => <p class="menu-note">{b().why}</p>}</Show></Loading>
                 </Menu>
               </header>
-              <div class="scroll" ref={(el) => { scroller = el }}>
+              <div class="top">
                 <h1>{order().title}</h1>
-                <Loading on={c.currentId()} fallback={<div class="empty slow">加载中</div>}><Body order={order()} /></Loading>
+                <Loading fallback={<p class="sum">{summary(order())}</p>}><p class="sum">{summary(order(), loaded(order().id))}</p></Loading>
+                <Show when={order().live} fallback={<Now order={order()} />}><RunningNow order={order()} /></Show>
+                <Show when={showRail(order())}><Rail at={railOf(order())} /></Show>
+                <Loading><Show when={loaded(order().id)?.children.length ? loaded(order().id) : undefined}>{(d) => <Children kids={d().children} parallel={d().parallel} />}</Show></Loading>
               </div>
-              <footer><Composer order={order()} onAsk={scrollBottom} /></footer>
+              <div class="scroll" ref={(el) => { sizes.disconnect(); scroller = el; sizes.observe(el) }} onScroll={(e) => { follow = atEnd(e.currentTarget); setAway(!follow) }}
+                onClick={(e) => { if ((e.target as Element).closest('summary, .more')) follow = false }}>
+                <div ref={(el) => sizes.observe(el)}><Loading on={c.currentId()} fallback={<div class="empty slow">加载中</div>}><Body order={order()} /></Loading></div>
+              </div>
+              <footer><Show when={away()}><button type="button" class="latest" onClick={scrollBottom}>回到最新</button></Show><Composer order={order()} onAsk={scrollBottom} /></footer>
             </>
           )}
         </Show>

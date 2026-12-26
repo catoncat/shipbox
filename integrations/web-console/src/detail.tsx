@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Loading, onFlush, Show } from 'solid-js'
+import { OWNER_AUTHOR } from './adapt'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { Resume } from './live'
 import { about, clock, menuFor, money, railOf, showRail, span, toneOf, until, useConsole, verbFor } from './state'
@@ -189,7 +190,7 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
     || (c.detail()?.id === props.order.id && (c.detail()?.pendingDiscussion || c.detail()!.blocked.some((b) => b.name === 'discuss' && b.why.includes('稍候')))),
   )
   const canDiscuss = () => props.order.can.includes('discuss') || isAsking()
-  const canReply = () => Boolean(props.order.person && props.order.can.includes('reply'))
+  const canReply = () => Boolean(props.order.person && props.order.person !== OWNER_AUTHOR && props.order.can.includes('reply'))
   const defaultTarget = (): 'discuss' | 'note' =>
     canDiscuss() && (props.order.state === 'held' || props.order.state === 'reply' || props.order.state === 'later')
       ? 'discuss'

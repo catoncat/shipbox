@@ -72,7 +72,7 @@ export interface Fault {
 export type Points = [name: string, state: Stage][];
 export interface Delivery { sha: string; label: string; tone: Tone; stages: Points }
 export type SayFrom = 'reporter' | 'owner' | 'shipbox' | 'ai';
-export type SayChannel = 'thread' | 'note' | 'discuss' | 'answer';
+export type SayChannel = 'report' | 'thread' | 'note' | 'discuss' | 'answer';
 export type Entry = { at: number } & (
   | { kind: 'say'; from: SayFrom; channel: SayChannel; name: string; text: string; files: string[] }
   | { kind: 'discuss'; question: string; answer: string; model: string; cost?: number; sha?: string }

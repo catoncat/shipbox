@@ -114,3 +114,41 @@ test('legacy observations, inbox sync and review share one path into dispatch', 
     rmSync(homeDir, { recursive: true, force: true });
   }
 });
+
+test('an order the owner writes reaches triage once and stays private to admins', async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), 'owner-order-'));
+  const appId = 'demo', origin = 'https://example.test', adminToken = 'local-owner-order-admin';
+  const cloud = createInboxApp({ dataDir: homeDir, adminToken, initialApps: [{ appId, name: appId, allowedOrigins: [origin], requireAssertion: true }] });
+  const store = new DaemonStore(':memory:');
+  const inbox = createInboxAdminClient(origin, adminToken, ((url: string, init?: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
+  const events: DaemonEvent[] = [];
+  cloud.store.subscribeEvents(e => events.push(e));
+  const unused = async () => { throw new Error('unexpected work order action'); };
+  const app = createDaemonHttpApp({
+    store, port: 0, homeDir, getRuntimeState: () => ({ sseConnected: true, startedAtMs: 0, lastEventAt: null }),
+    loadConfig: () => ({}), saveConfig() {}, onTriageWorkOrder: unused, onRunAcpWorker: unused, onAttachRex: unused,
+    createFeedback: inbox.createFeedback,
+  });
+  const create = (body: object, key: string) => app.request('/api/feedback', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body),
+  });
+  try {
+    const draft = { appId, kind: 'requirement', body: 'Export the monthly report as a spreadsheet' };
+    const first = await (await create(draft, 'draft-1')).json() as { threadId: string; workOrderId: string };
+    expect(await (await create(draft, 'draft-1')).json()).toEqual(first as never);
+    expect(first.workOrderId).toBe('wo_' + first.threadId);
+    expect(events).toMatchObject([{ eventType: 'feedback.created', threadId: first.threadId, payload: { kind: 'requirement', author: '负责人' } }]);
+    expect(await inbox.getFeedback(first.threadId)).toMatchObject({ source: 'user', message: draft.body, messages: [{ role: 'reporter', author: '负责人' }] });
+    const visible = (viewScope: 'group' | 'all') => cloud.store.listReporterThreads(appId, 'sub:demo:staff', 50, { scope: 'team', viewScope, allowedShops: ['north'] }).items;
+    expect(visible('group')).toHaveLength(0);
+    expect(visible('all')).toHaveLength(1);
+    const unknown = await create({ ...draft, appId: 'other' }, 'draft-2');
+    expect([unknown.status, await unknown.json()]).toMatchObject([502, { code: 'unknown_app' }]);
+    expect((await create({ ...draft, kind: 'task' }, 'draft-3')).status).toBe(400);
+    expect(events).toHaveLength(1);
+  } finally {
+    store.close();
+    cloud.store.close();
+    rmSync(homeDir, { recursive: true, force: true });
+  }
+});

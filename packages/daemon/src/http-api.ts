@@ -15,7 +15,7 @@ import {
 import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery } from './client';
 import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from './work-order-eligibility';
 import { resolveWorkOrderProofsDir } from './proof-gate';
-import type { InboxAdminClient } from './inbox-client';
+import { InboxRejectedError, type InboxAdminClient } from './inbox-client';
 import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, resolveErrorFamily } from './error-families';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
 import { collectWorkOrderThreadIds, importCloudFeedback, syncUntrackedFeedback } from './work-order-state';
@@ -127,6 +127,7 @@ export interface DaemonHttpServerDeps {
   readonly getCloudFeedback?: (id: string) => Promise<CloudFeedbackDetailLite | null>;
   readonly fetchCloudAsset?: InboxAdminClient['downloadAssetBytes'];
   readonly fetchCloudScreenshot?: InboxAdminClient['downloadScreenshotBytes'];
+  readonly createFeedback?: InboxAdminClient['createFeedback'];
   readonly reviewObservation?: InboxAdminClient['reviewObservation'];
   readonly errorInbox?: InboxAdminClient['errors'];
   readonly replyCloudFeedback?: InboxAdminClient['replyFeedback'];
@@ -432,6 +433,21 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   app.get('/api/assets/:assetId', c => proxyBinary(c, deps.fetchCloudAsset, c.req.param('assetId'), 'Asset', deps.logger));
   app.get('/api/feedback/:threadId/screenshot', c =>
     proxyBinary(c, deps.fetchCloudScreenshot, c.req.param('threadId'), 'Screenshot', deps.logger));
+
+  // The inbox event starts triage, like any other report.
+  app.post('/api/feedback', async c => {
+    if (!deps.createFeedback) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
+    const body = await readJsonObject(c, false);
+    const appId = optString(body.appId, 'appId'), message = optString(body.body, 'body');
+    if (!appId || !message) throw new HttpApiError(400, 'invalid_feedback', 'appId and body are required');
+    if (message.length > 4000) throw new HttpApiError(400, 'body_too_long', 'body must be at most 4000 characters');
+    if (body.kind !== 'feedback' && body.kind !== 'requirement') throw new HttpApiError(400, 'invalid_kind', 'kind must be feedback or requirement');
+    const id = await deps.createFeedback({ appId, kind: body.kind, message, clientMessageId: c.req.header('Idempotency-Key') }).catch(error => {
+      if (error instanceof InboxRejectedError) throw new HttpApiError(502, error.code, error.message);
+      throw error;
+    });
+    return c.json({ ok: true, threadId: id, workOrderId: deps.store.findWorkOrderForThread(appId, id)?.id ?? `wo_${id}` });
+  });
 
   app.get('/api/observations', async c => {
     if (!deps.listCloudFeedback) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');

@@ -51,6 +51,7 @@ test('the story keeps the reporter, the owner, Shipbox and private notes apart',
   const thread = {
     createdAt: '2026-01-01T00:00:00Z', message: '', author: '提交人',
     messages: [
+      { id: 'm0', role: 'reporter', author: '负责人', body: '新建内容', createdAt: '2025-12-31T23:59:00Z' },
       { id: 'm1', role: 'reporter', author: 'money（Agent 代记）', body: '原始反馈', createdAt: '2026-01-01T00:00:00Z' },
       { id: 'm2', role: 'agent', author: '负责人', body: '回复提交人', createdAt: '2026-01-01T00:01:00Z' },
       { id: 'm3', role: 'agent', author: 'shipboxd', body: '自动回复', createdAt: '2026-01-01T00:02:00Z' },
@@ -61,7 +62,7 @@ test('the story keeps the reporter, the owner, Shipbox and private notes apart',
     notes: [{ id: 1, workOrderId: 'wo', body: '补充说明', createdAt: '2026-01-01T00:03:00Z', deliveredAt: null, delivery: null }],
   } as unknown as OrderResponse);
   expect(detail.story.map((e) => e.kind === 'say' ? [e.from, e.channel, e.name] : [e.kind])).toEqual([
-    ['reporter', 'thread', 'money（Agent 代记）'], ['owner', 'thread', '负责人'], ['shipbox', 'thread', 'Shipbox'], ['owner', 'note', '负责人'],
+    ['owner', 'report', '负责人'], ['reporter', 'thread', 'money（Agent 代记）'], ['owner', 'thread', '负责人'], ['shipbox', 'thread', 'Shipbox'], ['owner', 'note', '负责人'],
   ]);
 });
 

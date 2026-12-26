@@ -3,7 +3,7 @@ import { Gallery } from './shots'
 import { Discuss, Message, PendingDiscuss } from './story'
 import { clock, menuForNeed, money, since, useConsole } from './state'
 import { verbs } from './words'
-import { AppMenu, SettingsButton } from './shell'
+import { AppMenu, Create, SettingsButton } from './shell'
 import type { Need, NeedDetail } from './types'
 import { agentLocator, copyText, Icon, Long, Menu, onSwitch } from './ui'
 
@@ -13,7 +13,7 @@ function List() {
   const c = useConsole()
   return (
     <section class="list" aria-label="需求">
-      <header><h1>需求池</h1><Loading><AppMenu /></Loading><SettingsButton /></header>
+      <header><h1>需求池</h1><Loading><AppMenu /><Create kind="requirement" /></Loading><SettingsButton /></header>
       <div class="scroll">
         <Loading fallback={<div class="empty slow">加载中</div>}>
           <Show when={c.needs().length} fallback={<div class="empty"><Icon name="check" size={30} /><b>暂无需求</b></div>}>

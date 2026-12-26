@@ -159,8 +159,8 @@ function toDelivery(d: RoundDelivery): Delivery {
   };
 }
 
-/** 负责人从看板回复提交人时，守护进程写进 thread 的作者名。 */
-const OWNER_AUTHOR = '负责人';
+/** 负责人从看板新建工单或回复提交人时，守护进程写进 thread 的作者名。 */
+export const OWNER_AUTHOR = '负责人';
 
 function messagesOf(thread: CloudFeedbackDetailLite | null): Entry[] {
   if (!thread) return [];
@@ -168,9 +168,9 @@ function messagesOf(thread: CloudFeedbackDetailLite | null): Entry[] {
   return thread.messages.map((m): Entry => {
     if (m.role === 'system') return { at: ms(m.createdAt), kind: 'gap', text: m.body };
     const reporter = m.role === 'reporter' || m.role === 'user';
-    const owner = !reporter && m.author === OWNER_AUTHOR;
+    const owner = m.author === OWNER_AUTHOR;
     return {
-      at: ms(m.createdAt), kind: 'say', from: reporter ? 'reporter' : owner ? 'owner' : 'shipbox', channel: 'thread',
+      at: ms(m.createdAt), kind: 'say', from: owner ? 'owner' : reporter ? 'reporter' : 'shipbox', channel: owner && reporter ? 'report' : 'thread',
       name: reporter ? m.author ?? '提交人' : owner ? OWNER_AUTHOR : !m.author || m.author === 'shipboxd' ? 'Shipbox' : m.author, text: m.body,
       files: (m.evidences ?? []).flatMap(e => e.kind === 'file' && e.originalName ? [e.originalName] : []),
     };

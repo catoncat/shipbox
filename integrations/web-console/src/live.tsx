@@ -134,4 +134,4 @@ function Summary() {
     </>
   )
 }
-export const LivePage = () => <Board name="概览" title={<Summary />}><Now /></Board>
+export const LivePage = () => <Board name="概览" create title={<Summary />}><Now /></Board>

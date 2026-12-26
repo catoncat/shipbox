@@ -210,6 +210,16 @@ function createConsole() {
   }, { text: `${ids.length} 个工单${verbs[name].said}` })
   const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: '已开始恢复' })
   const start = (n: Need) => { const { id } = n; setNeedOpen(false); return attempt(() => api.act(id, 'develop'), { text: verbs.develop.said, follow: id }) }
+  /** 提交后还没出现在列表里的工单，出现时提示一次。 */
+  const awaited = new Set<string>()
+  const create = (where: string, kind: 'feedback' | 'requirement', text: string) =>
+    attempt(async () => { awaited.add(await api.create(where, kind, text)) }, { text: kind === 'requirement' ? '已提交，等待整理' : '已提交，等待分诊' }, '提交中')
+  const announce = () => {
+    const id = [...awaited].find(nameOf)
+    if (!id || untrack(notice)) return
+    awaited.delete(id)
+    say({ text: last.needs.some((n) => n.id === id) ? '需求已创建' : '工单已创建', follow: id })
+  }
   const review = async (lead: Lead, decision: 'confirm' | 'dismiss') => {
     const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? '已创建工单' : '已关闭' })
     void refresh(waiting)
@@ -257,6 +267,7 @@ function createConsole() {
         await wait(3000)
         if (document.hidden || !alive) continue
         await refresh(board).catch(() => {})
+        announce()
         if (untrack(working)) await refresh(watching).catch(() => {})
         if (untrack(() => opening.item?.pendingDiscussion)) await refresh(opening).catch(() => {})
         if (untrack(() => needing.item?.pendingDiscussion)) await refresh(needing).catch(() => {})
@@ -275,7 +286,7 @@ function createConsole() {
   })
 
   return {
-    place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.needs.filter((n) => n.state === 'ask').length, need, needOpen, start, leads, review,
+    place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.needs.filter((n) => n.state === 'ask').length, need, needOpen, start, create, leads, review,
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
     open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now, installer,

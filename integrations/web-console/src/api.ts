@@ -110,6 +110,15 @@ export async function act(id: string, name: WorkOrderAction, text = ''): Promise
   return result.message && name === 'note' ? '已保存，工单暂未开始' : undefined;
 }
 
+/** 返回工单编号。分诊结束后，工单才会出现在列表里。 */
+export async function create(app: string, kind: 'feedback' | 'requirement', text: string): Promise<string> {
+  const draft = [app, kind, text].join('\n');
+  if (!sending.has(draft)) sending.set(draft, crypto.randomUUID());
+  const { workOrderId } = await post<{ workOrderId: string }>('/api/feedback', { appId: app, kind, body: text }, { 'Idempotency-Key': sending.get(draft)! });
+  sending.delete(draft);
+  return workOrderId;
+}
+
 export async function resume(fault: string): Promise<string> {
   const { resumed, blocked } = await post<PipelineFaultResumed>(`/api/faults/${encodeURIComponent(fault)}/resume`);
   const left = blocked.length ? `，${blocked.length} 个需单独处理` : '';

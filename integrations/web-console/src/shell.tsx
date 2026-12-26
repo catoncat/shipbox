@@ -1,4 +1,4 @@
-import { For, Loading, Show } from 'solid-js'
+import { createSignal, For, Loading, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import * as api from './api'
 import { applyUpdate, update } from './pwa'
@@ -53,11 +53,52 @@ export function AppMenu() {
 /** 手机上没有侧栏，连接和外观放在每页右上角。 */
 export const SettingsButton = () => <span class="phone-only"><Menu label="设置" class="round" trigger={<Icon name="gear" size={20} />}><Settings /></Menu></span>
 
-export const Board = (props: { name: string; class?: string; title: JSX.Element; children: JSX.Element }) => (
+/** 新建工单或需求。草稿在提交成功前一直保留。 */
+export function Create(props: { kind: 'feedback' | 'requirement' }) {
+  const c = useConsole()
+  const [picked, setPicked] = createSignal<'feedback' | 'requirement'>()
+  const [where, setWhere] = createSignal('')
+  const [text, setText] = createSignal('')
+  const [sending, setSending] = createSignal(false)
+  const kind = () => picked() ?? props.kind
+  const app = () => where() || c.app() || (c.apps().length === 1 ? c.apps()[0]! : '')
+  const ready = () => !!app() && !!text().trim() && !sending() && !c.offline()
+  const submit = async (form: HTMLFormElement) => {
+    if (!ready()) return
+    const draft = text()
+    form.closest<HTMLElement>('[popover]')?.hidePopover()
+    setSending(true)
+    if (await c.create(app(), kind(), draft.trim())) { setText((now) => (now === draft ? '' : now)); setPicked(undefined); setWhere('') }
+    setSending(false)
+  }
+  return (
+    <Menu label="新建" class="primary create-open" trigger={<><Icon name="plus" size={16} /><span class="wide-only">新建</span></>}>
+      <form class="create" onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget) }}>
+        <Segments label="类型" value={kind()} options={[['feedback', '工单'], ['requirement', '需求']]} onPick={setPicked} />
+        <p>{kind() === 'requirement' ? '进入需求池，确认后开始开发' : 'AI 分诊后按流程设置处理'}</p>
+        <label class="pick"><span>项目</span>
+          <select aria-label="项目" value={app()} onChange={(e) => setWhere(e.currentTarget.value)}>
+            <option value="" disabled>选择项目</option>
+            <For each={c.apps()}>{(name) => <option value={name} selected={app() === name}>{name}</option>}</For>
+          </select>
+          <Icon name="updown" size={13} />
+        </label>
+        <textarea
+          rows={6} maxlength={4000} aria-label="内容" placeholder={kind() === 'requirement' ? '要解决的问题和期望结果' : '哪个页面、什么问题、期望结果'}
+          value={text()} onInput={(e) => setText(e.currentTarget.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }}
+        />
+        <button type="submit" class="primary" disabled={!ready()}>{sending() ? '提交中' : kind() === 'requirement' ? '新建需求' : '新建工单'}</button>
+      </form>
+    </Menu>
+  )
+}
+
+export const Board = (props: { name: string; class?: string; create?: boolean; title: JSX.Element; children: JSX.Element }) => (
   <section class={['board', props.class]} aria-label={props.name}>
     <header>
       <h1><Loading fallback={props.name}>{props.title}</Loading></h1>
-      <Loading><AppMenu /></Loading>
+      <Loading><AppMenu /><Show when={props.create}><Create kind="feedback" /></Show></Loading>
       <SettingsButton />
     </header>
     <div class="scroll"><Loading fallback={<div class="empty slow">加载中</div>}>{props.children}</Loading></div>

@@ -47,6 +47,7 @@ Browser credentials follow. Backend events use a separate signature.
 | `GET` | `/v1/admin/feedback?appId=<id>&status=<status>&kind=<kind>&source=<source>&limit=<n>` | List feedback and requirements. The default excludes unconfirmed assistant reports |
 | `GET` | `/v1/admin/feedback/:id` | Get full feedback detail with messages, evidences, diagnostics, and anchors |
 | `PATCH` | `/v1/admin/feedback/:id` | Update status, `kind`, `topic`, `priority`, `aiSummary`, `relatedIds`, `resolutionNote`, `resolvedCommit`, `releaseNoteId` |
+| `POST` | `/v1/admin/feedback` | Create a thread without an ingest key or reporter. Takes the same body as `POST /v1/feedback`. A repeated `clientMessageId` returns the first thread. An unknown app returns `404 unknown_app` |
 | `POST` | `/v1/admin/feedback/:id/messages` | Post a reply (`role`, `body`, optional `status`, `quickReplies[]`, `resolvedCommit`, `releaseNoteId`). Send the same `Idempotency-Key` header on retries |
 | `POST` | `/v1/admin/feedback/:id/review` | Accept an observation with `{"decision":"confirm"}` or dismiss it with `{"decision":"dismiss"}`. A conflicting decision returns HTTP 409 |
 | `GET` | `/v1/admin/feedback/:id/screenshot` | Download primary legacy screenshot binary |
@@ -114,6 +115,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/console/*` | The built [web console](../integrations/web-console/README.md) |
 | `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status |
 | `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|deferred\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. Supports conditional `If-None-Match` (`304`) with `Cache-Control: no-store`. Archived items trim full worker/triage prose (available on `/api/work-orders/:id`) while keeping search (`q`) and concise user summaries intact. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket`. `stage` says where each order is in the pipeline, or where it stopped. `pendingNotes` counts what a person added since the last run |
+| `POST` | `/api/feedback` | Create a report or requirement as the owner with `{ appId, kind, body }`. `kind` is `feedback` or `requirement`. Only admins see it in the app. Returns the future `workOrderId`: the order appears once triage has read the report. Retry with the same `Idempotency-Key` header |
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |
 | `GET` | `/api/observations/:id` | Read a pending finding before taking action |
 | `POST` | `/api/observations/:id/review` | Forward the same `decision` as the admin review route |

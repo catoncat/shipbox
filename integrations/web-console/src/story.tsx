@@ -51,6 +51,7 @@ const Judge = (props: { entry: Of<'judge'> }) => (
 const speaker = (from: SayFrom, name: string) => from === 'owner' ? '负责人' : from === 'ai' ? 'AI' : name;
 const channelName = (from: SayFrom, channel: SayChannel) =>
   from === 'reporter' ? '提交人'
+    : channel === 'report' ? '新建内容 · 仅负责人可见'
     : channel === 'thread' ? (from === 'shipbox' ? '自动回复提交人' : '回复提交人')
       : channel === 'note' ? '补充说明 · 仅负责人可见'
         : channel === 'discuss' ? '问 AI · 仅负责人可见'

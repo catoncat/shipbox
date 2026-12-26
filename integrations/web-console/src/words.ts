@@ -103,7 +103,7 @@ const refusals: Record<string, string> = {
   active_run: '工单处理中，请先中止', already_split: '工单已拆分', plan_changed: '拆分方案已更新，请重试', plan_hash_mismatch: '拆分方案已更新，请重试',
   duplicate_split_title: '已有同名工单，请先处理', duplicate_split_item: '已有相同的工单，请先处理', invalid_link_target: '方案关联的工单已结束', rollback_blocked: '子工单已开始处理，无法撤销',
   rex_session_open: '对话窗口已打开，请在窗口中继续', rex_session_unknown: '无法确认窗口状态，请稍后重试', requirement_in_progress: '需求已在处理中',
-  not_pending: '线索已处理', cloud_unavailable: '收件箱未连接', cloud_reply_failed: '回复发送失败，请重试', feedback_changed: '反馈有新消息，请查看后重试',
+  not_pending: '线索已处理', unknown_app: '项目未在收件箱登记', placeholder_message: '请写明具体内容', body_too_long: '内容不能超过 4000 字', cloud_create_failed: '提交失败，请重试', cloud_unavailable: '收件箱未连接', cloud_reply_failed: '回复发送失败，请重试', feedback_changed: '反馈有新消息，请查看后重试',
   local_only_setting: '命令和路径仅支持在本机修改', forbidden_user: '当前账号无访问权限', forbidden_device: '当前设备无访问权限', no_active_self_heal: '自检已结束',
   merge_conflict: '代码合并冲突', deploy_failed: '部署失败', deployment_unknown: '上线结果未确认',
   unverifiable: gaveUp.unverifiable, reverted: '改动已回退，请单独处理', edited: '停止后代码有改动，请单独处理', checking: '正在确认上线结果', no_repository: '项目未配置代码仓库',

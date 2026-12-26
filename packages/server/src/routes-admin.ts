@@ -2,12 +2,14 @@ import { parseAppPlan } from '../../core/src/delivery';
 import type { Hono } from 'hono';
 import {
   BoundaryValidationError,
+  decodeAndVerifyScreenshot,
   parseAdminReplyInput,
   parseAppId,
   parseErrorEventIngest,
   parseErrorGroupStatus,
   parseErrorSource,
   parseFeedbackKind,
+  parseFeedbackSubmission,
   parseFeedbackStatus,
   parseRelatedIds,
   parseRequirementPriority,
@@ -18,6 +20,7 @@ import {
   buildAssetDownloadResponse,
   MAX_ADMIN_BODY_BYTES,
   MAX_ERROR_BODY_BYTES,
+  MAX_FEEDBACK_BODY_BYTES,
   parseAllowedOrigins,
   parseJsonObject,
   parseOptionalNullableString,
@@ -187,6 +190,18 @@ export function mountAdminRoutes(
     const items = store.listFeedback({ ...filter, limit });
     const deliveryPeople = c.req.query('deliveryPeople') === '1' ? store.deliveryPeople(filter.appId) : undefined;
     return c.json({ ok: true, items, deliveryPeople });
+  });
+
+  app.post('/v1/admin/feedback', async (c) => {
+    const submission = parseFeedbackSubmission(await parseJsonObject(c, MAX_FEEDBACK_BODY_BYTES));
+    if (!store.getApp(submission.appId)) {
+      return c.json({ ok: false, code: 'unknown_app', error: 'App is not registered' }, 404);
+    }
+    const { record, deduplicated } = store.createFeedbackWithView({
+      submission,
+      screenshot: submission.screenshotDataUrl ? decodeAndVerifyScreenshot(submission.screenshotDataUrl) : undefined,
+    });
+    return c.json({ ok: true, feedback: record, deduplicated }, deduplicated ? 200 : 201);
   });
 
   app.get('/v1/admin/requirements/digest', (c) => {

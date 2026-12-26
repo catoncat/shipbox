@@ -56,4 +56,4 @@ function Desk() {
     </>
   )
 }
-export const OrdersPage = () => <Board name="工单" title="工单"><Desk /></Board>
+export const OrdersPage = () => <Board name="工单" create title="工单"><Desk /></Board>

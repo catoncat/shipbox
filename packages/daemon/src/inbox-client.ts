@@ -7,6 +7,14 @@ export const DAEMON_REPLY_AUTHOR = 'shipboxd';
 export const OWNER_REPLY_AUTHOR = '负责人';
 
 export class FeedbackChangedError extends Error {}
+/** The inbox answered, but did not accept the submission. */
+export class InboxRejectedError extends Error {
+  constructor(readonly code: string, message: string) { super(message); }
+}
+
+export interface InboxCreateInput {
+  readonly appId: string; readonly kind: FeedbackKind; readonly message: string; readonly clientMessageId?: string;
+}
 
 export interface InboxReplyInput {
   readonly onReceipt?: (id: string, replayed: boolean) => void;
@@ -40,6 +48,7 @@ export type InboxStatusUpdateInput = {
 };
 export interface InboxAdminClient {
   readonly errors?: ErrorInbox;
+  createFeedback?(input: InboxCreateInput): Promise<string>;
   reviewObservation?(id: string, decision: 'confirm' | 'dismiss'): Promise<boolean>;
   getBoundFeedback?(id: string): Promise<{feedback: FeedbackDetail; subject: string | null}>;
   getFeedback(id: string): Promise<FeedbackDetail | null>;
@@ -95,6 +104,14 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
         const patch = { status: 'resolved', ...(resolvedInRelease ? { resolvedInRelease } : {}) };
         if (!await write(errorUrl(fingerprint), 'PATCH', patch)) throw new Error('Could not resolve error ' + fingerprint);
       },
+    },
+    createFeedback: async input => {
+      const res = await authed('/v1/admin/feedback', {
+        method: 'POST', body: JSON.stringify({ ...input, adminsOnly: true, context: { user: OWNER_REPLY_AUTHOR } }),
+      });
+      const data = await res.json().catch(() => null) as { feedback?: { id: string }; code?: string; error?: string } | null;
+      if (!res.ok || !data?.feedback) throw new InboxRejectedError(data?.code ?? 'cloud_create_failed', data?.error ?? `Inbox returned HTTP ${res.status}`);
+      return data.feedback.id;
     },
     reviewObservation: async (id, decision) => {
       const res = await authed(url(id) + '/review', {

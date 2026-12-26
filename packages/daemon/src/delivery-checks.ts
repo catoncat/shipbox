@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { RepoProofConfig } from '@shipbox/core';
-import type { ExecCmdFn } from './exec';
+import type { ExecCmdFn, ExecCmdResult } from './exec';
 import type { DeliveryPipelineInput } from './delivery-pipeline';
 import { classifyDeployFailure } from './deploy-classifier';
 import { QUOTA_ERR_RE } from './execution';
@@ -65,11 +65,37 @@ async function canReuseProof(
   return diff.tier === 'L0' && !diff.error;
 }
 
-export async function verifyCandidate(cwd: string, command: string, execCmd: ExecCmdFn): Promise<string | null> {
+const failedOutputPath = (homeDir: string, workOrderId: string) =>
+  path.join(homeDir, '.local/state/shipbox/failed-output', `${workOrderId.replace(/[^a-zA-Z0-9._-]/g, '_')}.log`);
+
+/** The saved output, unless it belongs to a run before `since`. */
+export function failedOutputSince(homeDir: string, workOrderId: string, since: string): string | null {
+  const file = failedOutputPath(homeDir, workOrderId);
+  return (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.parse(since) ? file : null;
+}
+
+/** Everything the last failed command of an order printed. A summary keeps only the end, and the cause is often printed earlier. */
+export function saveFailedOutput(homeDir: string, workOrderId: string, result: ExecCmdResult) {
+  const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n');
+  if (!result.exitCode || !output) return { output };
+  const outputFile = failedOutputPath(homeDir, workOrderId);
+  try {
+    mkdirSync(path.dirname(outputFile), { recursive: true, mode: 0o700 });
+    writeFileSync(outputFile, output + '\n', { mode: 0o600 });
+  } catch {
+    // The command may already have published. A full disk must not lose that outcome.
+    return { output };
+  }
+  return { output, outputFile };
+}
+
+export async function verifyCandidate(
+  cwd: string, command: string, execCmd: ExecCmdFn, homeDir: string, workOrderId: string,
+): Promise<{ message: string; outputFile?: string } | null> {
   const result = await execCmd('sh', ['-lc', command], { cwd });
   if (result.exitCode === 0) return null;
-  const tail = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n').slice(-600);
-  return `项目验证失败（退出码 ${result.exitCode}）${tail ? '\n' + tail : ''}`;
+  const { output, outputFile } = saveFailedOutput(homeDir, workOrderId, result);
+  return { message: `项目验证失败（退出码 ${result.exitCode}）${output ? '\n' + output.slice(-600) : ''}`, outputFile };
 }
 
 export async function checkCandidate(
@@ -87,11 +113,11 @@ export async function checkCandidate(
   const verify = input.verifyCommand?.trim();
   if (verify) {
     input.onPhaseChange?.('shipping', '正在运行项目验证命令');
-    const output = await verifyCandidate(worktreePath, verify, execCmd);
-    if (output) {
-      const message = explainCheckFailure(input.installError, output);
-      if (input.repairDeployGate && classifyDeployFailure({ message: output }).recovery === 'repair_deploy_gate') {
-        const gate = { message: output, mainBranch: null, merged: false, deployCommand: verify, outputTail: null };
+    const failed = await verifyCandidate(worktreePath, verify, execCmd, input.homeDir, workOrder.id);
+    if (failed) {
+      const message = explainCheckFailure(input.installError, failed.message);
+      if (input.repairDeployGate && classifyDeployFailure({ message: failed.message }).recovery === 'repair_deploy_gate') {
+        const gate = { ...failed, mainBranch: null, merged: false, deployCommand: verify, outputTail: null };
         return { failure: { source: 'preflight', message, gate } };
       }
       return { failure: { source: 'check', message } };

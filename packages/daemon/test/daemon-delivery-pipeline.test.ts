@@ -169,6 +169,27 @@ test('a compiler failure in project verification is fixed before review in the s
   expect(f.store.runs.list(f.wo.id)).toMatchObject([{ status: 'shipped', costCny: 1.5 }]);
 });
 
+test('a repair can read the cause above long output, and an unchanged commit gets one more run', async () => {
+  const cause = 'FAIL: page stayed empty for 30s';
+  const output = `${cause}\n${'    at wrapper (node:events:639:12)\n'.repeat(60)}error: script "check:strict" exited with code 1`;
+  for (const failures of [1, 5]) {
+    const f = fixture();
+    f.deployErrors.push(...Array(failures).fill(output));
+    const seen: string[] = [];
+    const { workOrder } = await f.run({
+      repairDeployGate: async ({ promptText }) => {
+        expect(promptText).not.toContain(cause);
+        seen.push(readFileSync(/\S+\.log/.exec(promptText)![0], 'utf8'));
+        return { text: deliver('已调整资料页 v2。'), costCny: 0.1 };
+      },
+    });
+    expect(seen.every(text => text.includes(cause))).toBe(true);
+    expect(workOrder.status).toBe(failures === 1 ? 'shipped' : 'ready_review');
+    expect(f.events.filter(event => event === 'deploy:v2')).toHaveLength(2);
+    expect(workOrder.workerError ?? '').not.toContain('.log');
+  }
+});
+
 test('a repair reply without the shipbox-worker block keeps the previous deliver decision', async () => {
   const f = fixture();
   const verification = 'grep -q v3 web/src/auth/Profile.tsx || { echo "error TS2339: missing field" >&2; exit 1; }';

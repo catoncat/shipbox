@@ -70,6 +70,8 @@ export interface ShipWorkOrderResult extends Pick<WorkOrderDelivery, 'merged' | 
   readonly worktreeCleaned: boolean;
   readonly mainBranch: string | null;
   readonly outputTail: string | null;
+  /** Holds everything the failed command printed. */
+  readonly outputFile?: string;
   readonly conflictFiles?: readonly string[];
   readonly conflictTargetRef?: string;
   readonly convergedWorkOrderIds?: readonly string[];
@@ -186,8 +188,8 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
           throw new ShipFailure('worktree_dirty', '找不到对应的工单工作区，无法验证待合入提交。');
         }
         assertOwner();
-        const error = await verifyCandidate(worker.cwd, verify, repo.exec);
-        if (error) throw new ShipFailure('deploy_failed', error);
+        const failed = await verifyCandidate(worker.cwd, verify, repo.exec, homeDir, id);
+        if (failed) throw new ShipFailure('deploy_failed', failed.message);
       }
     }
 

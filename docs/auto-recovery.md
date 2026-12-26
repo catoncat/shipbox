@@ -15,6 +15,7 @@ A worker settles what a request leaves open and says what it chose. It stops for
 | Fetching `origin` failed | Two quick retries inside the command, then the delivery is retried later | 20, about a day |
 | Independent review did not finish | Run the review again on the same commit | 3 per run, then later runs |
 | Independent review found a defect | The finding goes back to the original session. The worker fixes it, or answers it with evidence and the review runs again | The existing repair rounds |
+| A failed check or deployment | The original session gets the complete output of the command, not only its end. If it finds nothing wrong in the code, the same commit is checked once more | The existing repair rounds, 1 rerun per commit |
 | Merge conflict or a failed check after the repair rounds | Start again from the latest main branch with the heavy model | 1 rebuild per chain |
 | The main branch itself is broken | Wait until the main branch moves, or six hours. Bring the new main branch into the order's branch and let one order try before the others | Cost limit |
 | Dependencies could not be installed, and the checks then missed a package or a tool | An outage is waited out, and each retry only repeats the installation. With any other error, such as a stale lockfile, the new main branch is brought into the order's branch and a worker continues with the error in its task. A missing command or a refused login stops | 20, 1 or 0 |

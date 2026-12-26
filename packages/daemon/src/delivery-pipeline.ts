@@ -236,6 +236,7 @@ export async function runDeliveryPipeline(
   let priorShip: PriorShipReceipt | null = null;
   let noteRounds = 0;
   let disputed: string | null = null;
+  let rerun: string | null = null;
 
   async function consumeNotes(pending: readonly OperatorNote[]): Promise<'continue' | { readonly park: string } | { readonly shipped: WorkOrderRecord }> {
     noteRounds += 1;
@@ -423,6 +424,13 @@ export async function runDeliveryPipeline(
           repairs.push('[开发对复审意见提出依据，已重新复审]');
           continue;
         }
+      }
+      // The worker read the failure and found nothing to change. An unstable check gets one more run on the same commit.
+      if (failure.source !== 'review' && shipFailure?.code !== 'merge_conflict' && next === candidate && rerun !== candidate
+        && result.text !== undefined && !validateRepairText(result.text).error) {
+        rerun = candidate;
+        repairs.push('[开发核对后确认无需改代码，已重新运行检查]');
+        continue;
       }
       if (!result.ok) {
         const suffix = !next ? '；工作区仍有未提交改动' : '';

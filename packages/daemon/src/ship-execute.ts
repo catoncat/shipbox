@@ -1,4 +1,5 @@
 import type { DeliveryAttempt } from './delivery-attempt';
+import { saveFailedOutput } from './delivery-checks';
 import { readDeliveryGit } from './delivery-git';
 import { newDeploymentReceipt, type deploymentToReconcile, observeDeployment, type DeploymentReceipt, unlandedReceipt } from './deployment-receipt';
 import { detectDeployLockContention, isNonFastForwardOutput } from './deploy-classifier';
@@ -140,6 +141,7 @@ export async function executeShip(
   }
 
   const publish = async ({ git, start }: Checkout) => {
+    let outputFile: string | undefined;
     const isolated = git !== repo;
     const target = isolated ? `origin/${main}` : main;
     const priorMerged = attempt.record.merged;
@@ -195,7 +197,9 @@ export async function executeShip(
         assertOwner();
         const res = await git.exec('sh', ['-lc', cmd], { cwd: git.cwd })
           .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
-        const outputTail = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join('\n').slice(-1000) || null;
+        const saved = saveFailedOutput(homeDir, id, res);
+        outputFile = saved.outputFile;
+        const outputTail = saved.output.slice(-1000) || null;
         const pushed = await pushedToOrigin(plan, git, head);
         return { res, outputTail, pushed };
       };
@@ -267,7 +271,7 @@ export async function executeShip(
       const suffix = rolledBack ? `（已自动回滚 ${main} 至 ${start.slice(0, 7)}）`
         : pushed ? `（合并提交 ${head.slice(0, 7)} 已推送至 origin/${main}，修复后可重试部署）` : '';
       const failure = new ShipFailure('deploy_failed', reason + suffix, {
-        rolledBack, outputTail, conflictTargetRef: pushed || isolated ? `origin/${main}` : main,
+        rolledBack, outputTail, outputFile, conflictTargetRef: pushed || isolated ? `origin/${main}` : main,
       });
       if (origin && dirty) return { failure, retryIsolated: true };
       if (origin && isNonFastForwardOutput(outputTail) && (rolledBack || isolated || pushed || head === start)) {

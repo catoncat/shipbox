@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
+import { failedOutputSince } from './delivery-checks';
 import { readDeploymentReceipt } from './deployment-receipt';
 import { errMsg } from './env';
 import { defaultExecCmd } from './exec';
@@ -295,8 +296,9 @@ export class WorkRecovery {
   private async execute({ wo, step, dispatch, person }: Due) {
     const { store, workerManager } = this.opts;
     const action = { ...this.opts, workOrderId: wo.id };
+    const output = failedOutputSince(this.opts.homeDir, wo.id, store.runs.list(wo.id).at(-1)!.startedAt);
     const work = (trigger: 'recover' | 'rebuild' | 'retry', note = wo.workerError ?? '') => triggerWorkOrderAcpWorker({
-      ...action, workerManager, trigger, prompt: recoveryPrompt(note, trigger === 'rebuild' ? this.earlierErrors(wo.id) : []),
+      ...action, workerManager, trigger, prompt: recoveryPrompt(note, trigger === 'rebuild' ? this.earlierErrors(wo.id) : [], output),
       ...(step.heavy ? { model: selectWorkerModel(dispatch, { track: wo.track, workerTier: 'heavy' }) } : {}),
     });
     if (step.action === 'split') {
@@ -339,9 +341,10 @@ function isExhausted(step: RecoveryStep | null): step is RecoveryStep {
   return step?.state === 'stopped' && !WAITING_CAUSES.has(step.cause) && (step.reason === 'attempts' || step.reason === 'environment');
 }
 
-function recoveryPrompt(note: string, earlier: readonly string[]) {
+function recoveryPrompt(note: string, earlier: readonly string[], output: string | null) {
   return [
     note && `上次处理停在：${note.slice(0, 600)}`,
+    output && `失败命令的完整输出在 ${output}，先从里面找到真正失败的那一步。`,
     earlier.length > 1 && `之前几次的结果：\n${[...new Set(earlier)].map(line => '- ' + line).join('\n')}`,
     '先核对 git status、分支上的提交、还在运行的检查，以及之前已经对外执行的操作（数据迁移、发送消息、创建资源）。已经做过的不要重复执行。',
     earlier.length ? '' : '保留已有成果，只做没完成的部分。',

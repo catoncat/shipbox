@@ -56,7 +56,7 @@ export async function preflightReleaseNote(worktreePath: string, execCmd: ExecCm
 }
 
 export type DeployGateRepairInput = Pick<ShipWorkOrderResult, 'mainBranch' | 'merged' | 'deployCommand' | 'message' | 'outputTail'>
-  & Partial<Pick<ShipWorkOrderResult, 'conflictTargetRef'>>;
+  & Partial<Pick<ShipWorkOrderResult, 'conflictTargetRef' | 'outputFile'>>;
 
 export function runDeployGateSelfRepair(opts: RepairContext & {
   workOrderId: string;
@@ -106,11 +106,12 @@ export function runDeployGateSelfRepair(opts: RepairContext & {
       `[自动部署门禁未通过 · 原会话自修] ${workOrderId} (${branchName})`,
       ship.deployCommand && `失败命令 ${ship.deployCommand}`,
       ship.message, ship.outputTail?.slice(-1200),
+      ship.outputFile && `以上只是输出的结尾。先从完整输出 ${ship.outputFile} 找到真正失败的那一步。`,
       ship.merged && '合并提交已推送至远端主干，请在当前分支追加修复提交，禁止重写历史。',
       targetRef && `已先将最新主干 ${targetRef} 同步至当前 worktree。`,
       conflictFiles.length && `请保留两边改动，解决冲突文件 ${conflictFiles.join(', ')} 后 git add 并 git commit --no-edit。`,
       fastVerify && `优先用 \`${fastVerify}\` 快速迭代定位，确认通过后再复跑失败门禁。`,
-      '只修复本次报错。缺发布说明时用 shipbox release write，按当前会话归因。复跑对应检查并提交，保持工作区干净，勿切换分支、推送或部署。',
+      '只修复本次报错。查实代码没有问题、失败来自检查本身不稳定时，不改代码，直接返回 deliver，检查会自动再跑一次。缺发布说明时用 shipbox release write，按当前会话归因。复跑对应检查并提交，保持工作区干净，勿切换分支、推送或部署。',
       '若报错属本工单改动范围外的公共门禁/环境故障，不要改公共基础设施脚本；无法安全修复时中止活跃合并或还原改动并输出 CONFLICT_UNRESOLVED: <原因>。成功后保持最新 userSummary。',
       WORKER_DELIVER_BLOCK,
     ].filter(Boolean).join('\n');

@@ -11,7 +11,7 @@ export class ShipFailure extends Error {
     readonly code: Exclude<ShipWorkOrderCode, 'shipped' | 'dry_run'>,
     message: string,
     readonly details: Partial<Pick<ShipWorkOrderResult,
-      'outputTail' | 'rolledBack' | 'conflictFiles' | 'conflictTargetRef'>> = {},
+      'outputTail' | 'outputFile' | 'rolledBack' | 'conflictFiles' | 'conflictTargetRef'>> = {},
   ) {
     super(message);
   }

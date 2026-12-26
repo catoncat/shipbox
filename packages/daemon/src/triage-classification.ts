@@ -106,7 +106,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     };
     modelResult = triage.projectEvidence && repoRoot && feedback && (feedback.source === 'user' || feedback.source === 'delegated')
       && !existing?.activeRunId && !ctx.store.listChildWorkOrders(ctx.id).length && (!useCli || (triage.intakeMode === 'live' && dispatch.runner === 'pi'))
-      ? await inspectTriage(input, feedback, triage.includeScreenshot ? inbox : null, triage.intakeMode === 'live') : await runTriageModel(input);
+      ? await inspectTriage(input, feedback, triage.includeScreenshot ? inbox : null, triage.intakeMode === 'live', ctx.investigateFn) : await runTriageModel(input);
     verdict = modelResult.verdict;
   }
 

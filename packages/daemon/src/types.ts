@@ -375,7 +375,7 @@ export interface DaemonPluginContext {
 }
 
 export type IntakeIntent = {
-  readonly kind: 'owner' | 'verify';
+  readonly kind: 'owner' | 'verify' | 'review';
   readonly issue: string;
   readonly query?: { readonly name: string; readonly args: Record<string, string> };
 };

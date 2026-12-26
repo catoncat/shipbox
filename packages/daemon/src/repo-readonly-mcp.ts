@@ -14,7 +14,7 @@ export interface ReadOnlyRepoMcpServer {
   readonly stop: () => void;
 }
 
-const DEFAULT_MAX_CALLS = 12;
+const DEFAULT_MAX_CALLS = 20;
 const DEFAULT_MAX_RESPONSE_BYTES = 12_288;
 const MAX_FIND_RESULTS = 50;
 const MAX_GREP_MATCHES = 40;
@@ -294,10 +294,17 @@ const CITATION_RE = /(?<![:/A-Za-z0-9_.-])((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+
 export async function verifyFileCitations(
   index: ProjectIndex,
   text: string,
-): Promise<{ readonly text: string; readonly total: number; readonly verified: number; readonly removed: readonly string[] }> {
+): Promise<{
+  readonly text: string;
+  readonly total: number;
+  readonly verified: number;
+  readonly removed: readonly string[];
+  readonly files: readonly string[];
+}> {
   const lineCounts = new Map<string, number | null>();
   const matches = [...text.matchAll(CITATION_RE)];
   const removed: string[] = [];
+  const verifiedFiles = new Set<string>();
   const uniqueChecked = new Map<string, boolean>();
 
   for (const m of matches) {
@@ -321,7 +328,8 @@ export async function verifyFileCitations(
     }
     const valid = lineCount !== null && line >= 1 && line <= lineCount;
     uniqueChecked.set(ref, valid);
-    if (!valid) removed.push(ref);
+    if (valid) verifiedFiles.add(file);
+    else removed.push(ref);
   }
 
   let cleaned = text;
@@ -335,5 +343,5 @@ export async function verifyFileCitations(
 
   const total = uniqueChecked.size;
   const verified = total - removed.length;
-  return { text: cleaned, total, verified, removed };
+  return { text: cleaned, total, verified, removed, files: [...verifiedFiles] };
 }

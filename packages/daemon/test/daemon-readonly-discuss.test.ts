@@ -96,6 +96,7 @@ test('verifyFileCitations keeps real refs and removes hallucinated file/line ref
   expect(res.total).toBe(3);
   expect(res.verified).toBe(1);
   expect(res.removed).toEqual(['src/orders.ts:99', 'src/ghost.ts:5']);
+  expect(res.files).toEqual(['src/orders.ts']);
   expect(res.text).toContain('src/orders.ts:1');
   expect(res.text).not.toContain('src/orders.ts:99');
   expect(res.text).not.toContain('src/ghost.ts:5');

@@ -169,6 +169,43 @@ test('the next step follows from recorded checks: old items stay, outages wait, 
   expect(plan([['check_started'], ['check_completed']], 1, confirmed)).toMatchObject({ action: 'start', cause: 'confirmed' });
   // Small improvements need their own switch.
   expect(plan([['check_started'], ['check_completed']], 1, { ...confirmed, track: 'B' })).toBeNull();
+
+  // A queryless verify step has no background probe, so autoCheck does not stall 15 minutes; a query-backed verify still waits.
+  const queryless = plan([], 1, { nextStep: { kind: 'verify', issue: '核对口径', messageId: 'm1', since: new Date(T0).toISOString() } });
+  expect(queryless).toMatchObject({ action: 'check', nextAt: new Date(T0).toISOString() });
+  const withQuery = plan([], 1, {
+    nextStep: { kind: 'verify', issue: '核对金额', messageId: 'm1', since: new Date(T0).toISOString(), query: { name: 'aiying_totals', args: {} } },
+  });
+  expect(withQuery).toMatchObject({ action: 'check', nextAt: new Date(T0 + 15 * MINUTE).toISOString() });
+
+  // An owner decision already backed by a synchronous projectEvidence code investigation is not redundantly re-checked.
+  const evidencePolicy = resolvePolicyForApp({
+    mode: 'acp-triage', triage: { enabled: true, autoCheck: true, projectEvidence: true, autoRunBugfix: true, autonomousDefault: true },
+  }, 'app');
+  const ownerStep = { kind: 'owner' as const, issue: '是否改口径', messageId: 'm1', since: new Date(T0).toISOString() };
+  expect(plan([['triage_completed']], 1, { nextStep: ownerStep }, evidencePolicy)).toMatchObject({ action: 'check' });
+  const investigated = store.seed('wo_investigated_owner', 'needs_human', {
+    appId: 'app', updatedAt: new Date(T0).toISOString(), nextStep: ownerStep,
+  });
+  store.recordWorkOrderEvent({
+    workOrderId: investigated.id, kind: 'triage_completed', fromStatus: null, toStatus: 'needs_human',
+    model: 'm', accountSlot: 1, costCny: 0.3, acpSessionId: null,
+    summary: 'ACP triage completed: needs_human · agy-acp/m · owner · {"initial":0.1,"review":0.2,"revision":"d5b87d5d95"}',
+    error: null, createdAt: new Date(T0 + 500).toISOString(),
+  });
+  expect(planCheck(store, investigated, evidencePolicy, T0 + 1000)).toBeNull();
+  // A review step (e.g. factual_answer_draft) still runs autoCheck so double-checked rejection remains available.
+  const draftReview = store.seed('wo_investigated_review', 'needs_human', {
+    appId: 'app', updatedAt: new Date(T0).toISOString(),
+    nextStep: { kind: 'review', issue: '已拟答复草稿', messageId: 'm1', since: new Date(T0).toISOString() },
+  });
+  store.recordWorkOrderEvent({
+    workOrderId: draftReview.id, kind: 'triage_completed', fromStatus: null, toStatus: 'needs_human',
+    model: 'm', accountSlot: 1, costCny: 0.3, acpSessionId: null,
+    summary: 'ACP triage completed: needs_human · agy-acp/m · review · {"initial":0.1,"review":0.2,"revision":"d5b87d5d95"}',
+    error: null, createdAt: new Date(T0 + 500).toISOString(),
+  });
+  expect(planCheck(store, draftReview, evidencePolicy, T0 + 1000)).toMatchObject({ action: 'check' });
 });
 
 test('access and money always go to the owner, and text from a report cannot leave its frame', () => {

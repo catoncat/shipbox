@@ -7,6 +7,7 @@ import { sumCostCny } from './execution';
 import { eligibleIntake, enqueueStep, intakeEnabled, intakeEngine, makeIntakeStep, safeDraft, triageTimedOut } from './intake-step';
 import { enqueueCloudSync, flushCloudOutbox } from './cloud-outbox';
 import { classify } from './triage-classification';
+import type { InvestigateFn } from './triage-investigation';
 import { routeSplitParentReply } from './triage-split-reply';
 import { checksEnabled } from './intake-check-plan';
 import { isPersonReport } from './requirement-handoff';
@@ -43,6 +44,7 @@ export interface AcpTriagePluginOptions {
   readonly skillsCatalog?: readonly InstalledSkill[];
   readonly discoverLiveTargets?: typeof discoverLiveRexTargets;
   readonly onIncident?: SelfHealIncidentHandler;
+  readonly investigateFn?: InvestigateFn;
 }
 export interface RunSingleFeedbackTriageOptions extends AcpTriagePluginOptions {
   readonly feedback?: DaemonPluginContext['feedback'];
@@ -217,8 +219,11 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   function record(wo: WorkOrderRecord, fromStatus: WorkOrderStatus | null, summary?: string) {
     if (!modelResult) return;
     const { failure, model, accountSlot, sessionId, investigation } = modelResult;
-    const live = triage.intakeMode === 'live' ? ' · ' + [intakeEngine(policy),wo.nextStep?.kind ?? route,
-      investigation && JSON.stringify(investigation)].filter(Boolean).join(' · ') : '';
+    const parts = [
+      ...(triage.intakeMode === 'live' ? [intakeEngine(policy), wo.nextStep?.kind ?? route] : []),
+      investigation && JSON.stringify(investigation),
+    ].filter(Boolean);
+    const live = parts.length ? ' · ' + parts.join(' · ') : '';
     store.recordWorkOrderEvent({
       workOrderId: wo.id, kind: failure ? 'triage_failed' : 'triage_completed',
       fromStatus, toStatus: wo.status, model, accountSlot, costCny, acpSessionId: sessionId,
@@ -364,7 +369,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     && !active && !existing?.activeRunId && !existing?.parentId && expectedMessageId && (event.id > 0 || ctx.continuation)
     && (feedback?.source === 'user' || feedback?.source === 'delegated') && !isClosedFeedbackStatus(feedback.status)
     && feedback.messages?.findLast(m => m.role !== 'system')?.role === 'reporter';
-  let nextStep = tracked && status === 'needs_human'
+  let nextStep = tracked && status === 'needs_human' && (!!modelResult?.failure || route !== 'auto_acp')
     ? makeIntakeStep(verdict, expectedMessageId!, !!modelResult?.failure, policy, queueQuestion, existing?.nextStep) : null;
   const preserved = existing && (priorWork || (timeout && store.runs.list(id).length > 0)) ? existing : null;
   const publicDraft = nextStep ? safeDraft(verdict, feedback) : undefined;

@@ -75,7 +75,16 @@ export function planCheck(
   if (attempt >= MAX_ATTEMPTS) return stop('attempts');
   if (now - changedAt > (last ? MAX_OUTAGE_MS : MAX_AGE_MS)) return stop('stale');
   const step = wo.nextStep;
+  // An owner decision already backed by a code investigation on this cycle needs no redundant second full-repo check.
+  if (policy.triage.projectEvidence && step?.kind === 'owner'
+    && history.some(event => event.kind === 'triage_completed'
+      && /"revision":"[0-9a-f]+"/.test(event.summary ?? '')
+      && Date.parse(event.createdAt) >= Date.parse(step.since) - 5_000)) {
+    return null;
+  }
+  const waitingForIntake = Boolean(step && (step.kind === 'retry' || step.kind === 'question' || step.kind === 'answer'
+    || (step.kind === 'verify' && step.query)));
   const at = last ? Date.parse(last.createdAt) + waitAfter(last.error ?? '', failed.length)
-    : step && step.kind !== 'review' && step.kind !== 'owner' ? Date.parse(step.since) + INTAKE_TURN_MS : changedAt;
+    : waitingForIntake ? Date.parse(step!.since) + INTAKE_TURN_MS : changedAt;
   return { state: 'scheduled', cause, action: 'check', attempt, nextAt: new Date(at).toISOString() };
 }

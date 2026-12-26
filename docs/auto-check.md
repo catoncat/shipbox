@@ -12,6 +12,8 @@ Only requirements wait for the owner. A change that affects who can see which da
 
 `triage.autoCheck` turns this on, per app, and is off by default. It needs `mode: acp-triage` and `triage.enabled`. With it off, everything waits where it waited before. The existing switches keep their meaning: `autoRunBugfix` (track A) and `autonomousDefault` (track B) decide whether a confirmed order may start a worker, and `allowAutoShip` decides whether the result is delivered. A confirmed order stays parked when its switch is off, and it is not checked again. Once a worker has run, `dispatch.autoRecover` takes over. Without it, a failed worker leaves the order waiting for a person.
 
+When `triage.projectEvidence` is also enabled, synchronous read-only code investigation (`repo_ro` MCP) already runs during user-feedback triage. Clear bugs and bounded improvements verified against code with `changesAccess: false`, `changesMoney: false` and no sensitive auth/billing citations promote directly to `auto_acp` without sending a premature "checking" reply; verified owner decisions park directly as `nextStep.kind = "owner"` and are not re-checked redundantly by `autoCheck`. Rejections (`factual_answer_draft`) never close on a single pass and remain available for owner review or double-checked closure under `autoCheck`.
+
 ## Where an input waits for a person today
 
 These are all the paths by which an input stops before any worker ran.

@@ -25,7 +25,7 @@ import { selectInvestigateModel } from './policy';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
-const DEFAULT_MAX_MCP_CALLS = 12;
+const DEFAULT_MAX_MCP_CALLS = 20;
 const DEFAULT_MAX_RESPONSE_BYTES = 12_288;
 const MAX_ANSWER_CHARS = 8_000;
 
@@ -38,7 +38,7 @@ export const READONLY_INVESTIGATION_INSTRUCTIONS = [
   '你是 Shipbox 的【受控只读代码调查员】（STRICT READ-ONLY）。',
   '硬约束：',
   '1. 只能调用 `repo_ro` MCP 服务器上的 3 个只读工具：repo_find({ pattern })、repo_grep({ query, pathGlob? })、repo_read({ path, start?, end? })（工作目录是空只读目录，不要用 read_file 读本地路径，也不要调用 run_command/write_file/edit_file/invoke_subagent）。',
-  `2. 工具硬预算：最多 ${DEFAULT_MAX_MCP_CALLS} 次 MCP 调用！先用 repo_grep / repo_find 定位，再用 repo_read 读核心行段，迅速收敛。`,
+  `2. 工具硬预算：最多 ${DEFAULT_MAX_MCP_CALLS} 次 MCP 调用！先用 repo_grep / repo_find 定位，再用 repo_read 读核心行段，顺着入口追到后端逻辑或 SQL/规则定义处，不要在同文件前几百行里有实现时提前停止。`,
   '3. 每个代码事实必须来自你亲自通过 repo_ro 读到的文件，标注精确的 `相对路径:行号`（例如 `src/foo.ts:123`）；未读到的不要猜测。',
   '4. 严格区分“代码里能证实的现状”与“必须查线上数据库/运行态或由负责人拍板的事项”。',
   '5. 严禁修改文件、提交代码、部署或对外发送消息。',
@@ -74,7 +74,12 @@ export interface RunReadOnlyInvestigationResult {
   readonly costCny: number | null;
   readonly headSha: string;
   readonly mcpCalls: number;
-  readonly citations: { readonly total: number; readonly verified: number; readonly removed: readonly string[] };
+  readonly citations: {
+    readonly total: number;
+    readonly verified: number;
+    readonly removed: readonly string[];
+    readonly files?: readonly string[];
+  };
   readonly error?: string;
 }
 
@@ -120,7 +125,7 @@ export async function runReadOnlyInvestigation(
       return {
         ok: false, text: '', rawText: res.text, model: execution.model || opts.model,
         accountSlot: execution.slot ?? null, costCny: res.costCny, headSha: index.sha,
-        mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] }, error: soft,
+        mcpCalls: 0, citations: { total: 0, verified: 0, removed: [], files: [] }, error: soft,
       };
     }
     const checked = await verifyFileCitations(index, res.text.trim());
@@ -128,7 +133,7 @@ export async function runReadOnlyInvestigation(
       ok: checked.text.length > 0, text: checked.text, rawText: res.text.trim(),
       model: execution.model || opts.model, accountSlot: execution.slot ?? null,
       costCny: res.costCny, headSha: index.sha, mcpCalls: 0,
-      citations: { total: checked.total, verified: checked.verified, removed: checked.removed },
+      citations: { total: checked.total, verified: checked.verified, removed: checked.removed, files: checked.files },
     };
   }
 
@@ -194,7 +199,7 @@ export async function runReadOnlyInvestigation(
         costCny: totalCost,
         headSha: index.sha,
         mcpCalls: lastMcpCalls,
-        citations: { total: checked.total, verified: checked.verified, removed: checked.removed },
+        citations: { total: checked.total, verified: checked.verified, removed: checked.removed, files: checked.files },
       };
     } catch (err) {
       lastMcpCalls = mcp.getCallCount();
@@ -218,7 +223,7 @@ export async function runReadOnlyInvestigation(
   return {
     ok: false, text: '', rawText: '', model: lastModel, accountSlot: lastSlot,
     costCny: totalCost, headSha: index.sha, mcpCalls: lastMcpCalls,
-    citations: { total: 0, verified: 0, removed: [] }, error: lastError,
+    citations: { total: 0, verified: 0, removed: [], files: [] }, error: lastError,
   };
 }
 

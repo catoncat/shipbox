@@ -469,3 +469,212 @@ test('active-run replies and duplicate merges forward attachments and secondary 
   expect(store.lastThreadMessageId(active.id, 'fb_main')).toBe('m_concurrent_newer');
   expect(store.lastThreadMessageId(active.id, 'fb_dup')).toBe('m_dup');
 });
+
+test('code-backed triage investigation forwards screenshots, promotes verified bounded work to auto_acp, enforces access/money fences, and strips blind verify replies', async () => {
+  using store = new TestStore();
+  using cloud = openInbox();
+  const homeDir = harness.makeTempDir('unified-triage');
+  initGitRepo(homeDir);
+  mkdirSync(path.join(homeDir, 'web/src'), { recursive: true });
+  mkdirSync(path.join(homeDir, 'server/auth'), { recursive: true });
+  writeFileSync(path.join(homeDir, 'web/src/list.tsx'), 'export const header = "最近拍摄";\n');
+  writeFileSync(path.join(homeDir, 'server/auth/guard.ts'), 'export const canView = () => false;\n');
+  git(homeDir, 'add', '.');
+  git(homeDir, 'commit', '-qm', 'init');
+
+  const client = createInboxAdminClient(origin, adminToken, ((url: string, init: RequestInit) =>
+    cloud.app.request(url, init)) as typeof fetch);
+  const events: DaemonEvent[] = [];
+  cloud.store.subscribeEvents(e => events.push(e));
+  const staff = cloud.reporter('dandan');
+
+  const blindVerify = JSON.stringify({
+    route: 'needs_human', track: 'B', title: '列表列头改为最近拍摄日',
+    reason: '仅凭截图无法确认后端口径，需核对。',
+    acceptance: '先核实口径再调整。',
+    nextStep: { kind: 'verify', issue: '核对最近拍摄列的取数口径' },
+    lookup: ['最近拍摄'],
+    replyDraft: { body: '收到建议，我们需要先核对当前这一列的取数口径，再确认是否统一调整。' },
+  });
+
+  // 1) Verified bounded UI change promotes directly to auto_acp and sends NO premature "先核对" message to reporter.
+  const { id: dispatchId } = await cloud.create('这里改成最近拍摄日', {}, staff);
+  const index = await projectIndex(homeDir);
+  let sawImageBlock = false;
+  const dispatchRes = await runSingleFeedbackTriage({
+    event: events.at(-1)!,
+    homeDir, store, logger: silentLogger,
+    loadGlobalConfig: createDefaultGlobalConfig,
+    loadDaemonConfig: () => ({
+      mode: 'acp-triage', repoPaths: { [appId]: homeDir },
+      triage: {
+        enabled: true, engine: 'agy-acp', intakeMode: 'live', projectEvidence: true,
+        autoRunBugfix: true, autonomousDefault: true, autoReplyNeedsInfo: true,
+      },
+    }),
+    inbox: client,
+    triagePool: triagePool(() => ({ costCny: 0.2, text: blindVerify })),
+    investigateFn: async opts => {
+      sawImageBlock = opts.blocks.some(b => b.type === 'image');
+      const brief = [
+        '## 已证实的代码现状',
+        '- 入口 `web/src/list.tsx:1` 表头写死为 `最近拍摄`，后端字段已是最终拍摄日。',
+        '',
+        '```shipbox-investigation',
+        JSON.stringify({
+          outcome: 'dispatch', changesAccess: false, changesMoney: false,
+          track: 'B', workerTier: 'economy', title: '客户列表表头改为最近拍摄日',
+          acceptance: '客户列表该列表头显示为「最近拍摄日」，与导出表头一致。',
+        }),
+        '```',
+      ].join('\n');
+      return {
+        ok: true, text: brief, rawText: brief, model: opts.model, accountSlot: 1, costCny: 0.15,
+        headSha: index.sha, mcpCalls: 3, citations: { total: 1, verified: 1, removed: [], files: ['web/src/list.tsx'] },
+      };
+    },
+  });
+  expect(dispatchRes.decision.action).toBe('dispatch');
+  expect(dispatchRes.workOrder).toMatchObject({
+    status: 'queued', triageRoute: 'auto_acp', track: 'B', workerTier: 'economy',
+    acceptance: '客户列表该列表头显示为「最近拍摄日」，与导出表头一致。', nextStep: null,
+  });
+  expect(dispatchRes.workOrder.triageReason).toContain('web/src/list.tsx:1');
+  expect(dispatchRes.workOrder.triageReason).not.toContain('shipbox-investigation');
+  await flushCloudOutbox(store.listOutbox({ status: 'pending' }), { store, inbox: client, allowIntake: () => true });
+  // No blind "先核对" reply sent to the reporter!
+  expect(cloud.store.getFeedback(dispatchId)!.messages).toHaveLength(1);
+  expect(sawImageBlock).toBe(false);
+
+  // 2) Screenshots from triage input are forwarded into read-only investigation.
+  const withImage = await inspectTriage({
+    prompt: {
+      appId, cwd: homeDir, model: 'test-model', systemPromptAppend: '',
+      blocks: [{ type: 'text', text: '看截图' }, { type: 'image', mimeType: 'image/png', data: Buffer.from(REAL_PNG_BYTES).toString('base64') }],
+    },
+    pool: triagePool(() => ({ costCny: 0.1, text: blindVerify })),
+    dispatch: {
+      defaultTarget: 'acp-worker', runner: 'agy-acp', runnerCommand: null,
+      economyWorkerModel: 'eco', heavyWorkerModel: null, workerModelByTrack: { A: '', B: '', C: '' }, runnerProfiles: {},
+      injectSkillsByRoute: { ignore: [], merge: [], append_rex: [], reply_user: [], needs_human: [], auto_acp: [], escalate_rex: [] },
+      maxConcurrentWorkers: 1, workerTimeoutMs: 60_000, allowAutoShip: false, autoRecover: false,
+      recoverBudgetCny: 10, shipCommand: null, deploymentCheckCommand: null, verifyCommand: null,
+      bootstrapCommand: null, highRiskReview: false, highRiskReviewModel: '',
+    },
+    homeDir, threadId: dispatchId, fallbackTitle: '看截图', maxAttempts: 1, usdToCny: 7.2, logger: silentLogger,
+  }, makeFeedback(dispatchId, { appId, message: '看截图' }), client, true, async opts => {
+    sawImageBlock = opts.blocks.some(b => b.type === 'image');
+    const text = '## 现状\n- `server/auth/guard.ts:1`\n\n```shipbox-investigation\n' + JSON.stringify({
+      outcome: 'dispatch', changesAccess: false, changesMoney: false, track: 'A', acceptance: '放开限制',
+    }) + '\n```';
+    return {
+      ok: true, text, rawText: text, model: opts.model, accountSlot: 1, costCny: 0.1,
+      headSha: index.sha, mcpCalls: 2, citations: { total: 1, verified: 1, removed: [], files: ['server/auth/guard.ts'] },
+    };
+  });
+  expect(sawImageBlock).toBe(true);
+  // Even when the model sets changesAccess=false, citing server/auth/guard.ts programmatically downgrades dispatch to owner_decision.
+  expect(withImage.verdict).toMatchObject({
+    route: 'needs_human', track: 'B', nextStep: { kind: 'owner', issue: expect.stringContaining('权限或资金') },
+  });
+  expect(withImage.verdict.replyDraft).toBeUndefined();
+
+  // 3) owner_decision updates nextStep from stale verify -> owner and uses quiet progressNote instead of sending blind "先核对" reply.
+  const { id: ownerId } = await cloud.create('这里改成最近拍摄日，就是最后一次拍摄日期', {}, staff);
+  const ownerRes = await runSingleFeedbackTriage({
+    event: events.at(-1)!,
+    homeDir, store, logger: silentLogger,
+    loadGlobalConfig: createDefaultGlobalConfig,
+    loadDaemonConfig: () => ({
+      mode: 'acp-triage', repoPaths: { [appId]: homeDir },
+      triage: {
+        enabled: true, engine: 'agy-acp', intakeMode: 'live', projectEvidence: true,
+        autoRunBugfix: true, autonomousDefault: true, autoReplyNeedsInfo: true,
+      },
+    }),
+    inbox: client,
+    triagePool: triagePool(() => ({ costCny: 0.2, text: blindVerify })),
+    investigateFn: async opts => {
+      const brief = [
+        '## 已证实的代码现状',
+        '- `web/src/list.tsx:1` 表头为最近拍摄，后端只按本单统计。',
+        '',
+        '```shipbox-investigation',
+        JSON.stringify({
+          outcome: 'owner_decision', changesAccess: false, changesMoney: false,
+          ownerIssue: '当前只按未拍单取最近拍摄日，选 A 仅改表头，选 B 改按全部历史订单重算（推荐 A）。',
+        }),
+        '```',
+      ].join('\n');
+      return {
+        ok: true, text: brief, rawText: brief, model: opts.model, accountSlot: 1, costCny: 0.2,
+        headSha: index.sha, mcpCalls: 4, citations: { total: 1, verified: 1, removed: [], files: ['web/src/list.tsx'] },
+      };
+    },
+  });
+  expect(ownerRes.workOrder).toMatchObject({
+    status: 'needs_human', triageRoute: 'needs_human',
+    nextStep: { kind: 'owner', issue: expect.stringContaining('选 A 仅改表头') },
+  });
+  await flushCloudOutbox(store.listOutbox({ status: 'pending' }), { store, inbox: client, allowIntake: () => true });
+  const ownerThread = cloud.store.getFeedback(ownerId)!;
+  expect(ownerThread.messages).toHaveLength(1);
+  expect(ownerThread.progressNote).toContain('负责人');
+
+  // 4) needs_info asks the reporter directly with quickReplies; factual_answer_draft never auto-closes.
+  const { id: askId } = await cloud.create('导出表少一列', {}, staff);
+  const askRes = await runSingleFeedbackTriage({
+    event: events.at(-1)!,
+    homeDir, store, logger: silentLogger,
+    loadGlobalConfig: createDefaultGlobalConfig,
+    loadDaemonConfig: () => ({
+      mode: 'acp-triage', repoPaths: { [appId]: homeDir },
+      triage: {
+        enabled: true, engine: 'agy-acp', intakeMode: 'live', projectEvidence: true,
+        autoRunBugfix: true, autonomousDefault: true, autoReplyNeedsInfo: true,
+      },
+    }),
+    inbox: client,
+    triagePool: triagePool(() => ({ costCny: 0.2, text: blindVerify })),
+    investigateFn: async opts => {
+      const brief = '## 现状\n- `web/src/list.tsx:1` 有两种导出。\n\n```shipbox-investigation\n' + JSON.stringify({
+        outcome: 'needs_info', changesAccess: false, changesMoney: false,
+        question: { body: '你说的是明细导出还是汇总导出少了这一列？', quickReplies: ['明细导出', '汇总导出'] },
+      }) + '\n```';
+      return {
+        ok: true, text: brief, rawText: brief, model: opts.model, accountSlot: 1, costCny: 0.1,
+        headSha: index.sha, mcpCalls: 2, citations: { total: 1, verified: 1, removed: [], files: ['web/src/list.tsx'] },
+      };
+    },
+  });
+  expect(askRes.workOrder).toMatchObject({ status: 'needs_info', triageRoute: 'reply_user' });
+  expect(cloud.store.getFeedback(askId)!.messages!.at(-1)?.body).toBe('你说的是明细导出还是汇总导出少了这一列？');
+
+  const { id: draftId } = await cloud.create('为什么没显示已完结单', {}, staff);
+  const draftRes = await runSingleFeedbackTriage({
+    event: events.at(-1)!,
+    homeDir, store, logger: silentLogger,
+    loadGlobalConfig: createDefaultGlobalConfig,
+    loadDaemonConfig: () => ({
+      mode: 'acp-triage', repoPaths: { [appId]: homeDir },
+      triage: {
+        enabled: true, engine: 'agy-acp', intakeMode: 'live', projectEvidence: true,
+        autoRunBugfix: true, autonomousDefault: true, autoReplyNeedsInfo: true,
+      },
+    }),
+    inbox: client,
+    triagePool: triagePool(() => ({ costCny: 0.2, text: blindVerify })),
+    investigateFn: async opts => {
+      const brief = '## 现状\n- `web/src/list.tsx:1` 按设计只展示未拍单。\n\n```shipbox-investigation\n' + JSON.stringify({
+        outcome: 'factual_answer_draft', changesAccess: false, changesMoney: false,
+      }) + '\n```';
+      return {
+        ok: true, text: brief, rawText: brief, model: opts.model, accountSlot: 1, costCny: 0.1,
+        headSha: index.sha, mcpCalls: 2, citations: { total: 1, verified: 1, removed: [], files: ['web/src/list.tsx'] },
+      };
+    },
+  });
+  expect(draftRes.workOrder).toMatchObject({ status: 'needs_human', nextStep: { kind: 'review' } });
+  expect(cloud.store.getFeedback(draftId)!.status).toBe('open');
+  expect(cloud.store.getFeedback(draftId)!.messages).toHaveLength(1);
+});

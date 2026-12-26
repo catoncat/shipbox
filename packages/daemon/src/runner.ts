@@ -17,7 +17,7 @@ import { discoverLiveRexTargets } from './handoff-host';
 import type { HandoffHost } from './handoff-window';
 import { createModelCatalog } from './model-discovery';
 import {
-  resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort,
+  resolveEffectiveWorkerTier, resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort,
   resolvePolicyForApp, saveDaemonLocalConfig, selectWorkerModel,
 } from './policy';
 import { plistHasAbandonProcessGroup, readCurrentMacosGuiSessionId } from './launchd';
@@ -157,9 +157,11 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       }
       return false;
     }
+    const workerModel = selectWorkerModel(dispatch, latest);
     const running = workerManager.runWorkOrder(latest, {
       ...dispatch, repoRoot, trigger: 'initial',
-      workerModel: selectWorkerModel(dispatch, latest),
+      workerModel,
+      workerTier: resolveEffectiveWorkerTier(dispatch, latest, workerModel),
       promptTimeoutMs: dispatch.workerTimeoutMs,
       autoReplyNeedsInfo: triage.autoReplyNeedsInfo,
       operatorPrompt,

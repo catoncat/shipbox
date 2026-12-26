@@ -6,12 +6,12 @@ import { errMsg, resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import type { ExecutionResolverFn } from './execution';
 import type { InboxAdminClient } from './inbox-client';
-import { resolvePolicyForApp, selectWorkerModel } from './policy';
+import { resolveEffectiveWorkerTier, resolvePolicyForApp, selectWorkerModel } from './policy';
 import { resolveRepoRootForApp } from './repo';
 import type { InstalledSkill } from './skills';
 import type {
   AgentRunnerKind, DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin, DaemonPluginContext,
-  DaemonStoreApi, DispatchResult, SelfHealIncidentHandler, TriageDecision, WorkerLiveProgress, WorkOrderRecord, WorkOrderRoundTrigger,
+  DaemonStoreApi, DispatchResult, SelfHealIncidentHandler, TriageDecision, WorkerLiveProgress, WorkerTier, WorkOrderRecord, WorkOrderRoundTrigger,
 } from './types';
 import {
   claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata,
@@ -49,7 +49,7 @@ export interface AcpWorkerManagerOptions {
 
 export interface StartWorkOrderAcpWorkerOptions extends Omit<AcpWorkerManagerOptions, 'maxConcurrentWorkers'> {
   readonly repoRoot: string; readonly store: DaemonStoreApi; readonly logger: DaemonLogger;
-  readonly workerModel?: string; readonly operatorPrompt?: string; readonly replyOnShip?: boolean;
+  readonly workerModel?: string; readonly workerTier?: WorkerTier; readonly operatorPrompt?: string; readonly replyOnShip?: boolean;
   readonly trigger?: WorkOrderRoundTrigger;
 }
 
@@ -224,6 +224,7 @@ export class AcpWorkerManager {
       return claimWorkOrderExecution(store, id, {
         expectedEpoch: wo.executionEpoch, ownerKind: detached ? 'sidecar' : 'acp', trigger: input.trigger ?? 'initial',
         status: 'queued', workerModel, workerRunner: runner, acpSessionId: null, sessionRef: null, accountSlot: null,
+        ...(current.workerTier ? {} : { workerTier: input.workerTier ?? 'standard' }),
       });
     });
     if (!owner) return workerResult(store.getWorkOrder(id) ?? wo, 'already_running');
@@ -286,9 +287,11 @@ export function createAcpWorkerPlugin(options: AcpWorkerPluginOptions): DaemonPl
         injectedSkills: decision.injectedSkills ?? [],
       });
       if (wo.manualControl || wo.activeRunId || isTerminalWorkOrderStatus(wo.status) || manager.isRunning(wo.id, ctx.store)) return { outcome: 'recorded_only', workOrderId: wo.id };
+      const workerModel = decision.workerModel ?? selectWorkerModel(dispatch, wo);
       const running = manager.runWorkOrder(wo, {
         ...dispatch, repoRoot, trigger: decision.trigger,
-        workerModel: decision.workerModel ?? selectWorkerModel(dispatch, wo),
+        workerModel,
+        workerTier: resolveEffectiveWorkerTier(dispatch, wo, workerModel),
         promptTimeoutMs: dispatch.workerTimeoutMs,
         autoReplyNeedsInfo: triage.autoReplyNeedsInfo,
         ...defined(options), homeDir, store: ctx.store, logger: ctx.logger,

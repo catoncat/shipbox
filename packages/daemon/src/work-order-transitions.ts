@@ -7,6 +7,7 @@ import {
   type ResolutionKind,
   type RunOwnerKind,
   type UpsertWorkOrderInput,
+  type WorkerTier,
   type WorkOrderEventKind,
   type WorkOrderRecord,
   type WorkOrderRoundOutcome,
@@ -63,6 +64,7 @@ export interface ClaimWorkOrderExecutionOptions {
   readonly manualControl?: boolean;
   readonly workerModel?: string | null;
   readonly workerRunner?: AgentRunnerKind | null;
+  readonly workerTier?: WorkerTier | null;
   readonly accountSlot?: number | null;
   readonly acpSessionId?: string | null;
 }
@@ -186,6 +188,7 @@ export function claimWorkOrderExecution(
       manualControl: options.manualControl ?? (rex || current.manualControl),
       sessionRef: options.sessionRef === undefined && rex ? run.ownerRef : options.sessionRef,
       workerModel: options.workerModel, workerRunner: options.workerRunner, accountSlot: options.accountSlot, acpSessionId: options.acpSessionId,
+      ...(options.workerTier !== undefined ? { workerTier: options.workerTier } : {}),
       workerError: null, proof: startsWork(status) ? null : undefined,
     });
     const kind = rex ? 'rex_attached' : run.trigger === 'followup' ? 'followup_started' : 'run_started';

@@ -14,7 +14,7 @@ import { formatFeedbackDiagnosticsLines } from './triage-prompt';
 import type { AcpWorkerManager, AcpWorkerRunResult } from './plugin-acp-worker';
 import { attachWorkOrderInRex, buildRexNotesPrompt, type AttachWorkOrderInRexResult } from './plugin-rex';
 import {
-  resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
+  resolveEffectiveWorkerTier, resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
   resolvePolicyForApp, resolveRexTakeoverTarget, selectWorkerModel,
 } from './policy';
 import { resolveRepoRootForApp } from './repo';
@@ -124,10 +124,12 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
     ...(opts.workerTier ? { workerTier: opts.workerTier } : {}),
     ...(opts.handback || isHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
   }, { expectedEpoch: wo.executionEpoch, reopen });
+  const workerModel = opts.model?.trim() || selectWorkerModel(dispatch, targetWo, effectiveRunner);
   const job = opts.workerManager.runWorkOrder(targetWo, {
     trigger: opts.trigger ?? (reopen ? 'rework' : wo.status === 'needs_info' ? 'followup' : wo.workerError ? 'retry' : 'manual'),
     ...dispatch, repoRoot, homeDir, store: opts.store, logger: opts.logger, inbox: opts.inbox ?? null,
-    runner: effectiveRunner, workerModel: opts.model?.trim() || selectWorkerModel(dispatch, targetWo, effectiveRunner),
+    runner: effectiveRunner, workerModel,
+    workerTier: resolveEffectiveWorkerTier(dispatch, targetWo, workerModel, effectiveRunner),
     promptTimeoutMs: dispatch.workerTimeoutMs, autoReplyNeedsInfo: triage.autoReplyNeedsInfo,
     skillsCatalog: catalog, operatorPrompt: operatorPrompt || undefined, replyOnShip: opts.replyOnShip,
   });

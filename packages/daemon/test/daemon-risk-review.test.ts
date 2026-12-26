@@ -229,3 +229,83 @@ test('extracts block JSON from prose containing braces and accepts pass without 
   });
   expect(parseRiskReviewVerdict('{"verdict":"block","reason":"无"}')).toEqual({ verdict: 'inconclusive', reason: null });
 });
+
+test('reuses passed review across exempt edits and invalidates on production, model, reviewRisk, or non-passed states', async () => {
+  const wt = harness.makeTempDir('risk-reuse');
+  const baseRef = initGitRepo(wt);
+  mkdirSync(path.join(wt, 'src/auth'), { recursive: true });
+  mkdirSync(path.join(wt, 'src/routes'), { recursive: true });
+  mkdirSync(path.join(wt, 'release-notes'), { recursive: true });
+  writeFileSync(path.join(wt, 'src/auth/guard.ts'), 'export const allow = true;\n');
+  writeFileSync(path.join(wt, 'src/routes/orders.ts'), 'export const list = () => [];\n');
+  git(wt, 'add', '.');
+  git(wt, 'commit', '-m', 'c1');
+  const sha1 = git(wt, 'rev-parse', 'HEAD');
+  let calls = 0;
+  const runPrompt = async () => {
+    calls += 1;
+    return { text: '{"verdict":"pass","reason":"ok"}', costCny: 0.4 };
+  };
+  const first = await runHighRiskDiffReview({
+    workOrder: WO, worktreePath: wt, baseRef, candidateSha: sha1, execCmd: defaultExecCmd,
+    runPrompt, reviewRisk: 'check orders route', model: 'model-a',
+  });
+  expect(first.outcome).toBe('passed');
+  expect(first.fingerprint).toBeTruthy();
+  expect(calls).toBe(1);
+
+  // Non-passed reviews must never be reused even with matching fingerprint.
+  const blockedPrev = { ...first, outcome: 'blocked' as const };
+  const incompletePrev = { ...first, outcome: 'incomplete' as const };
+  await runHighRiskDiffReview({
+    workOrder: WO, worktreePath: wt, baseRef, candidateSha: sha1, execCmd: defaultExecCmd,
+    runPrompt, reviewRisk: 'check orders route', model: 'model-a', previousPassedReview: blockedPrev,
+  });
+  await runHighRiskDiffReview({
+    workOrder: WO, worktreePath: wt, baseRef, candidateSha: sha1, execCmd: defaultExecCmd,
+    runPrompt, reviewRisk: 'check orders route', model: 'model-a', previousPassedReview: incompletePrev,
+  });
+  expect(calls).toBe(3);
+
+  // Editing test, doc, or release-note files preserves reuse even with reviewRisk set.
+  writeFileSync(path.join(wt, 'src/routes/orders.test.ts'), 'export const t = 1;\n');
+  writeFileSync(path.join(wt, 'README.md'), '# note\n');
+  writeFileSync(path.join(wt, 'release-notes/2026-12-26-orders.json'), '{"title":"ok"}\n');
+  git(wt, 'add', '.');
+  git(wt, 'commit', '-m', 'exempt edits');
+  const shaExempt = git(wt, 'rev-parse', 'HEAD');
+  const reused = await runHighRiskDiffReview({
+    workOrder: WO, worktreePath: wt, baseRef, candidateSha: shaExempt, execCmd: defaultExecCmd,
+    runPrompt, reviewRisk: 'check orders route', model: 'model-a', previousPassedReview: first,
+  });
+  expect(reused).toMatchObject({ outcome: 'passed', costCny: 0, fingerprint: first.fingerprint });
+  expect(calls).toBe(3);
+
+  // Editing an unmatched production file invalidates even when matched high-risk file is unchanged.
+  writeFileSync(path.join(wt, 'src/routes/orders.ts'), 'export const list = (raw: string) => raw;\n');
+  git(wt, 'add', '.');
+  git(wt, 'commit', '-m', 'unmatched prod edit');
+  const shaProd = git(wt, 'rev-parse', 'HEAD');
+  const afterProd = await runHighRiskDiffReview({
+    workOrder: WO, worktreePath: wt, baseRef, candidateSha: shaProd, execCmd: defaultExecCmd,
+    runPrompt, reviewRisk: 'check orders route', model: 'model-a', previousPassedReview: reused,
+  });
+  expect(afterProd).toMatchObject({ outcome: 'passed', costCny: 0.4 });
+  expect(calls).toBe(4);
+
+  // Changing reviewRisk invalidates.
+  const afterRisk = await runHighRiskDiffReview({
+    workOrder: WO, worktreePath: wt, baseRef, candidateSha: shaProd, execCmd: defaultExecCmd,
+    runPrompt, reviewRisk: 'check different risk', model: 'model-a', previousPassedReview: afterProd,
+  });
+  expect(afterRisk).toMatchObject({ outcome: 'passed', costCny: 0.4 });
+  expect(calls).toBe(5);
+
+  // Changing reviewer model invalidates.
+  const afterModel = await runHighRiskDiffReview({
+    workOrder: WO, worktreePath: wt, baseRef, candidateSha: shaProd, execCmd: defaultExecCmd,
+    runPrompt, reviewRisk: 'check different risk', model: 'model-b', previousPassedReview: afterRisk,
+  });
+  expect(afterModel).toMatchObject({ outcome: 'passed', costCny: 0.4 });
+  expect(calls).toBe(6);
+});

@@ -74,7 +74,8 @@ export async function verifyCandidate(cwd: string, command: string, execCmd: Exe
 
 export async function checkCandidate(
   input: DeliveryPipelineInput, delivery: WorkOrderDelivery, plan: CheckPlan,
-  previousProof: WorkOrderProofRecord | undefined, charge: (amount: number | null) => void,
+  previousProof: WorkOrderProofRecord | undefined, previousReview: HighRiskReviewResult | undefined,
+  charge: (amount: number | null) => void,
 ): Promise<CheckResults> {
   const { worktreePath, execCmd, wo: workOrder, logger, reviewHighRisk } = input;
   const { candidateSha: sha, baseRef } = delivery;
@@ -113,6 +114,7 @@ export async function checkCandidate(
     review = await runHighRiskDiffReview({
       workOrder, worktreePath, baseRef, candidateSha: sha, execCmd, logger, runPrompt: reviewHighRisk,
       model: input.highRiskReviewModel, reviewRisk: plan.reviewRisk, isFatalError: isDeliveryInterrupted,
+      previousPassedReview: previousReview,
     });
     charge(review.costCny);
     if (review.outcome !== 'incomplete' || !input.autoRecover || attempt >= MAX_REVIEW_ATTEMPTS

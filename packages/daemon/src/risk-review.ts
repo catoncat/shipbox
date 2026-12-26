@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ExecCmdFn } from './exec';
 import { sumCostCny } from './execution';
 import { DEFAULT_DISPATCH_POLICY } from './policy';
@@ -35,11 +36,15 @@ export interface HighRiskReviewResult {
   reason: string | null;
   costCny: number | null;
   model: string | null;
+  readonly fingerprint?: string;
 }
+
+const compareCodeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const MANIFEST = /(?:^|\/)(?:package\.json|pyproject\.toml|requirements[^/]*\.txt|go\.mod|Cargo\.toml|Dockerfile|[^/]+\.csproj)$/i;
 const LOCKFILE = /(?:^|\/)(?:bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.lock|Cargo\.lock|go\.sum)$/i;
 const SKIP_REVIEW_FILE = /(?:^|\/)(?:__tests__|fixtures)\/|\.(?:test|spec)\.[^/]+$|\.md$/i;
+const REUSE_EXEMPT_FILE = /(?:^|\/)(?:__tests__|fixtures)\/|\.(?:test|spec)\.[^/]+$|\.md$|(?:^|\/)release-notes\/.+\.json$/i;
 const AUTH = /(?:^|\/)(?:auth\/|accounts\.ts|session\/route\.ts|middleware\.[jt]sx?|proxy\.[jt]sx?)|rbac|impersonat|security-invariants/i;
 const BILLING = /billing|payment|ledger|wallet|settlement|payout|refund|invoice|quota|pricing/i;
 const HEAVY = /(?:^|\/)(?:capture|image-normalizer|error-beacon)\.[jt]sx?$/i;
@@ -254,6 +259,27 @@ export function formatRiskReviewNote(res: HighRiskReviewResult): string {
 
 /** A small change can do great harm: raising one limit may expose more data. The patch and the worker's own
  * warning decide whether a review runs, never the size of the change. */
+function highRiskReviewFingerprint(
+  model: string,
+  reviewRisk: string | undefined,
+  classification: HighRiskClassification,
+  changes: readonly Patch[],
+): string {
+  const matched = new Set(classification.matchedFiles);
+  // Keep every non-exempt production file in the fingerprint so edits to callers,
+  // merge results, or reviewRisk targets always force a fresh review.
+  const scoped = changes.filter(p => matched.has(p.file) || (!LOCKFILE.test(p.file) && !REUSE_EXEMPT_FILE.test(p.file)));
+  const patchEntries = [...scoped]
+    .sort((a, b) => compareCodeUnits(a.file, b.file) || compareCodeUnits(a.blob ?? '', b.blob ?? '') || compareCodeUnits(a.text, b.text))
+    .map(p => [p.file, p.blob ?? '', p.text]);
+  return createHash('sha256').update(JSON.stringify({
+    model,
+    reviewRisk: reviewRisk?.trim() ?? '',
+    reasons: [...classification.reasons].sort(compareCodeUnits),
+    patches: patchEntries,
+  })).digest('hex');
+}
+
 export async function runHighRiskDiffReview(opts: {
   workOrder: Order;
   worktreePath: string;
@@ -267,6 +293,7 @@ export async function runHighRiskDiffReview(opts: {
   maxContextChars?: number;
   logger?: DaemonLogger;
   isFatalError?: (err: unknown) => boolean;
+  previousPassedReview?: HighRiskReviewResult;
 }): Promise<HighRiskReviewResult> {
   const { workOrder, worktreePath, baseRef, execCmd, logger, candidateSha = 'HEAD' } = opts;
   const git = new Git(worktreePath, execCmd);
@@ -285,6 +312,14 @@ export async function runHighRiskDiffReview(opts: {
   const changes = patches(result.stdout);
   classification = classifyHighRiskDiff([], changes, opts.reviewRisk);
   if (!classification.highRisk) return { outcome: 'skipped_low_risk', classification, reason: null, costCny: 0, model: null };
+
+  const fingerprint = highRiskReviewFingerprint(requestedModel, opts.reviewRisk, classification, changes);
+  const prev = opts.previousPassedReview;
+  if (prev?.outcome === 'passed' && prev.fingerprint && prev.fingerprint === fingerprint) {
+    const model = prev.model ?? requestedModel;
+    logger?.info('Reusing passed high-risk review for unchanged high-risk diff', { workOrderId: workOrder.id, model });
+    return { outcome: 'passed', classification, reason: null, costCny: 0, model, fingerprint };
+  }
 
   const matched = new Set(classification.matchedFiles);
   const context = await candidateContext(
@@ -313,7 +348,7 @@ export async function runHighRiskDiffReview(opts: {
       if (verdict !== 'inconclusive') {
         logger?.info('High-risk review finished', { workOrderId: workOrder.id, model: usedModel, verdict, costCny: totalCostCny, attempt: attempt + 1 });
         return verdict === 'pass'
-          ? { outcome: 'passed', classification, reason: null, costCny: totalCostCny, model: usedModel }
+          ? { outcome: 'passed', classification, reason: null, costCny: totalCostCny, model: usedModel, fingerprint }
           : { outcome: 'blocked', classification, reason, costCny: totalCostCny, model: usedModel };
       }
       lastReason = '审查未给出明确结论';

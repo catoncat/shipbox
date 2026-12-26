@@ -61,7 +61,7 @@ export interface DeliveryPipelineInput {
   readonly consumePendingNotes?: (input: PromptInvocation) => Promise<{ text: string; costCny: number | null }>;
   readonly maxShipRecoveryRounds?: number;
   readonly isAborted?: () => boolean;
-  /** Present only when dispatch policy `highRiskReview` is on. Re-evaluated for each new commit. */
+  /** Present only when dispatch policy `highRiskReview` is on. Re-evaluated whenever the reviewed diff fingerprint changes. */
   readonly reviewHighRisk?: RiskReviewPromptRunner;
   readonly highRiskReviewModel?: string;
   readonly feedbackRoute?: string | null;
@@ -230,6 +230,7 @@ export async function runDeliveryPipeline(
   if (!candidate) return park('工作区有未提交改动或无法读取候选提交');
   let originalBranchFiles = await readBranchChangedFiles(worker, baseMainHead, candidate);
   let previousProof: CheckResults['proof'];
+  let previousReview: CheckResults['review'];
   let checking: WorkOrderDelivery | null = null;
   let priorShip: PriorShipReceipt | null = null;
   let noteRounds = 0;
@@ -316,6 +317,7 @@ export async function runDeliveryPipeline(
       candidate = nextHead;
       if (!hadPriorMerged && baseMainHead) originalBranchFiles = await readBranchChangedFiles(worker, baseMainHead, candidate);
       checks = {};
+      previousReview = undefined;
       priorShip = null;
       repairs.push('[原会话已处理交付期间的新补充]');
     }
@@ -339,11 +341,12 @@ export async function runDeliveryPipeline(
       checks = {};
       const plan = await planChecks(checkedInput, config, target, candidate, reviewRisk);
       checking = startDelivery(store, persist(), candidate, baseMainHead, plan.requiredChecks);
-      checks = await checkCandidate(checkedInput, checking, plan, previousProof, charge);
+      checks = await checkCandidate(checkedInput, checking, plan, previousProof, previousReview, charge);
       if (await cleanHead() !== candidate) {
         checks = { failure: { source: 'check', message: '检查期间工作区或候选提交已变更，暂停自动交付' } };
       }
       if (checks.proof) previousProof = checks.proof;
+      if (checks.review?.outcome === 'passed') previousReview = checks.review;
       let failure = checks.failure;
       const midNotes = !failure ? store.operatorNotes.pending(wo.id) : [];
       if (midNotes.length && checkedInput.consumePendingNotes && noteRounds < MAX_NOTE_CONTINUATION_ROUNDS) {

@@ -10,9 +10,9 @@ import { createAcpTriagePlugin, runSingleFeedbackTriage } from '../src/plugin-ac
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { createInboxAdminClient } from '../src/inbox-client';
 import { PluginBus } from '../src/plugin-bus';
-import { normalizeRunnerModel, resolvePolicyForApp, saveDaemonLocalConfig, selectWorkerModel } from '../src/policy';
+import { normalizeRunnerModel, resolveEffectiveWorkerTier, resolvePolicyForApp, saveDaemonLocalConfig, selectWorkerModel } from '../src/policy';
 import { resolveWorkerModel } from '../src/acp-worker-accounts';
-import { attachWorkOrderRex } from '../src/runner';
+import { attachWorkOrderRex, triggerWorkOrderAcpWorker } from '../src/runner';
 import { isPidAlive } from '../src/process-lock';
 import { createTestHarness } from './helpers';
 import { git, initGitRepo, makeEvent, silentLogger, TestStore } from './worker-fixture';
@@ -626,4 +626,95 @@ test('runner/model boundary strips foreign models and selects models from the ta
     selectedAgyUnderPi: 'gemini-example-medium',
     selectedPiUnderPi: 'example/pi-a',
   });
+});
+
+test('backfills missing workerTier symmetrically without overwriting existing tiers', async () => {
+  const homeDir = harness.makeTempDir('tier-backfill');
+  const repoRoot = path.join(homeDir, 'repo');
+  mkdirSync(repoRoot, { recursive: true });
+  initGitRepo(repoRoot);
+  saveDaemonLocalConfig({
+    repoPaths: { app: repoRoot },
+    dispatch: {
+      runner: 'pi',
+      economyWorkerModel: 'example/eco',
+      heavyWorkerModel: 'example/heavy',
+      workerModelByTrack: { A: 'example/std-a', B: 'example/std-b', C: 'example/std-c' },
+      runnerProfiles: {
+        'agy-acp': {
+          triageModel: 'gemini-example-triage',
+          economyWorkerModel: 'gemini-example-eco',
+          heavyWorkerModel: 'gemini-example-heavy',
+          workerModelByTrack: { A: 'gemini-example-std', B: 'gemini-example-std', C: 'gemini-example-std' },
+          highRiskReviewModel: 'gemini-example-heavy',
+          selfHealModel: 'gemini-example-triage',
+        },
+      },
+    },
+  }, path.join(homeDir, '.config', 'shipbox', 'daemon.json'));
+  const policy = resolvePolicyForApp({
+    dispatch: {
+      runner: 'pi',
+      economyWorkerModel: 'example/eco',
+      heavyWorkerModel: 'example/heavy',
+      workerModelByTrack: { A: 'example/std-a', B: 'example/std-b', C: 'example/std-c' },
+      runnerProfiles: {
+        'agy-acp': {
+          triageModel: 'gemini-example-triage',
+          economyWorkerModel: 'gemini-example-eco',
+          heavyWorkerModel: 'gemini-example-heavy',
+          workerModelByTrack: { A: 'gemini-example-std', B: 'gemini-example-std', C: 'gemini-example-std' },
+          highRiskReviewModel: 'gemini-example-heavy',
+          selfHealModel: 'gemini-example-triage',
+        },
+      },
+    },
+  }, 'app');
+  expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'example/eco')).toBe('economy');
+  expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'example/heavy')).toBe('heavy');
+  expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'example/custom')).toBe('standard');
+  expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: 'heavy' }, 'example/eco')).toBe('heavy');
+  // Disjointness symmetry: shared model across tiers must resolve to standard.
+  const ecoEqualsTrack = { ...policy.dispatch, economyWorkerModel: 'example/std-a' };
+  expect(resolveEffectiveWorkerTier(ecoEqualsTrack, { track: 'A', workerTier: null }, 'example/std-a')).toBe('standard');
+  const ecoEqualsHeavy = { ...policy.dispatch, economyWorkerModel: 'example/shared', heavyWorkerModel: 'example/shared' };
+  expect(resolveEffectiveWorkerTier(ecoEqualsHeavy, { track: 'A', workerTier: null }, 'example/shared')).toBe('standard');
+  // Runner override uses the overridden profile's tier mapping.
+  expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'gemini-example-eco', 'agy-acp')).toBe('economy');
+  expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'gemini-example-heavy', 'agy-acp')).toBe('heavy');
+
+  const store = new TestStore();
+  try {
+    const nullStd = store.upsertWorkOrder({
+      id: 'wo_tier_null_std', appId: 'app', title: 'manual approved std', track: 'B', status: 'needs_human', workerTier: null,
+    });
+    const nullEco = store.upsertWorkOrder({
+      id: 'wo_tier_null_eco', appId: 'app', title: 'manual approved eco', track: 'A', status: 'needs_human', workerTier: null,
+    });
+    const presetTier = store.upsertWorkOrder({
+      id: 'wo_tier_eco', appId: 'app', title: 'preset eco', track: 'A', status: 'queued', workerTier: 'economy',
+    });
+    const manager = new AcpWorkerManager({
+      homeDir,
+      runner: 'pi',
+      spawnImpl: cliSpawn(({ push }) => {
+        push({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } });
+        return '';
+      }),
+    });
+    await triggerWorkOrderAcpWorker({
+      workOrderId: nullStd.id, homeDir, store, logger: silentLogger, workerManager: manager,
+    });
+    expect(store.getWorkOrder(nullStd.id)?.workerTier).toBe('standard');
+
+    await triggerWorkOrderAcpWorker({
+      workOrderId: nullEco.id, homeDir, store, logger: silentLogger, workerManager: manager, model: 'example/eco',
+    });
+    expect(store.getWorkOrder(nullEco.id)?.workerTier).toBe('economy');
+
+    await manager.runWorkOrder(presetTier, { repoRoot, store, logger: silentLogger, workerModel: 'example/std-a', workerTier: 'heavy' });
+    expect(store.getWorkOrder(presetTier.id)?.workerTier).toBe('economy');
+  } finally {
+    store.close();
+  }
 });

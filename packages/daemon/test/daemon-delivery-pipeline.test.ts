@@ -798,3 +798,65 @@ test('a product decision found during repair goes to requirements and keeps the 
     expect(f.events.some(e => e.startsWith('deploy:'))).toBe(false);
   }
 });
+
+test('reuses passed high-risk review across exempt repairs and re-reviews on production edits or new notes', async () => {
+  const f = fixture();
+  let reviewCalls = 0;
+  f.deployErrors.push('error TS2339: missing test field');
+  const res = await f.run({
+    reviewHighRisk: async () => {
+      reviewCalls += 1;
+      return { text: '{"verdict":"pass","reason":"权限未放宽"}', costCny: 0.75 };
+    },
+    repairDeployGate: async () => {
+      f.commit('tests/profile.test.ts', 'export const ok = true;');
+      f.commit(release, '{"title":"profile"}');
+      return { text: deliver('已补测试和发布说明。'), costCny: 0.25 };
+    },
+  });
+  expect(res.workOrder.status).toBe('shipped');
+  expect(reviewCalls).toBe(1);
+  // initial costCny (1) + review (0.75) + repair (0.25) = 2 (no double-charged review)
+  expect(res.costCny).toBe(2);
+
+  // Repair editing an unmatched production file, matched high-risk file, or new SQL migration must re-review.
+  const f2 = fixture();
+  let reviewCalls2 = 0;
+  f2.deployErrors.push('error TS2339: caller', 'error TS2339: auth', 'error TS2339: sql');
+  const res2 = await f2.run({
+    reviewHighRisk: async () => {
+      reviewCalls2 += 1;
+      return { text: '{"verdict":"pass","reason":"已复核"}', costCny: 0.5 };
+    },
+    repairDeployGate: async () => {
+      if (reviewCalls2 === 1) f2.commit('src/routes/orders.ts', 'export const x = 1;');
+      else if (reviewCalls2 === 2) f2.commit(ui, 'v3');
+      else f2.commit('server/migrations/001_init.sql', 'CREATE TABLE items (id int);');
+      return { text: deliver('已修复。'), costCny: 0.1 };
+    },
+  });
+  expect(res2.workOrder.status).toBe('shipped');
+  expect(reviewCalls2).toBe(4);
+  expect(res2.costCny).toBe(3.3);
+
+  // consumePendingNotes producing a new commit clears previousReview even for an exempt doc edit.
+  const f3 = fixture();
+  let reviewCalls3 = 0;
+  let queuedNote = false;
+  const res3 = await f3.run({
+    reviewHighRisk: async () => {
+      reviewCalls3 += 1;
+      if (!queuedNote) {
+        queuedNote = true;
+        f3.store.operatorNotes.add(f3.wo.id, '补充说明文档');
+      }
+      return { text: '{"verdict":"pass","reason":"已核验"}', costCny: 0.4 };
+    },
+    consumePendingNotes: async () => {
+      f3.commit('README.md', '# updated');
+      return { text: deliver('已补文档。'), costCny: 0.1 };
+    },
+  });
+  expect(res3.workOrder.status).toBe('shipped');
+  expect(reviewCalls3).toBe(2);
+});

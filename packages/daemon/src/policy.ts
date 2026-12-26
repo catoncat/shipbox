@@ -15,7 +15,7 @@ import {
   type ResolvedDaemonPolicy, type RunnerModelProfile, type RunnerModelProfilePatch,
   type SelfHealPolicyConfig, type SelfHealPolicyPatch,
   type TriagePolicyConfig,
-  type WorkOrderTrack, type WorkOrderRecord,
+  type WorkerTier, type WorkOrderTrack, type WorkOrderRecord,
 } from './types';
 
 export const DEFAULT_DAEMON_HTTP_PORT = 4195;
@@ -353,6 +353,27 @@ export function selectWorkerModel(
       ? source.heavyWorkerModel
       : source.workerModelByTrack[order.track];
   return overridden ? normalizeRunnerModel(targetRunner, picked) : picked;
+}
+
+export function resolveEffectiveWorkerTier(
+  dispatch: WorkerModelDispatch,
+  order: Pick<WorkOrderRecord, 'track' | 'workerTier'>,
+  workerModel?: string | null,
+  runnerOverride?: AgentRunnerKind,
+): WorkerTier {
+  if (order.workerTier) return order.workerTier;
+  const m = workerModel?.trim();
+  if (!m) return 'standard';
+  const targetRunner = runnerOverride ?? dispatch.runner;
+  const overridden = targetRunner !== dispatch.runner;
+  const source = overridden ? (dispatch.runnerProfiles?.[targetRunner] ?? completeProfile(targetRunner)) : dispatch;
+  const norm = (val: string | null | undefined) => (val ? (overridden ? normalizeRunnerModel(targetRunner, val) : val.trim()) : null);
+  const ecoModel = norm(source.economyWorkerModel);
+  const heavyModel = norm(source.heavyWorkerModel);
+  const trackModel = norm(source.workerModelByTrack[order.track]);
+  if (ecoModel && m === ecoModel && ecoModel !== trackModel && ecoModel !== heavyModel) return 'economy';
+  if (heavyModel && m === heavyModel && heavyModel !== trackModel && heavyModel !== ecoModel) return 'heavy';
+  return 'standard';
 }
 
 /** A takeover continues the same work, so it keeps the model that the order already used. */

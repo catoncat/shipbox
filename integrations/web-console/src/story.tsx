@@ -56,7 +56,7 @@ const channelName = (from: SayFrom, channel: SayChannel) =>
         : channel === 'discuss' ? '问 AI · 仅负责人可见'
           : '仅负责人可见';
 
-/** 一条对话记录：说话的人、这句话给谁看，都不靠左右位置表示。 */
+/** 一条对话记录：负责人靠右，其他人靠左；说话人和可见范围仍用文字标明。 */
 export function Message(props: { from: SayFrom; channel: SayChannel; name?: string; at?: number; files?: string[]; children: JSX.Element }) {
   return (
     <article class="msg" data-from={props.from} data-channel={props.channel}>

@@ -55,6 +55,6 @@ The optional daemon starts in notification mode. Automatic bug fixes and shippin
 
 ## Development
 
-See [architecture](docs/architecture.md), [contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md). Run `bun run lint`, `bun run build`, `bun run docs:check` and `bun test` before submitting changes.
+See [architecture](docs/architecture.md), [contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md). Run `bun run lint`, `bun run build`, `bun run docs:check` and `bun run test` before submitting changes.
 
 The browser widget and shared core are MIT licensed. The server, CLI, daemon, dashboard and repository documentation use AGPL-3.0-only. See [licensing by directory](LICENSING.md).

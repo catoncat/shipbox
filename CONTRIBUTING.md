@@ -15,7 +15,7 @@ Shipbox follows a strict KISS + Unix-layered philosophy:
 ## Local Development Setup
 
 Requirements:
-- [Bun](https://bun.sh) `1.5.0`, the version CI uses. Shipbox runs on `1.4` or newer, but on `1.4` two tests fail and the build changes `dashboards/shipbox-inbox.bar`.
+- [Bun](https://bun.sh) `1.4` or newer. `bun install` adds the version CI uses, and `bun run` picks it up. Run tests with `bun run test`: a plain `bun test` uses your own Bun, and on `1.4` some tests fail.
 - Git
 
 ```bash
@@ -25,7 +25,7 @@ bun install --frozen-lockfile
 bun run lint
 bun run build
 bun run docs:check
-bun test
+bun run test
 bun run verify:state
 ```
 
@@ -43,7 +43,7 @@ Run all repository gates locally:
 bun run lint
 bun run build
 bun run docs:check
-bun test
+bun run test
 ```
 
 If you modified `packages/widget/src/capture.ts` or upgraded `modern-screenshot`, also run the headless Chrome capture verification:
@@ -52,7 +52,7 @@ If you modified `packages/widget/src/capture.ts` or upgraded `modern-screenshot`
 bun run build:widget && bun run test:widget:chrome
 ```
 
-If you modified `integrations/metrix-bar/`, regenerate `dashboards/shipbox-inbox.bar` via `bun run build:bar` and verify `bun test packages/cli/test/metrix-bar-dashboard.test.ts`.
+If you modified `integrations/metrix-bar/`, regenerate `dashboards/shipbox-inbox.bar` via `bun run build:bar` and verify `bun run test packages/cli/test/metrix-bar-dashboard.test.ts`.
 
 ## Pull Request Guidelines
 

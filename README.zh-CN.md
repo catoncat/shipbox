@@ -55,6 +55,6 @@ bun run demo
 
 ## 参与开发
 
-阅读[架构](docs/architecture.md)、[贡献指南](CONTRIBUTING.md)和[安全问题报告方式](SECURITY.md)。提交前运行 `bun run lint`、`bun run build`、`bun run docs:check` 和 `bun test`。
+阅读[架构](docs/architecture.md)、[贡献指南](CONTRIBUTING.md)和[安全问题报告方式](SECURITY.md)。提交前运行 `bun run lint`、`bun run build`、`bun run docs:check` 和 `bun run test`。
 
 浏览器组件和共享核心采用 MIT 许可。服务端、CLI、守护进程、看板和仓库文档采用 AGPL-3.0-only。详见[许可范围](LICENSING.md)。

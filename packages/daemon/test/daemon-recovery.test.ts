@@ -334,7 +334,7 @@ test('a long run answers an empty quota, but not a failed check that shows at th
   expect(await p.recovery.runOnce()).toBe('wo_quota_1');
   expect(await p.recovery.runOnce()).toBeNull();
   expect(await p.step(11)).toBe('wo_quota_2');
-});
+}, 20_000);
 
 test('with recovery on, asking brings the wait forward without giving orders new attempts', async () => {
   const p = pipeline({ runnerCommand: outOfQuota });

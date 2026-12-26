@@ -53,9 +53,9 @@ async function probeObservedSha(
 
 /**
  * Verifies a claimed external/manual closure commit without fabricating runs or deliveries.
- * Returns `deployed` only when `deploymentCheckCommand` confirms the commit is live
- * (exact match or descendant without revert/overwrite), `merged_only` when on mainline,
- * and `fallback` otherwise.
+ * Returns `deployed` when `deploymentCheckCommand` confirms the commit is in the live
+ * revision and was not reverted (normal subsequent edits touching the same lines count
+ * as `overwritten` and remain `deployed`), `merged_only` when on mainline, and `fallback` otherwise.
  */
 export async function verifyExternalCommitResolution(
   opts: VerifyExternalCommitOptions,
@@ -88,7 +88,7 @@ export async function verifyExternalCommitResolution(
         await repo.fetch(main, []);
         match = await liveRevisionMatch(repo, commitSha, observedSha);
       }
-      if (match === 'exact' || match === 'descendant') {
+      if (match === 'exact' || match === 'descendant' || match === 'overwritten') {
         return { resolutionKind: 'deployed', commitSha, observedSha };
       }
     }

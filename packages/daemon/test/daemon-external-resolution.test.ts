@@ -99,6 +99,33 @@ describe('verifyExternalCommitResolution', () => {
     expect(await verifyExternalCommitResolution({
       repoRoot: f.repo, resolvedCommit: f.c2, homeDir: f.root, fallback: 'cloud_resolved',
     })).toEqual({ resolutionKind: 'merged_only', commitSha: f.c2, observedSha: null });
+
+    // Subsequent edit touching the same line (overwritten) is still deployed
+    writeFileSync(path.join(f.repo, 'app.txt'), 'v4-iterated\n');
+    git(f.repo, 'add', '.');
+    git(f.repo, 'commit', '-m', 'feat: iterate app.txt');
+    git(f.repo, 'push', 'origin', 'main');
+    const c4 = git(f.repo, 'rev-parse', 'HEAD');
+    f.setLive(c4);
+    expect(await verifyExternalCommitResolution({
+      repoRoot: f.repo, resolvedCommit: f.c2, deploymentCheckCommand: f.probe, homeDir: f.root, fallback: 'cloud_resolved',
+    })).toEqual({ resolutionKind: 'deployed', commitSha: f.c2, observedSha: c4 });
+
+    // True revert back to v1 keeps resolution at merged_only
+    writeFileSync(path.join(f.repo, 'app.txt'), 'v1\n');
+    git(f.repo, 'add', '.');
+    git(f.repo, 'commit', '-m', 'revert: app.txt back to v1');
+    git(f.repo, 'push', 'origin', 'main');
+    const c5 = git(f.repo, 'rev-parse', 'HEAD');
+    // Use an isolated revert of c3 so reverse-merge reproduces observedTree cleanly
+    git(f.repo, 'revert', '--no-edit', f.c3);
+    git(f.repo, 'push', 'origin', 'main');
+    const cRevert3 = git(f.repo, 'rev-parse', 'HEAD');
+    f.setLive(cRevert3);
+    expect(c5).not.toBe(cRevert3);
+    expect(await verifyExternalCommitResolution({
+      repoRoot: f.repo, resolvedCommit: f.c3, deploymentCheckCommand: f.probe, homeDir: f.root, fallback: 'cloud_resolved',
+    })).toEqual({ resolutionKind: 'merged_only', commitSha: f.c3, observedSha: cRevert3 });
   });
 
   test('canUpgradeResolution is strictly monotonic and preserves answered_no_code', () => {
@@ -161,6 +188,7 @@ describe('external closure wiring across PluginBus, Reconciler, and HTTP status'
       const after = store.getWorkOrder('wo_bus')!;
       expect(after.resolutionKind).toBe('deployed');
       expect(after.summaryCommitSha).toBe(f.c2);
+      expect(after.updatedAt).toBe(closed.updatedAt);
       const afterHistory = buildWorkOrderHistory({ workOrder: after, events: store.listWorkOrderEvents('wo_bus') });
       expect(afterHistory.metrics.closedAt).toBe(beforeHistory.metrics.closedAt);
       expect(afterHistory.metrics.oneShot).toBe(false);

@@ -152,6 +152,7 @@ export function applyReportedStatus(
       workerError: null,
       ...(opts?.commitSha ? { summaryCommitSha: opts.commitSha } : {}),
     } : {}),
+    ...(upgrading ? { updatedAt: wo.updatedAt } : {}),
   }, {
     expectedEpoch: wo.executionEpoch, resolutionNote,
     reopen: closed && !isTerminalWorkOrderStatus(status),

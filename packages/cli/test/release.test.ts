@@ -153,8 +153,8 @@ test('offline claims and retro read committed WAL charges without recreating sid
   const before = files();
   chmodSync(offline, 0o500);
   try {
-    for (const name of ['closed.db', 'pending.db']) {
-      const options = { extraEnv: { SHIPBOX_DAEMON_DB: path.join(offline, name) } };
+    for (const [envKey, name] of [['SHIPBOX_DAEMON_DB', 'closed.db'], ['SHIPBOX_LEDGER_DB', 'pending.db']] as const) {
+      const options = { extraEnv: { [envKey]: path.join(offline, name) } };
       const { draft } = await ctx.json(write('preview', '--conv', 'paid', '--dry-run'), options);
       expect(draft).toMatchObject({ workOrderId: 'wo_paid', costDetail: { note: '自动反馈（经济档）',
         claimedSessions: [{ attribution: { kind: 'automatic', cny: 40 } }] } });

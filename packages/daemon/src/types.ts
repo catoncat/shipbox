@@ -618,6 +618,8 @@ export interface DaemonLocalConfig extends AppPolicyOverride {
   readonly remoteUsers?: readonly string[];
   /** Tailscale addresses of the only devices those logins may use. Every device of the login when absent. */
   readonly remoteDevices?: readonly string[];
+  /** Opt in to sending console feedback through the configured inbox. */
+  readonly consoleFeedback?: boolean;
   readonly repoPaths?: Readonly<Record<string, string>>;
   readonly perApp?: Readonly<Record<string, AppPolicyOverride>>;
   readonly selfHeal?: SelfHealPolicyPatch;

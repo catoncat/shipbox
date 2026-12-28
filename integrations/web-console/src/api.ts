@@ -40,7 +40,7 @@ const post = <T>(path: string, body: object = {}, headers?: Record<string, strin
 const order = (id: string) => `/api/work-orders/${encodeURIComponent(id)}`;
 const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURIComponent(app)}` : path;
 
-interface InboxResponse { items: InboxItem[]; apps: string[]; overview: InboxOverviewStats }
+interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: string[]; overview: InboxOverviewStats }
 interface HealthResponse { version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; selfHeal?: { activeSession: { alive: boolean } | null } }
 
 let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
@@ -60,7 +60,7 @@ export async function snapshot(): Promise<Snapshot> {
     };
   }
   return {
-    orders: lastBoard.orders, needs: lastBoard.needs, faults: lastBoard.stopped, apps: inbox.apps,
+    orders: lastBoard.orders, needs: lastBoard.needs, faults: lastBoard.stopped, apps: inbox.apps, configuredApps: inbox.configuredApps ?? inbox.apps,
     health: { version: health.version, connected: health.sseConnected, draining: health.draining, healing: !!health.selfHeal?.activeSession?.alive, remoteUrl: health.remoteUrl },
   };
 }

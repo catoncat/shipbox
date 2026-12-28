@@ -22,7 +22,7 @@ import {
   applyReportedStatus, clusterResolution, collectWorkOrderThreadIds, readWorkOrderCycleHistory, recordMergedOnlyDelivery, sameExecution,
 } from './work-order-state';
 import { reconcileWorkOrderTranscriptCosts, type AggregateCostsFn } from './worker-cost';
-import { getLiveSidecarWorker, signalSidecarWorker, type SidecarWorkerRecord } from './worker-sidecar';
+import { getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, type SidecarWorkerRecord } from './worker-sidecar';
 import {
   Git, capturePartialWorktreeSummary, findBranchWorktree, findWorkOrderMergeCommit,
   resolveWorktreePath, sanitizeWorktreeBranch,
@@ -421,10 +421,7 @@ export class DaemonReconciler {
       if (startup && currentGuiSessionId && run?.ownerKind === 'sidecar') {
         const sidecar = getLiveSidecarWorker(homeDir, wo.id, store);
         if (sidecar?.guiSessionId && sidecar.guiSessionId !== currentGuiSessionId) {
-          const delivery = store.deliveries.latest(run);
-          const publishing = sidecar.phase === 'shipping' || delivery?.status === 'merging'
-            || delivery?.status === 'deploying' || delivery?.pushed || delivery?.deployed;
-          if (publishing) {
+          if (isSidecarPublishing(store, sidecar)) {
             logger?.warn('Keeping stale-session sidecar until active delivery finishes', {
               workOrderId: wo.id, pid: sidecar.pid, sidecarGuiSessionId: sidecar.guiSessionId, currentGuiSessionId,
             });

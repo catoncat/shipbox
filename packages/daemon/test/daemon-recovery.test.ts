@@ -171,7 +171,8 @@ function pipeline(dispatch: Partial<DispatchPolicyConfig> & { runnerCommand: str
   const workerManager = new AcpWorkerManager({ store, homeDir });
   let clock = 0;
   const recovery = new WorkRecovery({
-    store, homeDir, logger, inbox: null, workerManager, resolveRepoRoot: () => repoRoot, paused: () => false,
+    store, homeDir, logger, inbox: null, workerManager,
+    resolveRepoRoot: app => loadDaemonLocalConfig(configPath).repoPaths?.[app] ?? null, paused: () => false,
     resolvePolicy: app => resolvePolicyForApp(loadDaemonLocalConfig(configPath), app), nowFn: () => Date.now() + clock,
   });
   const queue = (id: string) => transitionWorkOrder(store, { id, appId: 'app', title: id, track: 'A', status: 'queued' });
@@ -487,4 +488,43 @@ test('an optional setup script that always fails does not hold an order back', a
   await p.run('wo_docs');
   expect(p.store.getWorkOrder('wo_docs')!.status).toBe('shipped');
   expect(existsSync(path.join(p.repoRoot, 'wo_docs.ts'))).toBe(true);
+});
+
+test('faults with only edited or unbound orders report stopped instead of waiting, and /api/inbox separates configuredApps', async () => {
+  const p = pipeline({ runnerCommand: 'cat >/dev/null; exit 7' });
+  await p.run('wo_edited');
+  const wo = p.store.getWorkOrder('wo_edited')!;
+  const wtFile = path.join(wo.worktreePath!, 'manual-edit.txt');
+  writeFileSync(wtFile, 'edited\n');
+  const future = new Date(Date.now() + 2 * 60_000);
+  utimesSync(wtFile, future, future);
+  expect(await p.step()).toBeNull();
+  const editedFault = p.recovery.faults().find(f => f.orders.some(o => o.id === 'wo_edited'))!;
+  expect(editedFault).toMatchObject({
+    state: 'stopped', nextAt: null,
+    orders: [{ id: 'wo_edited', blocked: { code: 'edited' } }],
+  });
+
+  // An unbound app's failed order is also stopped (not waiting for automatic retry).
+  const ghost = transitionWorkOrder(p.store, { id: 'wo_ghost', appId: 'ghost-app', title: 'Ghost', track: 'A', status: 'needs_human' });
+  const ghostRun = claimWorkOrderExecution(p.store, ghost.id, { ownerKind: 'acp', trigger: 'initial', expectedEpoch: ghost.executionEpoch });
+  transitionWorkOrder(p.store, {
+    id: ghost.id, appId: 'ghost-app', title: 'Ghost', track: 'A', status: 'needs_human', workerError: 'boom',
+  }, { expectedEpoch: ghostRun.executionEpoch });
+  const ghostFault = p.recovery.faults('ghost-app')[0]!;
+  expect(ghostFault).toMatchObject({
+    state: 'stopped', nextAt: null,
+    orders: [{ id: 'wo_ghost', blocked: { code: 'no_repository' } }],
+  });
+
+  const app = createDaemonHttpApp({
+    store: p.store, port: 0, getRuntimeState: () => ({ sseConnected: true, startedAtMs: 0, lastEventAt: null }),
+    loadConfig: () => ({ repoPaths: { app: p.repoRoot } }), saveConfig: () => {},
+    listFaults: id => p.recovery.faults(id), onResumeFault: id => p.recovery.resumeFault(id),
+    onTriageWorkOrder: async () => { throw new Error('unused'); }, onRunAcpWorker: async () => { throw new Error('unused'); },
+    onAttachRex: async () => { throw new Error('unused'); },
+  } as DaemonHttpServerDeps);
+  const inbox = await (await app.request('/api/inbox')).json() as { apps: string[]; configuredApps: string[] };
+  expect(inbox.apps).toEqual(['app', 'ghost-app']);
+  expect(inbox.configuredApps).toEqual(['app']);
 });

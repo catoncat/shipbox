@@ -98,6 +98,7 @@ test('a quota or account error switches across broken slots, and exhausted slots
   expect(retry.outcome).toBe('completed');
   expect(fake.spawns.map(s => s.env?.AGY_ACCOUNT_SLOT)).toEqual(['1', '4', '11']);
   expect(fake.spawns.every(s => s.env?.SHIPBOX_WORK_ORDER_ID === 'retry')).toBe(true);
+  expect(fake.spawns.every(s => s.env?.SHIPBOX_DAEMON_DB === undefined && Boolean(s.env?.SHIPBOX_LEDGER_DB))).toBe(true);
   expect(retry.workOrder.accountSlot).toBe(11);
   expect(fake.prompts[0].promptText).not.toContain('Continuation after a provider interruption');
   expect(fake.prompts[2].promptText).toContain('Resume only the outstanding work');
@@ -779,7 +780,7 @@ test('Rex takeover drops foreign codex session/model on AGY and resumes legacy A
     legacyAgyTakeover: {
       outcome: legacyRes.outcome,
       acpSessionId: legacyRes.acpSessionId,
-      launcher: legacyCmd.slice(0, 3),
+      launcher: legacyCmd.slice(0, 5),
       usesPiSessionFlag: legacyCmd.includes('--session'),
       resumeArg: legacyCmd.includes('-r') ? legacyCmd[legacyCmd.indexOf('-r') + 1] : null,
       modelArg: legacyCmd.includes('--model') ? legacyCmd[legacyCmd.indexOf('--model') + 1] : null,
@@ -803,7 +804,7 @@ test('Rex takeover drops foreign codex session/model on AGY and resumes legacy A
     legacyAgyTakeover: {
       outcome: 'resumed_acp',
       acpSessionId: 'agy-legacy-1',
-      launcher: ['env', `SHIPBOX_DAEMON_DB=${path.join(homeDir, '.config/shipbox/daemon.db')}`, '/mock/agy'],
+      launcher: ['env', '-u', 'SHIPBOX_DAEMON_DB', `SHIPBOX_LEDGER_DB=${path.join(homeDir, '.config/shipbox/daemon.db')}`, '/mock/agy'],
       usesPiSessionFlag: false,
       resumeArg: 'agy-legacy-1',
       modelArg: 'gemini-example-medium',

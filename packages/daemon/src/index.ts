@@ -22,7 +22,7 @@ export * from './worker-activity';
 export * from './worker-timeline';
 export * from './worker-cost';
 export {
-  getLiveSidecarWorker, listLiveSidecarWorkers, matchesSidecarOwner, removeSidecarWorkerRecord,
+  getLiveSidecarWorker, isSidecarPublishing, listLiveSidecarWorkers, matchesSidecarOwner, removeSidecarWorkerRecord,
   resolveSidecarLogPath, resolveSidecarStatePath, resolveSidecarWorkersDir, signalSidecarWorker,
   writeSidecarWorkerRecord, type DetachedWorkerConfig, type SidecarWorkerRecord, type WorkerSidecarSpec,
 } from './worker-sidecar';

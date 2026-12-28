@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { assertNotLiveStateInTest } from './env';
 import type { HandoffWindow } from './handoff-window';
 
 interface PersistedActiveSession extends HandoffWindow {
@@ -50,6 +51,7 @@ export function readHealState(homeDir: string): PersistedSelfHealState {
 
 export function saveHealState(homeDir: string, state: PersistedSelfHealState) {
   const file = stateFile(homeDir);
+  assertNotLiveStateInTest(file);
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
   renameSync(tmp, file);

@@ -1,3 +1,5 @@
+import { buildSanitizedChildEnv } from './env';
+
 export interface ExecCmdResult {
   readonly exitCode: number;
   readonly stdout: string;
@@ -34,7 +36,7 @@ export async function defaultExecCmd(
   const useGroup = Boolean(timeoutMs && timeoutMs > 0 && process.platform !== 'win32');
   const proc = Bun.spawn([cmd, ...args], {
     cwd: options?.cwd,
-    env: options?.env ? { ...process.env, ...options.env } : undefined,
+    env: buildSanitizedChildEnv(options?.env),
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

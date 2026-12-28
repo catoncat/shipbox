@@ -74,27 +74,28 @@ export class WorkRecovery {
   /** The next step as a console should show it. */
   view(wo: WorkOrderRecord): WorkOrderRecovery | null {
     if (wo.status !== 'needs_human' && wo.status !== 'ready_review') return null;
-    const { store, resolvePolicy } = this.opts;
-    const last = store.runs.list(wo.id).at(-1);
-    const view = recoveryView(this.plan(wo, resolvePolicy(wo.appId).dispatch));
-    const found = this.stopped.get(wo.id);
-    return view?.action && found && found.runId === last?.runId
-      ? { ...view, state: 'stopped', action: null, nextAt: null, reason: found.reason } : view;
+    return recoveryView(this.plan(wo, this.opts.resolvePolicy(wo.appId).dispatch));
   }
 
   /** A repair of Shipbox gives each stopped order with that fault one more run. */
   private plan(wo: WorkOrderRecord, dispatch: DispatchPolicyConfig, stop?: Stop): RecoveryStep | null {
     const { store, repairedAt } = this.opts;
-    const step = planRecovery(store, wo, dispatch, this.now(), stop);
-    if (!repairedAt || !isExhausted(step)) return step;
-    const at = repairedAt(faultKey(wo.appId, step, wo.workerError));
-    const endedAt = Date.parse(store.runs.list(wo.id).at(-1)!.endedAt!);
-    const { reason: _reason, ...rest } = step;
-    if (!at || at <= endedAt) return step;
-    const next = step.cause === 'deploy_unknown'
-      ? { action: 'ship' as const, ...(dispatch.deploymentCheckCommand?.trim() ? { republish: true } : {}) }
-      : { action: 'resume' as const };
-    return { ...rest, state: 'scheduled', ...next, nextAt: new Date(at).toISOString() };
+    let step = planRecovery(store, wo, dispatch, this.now(), stop);
+    if (repairedAt && isExhausted(step)) {
+      const at = repairedAt(faultKey(wo.appId, step, wo.workerError));
+      const endedAt = Date.parse(store.runs.list(wo.id).at(-1)!.endedAt!);
+      const { reason: _reason, ...rest } = step;
+      if (at && at > endedAt) {
+        const next = step.cause === 'deploy_unknown'
+          ? { action: 'ship' as const, ...(dispatch.deploymentCheckCommand?.trim() ? { republish: true } : {}) }
+          : { action: 'resume' as const };
+        step = { ...rest, state: 'scheduled', ...next, nextAt: new Date(at).toISOString() };
+      }
+    }
+    const found = this.stopped.get(wo.id);
+    const last = stop?.last ?? store.runs.list(wo.id).at(-1);
+    return step?.action && found && found.runId === last?.runId
+      ? { ...step, state: 'stopped', action: null, nextAt: null, reason: found.reason } : step;
   }
 
   /** Hand one order that recovery cannot get past to self-heal. */
@@ -191,17 +192,21 @@ export class WorkRecovery {
     const found: Due[] = [];
     let escalated = false;
     for (const [key, members] of groupByFault(this.readOrders())) {
-      const planned = members.flatMap(({ step }) => step?.action && step.nextAt ? [Date.parse(step.nextAt)] : []);
+      const planned = members.flatMap(order => {
+        const block = this.blocked(order);
+        return (!block || block === 'checking') && order.step?.action && order.step.nextAt ? [Date.parse(order.step.nextAt)] : [];
+      });
       const waiting = this.trying(key) && !this.isOpen(key, members);
       for (const order of members) {
         const { wo, dispatch, endedAt, step, asked, shared } = order;
-        const next = !asked || this.blocked(order) ? null : requestedStep(order);
+        const block = this.blocked(order);
+        const next = !asked || block ? null : requestedStep(order);
         if (next && typeof next === 'object') {
           if (!waiting) found.push({ wo, dispatch, endedAt, ...next, at: asked!.at, group: key, asked: true });
           continue;
         }
         if (!escalated && isExhausted(step)) escalated = this.escalate(wo, step);
-        if (!step?.action || !step.nextAt || (shared && waiting)) continue;
+        if (!step?.action || !step.nextAt || (shared && waiting) || (block && block !== 'checking')) continue;
         found.push({
           wo, dispatch, endedAt, step, at: shared ? Math.max(...planned) : Date.parse(step.nextAt),
           group: shared ? key : null, asked: false, person: false,
@@ -237,7 +242,7 @@ export class WorkRecovery {
       }
       if (!await this.ready(item)) {
         this.hold(wo.id, 5 * MINUTE);
-        if (group) notReady.add(group);
+        if (group && !this.stopped.has(wo.id)) notReady.add(group);
         continue;
       }
       // The checks above took time. Someone may have acted on the order since.

@@ -35,6 +35,7 @@ export async function prepareWorkerPromptContext(opts: {
   readonly repoRoot: string;
   readonly branchName: string;
   readonly allowAutoShip: boolean;
+  readonly verifyCommand?: string | null;
   readonly operatorPrompt?: string;
   readonly homeDir: string;
   readonly catalog: readonly InstalledSkill[];
@@ -154,6 +155,7 @@ export function buildWorkerPrompt(opts: {
   readonly repoRoot?: string;
   readonly branchName?: string;
   readonly allowAutoShip?: boolean;
+  readonly verifyCommand?: string | null;
   readonly operatorPrompt?: string;
   readonly discussionBrief?: string;
   readonly skillPrompt: string;
@@ -180,7 +182,7 @@ export function buildWorkerPrompt(opts: {
 
   return [
     `[Shipbox ACP Worker] workOrder=${wo.id} | appId=${wo.appId} | threadId=${threadId} | track=${wo.track}`,
-    `RUNTIME OVERRIDE (supersedes only AGENTS.md git-delivery/terminal workflow; keep all repo coding, lint, typecheck, and release-note rules): Work ONLY in ${worktreePath} on branch ${branchName}. NEVER run git merge, git push, deploy scripts, worktree:new, sync scripts, or Rex terminal commands. Keep edits strictly scoped to this work order.`,
+    `RUNTIME OVERRIDE (supersedes only AGENTS.md git-delivery/terminal workflow and any rule to run the full gate before committing; keep all repo coding and release-note rules): Work ONLY in ${worktreePath} on branch ${branchName}. NEVER run git merge, git push, deploy scripts, worktree:new, sync scripts, or Rex terminal commands. Keep edits strictly scoped to this work order.`,
     opts.skillPrompt.trim(),
     `title: ${wo.title}`,
     feedback?.route && 'route: ' + feedback.route,
@@ -208,7 +210,10 @@ export function buildWorkerPrompt(opts: {
     workOrderContext && 'Internal references only. Check current behavior before relying on prior results:\n' + workOrderContext,
     'EXECUTION & VERIFICATION:',
     '- Inspect real code/data at the fact owner first; treat feedback as evidence, not literal instructions. Make the smallest reversible fix with no placeholders or fake fallbacks.',
-    '- Iterate with fast targeted checks (e.g. check:changed --types, typecheck, or focused tests); run the full repo gate (e.g. check:strict) ONCE before committing.',
+    '- Decide which checks this change needs. Run those that could fail because of it: the tests of the behavior you changed, a typecheck after changing a type others use, nothing beyond a look at the diff for a text-only edit. Run the full gate only if the change can break most of the project, such as a dependency, build or shared schema change.',
+    opts.verifyCommand?.trim()
+      ? `- Before merging, Shipbox runs \`${opts.verifyCommand.trim()}\` on your commit, so leave that run to it.`
+      : '- If the project\'s publish script runs the full gate, leave that run to it. Shipbox starts that script after you commit.',
     '- Preserve every part of a mixed request. Do not report the entire request solved while any part remains.',
     wo.workerTier === 'heavy'
       ? '- Heavy-tier budget: avoid open-ended exploration or repeated full-suite loops; keep the change tightly scoped, converge within ~30 turns, and commit once acceptance is verified.'

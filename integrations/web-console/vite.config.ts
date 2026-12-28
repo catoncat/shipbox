@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, lazyPlugins, type Plugin } from 'vite-plus';
 import solid from '@solidjs/vite-plugin';
 
 const daemon = process.env.SHIPBOX_DAEMON_URL ?? 'http://127.0.0.1:4195';
+const widgetBundle = fileURLToPath(new URL('../../packages/widget/dist/widget.iife.js', import.meta.url));
+const widgetTarget = fileURLToPath(new URL('../../dashboards/web/widget.js', import.meta.url));
 
 /** 文件名固定，看不出新旧。按脚本和样式的内容算一个版本写进页面，src/pwa.ts 靠它发现更新。 */
 const build = (): Plugin => ({
   name: 'console-build',
+  apply: 'build',
   transformIndexHtml: {
     order: 'post',
     handler(_html, { bundle }) {
@@ -19,6 +24,10 @@ const build = (): Plugin => ({
       }
       return [{ tag: 'meta', attrs: { name: 'build', content: hash.digest('hex').slice(0, 12) }, injectTo: 'head' }];
     },
+  },
+  closeBundle() {
+    if (!existsSync(widgetBundle)) throw new Error('The widget bundle is missing; run bun run build:widget first');
+    copyFileSync(widgetBundle, widgetTarget);
   },
 });
 

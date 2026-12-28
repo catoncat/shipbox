@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AcpContentBlock } from './acp-client';
 import type { AgentRunnerKind, DaemonLogger } from './types';
 import { computeTurnUsd, resolvePrice, type GlobalShipboxConfig } from '@shipbox/core';
-import { resolveHomeDir } from './env';
+import { buildSanitizedChildEnv, resolveHomeDir } from './env';
 import { killProcessTree } from './exec';
 import { pricePrompts } from './prompt-cost';
 import { createPromptIdleWatchdog, type ActivityProbe } from './worker-activity';
@@ -55,7 +55,7 @@ export type CliRunnerSpawnFn = (
 
 export function spawnAgent(cmd: readonly string[], opts: Parameters<CliRunnerSpawnFn>[1]) {
   const proc = Bun.spawn([...cmd], {
-    cwd: opts.cwd, env: { ...process.env, ...opts.env },
+    cwd: opts.cwd, env: buildSanitizedChildEnv(opts.env),
     stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: process.platform !== 'win32',
   });
   const { stdin, stdout, stderr, exited } = proc;

@@ -24,6 +24,12 @@ A listed login can do everything on the page except change commands and paths, w
 
 To allow only some devices of a login, add `"remoteDevices"` with every Tailscale address of each device, both IPv4 and IPv6. `tailscale status --json` lists them.
 
+## Send feedback from the console
+
+When the daemon has an inbox connection, it registers a `shipbox-console` app in that inbox and loads the Shipbox feedback widget on the console page. The sidebar (or the message button in the phone header) has **反馈**: 标注当前页 annotates the console page, and 反馈记录 shows your submitted feedback and replies. Error beacons stay off for the console.
+
+The inbox URL and admin token stay in your local Shipbox config; nothing private is part of the built page. The daemon allows only the configured inbox origin in the console CSP, and if the inbox is unreachable the console keeps working without the widget.
+
 ## Develop
 
 ```bash
@@ -42,6 +48,7 @@ Set `SHIPBOX_DAEMON_URL` to use a daemon on another port. The stack is Solid 2 w
 | `src/rules.ts` | Converts between the flow chart and `daemon.json` |
 | `src/state.tsx` | One shared poll, the open order and the actions |
 | `src/pwa.ts` | Offers a new version, matches the title bar to the page |
+| `src/feedback.ts` | Opens the Shipbox feedback widget mounted by the daemon |
 | `public/sw.js` | Opens the page while the daemon is stopped |
 
 The daemon decides which actions are allowed. The page reads them from `availableActions` and never repeats those rules.

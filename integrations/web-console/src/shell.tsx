@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web'
 import * as api from './api'
 import { AttachButton, AttachedList, createAttachments } from './attach'
 import { applyUpdate, update } from './pwa'
+import { feedbackAvailable, openFeedback } from './feedback'
 import { places, useConsole, type Look } from './state'
 import type { Place } from './types'
 import { copyText, Icon, Menu, Segments } from './ui'
@@ -53,6 +54,22 @@ export function AppMenu() {
 
 /** 手机上没有侧栏，连接和外观放在每页右上角。 */
 export const SettingsButton = () => <span class="phone-only"><Menu label="设置" class="round" trigger={<Icon name="gear" size={20} />}><Settings /></Menu></span>
+
+/** 标注当前页和查看反馈记录；收件箱未接入时不显示。 */
+function FeedbackMenu(props: { round?: boolean }) {
+  return (
+    <Show when={feedbackAvailable()}>
+      <Menu
+        label="反馈" class={props.round ? 'round' : 'link'} side={props.round ? undefined : 'up'}
+        trigger={props.round ? <Icon name="message" size={20} /> : <><Icon name="message" size={18} /><span>反馈</span></>}
+      >
+        <p class="menu-title">反馈</p>
+        <button type="button" class="item" data-close onClick={() => openFeedback('mark')}><Icon name="plus" size={17} /><span>标注当前页</span></button>
+        <button type="button" class="item" data-close onClick={() => openFeedback('history')}><Icon name="message" size={17} /><span>反馈记录</span></button>
+      </Menu>
+    </Show>
+  )
+}
 
 /** 新建工单或需求。草稿在提交成功前一直保留。 */
 export function Create(props: { kind: 'feedback' | 'requirement' }) {
@@ -107,6 +124,7 @@ export const Board = (props: { name: string; class?: string; create?: boolean; t
     <header>
       <h1><Loading fallback={props.name}>{props.title}</Loading></h1>
       <Loading><AppMenu /><Show when={props.create}><Create kind="feedback" /></Show></Loading>
+      <span class="phone-only"><FeedbackMenu round /></span>
       <SettingsButton />
     </header>
     <div class="scroll"><Loading fallback={<div class="empty slow">加载中</div>}>{props.children}</Loading></div>
@@ -133,6 +151,7 @@ export function Sidebar() {
         </button>
       ))}
       <span class="grow" />
+      <FeedbackMenu />
       <Menu label="连接和外观" class="link" side="up" trigger={<Link />}><Settings /></Menu>
     </nav>
   )

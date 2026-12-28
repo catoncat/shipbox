@@ -8,6 +8,8 @@ import { DEFAULT_AVAILABLE_MODELS, startDaemonHttpServer, type DaemonRestartResp
 import { configureSplitLimits } from './work-order-split';
 import { createAcpTriagePlugin } from './plugin-acp-triage';
 import { createInboxAdminClient } from './inbox-client';
+import { createConsoleFeedback } from './console-feedback';
+import { createRemoteUrlReader } from './remote-url';
 import { cleanupWorkOrderWorktreeIfSafe } from './worker-result';
 import { AcpWorkerManager, createAcpWorkerPlugin } from './plugin-acp-worker';
 import { followIntake } from './intake-followup';
@@ -68,6 +70,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const dbPath = options.dbPath ?? resolveDaemonDbPath(homeDir);
   const cfgPath = resolveDaemonConfigPath(homeDir);
   const port = resolveDaemonHttpPort(homeDir, options.httpPort, appId);
+  const readRemoteUrl = createRemoteUrlReader();
   const engine = resolveEngineOverride(options.triageEngine);
   const loadGlobalConfig = () => loadDaemonGlobalConfig(false, homeDir);
   const readConfig = () => applyTriageOverride(loadDaemonLocalConfig(cfgPath), { engine });
@@ -82,6 +85,9 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   });
   const listCloudFeedback = (filter?: CloudFeedbackFilter) => listCloudFeedbackSummaries(baseUrl, adminToken, filter, fetchImpl);
   const inbox = createInboxAdminClient(baseUrl, adminToken, fetchImpl);
+  const consoleWidget = createConsoleFeedback({
+    baseUrl, inbox, logger, remoteUrl: () => readRemoteUrl(port),
+  });
   const store = new DaemonStore(dbPath);
   const local = { store, homeDir, logger, execCmd, handoffHost };
   let http: ReturnType<typeof startDaemonHttpServer> | undefined;
@@ -279,6 +285,8 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     void modelCatalog.load({ wait: false }).catch(() => {});
     return startDaemonHttpServer({
       ...local, port, appId, resolveRepoRoot, resolveDeploymentCheck,
+      getRemoteUrl: () => readRemoteUrl(port),
+      getConsoleWidget: consoleWidget,
       getRuntimeState: () => ({
         sseConnected, startedAtMs, lastEventAt, draining: !!restart, drainRequestedAt: restart?.at,
         activeWorkers: workerManager.getActiveWorkOrderIds(),

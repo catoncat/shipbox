@@ -33,6 +33,7 @@ import { discoverInstalledSkills } from './skills';
 import { createRemoteUrlReader } from './remote-url';
 import type { AvailableModelsSnapshot } from './model-discovery';
 import { registerWebConsole } from './web-console';
+import type { ConsoleWidget } from './console-feedback';
 import { computeInboxOverviewStats } from './work-order-history';
 import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
@@ -118,6 +119,7 @@ export interface DaemonHttpServerDeps {
   readonly isDiscussionActive?: (workOrderId: string) => boolean;
   readonly getPendingDiscussion?: (workOrderId: string) => PendingWorkOrderDiscussion | null;
   readonly getRemoteUrl?: () => string | null;
+  readonly getConsoleWidget?: () => Promise<ConsoleWidget | null>;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
   readonly listFaults?: (appId?: string) => PipelineFault[];
   readonly onResumeFault?: (id: string) => PipelineFaultResumed | null;
@@ -272,7 +274,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   // The order list is megabytes of text and a phone reads it every few seconds.
   const compressed = compress();
   app.use('*', (c, next) => isRemoteRequest(c) ? compressed(c, next) : next());
-  registerWebConsole(app);
+  registerWebConsole(app, undefined, { widget: deps.getConsoleWidget });
 
   app.get('/api/health', async c => {
     const rt = deps.getRuntimeState();

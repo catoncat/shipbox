@@ -518,7 +518,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .detail { width: min(47rem, 100% - 20rem); }
 }
 @container (width < 58rem) { .line { --line-gap: 10px; grid-template-columns: repeat(7, minmax(0, 1fr)) 7rem; } .line button, .line .out div { padding: 11px 12px; gap: 4px 8px; } .orders :is(th, td).say-now, .orders .what small { display: none; } .orders th:nth-last-child(6) { width: auto; } }
-@container (width < 44rem) { .line { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; border-radius: 16px; overflow: hidden; } .line li::before { display: none; } .line li > * { border-radius: 0; } }
+@container (width < 44rem) { .line { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; border-radius: 16px; overflow: hidden; } .line li::before { display: none; } .line button, .line .out div { border-radius: 0; } }
 @container (width < 40rem) { .troubles li:has(.acts) { flex-direction: column; align-items: stretch; padding: 0 14px 13px 0; gap: 0; } .troubles li:has(.acts) .about { padding-bottom: 9px; } .troubles .acts { justify-content: start; padding-left: 46px; } }
 
 /* 手机：灰底白卡，下一层从右边推入 */

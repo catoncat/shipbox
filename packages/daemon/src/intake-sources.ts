@@ -33,14 +33,22 @@ export const isErrorOrder = (wo: Pick<WorkOrderRecord, 'id'>) => wo.id.startsWit
 export const errorFamilyId = (wo: Pick<WorkOrderRecord, 'id'>) => wo.id.slice(ERROR_ORDER_PREFIX.length).split('_')[0]!;
 const errorOrderId = (familyId: string, episode: number) => ERROR_ORDER_PREFIX + familyId + (episode > 1 ? '_' + episode : '');
 
-/** Every order this error ever had, oldest first. The id is the claim, so a second scan or a restart finds the same order. */
-export function errorOrders(store: DaemonStoreApi, familyId: string): WorkOrderRecord[] {
+/** The id is the claim, so a second scan or a restart finds the same order. */
+function ownOrders(store: DaemonStoreApi, familyId: string): WorkOrderRecord[] {
   const orders: WorkOrderRecord[] = [];
   for (;;) {
     const order = store.getWorkOrder(errorOrderId(familyId, orders.length + 1));
     if (!order) return orders;
     orders.push(order);
   }
+}
+
+/** Every order that handled this error, oldest first, including one that another error with the same cause opened. */
+export function errorOrders(store: DaemonStoreApi, familyId: string): WorkOrderRecord[] {
+  const own = ownOrders(store, familyId);
+  const covering = store.getWorkOrder(store.errorCoveredBy(familyId) ?? '');
+  if (!covering) return own;
+  return [...own.filter(order => order.triageRoute !== 'merge'), covering].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 async function findings({ store, inbox, listCloudFeedback }: IntakeSourcesOptions, appId: string, now: number): Promise<NewInput[]> {
@@ -81,7 +89,7 @@ async function errors({ store, inbox, logger }: IntakeSourcesOptions, appId: str
       }
     }
     if (family.count < MIN_OCCURRENCES || now - seenAt > MAX_AGE_MS) continue;
-    found.push({ kind: 'error', appId, at: seenAt, family, orderId: errorOrderId(family.id, orders.length + 1) });
+    found.push({ kind: 'error', appId, at: seenAt, family, orderId: errorOrderId(family.id, ownOrders(store, family.id).length + 1) });
   }
   return found;
 }

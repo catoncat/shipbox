@@ -150,8 +150,8 @@ export class AcpRpcClient {
   }
 
   private permissionReply(params?: Record<string, unknown>) {
-    const allowed = this.opts.allowedMcpServers;
-    if (!allowed?.length) return { outcome: { outcome: 'cancelled' } };
+    // `cancelled` would end the whole turn without an answer. A rejected call leaves the agent its other tools.
+    const allowed = this.opts.allowedMcpServers ?? [];
     const toolCall = isPlainObject(params?.toolCall) ? params.toolCall : undefined;
     const rawInput = isPlainObject(toolCall?.rawInput) ? toolCall.rawInput : undefined;
     const args = isPlainObject(toolCall?.args) ? toolCall.args : undefined;

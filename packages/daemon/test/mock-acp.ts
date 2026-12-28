@@ -74,7 +74,9 @@ export function mockAcp(answer: (turn: Turn) => Answer | Promise<Answer>, option
         sessionId, turn, prompt, promptText, cwd: cwd ?? process.cwd(), env,
         sendUpdate: (text, target = sessionId) => update(target, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }),
         sendToolCall: title => update(sessionId, { sessionUpdate: 'tool_call', title, status: 'running' }),
-        sendPermissionReq: id => send({ id, method: 'session/request_permission', params: { sessionId } }),
+        sendPermissionReq: id => send({ id, method: 'session/request_permission', params: {
+          sessionId, toolCall: { name: 'run_command' }, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }],
+        } }),
       });
       send({ id, result: { stopReason: 'end_turn', ...response } });
     }

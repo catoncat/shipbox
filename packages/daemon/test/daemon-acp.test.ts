@@ -39,7 +39,7 @@ test('ACP denies permission requests, bills streamed UTF-8 once and recovers aft
   const pool = new AcpTriageSessionPool({ homeDir: harness.makeTempDir('acp-cost-'), agyBin: '/mock/agy', spawnImpl: fake.spawnImpl, logger: silentLogger });
   expect(await pool.prompt(request)).toMatchObject({ text: '中文分块回复完成', sessionId: 'acp_sess_1', costCny: 0.0153 });
   expect(fake.spawns[0]?.cmd).toEqual(['/mock/agy', 'acp', '--disable-telemetry', '--include-default-customizations=false']);
-  expect(fake.frames.find(f => f.id === 901)?.result).toEqual({ outcome: { outcome: 'cancelled' } });
+  expect(fake.frames.find(f => f.id === 901)?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
   const turns = await Promise.all([pool.prompt(request), pool.prompt(request)]);
   expect(turns.map(r => r.sessionId)).toEqual(['acp_sess_1', 'acp_sess_2']);
   expect(fake.frames.find(f => f.method === 'session/close')?.params?.sessionId).toBe('acp_sess_1');

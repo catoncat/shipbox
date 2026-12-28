@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDefaultGlobalConfig, parseErrorEventIngest } from '@shipbox/core';
 import { createInboxApp } from '../../server/src/app';
+import { listErrorFamilies } from '../src/error-families';
 import { createInboxAdminClient } from '../src/inbox-client';
 import { IntakeCheck } from '../src/intake-check';
 import { CHECK_BUDGET_SHARE, DAY, planCheck } from '../src/intake-check-plan';
@@ -401,4 +402,40 @@ test('one error has one order however often it happens, returns only after a qui
   // Errors cannot use up the checks that reports need.
   const finding = await p.report('agent', '合计少了一行');
   expect(await p.step()).toBe('wo_' + finding);
+}, 60_000);
+
+test('errors with one cause share one order, and an unrelated error keeps its own', async () => {
+  const p = pipeline();
+  // The runner is down. Only the first error gets an order, so the rest do not pile up.
+  writeFileSync(path.join(p.box, 'before'), 'echo "RESOURCE_EXHAUSTED: quota exceeded" >&2; exit 1');
+  p.fail('GET /api/models failed with HTTP 502', 4, { source: 'frontend', errorName: 'HTTP 502', route: '/api/models' });
+  p.fail('upstream timeout', 5, { route: '/api/generate' });
+  p.fail('合计失败', 3);
+  p.fail('POST /api/report failed with HTTP 503', 1, { source: 'frontend', errorName: 'HTTP 503', route: '/api/report' });
+  p.answers({});
+  const first = (await p.step())!;
+  expect(await p.step(20)).toBe(first);
+  expect(p.store.listWorkOrders()).toHaveLength(1);
+
+  const { items } = await listErrorFamilies(p.inbox.errors!, ['app']);
+  const id = (text: string) => items.find(item => item.title.includes(text))!.id;
+  // An order from before errors were grouped.
+  const old = p.store.seed('wo_err_' + id('upstream'), 'needs_human', { appId: 'app', title: 'upstream timeout', triageRoute: 'needs_human' }).id;
+  writeFileSync(path.join(p.box, 'before'), '');
+  p.answers({ title: '上游服务中断', sameCause: [id('502'), id('503'), 'invented'] });
+  expect(await p.step(60)).toBe(old);
+  expect(readFileSync(path.join(p.box, 'prompt' + (p.asked() - 1)), 'utf8')).toContain(id('合计失败'));
+  expect(first).toBe('wo_err_' + id('502'));
+  expect(p.store.getWorkOrder(first)).toMatchObject({ status: 'dropped', triageRoute: 'merge', triageSummary: `已并入 ${old}` });
+  expect(p.store.getWorkOrder(old)!.triageReason).toContain('另有 2 种报错同因');
+
+  p.answers({ title: '合计少算一行' });
+  expect(await p.step(0)).toBe(old);
+  expect(p.store.getWorkOrder(old)!.status).toBe('shipped');
+  expect(await p.step()).toBe('wo_err_' + id('合计失败'));
+  await p.step();
+  await p.step();
+  expect(p.store.listWorkOrders()).toHaveLength(3);
+  // The delivery ends every error it covered, not only the one that opened it.
+  expect((await listErrorFamilies(p.inbox.errors!, ['app'])).items).toEqual([]);
 }, 60_000);

@@ -46,13 +46,17 @@ A check is one read-only agent run in a separate copy of the latest main branch.
 | Cannot tell | The same. The worker is told to reproduce the problem first, and may finish without a change |
 | Rejected | A second check runs without seeing the first answer. If it also rejects, the order closes with the evidence. Otherwise the second answer counts |
 | Needs a decision, or the change would widen data access or touch real payments or pay | The order waits with the question, the options and a recommendation. The owner's answer starts a worker |
-| Same problem as an open order | The report is linked to that order |
+| Same problem or same cause as an open order | The report is linked to that order |
 
 A rejected report is answered in the inbox. The reporter gets a plain explanation. A finding keeps the file, the line and the quoted code.
 
 ### Errors
 
 Errors that differ only in ids, build hashes or the page they appeared on count as one, as on the error board. One such group has at most one open order.
+
+One outage can raise many groups: the page reports a 502, the server a timeout, and each route adds its own. The check of an error therefore also sees the app's other errors from the last three days that nobody has checked, and names those with the same cause. The order then covers them. An order that such an error already had is closed as merged. When the covering order ends, all its errors are resolved together. If one of them was joined by mistake, it gets its own order when it happens again after the quiet time below.
+
+While an error order waits for its check, the app's other errors get no order. They stay on the error board. A runner that is down thus leaves one waiting order per app, not one per error.
 
 An error is checked after it happened three times. When its order ends, the error is resolved in the inbox. If it happens again more than a day after that, it gets a new order, and the check is told how the last one ended. The wait doubles each time: one day, two days, four days.
 
@@ -84,6 +88,7 @@ An error is checked after it happened three times. When its order ends, the erro
 - Triage may start a worker directly, without a check. Then only the worker and the independent review look for changes to access or money.
 - An order whose worker already ran, and which triage then parks because the reporter wrote again, is picked up by neither checks nor recovery.
 - If you close an order for an error yourself, the error is resolved with it.
+- Whether two errors have one cause is the agent's judgement. After a rejection, both checks must name the same errors.
 - An error group is only as good as its message. Two causes with the same message share one order.
 
 ## Limits

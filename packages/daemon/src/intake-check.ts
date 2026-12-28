@@ -3,14 +3,14 @@ import { isClosedFeedbackStatus, isUnconfirmedObservation, reporterNote } from '
 import type { WorkOrderRecovery } from './client';
 import { closeWorkOrderAndSyncCloud } from './cloud-outbox';
 import { errMsg } from './env';
-import { listErrorFamilies } from './error-families';
+import { listErrorFamilies, type ErrorFamily } from './error-families';
 import { defaultExecCmd } from './exec';
 import { AgentResponseFailureError, sumCostCny, type ExecutionResolverFn } from './execution';
 import { cleanOneLine, fetchThreadImageBlocks } from './feedback-media';
 import { noteText } from './operator-notes';
 import type { InboxAdminClient } from './inbox-client';
 import {
-  CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isOutage, planCheck, waitAfter,
+  CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isOutage, MAX_AGE_MS, planCheck, waitAfter,
 } from './intake-check-plan';
 import {
   asWork, buildCheckPrompt, CHECK_INSTRUCTIONS, combineVerdicts, evidenceHolds, formatEvidence, needsSecondCheck, readCheckVerdict,
@@ -35,6 +35,7 @@ const SCAN_MS = 5 * MINUTE;
 const TIMEOUT_MS = 8 * MINUTE;
 const IDLE_MS = 3 * MINUTE;
 const MAX_OPEN_ORDERS = 40;
+const MAX_OTHER_ERRORS = 40;
 const REPRODUCE = '先复现问题。能复现就修复并验证，不能复现就说明依据，不改代码。';
 
 export interface IntakeCheckOptions extends Omit<OrderAction, 'workOrderId' | 'inbox'>, Omit<IntakeSourcesOptions, 'store' | 'logger'> {
@@ -142,14 +143,20 @@ export class IntakeCheck {
     const found: Due[] = [];
     for (const appId of apps) {
       const policy = resolvePolicy(appId);
+      let errorWaits = false;
       for (const order of store.listOpenWorkOrders(appId)) {
         const step = this.plan(order, policy);
         if (step?.reason === 'attempts') this.escalate(order, step);
+        errorWaits ||= step?.action === 'check' && isErrorOrder(order);
         if ((step?.action !== 'check' && step?.action !== 'start') || (this.heldUntil.get(order.id) ?? 0) > now) continue;
         const at = Date.parse(step.nextAt!);
         if (at <= now) found.push({ order, action: step.action, appId, at, rank: step.action === 'start' ? 0 : isErrorOrder(order) ? 3 : 1 });
       }
-      for (const input of this.inputs.get(appId) ?? []) found.push({ input, appId, at: input.at, rank: input.kind === 'finding' ? 2 : 3 });
+      for (const input of this.inputs.get(appId) ?? []) {
+        // Its check may show that the next error has the same cause. Until then that error gets no order.
+        if (input.kind === 'error' && errorWaits) continue;
+        found.push({ input, appId, at: input.at, rank: input.kind === 'finding' ? 2 : 3 });
+      }
     }
     return found.sort((a, b) => a.rank - b.rank || a.at - b.at);
   }
@@ -261,6 +268,7 @@ export class IntakeCheck {
       const previous = errorOrders(store, familyId).filter(o => o.id !== order.id).slice(-3);
       return {
         ...shared, feedback: null, error: { family, detail: await inbox.errors!.getError(family.fingerprint) },
+        otherErrors: this.uncheckedErrors(order.appId, items.filter(item => item.id !== familyId)),
         earlier: previous.map(o => [o.status, o.triageSummary, o.workerSummary?.slice(0, 200)].filter(Boolean).join(' · ')),
       };
     }
@@ -271,6 +279,15 @@ export class IntakeCheck {
       ...shared, feedback,
       earlier: store.listWorkOrderEvents(order.id).filter(e => e.kind === 'check_completed' || e.kind === 'shipped').slice(-3).flatMap(e => e.summary ?? []),
     };
+  }
+
+  private uncheckedErrors(appId: string, families: readonly ErrorFamily[]) {
+    const policy = this.opts.resolvePolicy(appId);
+    return families.filter(family => Date.now() - Date.parse(family.lastSeenAt) <= MAX_AGE_MS).flatMap(family => {
+      const order = errorOrders(this.opts.store, family.id).at(-1) ?? null;
+      const step = order && this.plan(order, policy);
+      return !order || (step && step.cause !== 'confirmed') ? [{ family, order }] : [];
+    }).slice(0, MAX_OTHER_ERRORS);
   }
 
   private async ask({ order, ...rest }: CheckSubject, cwd: string) {
@@ -314,7 +331,7 @@ export class IntakeCheck {
     }
   }
 
-  private async apply(order: WorkOrderRecord, { feedback, openOrders }: CheckSubject, answer: CheckVerdict, reply: Reply) {
+  private async apply(order: WorkOrderRecord, { feedback, openOrders, otherErrors = [] }: CheckSubject, answer: CheckVerdict, reply: Reply) {
     const { store, inbox, logger } = this.opts;
     // A person vouched for it, or it was closed before and came back. A worker looks at it.
     const vouched = Boolean(feedback?.confirmedAt) || store.listWorkOrderEvents(order.id).some(event => event.kind === 'reopened');
@@ -326,12 +343,17 @@ export class IntakeCheck {
       triageCostCny: sumCostCny(order.triageCostCny, reply.costCny), updatedAt: new Date().toISOString(),
     };
     /** The verdict, its cost and its evidence are stored together with the change it causes. */
-    const conclude = (label: string, patch: Parameters<typeof updateWorkOrderMetadata>[2]) => {
-      const triageReason = `[核查] ${label}：${found.summary}`;
+    const conclude = (label: string, patch: Parameters<typeof updateWorkOrderMetadata>[2]) => store.atomic(() => {
+      const covering = target || order;
+      if (target && isErrorOrder(order)) store.coverError(errorFamilyId(order), target.id);
+      const joined = otherErrors.filter(other => found.sameCause.includes(other.family.id) && this.cover(other, covering));
+      // The last scan still lists them as errors without an order.
+      if (joined.length) this.scannedAt = -Infinity;
+      const triageReason = `[核查] ${label}：${found.summary}${joined.length ? `（另有 ${joined.length} 种报错同因，已并入）` : ''}`;
       const saved = updateWorkOrderMetadata(store, order.id, { ...facts, triageReason, ...patch }, order.executionEpoch);
       this.record(order, 'check_completed', reply, { summary: [triageReason, evidence].filter(Boolean).join('\n') });
       return saved;
-    };
+    });
     const close = { store, inbox, flushNow: true, logger };
     const accept = async () => {
       // If this fails, the next scan repeats it.
@@ -368,6 +390,20 @@ export class IntakeCheck {
       acceptance: [!confirmed && REPRODUCE, found.acceptance].filter(Boolean).join('\n'),
     });
     await accept();
+  }
+
+  /** Let one order handle another error too. False if someone acted on that error's own order meanwhile. */
+  private cover({ family, order }: NonNullable<CheckSubject['otherErrors']>[number], covering: WorkOrderRecord) {
+    const { store } = this.opts;
+    if (order) {
+      const latest = store.getWorkOrder(order.id);
+      if (!sameExecution(order, latest) || latest.updatedAt !== order.updatedAt) return false;
+      transitionWorkOrder(store, {
+        ...head(order), status: 'dropped', triageRoute: 'merge', triageReason: `[核查] 与 ${covering.id} 同因`, triageSummary: `已并入 ${covering.id}`,
+      }, { expectedEpoch: order.executionEpoch });
+    }
+    store.coverError(family.id, covering.id);
+    return true;
   }
 
   /** Move the report to the order that already covers it. False if that order moved on meanwhile. */

@@ -174,10 +174,11 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
   )
 }
 
-export const Board = (props: { name: string; class?: string; create?: boolean; title: JSX.Element; children: JSX.Element }) => (
+export const Board = (props: { name: string; class?: string; create?: boolean; title: JSX.Element; meta?: JSX.Element; children: JSX.Element }) => (
   <section class={['board', props.class]} aria-label={props.name}>
     <header>
       <h1><Loading fallback={props.name}>{props.title}</Loading></h1>
+      <Show when={props.meta}><Loading>{props.meta}</Loading></Show>
       <Loading><AppMenu /><Show when={props.create}><Create kind="feedback" /></Show></Loading>
       <span class="phone-only"><FeedbackMenu round /></span>
       <SettingsButton />

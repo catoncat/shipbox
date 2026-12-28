@@ -17,28 +17,75 @@ export function Settings() {
     const ok = await copyText(url)
     c.say(ok ? { text: tr`已复制远程链接` } : { text: tr`复制失败，请重试`, fail: true })
   }
+  const serviceState = () => (c.offline() ? 'fail' : c.health().draining ? 'wait' : 'ok')
+  const inboxState = () => (c.offline() ? '' : c.health().connected ? 'ok' : 'fail')
   return (
     <Loading>
-      <p class="menu-title">Shipbox</p>
-      <div class="cell"><span>Shipbox</span><b class={c.offline() ? 'fail' : 'ok'}>{c.offline() ? tr`未连接` : c.health().draining ? tr`等待重启` : c.health().version}</b></div>
-      <div class="cell"><span>{tr`收件箱`}</span><b class={c.offline() ? '' : c.health().connected ? 'ok' : 'fail'}>{c.offline() ? '—' : c.health().connected ? tr`已连接` : tr`未连接`}</b></div>
-      <Show when={c.health().remoteUrl}>{(url) => (
-        <button type="button" class="item" data-close onClick={() => void copyRemote(url())}>
-          <Icon name="copy" size={17} />
-          <span>{tr`远程链接`}<small>{shortRemote(url())}</small></span>
-        </button>
-      )}</Show>
-      <div class="cell"><span>{tr`外观`}</span>
-        <Segments<Look> label={tr`外观`} value={c.look()} options={[['auto', tr`跟随系统`], ['light', tr`浅色`], ['dark', tr`深色`]]} onPick={c.setLook} />
+      <div class="settings">
+        <p class="set-head phone-only">{tr`设置`}</p>
+        <div class="set-card">
+          <div class="set-row">
+            <span>Shipbox</span>
+            <span class={['set-val', serviceState()]}>
+              <i class="set-dot" aria-hidden="true" />
+              <b>{c.offline() ? tr`未连接` : c.health().draining ? tr`等待重启` : c.health().version}</b>
+            </span>
+          </div>
+          <div class="set-row">
+            <span>{tr`收件箱`}</span>
+            <span class={['set-val', inboxState()]}>
+              <Show when={!c.offline()}><i class="set-dot" aria-hidden="true" /></Show>
+              <b>{c.offline() ? '—' : c.health().connected ? tr`已连接` : tr`未连接`}</b>
+            </span>
+          </div>
+          <Show when={c.health().remoteUrl}>{(url) => (
+            <button type="button" class="set-row set-btn" data-close onClick={() => void copyRemote(url())}>
+              <span>{tr`远程链接`}</span>
+              <span class="set-val set-link">
+                <small>{shortRemote(url())}</small>
+                <Icon name="copy" size={14} />
+              </span>
+            </button>
+          )}</Show>
+        </div>
+        <div class="set-card">
+          <div class="set-row">
+            <span>{tr`外观`}</span>
+            <Segments<Look>
+              label={tr`外观`}
+              value={c.look()}
+              options={[['auto', tr`跟随系统`, 'monitor'], ['light', tr`浅色`, 'sun'], ['dark', tr`深色`, 'moon']]}
+              onPick={c.setLook}
+            />
+          </div>
+          <div class="set-row">
+            <span>{tr`语言`}</span>
+            <Segments<Lang> label={tr`语言`} value={lang} options={[['zh', '中文'], ['en', 'English']]} onPick={(to) => choose('lang', to)} />
+          </div>
+          <div class="set-row">
+            <span>{tr`金额`}</span>
+            <Segments<Currency> label={tr`金额`} value={currency} options={[['cny', '¥ CNY'], ['usd', '$ USD']]} onPick={(to) => choose('currency', to)} />
+          </div>
+        </div>
+        <div class="set-card">
+          <Show when={c.installer()}>
+            <button type="button" class="set-row set-act" data-close onClick={c.install}>
+              <Icon name="install" size={16} />
+              <span>{tr`安装应用`}</span>
+            </button>
+          </Show>
+          <button
+            type="button"
+            class="set-row set-act"
+            data-close
+            disabled={!!c.offline() || c.health().draining}
+            onClick={() => c.attempt(api.restart, { text: tr`当前任务完成后重启` })}
+          >
+            <Icon name="redo" size={16} />
+            <span>{tr`重启 Shipbox`}<small>{tr`当前任务完成后执行`}</small></span>
+          </button>
+        </div>
       </div>
-      <div class="cell"><span>{tr`语言`}</span>
-        <Segments<Lang> label={tr`语言`} value={lang} options={[['zh', '中文'], ['en', 'English']]} onPick={(to) => choose('lang', to)} />
-      </div>
-      <div class="cell"><span>{tr`金额`}</span>
-        <Segments<Currency> label={tr`金额`} value={currency} options={[['cny', '¥ CNY'], ['usd', '$ USD']]} onPick={(to) => choose('currency', to)} />
-      </div>
-      <Show when={c.installer()}><button type="button" class="item" data-close onClick={c.install}><Icon name="install" size={17} /><span>{tr`安装应用`}</span></button></Show>
-      <button type="button" class="item" data-close disabled={!!c.offline() || c.health().draining} onClick={() => c.attempt(api.restart, { text: tr`当前任务完成后重启` })}><Icon name="redo" size={17} /><span>{tr`重启 Shipbox`}<small>{tr`当前任务完成后执行`}</small></span></button>
     </Loading>
   )
 }

@@ -54,8 +54,25 @@ function preserveSingleLine(source: Element, style: CSSStyleDeclaration): void {
   if (Number.isFinite(start)) style.flexWrap = 'nowrap';
 }
 
+const TOP_LAYER_Z_BASE = 2147483640;
+
+function isOpenTopLayer(el: Element): boolean {
+  if (typeof el.matches !== 'function') return false;
+  try {
+    return el.matches(':popover-open') || el.matches('dialog:modal');
+  } catch {
+    return false;
+  }
+}
+
+function isOpaqueBackdropColor(color: string): boolean {
+  const normalized = color.replace(/\s+/g, '').toLowerCase();
+  return Boolean(normalized) && normalized !== 'transparent' && normalized !== 'rgba(0,0,0,0)';
+}
+
 export function captureLayout(include: (node: Node) => boolean) {
   const ancestors: Array<{ el: Element; pruned: boolean }> = [];
+  const topLayerClones: Array<{ clone: HTMLElement; backdropBg: string | null; zIndex: number }> = [];
   return {
     filter(node: Node): boolean {
       if (!include(node)) {
@@ -127,6 +144,50 @@ export function captureLayout(include: (node: Node) => boolean) {
         if (offset > 0 && ancestors.some(a => a.el.scrollLeft > 0)) clone.style.translate = `${offset}px`;
       }
       preserveSingleLine(source, clone.style);
+
+      // Inside an SVG <foreignObject> clone, open popovers and modal dialogs lose browser
+      // Top Layer promotion and get painted behind sibling fixed/z-indexed UI (like tab bars).
+      // Pin them to their real viewport rect and hoist them to the end of cloned <body>.
+      if (isOpenTopLayer(source) && typeof source.getBoundingClientRect === 'function') {
+        const rect = source.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const zIndex = TOP_LAYER_Z_BASE + topLayerClones.length * 2;
+          clone.removeAttribute('popover');
+          clone.style.position = 'fixed';
+          clone.style.left = `${rect.left}px`;
+          clone.style.top = `${rect.top}px`;
+          clone.style.width = `${rect.width}px`;
+          clone.style.height = `${rect.height}px`;
+          clone.style.right = 'auto';
+          clone.style.bottom = 'auto';
+          clone.style.margin = '0';
+          clone.style.transform = 'none';
+          clone.style.translate = 'none';
+          clone.style.setProperty?.('position-area', 'none');
+          clone.style.zIndex = String(zIndex);
+          let backdropBg: string | null = null;
+          if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+            const bg = window.getComputedStyle(source, '::backdrop').backgroundColor;
+            if (isOpaqueBackdropColor(bg)) backdropBg = bg;
+          }
+          topLayerClones.push({ clone, backdropBg, zIndex });
+        }
+      }
+
+      if (isTag(clone, 'BODY') && topLayerClones.length > 0) {
+        const doc = clone.ownerDocument;
+        for (const item of topLayerClones) {
+          if (item.backdropBg && doc) {
+            const scrim = doc.createElement('div');
+            scrim.style.cssText =
+              `position:fixed;inset:0;margin:0;padding:0;border:0;pointer-events:none;`
+              + `background:${item.backdropBg};z-index:${item.zIndex - 1};`;
+            clone.appendChild(scrim);
+          }
+          clone.appendChild(item.clone);
+        }
+        topLayerClones.length = 0;
+      }
     },
   };
 }

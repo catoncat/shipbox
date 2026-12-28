@@ -75,4 +75,19 @@ export const WIDGET_THEME_TOKENS = `
   color-scheme: dark;
 }
 *, *::before, *::after { box-sizing: border-box; -webkit-app-region: no-drag; app-region: no-drag; }
+:host(:popover-open) {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+:host(:popover-open)::backdrop {
+  display: none;
+  background: transparent;
+}
 `;

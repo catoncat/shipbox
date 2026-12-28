@@ -486,15 +486,33 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .attached .file { height: 60px; max-width: 13rem; padding-inline: 12px 18px; background: var(--fill); } .attached .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attached button { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--label); color: var(--card); }
 .create-open { gap: 4px; padding-inline: 11px 14px; }
-.cell { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 42px; padding: 0 4px 0 10px; }
-.cell + .cell { box-shadow: inset 0 0.5px var(--sep); }
-.cell > span { flex: none; }
-.cell > b { padding-right: 6px; font-weight: 400; color: var(--label-2); }
-.cell .ok { color: var(--green); }
-.segments { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(3.1rem, 1fr)); padding: 2px; border-radius: 9px; background: var(--fill); }
+.menu:has(.settings) { width: 18.5rem; padding: 10px; }
+.settings { display: grid; gap: 8px; }
+.set-card { border-radius: 12px; background: light-dark(rgba(24, 26, 34, 0.035), rgba(255, 255, 255, 0.055)); overflow: hidden; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: 6px 12px; text-align: left; }
+.set-row + .set-row { box-shadow: inset 0 0.5px var(--sep); }
+.set-row > span:first-child { flex: none; }
+.set-val { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--note); color: var(--label-2); }
+.set-val > b { font-weight: 500; }
+.set-val.ok { color: var(--green); }
+.set-val.wait { color: var(--amber); }
+.set-val.fail { color: var(--red); }
+.set-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.set-link { max-width: 10.5rem; color: var(--label-2); }
+.set-link small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-link .icon { flex: none; opacity: 0.72; }
+.set-act { justify-content: flex-start; gap: 10px; }
+.set-act > .icon { color: var(--label-2); }
+.set-act > span { flex: 1; min-width: 0; }
+.set-act small { display: block; margin-top: 1px; }
+.set-row:disabled { color: var(--label-2); }
+.set-row:disabled > .icon { opacity: 0.55; }
+.segments { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(3.8rem, 1fr)); padding: 2px; border-radius: 9px; background: var(--fill); }
 .segments::before { content: ''; position: absolute; inset: 2px auto 2px 2px; width: calc((100% - 4px) / var(--n)); border-radius: 7px; background: var(--raised); box-shadow: 0 1px 3px var(--shade); translate: calc(var(--i) * 100%); transition: translate 0.45s var(--spring); }
-.segments button { position: relative; height: 26px; font-size: var(--note); }
-.segments [aria-pressed='true'] { font-weight: 600; }
+.segments button { position: relative; display: grid; place-items: center; height: 26px; padding: 0 10px; font-size: var(--note); color: var(--label-2); white-space: nowrap; }
+.segments [aria-pressed='true'] { color: var(--label); font-weight: 600; }
+.segments.icons { grid-template-columns: repeat(var(--n), 34px); }
+.segments.icons button { padding: 0; }
 
 .toast { position: fixed; z-index: 9; bottom: 74px; left: 50%; display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 18px; border-radius: 21px; background: var(--toast); color: #fff; font-weight: 500; white-space: nowrap; box-shadow: var(--float); translate: -50%; animation: rise 0.5s var(--spring); }
 .toast button { margin-left: 6px; min-height: 42px; color: #9cc0ff; font-weight: 600; }
@@ -508,7 +526,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 
 @media (hover: hover) {
   .orders tbody tr:not([aria-selected='true']):hover td, .group button.line-row:hover, .chain button:hover { background: var(--fill); }
-  .link:not([aria-current]):hover, .row:not([aria-current]):hover, .item:enabled:hover, .filter:hover { background: var(--fill); }
+  .link:not([aria-current]):hover, .row:not([aria-current]):hover, .item:enabled:hover, .set-btn:enabled:hover, .set-act:enabled:hover, .filter:hover { background: var(--fill); }
   .filter:hover { border-radius: 8px; }
   .round:hover, .target:hover, .line button:enabled:not([aria-pressed='true']):hover { background: var(--press); }
   .node:hover { box-shadow: 0 0 0 1.5px var(--label-3); } .node[aria-pressed='true']:hover { box-shadow: 0 0 0 2.5px var(--tint-fill); }
@@ -611,8 +629,18 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .menu-title { padding-inline: 12px; font-size: 15px; }
   .item { padding-inline: 12px; border-radius: 14px; }
   .create small { display: none; } .create-open { width: var(--h); padding: 0; } .menu:has(.create) { width: 100%; } .create textarea, .pick select { font-size: 16px; }
-  .cell { min-height: 52px; padding: 0 8px 0 12px; }
-  .segments button { height: 34px; font-size: 14px; }
+  .menu:has(.settings) { width: 100%; padding: 26px 16px calc(var(--bottom) + 10px); background: light-dark(#f2f2f6, #1c1c1f); }
+  .settings { gap: 12px; }
+  .set-head { display: block !important; padding: 0 4px 2px; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
+  .set-card { border-radius: 16px; background: light-dark(#fff, #2c2c30); }
+  .set-row { min-height: 50px; padding: 8px 14px; }
+  .set-val { font-size: 14px; }
+  .set-link { max-width: 12.5rem; }
+  .segments { grid-template-columns: repeat(var(--n), minmax(4.4rem, 1fr)); border-radius: 10px; }
+  .segments::before { border-radius: 8px; }
+  .segments button { height: 32px; padding: 0 12px; font-size: 14px; }
+  .segments.icons { grid-template-columns: repeat(var(--n), 42px); }
+  .segments.icons button { padding: 0; }
   .menu .primary { width: calc(100% - 8px); height: 50px; margin: 8px 4px 0; border-radius: 25px; font-size: 17px; }
   .app > .update.update { right: 16px; bottom: calc(var(--bottom) + 76px); }
   .toast { bottom: calc(var(--bottom) + 76px); max-width: calc(100% - 24px); }

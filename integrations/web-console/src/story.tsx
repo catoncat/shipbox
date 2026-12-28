@@ -28,7 +28,7 @@ function Round(props: { entry: Of<'round'>; open: boolean }) {
         <Icon name="down" size={15} />
       </summary>
       <div>
-        <Show when={e().note}><p>{e().note}</p></Show>
+        <Show when={e().note}><Markdown text={e().note!} /></Show>
         <Show when={e().error}><code class="error">{e().error}</code></Show>
         <Show when={e().deliveries.length}><ul class="tries"><For each={e().deliveries} keyed={(d) => d.sha}>{(d) => <Try d={d()} />}</For></ul></Show>
         <small>{[tr`${clock(e().at)} 开始`, e().model].filter(Boolean).join(' · ')}</small>
@@ -42,7 +42,7 @@ const Judge = (props: { entry: Of<'judge'> }) => (
   <details class="round-card">
     <summary><i class="dot quiet" /><strong>{tr`分诊`}</strong><small>{props.entry.cost ? money(props.entry.cost) : ''}</small><Icon name="down" size={15} /></summary>
     <div class="judge">
-      <p>{props.entry.text}</p>
+      <Markdown text={props.entry.text} />
       <Show when={props.entry.accept.length}><h3>{tr`验收标准`}</h3><ul><For each={props.entry.accept}>{(line) => <li><Icon name="check" size={13} />{line}</li>}</For></ul></Show>
       <small>{props.entry.model}</small>
     </div>
@@ -84,7 +84,7 @@ export function Discuss(props: { entry: { at: number; question: string; files?: 
   const meta = () => [e().cost !== undefined && about(e().cost!), e().model].filter(Boolean).join(' · ')
   return (
     <div class="discuss">
-      <Message from="owner" channel="discuss" name={tr`负责人`} at={e().at} files={e().files}><p>{e().question}</p></Message>
+      <Message from="owner" channel="discuss" name={tr`负责人`} at={e().at} files={e().files}><p class="lines">{e().question}</p></Message>
       <Message from="ai" channel="answer" name="AI">
         <Markdown text={e().answer} />
         <Show when={meta()}><small>{meta()}</small></Show>
@@ -95,7 +95,7 @@ export function Discuss(props: { entry: { at: number; question: string; files?: 
 
 export const PendingDiscuss = (props: { question: string; files?: string[]; at: number }) => (
   <div class="discuss">
-    <Message from="owner" channel="discuss" name={tr`负责人`} at={props.at} files={props.files}><p>{props.question}</p></Message>
+    <Message from="owner" channel="discuss" name={tr`负责人`} at={props.at} files={props.files}><p class="lines">{props.question}</p></Message>
     <Message from="ai" channel="answer" name="AI">
       <div class="thinking" role="status">
         <i class="spin" />
@@ -115,7 +115,13 @@ export function Story(props: { entries: Entry[]; pending?: { question: string; f
         {(e, i) => (
           <>
             <Show when={e().kind === 'say' && (e() as Of<'say'>)}>
-              {(m) => <Message from={m().from} channel={m().channel} name={m().name} at={m().at} files={m().files}><p>{m().text}</p></Message>}
+              {(m) => (
+                <Message from={m().from} channel={m().channel} name={m().name} at={m().at} files={m().files}>
+                  <Show when={m().from === 'shipbox' || m().from === 'ai'} fallback={<p class="lines">{m().text}</p>}>
+                    <Markdown text={m().text} />
+                  </Show>
+                </Message>
+              )}
             </Show>
             <Show when={e().kind === 'discuss' && (e() as Of<'discuss'>)}>{(m) => <Discuss entry={m()} />}</Show>
             <Show when={e().kind === 'judge' && (e() as Of<'judge'>)}>{(m) => <Judge entry={m()} />}</Show>

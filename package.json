@@ -1,7 +1,7 @@
 {
   "name": "shipbox",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "AGPL-3.0-only",
   "description": "AI-native feedback inbox, MCP server, and local coding-agent worktree daemon for web products.",
   "repository": {
@@ -23,6 +23,8 @@
     "docs:check": "bun scripts/check-docs.ts",
     "verify:state": "bun .agents/skills/verify-daemon-state/verify.ts",
     "verify:e2e": "bun scripts/verify-e2e.ts",
+    "verify:install": "bun run build:widget && bun scripts/verify-install.ts",
+    "build:release": "bun run build:widget && bun scripts/build-release.ts",
     "demo": "bun run scripts/demo.ts",
     "build:widget": "bun run packages/widget/build.ts",
     "build:bar": "bun run integrations/metrix-bar/build.ts",

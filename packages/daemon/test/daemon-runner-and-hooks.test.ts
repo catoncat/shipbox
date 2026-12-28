@@ -5,7 +5,7 @@ import { createDefaultGlobalConfig } from '@shipbox/core';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from '../src/agent-runner';
 import { resolveExecution } from '../src/execution';
 import { createDaemonHooksPlugin, loadDaemonHooks } from '../src/hooks';
-import { buildSystemdUserUnit } from '../src/launchd';
+import { buildSystemdUserUnit } from '../src/systemd';
 import { createAcpTriagePlugin, runSingleFeedbackTriage } from '../src/plugin-acp-triage';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { createInboxAdminClient } from '../src/inbox-client';

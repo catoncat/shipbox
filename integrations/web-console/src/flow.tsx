@@ -249,7 +249,7 @@ function Inspector(props: { rules: Rules }) {
               <Show when={n.id === 'check' && c.leads().length}><Leads /></Show>
               <Show when={n.id === 'need'}><button type="button" class="primary" onClick={() => c.visit('needs')}>{tr`打开需求池`}</button></Show>
               <div class="halves">
-                <Show when={n.fields.length}><section><h2>{tr`设置`}</h2><div class="group"><For each={n.fields}>{(f) => <Show when={f.kind !== 'pick' || f.key === 'runner' || props.rules.models.length}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
+                <Show when={n.fields.length}><section><h2>{tr`设置`}</h2><div class="group"><For each={n.fields}>{(f) => <Show when={(f.kind !== 'pick' || f.key === 'runner' || props.rules.models.length) && (f.key !== 'repair' || props.rules.selfRepairable)}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
                 <Show when={n.fix.length}><section><h2>{tr`异常处理`}<Show when={!props.rules.on.recover && !['in', 'judge', 'split'].includes(n.id)}><span>{tr`自动恢复未开启`}</span></Show></h2><dl class="group fixes"><For each={n.fix}>{([when, then]) => <div><dt>{when}</dt><dd>{then}</dd></div>}</For></dl></section></Show>
               </div>
               <Show when={list().length}><section><h2>{tr`当前工单`}<span>{tr`${list().length} 个`}</span></h2><Table orders={list()} /></section></Show>

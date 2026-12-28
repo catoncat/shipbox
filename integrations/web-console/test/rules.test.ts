@@ -3,7 +3,7 @@ import type { DaemonLocalConfig } from '@shipbox/daemon/client';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from '../../../packages/daemon/src/policy';
 import { readRules, writeRules } from '../src/rules';
 
-const read = (config: DaemonLocalConfig, app = '') => readRules({ config, resolved: resolvePolicyForApp(config, app || undefined), availableModels: [] }, app);
+const read = (config: DaemonLocalConfig, app = '') => readRules({ config, resolved: resolvePolicyForApp(config, app || undefined), selfRepairable: true, availableModels: [] }, app);
 
 test('a change on the flow chart reaches the daemon and leaves the rest alone', () => {
   let config: DaemonLocalConfig = { httpPort: 4195, dispatch: { runner: 'claude', workerModelByTrack: { A: 'claude-a', B: 'claude-b' }, heavyWorkerModel: 'claude-heavy' } };

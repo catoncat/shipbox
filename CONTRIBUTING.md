@@ -54,6 +54,16 @@ bun run build:widget && bun run test:widget:chrome
 
 If you modified `integrations/metrix-bar/`, regenerate `dashboards/shipbox-inbox.bar` via `bun run build:bar` and verify `bun run test packages/cli/test/metrix-bar-dashboard.test.ts`.
 
+If you changed `scripts/install.sh`, the background service or the upgrade, run `bun run verify:install`. It builds packages of your code, installs one as a real service under another name, upgrades it and forces two failed upgrades. It takes about four minutes. On Linux it needs a user without Shipbox data.
+
+## Release a version
+
+1. Set the new version in `package.json` and in every `package.json` under `packages/` and `integrations/`, and run `bun install`.
+2. Describe what changed for users in `CHANGELOG.md` and replace `unreleased` with the date.
+3. Push the commit, then a tag such as `v0.6.0`. The [release workflow](.github/workflows/release.yml) tests the installation on macOS and Linux, then publishes the package and the inbox image.
+
+Only add tables and columns to a database. An upgrade that fails starts the old version on the changed data.
+
 ## Pull Request Guidelines
 
 - Follow Conventional Commits (e.g., `feat(daemon): ...`, `fix(widget): ...`, `docs: ...`).

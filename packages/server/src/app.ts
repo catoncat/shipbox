@@ -1,3 +1,4 @@
+import { version } from '../package.json';
 import { existsSync, readFileSync } from 'node:fs';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -34,7 +35,6 @@ export interface InboxAppInstance {
   readonly close: () => void;
 }
 
-const SERVER_VERSION = '0.5.0';
 
 export function createInboxApp(options: InboxAppOptions): InboxAppInstance {
   const adminToken = options.adminToken.trim();
@@ -92,7 +92,7 @@ export function createInboxApp(options: InboxAppOptions): InboxAppInstance {
         appId: 'shipbox-server',
         source: 'backend',
         kind: 'http_5xx',
-        release: process.env.SHIPBOX_RELEASE?.trim() || SERVER_VERSION,
+        release: process.env.SHIPBOX_RELEASE?.trim() || version,
         requestId: reqId,
         route: c.req.path || '/',
         method: c.req.method,
@@ -125,7 +125,7 @@ export function createInboxApp(options: InboxAppOptions): InboxAppInstance {
     return c.json({
       ok: true,
       service: 'shipbox-inbox',
-      version: SERVER_VERSION,
+      version,
       appsCount: store.listApps().length,
     });
   });

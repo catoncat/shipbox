@@ -1,0 +1,64 @@
+name: Release
+
+# A version tag tests the package on both systems, then publishes it. Started by hand, it only tests.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - name: Start a user service manager
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Install, upgrade and go back from broken versions
+        run: bun run verify:install
+
+  publish:
+    needs: install
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - name: Build the package
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(bun -p "require('./package.json').version")"
+          bun run build:release
+          bun scripts/build-release.ts --notes > notes.md
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the inbox image
+        run: |
+          docker buildx build --push --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "ghcr.io/$GITHUB_REPOSITORY_OWNER/shipbox-inbox:${GITHUB_REF_NAME#v}" .
+      - name: Publish the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Shipbox ${GITHUB_REF_NAME#v}" --notes-file notes.md dist/install.sh dist/shipbox-*.tar.gz deploy/docker/compose.yaml deploy/docker/env.example deploy/docker/upgrade.sh

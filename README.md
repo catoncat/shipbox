@@ -25,7 +25,17 @@ Choose who starts the work. You can use both.
 
 **CLI and MCP are for the agent.** They are two ways to reach the same inbox. An agent that can run terminal commands uses the `shipbox` command. An agent that supports MCP can use `shipbox mcp` instead. Either one can read and answer feedback. While the daemon runs, either one can also do what you do in the web console: start, split, ship or close a work order, review findings, and change settings. Tell the agent once which to use, with a line in your `AGENTS.md` or an entry in its MCP settings.
 
-## Try a report locally
+## Install
+
+On macOS or Linux, run
+
+```sh
+curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/install.sh | sh
+```
+
+It needs no Bun, Node.js or root access. [Set up an inbox and widget](docs/getting-started.md) next. `shipbox upgrade` installs a newer version: it waits for running orders, backs up your orders and settings, and returns to the old version if the new one does not work. See [what changed](CHANGELOG.md), and [how to run the inbox on a server](skills/shipbox-selfhost/SKILL.md) with Docker or systemd.
+
+## Try a report from source
 
 Install [Bun](https://bun.sh) 1.4 or newer and Git, then run
 

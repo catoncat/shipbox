@@ -30,6 +30,7 @@ import type { ShipWorkOrderResult } from './ship';
 import type { AttachWorkOrderRexOptions, ShipWorkOrderActionOptions, SplitWorkOrderActionResult, TriggerWorkOrderAcpWorkerOptions } from './work-order-actions';
 import type { SelfHealTriggerResult } from './self-heal';
 import type { SelfHealDismissResult, SelfHealFocusResult, SelfHealStatusSnapshot } from './self-heal-status';
+import { releaseInstall } from './release-install';
 import { discoverInstalledSkills } from './skills';
 import { createRemoteUrlReader } from './remote-url';
 import type { AvailableModelsSnapshot } from './model-discovery';
@@ -589,7 +590,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const pricing = pricingSnapshot(loadPricing());
     const catalog = deps.loadAvailableModels ? await deps.loadAvailableModels({ refresh, wait: refresh }) : null;
     return c.json({
-      ok: true, config, resolved: resolvePolicyForApp(config, appId),
+      ok: true, config, resolved: resolvePolicyForApp(config, appId), selfRepairable: !releaseInstall(),
       availableSkills: discoverInstalledSkills(deps.homeDir),
       availableModels: catalog?.availableModels ?? deps.listAvailableModels?.() ?? DEFAULT_AVAILABLE_MODELS,
       ...(catalog ? {

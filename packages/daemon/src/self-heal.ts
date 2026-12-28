@@ -6,7 +6,9 @@ import { QUOTA_ERR_RE, QuotaExhaustedError } from './execution';
 import { normalizeRunnerModel } from './policy';
 import { acquireProcessLock } from './process-lock';
 import { existingDirectory } from './repo';
-import { LAUNCH_AGENT_LABEL, readDaemonLogs } from './launchd';
+import { readDaemonLogs } from './launchd';
+import { releaseInstall, SHIPBOX_ROOT } from './release-install';
+import { daemonService } from './service';
 import { resolveHandoffHost, type HandoffHostOptions } from './handoff-host';
 import type { HandoffWindow } from './handoff-window';
 import { agyLauncher, buildAgyTrustedWorkspaceArgs, piCommand, type InteractiveAgentOptions } from './interactive-agent';
@@ -52,7 +54,8 @@ const REPAIR_LIMIT_MS = 6 * HOUR_MS;
 const MAX_KEPT_BRIEFS = 40;
 const NON_INCIDENT_ERR_RE = /已手动中止运行|已无缝转交 Rex 接管|AcpWorkerManager disposed|ACP client disposed/i;
 
-const runningRepo = (opts: ShipboxSelfHealerOptions) => opts.defaultShipboxRepoRoot ?? path.resolve(import.meta.dir, '../../..');
+/** Null for an installed release: it has no source history to repair, and the next upgrade would replace the change. */
+const runningRepo = (opts: ShipboxSelfHealerOptions) => opts.defaultShipboxRepoRoot ?? (releaseInstall() ? null : SHIPBOX_ROOT);
 
 function shipboxRepo(opts: ShipboxSelfHealerOptions, configured?: string | null) {
   const explicit = existingDirectory(configured?.trim(), opts.homeDir)
@@ -148,7 +151,7 @@ function writeIncidentBrief(
   const transcriptPath = info.acpSessionId && resolveAgyTranscriptPath(slotHome, info.acpSessionId);
   const fields = {
     detectedAt: new Date(now).toISOString(), ...info, blockedOrders, shipboxRepoRoot: repo, daemonHttpUrl: `http://127.0.0.1:${port}`,
-    launchAgent: LAUNCH_AGENT_LABEL, daemonErrLog: logs.stderrLogPath,
+    service: daemonService(homeDir).name, daemonErrLog: logs.stderrLogPath,
     transcriptPath,
   };
   const lines = [
@@ -239,7 +242,7 @@ export class ShipboxSelfHealer {
       if (repair && state.repairs.some(r => r.outcome === 'running' && now - r.startedAtMs < REPAIR_LIMIT_MS)) {
         return { outcome: 'skipped_busy', reason: 'another repair is running' };
       }
-      if (repair && path.resolve(repo) !== path.resolve(runningRepo(opts))) {
+      if (repair && path.resolve(repo) !== runningRepo(opts)) {
         return { outcome: 'skipped_no_repo', reason: 'the daemon does not run from shipboxRepoPath, so a repair there would not reach it' };
       }
     } else if (!manual && key in state.cooldownByKey) return { outcome: 'skipped_cooldown', reason: 'cooldown active' };

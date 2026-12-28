@@ -25,7 +25,17 @@
 
 **CLI 和 MCP 是给 AI 用的**，两条路通向同一个收件箱。能运行终端命令的 AI 用 `shipbox` 命令，支持 MCP 的 AI 也可以改用 `shipbox mcp`。读反馈和回复，用哪个都行。后台程序开着时，你在网页控制台里能做的，AI 也能做：开工、拆单、上线、关闭工单，核实线索，改流程设置。第一次要告诉它用哪个：在项目的 `AGENTS.md` 里写一句，或者在它的 MCP 设置里加上 Shipbox。
 
-## 本地试一条反馈
+## 安装
+
+在 Mac 或 Linux 上运行
+
+```sh
+curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/install.sh | sh
+```
+
+不需要先装 Bun、Node.js，也不需要管理员权限。装好后[接入收件箱和网页组件](docs/getting-started.zh-CN.md)。以后用 `shipbox upgrade` 升级：它会等进行中的工单结束，备份工单和设置，新版不能正常工作就退回旧版。每个版本改了什么见[更新记录](CHANGELOG.md)，在服务器上用 Docker 或 systemd 运行收件箱见[部署指南](skills/shipbox-selfhost/SKILL.md)。
+
+## 从源码试一条反馈
 
 安装 [Bun](https://bun.sh) 1.4 或更新版本和 Git 后运行
 

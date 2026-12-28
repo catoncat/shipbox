@@ -3,8 +3,9 @@ import { existsSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type GlobalShipboxConfig, loadGlobalConfig } from '@shipbox/core';
+import { version } from '../package.json';
 
-export const DAEMON_VERSION = '0.5.0';
+export const DAEMON_VERSION = version;
 
 /** Daemon-scoped path/port overrides that must never leak from process.env into child agents. */
 export const DAEMON_SCOPED_ENV_KEYS = [

@@ -1,6 +1,6 @@
 {
   "name": "@shipbox/widget",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "MIT",
   "description": "Embeddable Shadow DOM screenshot-annotation feedback widget and error beacon for Shipbox.",
   "repository": {

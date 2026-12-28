@@ -3,9 +3,9 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
+import { shipboxCommand } from './release-install';
 
 export const LAUNCH_AGENT_LABEL = 'dev.shipbox.daemon';
-export const SYSTEMD_USER_SERVICE_NAME = 'shipboxd.service';
 
 export interface BuildLaunchAgentPlistOptions {
   readonly bunPath?: string;
@@ -34,9 +34,22 @@ export function resolveLaunchAgentPaths(homeDir = resolveHomeDir()) {
   };
 }
 
-function programArgs(opts: BuildLaunchAgentPlistOptions) {
+/** Where the service finds git and the agents. It gets no login shell, so it also keeps the installing shell's own entries. */
+export function serviceSearchPath(...homes: string[]) {
+  const system = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+  const inherited = (process.env.PATH ?? '').split(':').filter(dir => path.isAbsolute(dir) && !dir.includes('/node_modules/') && !system.includes(dir));
+  return [...new Set([
+    ...homes.flatMap(home => ['.local/bin', '.bun/bin'].map(dir => path.join(home, dir))),
+    ...(process.platform === 'darwin' ? ['/opt/homebrew/bin'] : []), '/usr/local/bin',
+    ...['.local/share/pnpm', 'Library/pnpm', '.volta/bin', '.fnm/current/bin'].map(dir => path.join(homes.at(-1)!, dir)),
+    ...inherited, ...system,
+  ])];
+}
+
+export function programArgs(opts: BuildLaunchAgentPlistOptions) {
+  const [bun, entry] = shipboxCommand();
   return [
-    opts.bunPath ?? process.execPath, opts.cliMainPath ?? path.resolve(import.meta.dir, '../../cli/src/main.ts'),
+    opts.bunPath ?? bun, opts.cliMainPath ?? entry,
     'daemon', 'run', ...(opts.noRex ? ['--no-rex'] : []), ...(opts.extraArgs ?? []),
   ];
 }
@@ -44,11 +57,6 @@ function programArgs(opts: BuildLaunchAgentPlistOptions) {
 export function buildLaunchAgentPlist(opts: BuildLaunchAgentPlistOptions = {}) {
   const { homeDir, stdoutLogPath, stderrLogPath } = resolveLaunchAgentPaths(opts.homeDir);
   const userHome = homeDir.startsWith('/Users/') ? homeDir : '/Users/' + (opts.username ?? userInfo().username);
-  const searchPath = [
-    ...[...new Set([homeDir, userHome])].flatMap(dir => [dir + '/.local/bin', dir + '/.bun/bin']),
-    '/opt/homebrew/bin', '/usr/local/bin', userHome + '/.local/share/pnpm', userHome + '/Library/pnpm',
-    userHome + '/.volta/bin', userHome + '/.fnm/current/bin', '/usr/bin', '/bin',
-  ];
   const string = (s: string) => `<string>${Bun.escapeHTML(s)}</string>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -68,7 +76,7 @@ export function buildLaunchAgentPlist(opts: BuildLaunchAgentPlistOptions = {}) {
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key>${string(homeDir)}
-    <key>PATH</key>${string(searchPath.join(':'))}
+    <key>PATH</key>${string(serviceSearchPath(...new Set([homeDir, userHome])).join(':'))}
   </dict>
 </dict>
 </plist>
@@ -103,22 +111,20 @@ async function bootstrap({ domain, plistPath, run }: ReturnType<typeof launchctl
   }
 }
 
-export async function installLaunchAgent(
-  opts: BuildLaunchAgentPlistOptions & LaunchdManagerOptions & { readonly dryRun?: boolean } = {},
-) {
-  const service = launchctl(opts);
-  const { plistPath, stateDir } = service;
-  const plistXml = buildLaunchAgentPlist(opts);
-  if (opts.dryRun) return { plistPath, plistXml, loaded: false, dryRun: true };
-
+export function writeLaunchAgentPlist(definition: string, homeDir?: string) {
+  const { plistPath, stateDir } = resolveLaunchAgentPaths(homeDir);
   mkdirSync(path.dirname(plistPath), { recursive: true });
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const temp = `${plistPath}.${process.pid}.tmp`;
-  writeFileSync(temp, plistXml, { mode: 0o644 });
+  writeFileSync(temp, definition, { mode: 0o644 });
   renameSync(temp, plistPath);
+}
+
+export async function installLaunchAgent({ definition, ...opts }: LaunchdManagerOptions & { readonly definition: string }) {
+  const service = launchctl(opts);
+  writeLaunchAgentPlist(definition, opts.homeDir);
   await service.run('bootout', service.target);
   await bootstrap(service);
-  return { plistPath, plistXml, loaded: true, dryRun: false };
 }
 
 export async function uninstallLaunchAgent(opts: LaunchdManagerOptions = {}) {
@@ -179,24 +185,4 @@ export function readDaemonLogs(opts: { readonly homeDir?: string; readonly tail?
     return lines.slice(-(opts.tail ?? 50));
   }
   return { stdoutLogPath, stderrLogPath, stdoutLines: tail(stdoutLogPath), stderrLines: tail(stderrLogPath) };
-}
-
-export function buildSystemdUserUnit(opts: BuildLaunchAgentPlistOptions = {}) {
-  const home = resolveHomeDir(opts.homeDir);
-  const args = programArgs(opts).map(arg => /\s/.test(arg) ? JSON.stringify(arg) : arg);
-  return `[Unit]
-Description=Shipbox Local Daemon (shipboxd)
-After=network-online.target
-
-[Service]
-Type=simple
-WorkingDirectory=${home}
-ExecStart=${args.join(' ')}
-Restart=on-failure
-RestartSec=3
-Environment=HOME=${home}
-
-[Install]
-WantedBy=default.target
-`;
 }

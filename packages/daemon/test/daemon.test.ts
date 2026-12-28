@@ -5,10 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDefaultGlobalConfig, saveGlobalConfig } from '@shipbox/core';
 import {
-  computeBackoffMs, createRexAgyCodexPlugin, createSseClient, DaemonStore, DEFAULT_DAEMON_HTTP_PORT, defaultExecCmd,
+  buildLaunchAgentPlist, computeBackoffMs, createRexAgyCodexPlugin, createSseClient, DaemonStore, DEFAULT_DAEMON_HTTP_PORT, defaultExecCmd,
   getLaunchAgentStatus, installLaunchAgent, LAUNCH_AGENT_LABEL, PluginBus, readDaemonLogs,
   resolveDaemonConfigPath, resolveDaemonDbPath, resolveDaemonHttpPort, resolveDaemonLedgerDbPath, resolveGlobalConfigPath,
-  resolveHomeDir, resolveRepoRootForApp, saveDaemonLocalConfig, spawnAgent, startLaunchAgent, stopLaunchAgent, uninstallLaunchAgent,
+  resolveHomeDir, resolveLaunchAgentPaths, resolveRepoRootForApp, saveDaemonLocalConfig, spawnAgent, startLaunchAgent, stopLaunchAgent, uninstallLaunchAgent,
   writeSidecarWorkerRecord,
   type DaemonEvent, type ExecCmdFn,
 } from '../src/index';
@@ -178,9 +178,10 @@ test('LaunchAgent plist, service status and logs agree through a stop/start cycl
   };
 
   const launch = { homeDir, uid: 501, execCmd: mockLaunchctl };
-  const inst = await installLaunchAgent({ bunPath: '/opt/bun', cliMainPath: '/opt/shipbox/main.ts', ...launch });
-  expect(readFileSync(inst.plistPath, 'utf8')).toContain(LAUNCH_AGENT_LABEL);
-  if (process.platform === 'darwin') expect(() => execFileSync('plutil', ['-lint', inst.plistPath], { stdio: 'pipe' })).not.toThrow();
+  await installLaunchAgent({ definition: buildLaunchAgentPlist({ bunPath: '/opt/bun', cliMainPath: '/opt/shipbox/main.ts', homeDir }), ...launch });
+  const { plistPath } = resolveLaunchAgentPaths(homeDir);
+  expect(readFileSync(plistPath, 'utf8')).toContain(LAUNCH_AGENT_LABEL);
+  if (process.platform === 'darwin') expect(() => execFileSync('plutil', ['-lint', plistPath], { stdio: 'pipe' })).not.toThrow();
   expect((await getLaunchAgentStatus(launch)).pid).toBe(4242);
   await stopLaunchAgent(launch);
   expect((await getLaunchAgentStatus(launch)).running).toBe(false);
@@ -234,7 +235,7 @@ test('daemon CLI previews one event, persists it once, and installs only with du
     expect(await run()).toMatchObject({ eventsSeen: 0, cursor: 1 });
     expect(await orders()).toMatchObject({ count: 1, items: [{ id: 'wo_fb_e2e_1', threadIds: ['fb_e2e_1'] }] });
     const dry = await cli('install', '--dry-run');
-    expect(dry.plistXml ?? dry.unit).toContain(SHIPBOX_BIN);
+    expect(dry.definition).toContain(SHIPBOX_BIN);
 
     // LaunchAgent install rejects shell-only inbox env vars when config.json lacks inbox
     const emptyHome = harness.makeTempDir('cli-no-inbox-home');

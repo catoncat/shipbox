@@ -1,29 +1,18 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  checkRepair, defaultExecCmd, detachSwitch, findRepair, getLaunchAgentStatus, resolveDaemonHttpPort, resolveHomeDir,
-  startLaunchAgent, switchToRepair, type DaemonControl,
+  checkRepair, daemonService, defaultExecCmd, detachSwitch, findRepair, releaseInstall, resolveHomeDir, SHIPBOX_ROOT, switchToRepair, type DaemonControl,
 } from '@shipbox/daemon';
+import { probeDaemonHealth, requestDaemonRestart } from './cmd-daemon-service';
 import { CliUsageError } from './shared';
 
-interface Health { readonly uptimeSec: number; readonly sseConnected: boolean; readonly draining: boolean }
-
 function daemonControl(homeDir: string): DaemonControl {
-  const base = `http://127.0.0.1:${resolveDaemonHttpPort(homeDir)}/api`;
+  const service = daemonService(homeDir);
   return {
-    health: async () => {
-      const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) }).catch(() => null);
-      return res?.ok ? await res.json().catch(() => null) as Health | null : null;
-    },
-    managed: async () => (await getLaunchAgentStatus({ homeDir })).running,
-    drain: async cancel => {
-      const res = await fetch(`${base}/daemon/restart`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(4000),
-        body: JSON.stringify(cancel ? { cancel: true } : { drain: true }),
-      });
-      return res.ok;
-    },
-    kick: () => startLaunchAgent({ homeDir }),
+    health: () => probeDaemonHealth(homeDir),
+    managed: async () => (await service.status()).running,
+    drain: async cancel => (await requestDaemonRestart(homeDir, cancel ? { cancel } : { drain: true })).ok,
+    kick: service.start,
   };
 }
 
@@ -33,10 +22,11 @@ export async function adoptRepairCommand(argv: readonly string[]): Promise<numbe
     args: [...argv], allowPositionals: true, strict: true, options: { switch: { type: 'boolean', default: false } },
   });
   if (!branch) throw new CliUsageError('adopt-repair requires the repair branch');
+  if (releaseInstall()) throw new CliUsageError('An installed release cannot repair itself. Run Shipbox from source to use this.');
   const homeDir = resolveHomeDir();
   const log = (message: string) => process.stdout.write(`${new Date().toISOString()} ${message}\n`);
   const opts = {
-    repoRoot: path.resolve(import.meta.dir, '../../..'), homeDir, branch, exec: defaultExecCmd, control: daemonControl(homeDir), log,
+    repoRoot: SHIPBOX_ROOT, homeDir, branch, exec: defaultExecCmd, control: daemonControl(homeDir), log,
   };
   if (values.switch) return await switchToRepair(opts) === 'adopted' ? 0 : 1;
 

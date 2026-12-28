@@ -2,16 +2,14 @@
 
 [English](getting-started.md) · [简体中文](getting-started.zh-CN.md)
 
-准备一份新的 Shipbox 仓库和一个运行在 `http://localhost:5173` 的测试应用。下面使用本地收件箱。需要长期运行和 HTTPS 时，参考[自托管指南](../skills/shipbox-selfhost/SKILL.md)。
+准备一个运行在 `http://localhost:5173` 的测试应用。下面使用本地收件箱。需要长期运行和 HTTPS 时，参考[自托管指南](../skills/shipbox-selfhost/SKILL.md)。
 
 ## 1. 启动收件箱
 
-在 Shipbox 目录用 Bash 或 Zsh 运行。安装命令会在 `~/.local/bin` 写入两个指向当前仓库的启动脚本，请保留这个目录。
+用 Bash 或 Zsh 运行。程序装在 `~/.local/share/shipbox`，命令装在 `~/.local/bin`。想从源码运行，把第一行换成 `bun install --frozen-lockfile && bun run build:widget && bun run install:local`，并保留源码目录。
 
 ```sh
-bun install --frozen-lockfile
-bun run build:widget
-bun run install:local
+curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 export SHIPBOX_INBOX_URL=http://127.0.0.1:4190
 export SHIPBOX_ADMIN_TOKEN="$(openssl rand -hex 32)"
@@ -70,5 +68,28 @@ shipbox daemon run --app demo-web
 ```
 
 从另一个终端检查 `http://127.0.0.1:4195/api/health` 的 `sseConnected`。连通后再提交一条测试反馈，在 [Metrix.Bar](../dashboards/README.md) 或 `shipbox daemon work-orders --app demo-web` 查看。启用模型前阅读[执行权限](hooks-and-runners.md)。
+
+## 让守护进程一直运行
+
+后台服务在登录后和崩溃后自动启动。它读不到终端里的环境变量，所以先把收件箱地址和令牌写进 `~/.config/shipbox/config.json` 的 `"inbox": { "url": "...", "adminToken": "..." }`，并让这个文件只有你能读。
+
+```sh
+shipbox daemon install
+shipbox daemon status
+```
+
+Mac 上是 LaunchAgent，Linux 上是 systemd 用户服务。请在能启动编码助手的终端里安装，服务会沿用那个终端的 `PATH`。在 Linux 上还会让服务在你退出登录后继续运行。用 `shipbox daemon stop`、`start`、`restart` 和 `uninstall` 控制它。
+
+## 升级
+
+```sh
+shipbox upgrade
+```
+
+升级时不接新工单，等进行中的工单结束，再把 `daemon.db`、`daemon.json` 和 `config.json` 备份到 `~/.local/state/shipbox/backups`。新版启动后连续检查五秒，确认能响应、能连上收件箱，否则重新启动旧版。只有旧版用不了现有数据时才恢复备份。还在等工单时按 Ctrl+C 可以放弃。备份保留最近五份。`shipbox upgrade 0.6.0` 安装指定版本。
+
+卸载时运行 `shipbox daemon uninstall`，再删除 `~/.local/share/shipbox`、`~/.local/bin/shipbox` 和 `~/.local/bin/dev-cost`。工单和设置在 `~/.config/shipbox` 和 `~/.local/state/shipbox`。
+
+## 结束测试
 
 按 Ctrl+C 停止前台守护进程。在原终端执行 `kill "$inbox_pid"` 停止测试收件箱，再执行 `unset SHIPBOX_ADMIN_TOKEN SHIPBOX_INBOX_URL` 清除环境变量。

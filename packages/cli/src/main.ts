@@ -8,6 +8,7 @@ import { runInitCommand, runServeCommand } from './cmd-init';
 import { runReleaseCommand } from './cmd-release';
 import { runSplitCommand } from './cmd-split';
 import { runRequirementsCommand } from './cmd-requirements';
+import { runActivateCommand, runUpgradeCommand } from './cmd-upgrade';
 import { InboxClientError } from './inbox-client';
 import { runMcpServer } from './mcp';
 import { CLI_VERSION, CliUsageError } from './shared';
@@ -30,7 +31,8 @@ function printMainHelp(): void {
       '  hook-hint   Print a 1-line open feedback reminder for registered repos (silent otherwise)',
       '  init        Write .shipbox.json (no secrets) and register repo in global config',
       '  serve       Start the self-hosted Shipbox feedback inbox HTTP server',
-      '  daemon      Run local shipboxd SSE consumer, LaunchAgent, and WorkOrder store',
+      '  daemon      Run local shipboxd SSE consumer, background service, and WorkOrder store',
+      '  upgrade     Install the latest version, and go back if it does not work',
       '',
       'Options:',
       '  -h, --help     Show help',
@@ -63,6 +65,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     if (cmd === 'init') return runInitCommand(rest);
     if (cmd === 'serve') return await runServeCommand(rest);
     if (cmd === 'daemon') return await runDaemonCommand(rest);
+    if (cmd === 'upgrade') return await runUpgradeCommand(rest);
+    if (cmd === 'activate') return await runActivateCommand();
     throw new CliUsageError(`Unknown command '${cmd}'. Run 'shipbox --help'.`);
   } catch (err) {
     if (err instanceof CliUsageError) {

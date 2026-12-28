@@ -173,6 +173,7 @@ export type Num = 'workers' | 'timeout' | 'budget' | 'launches';
 export type Text = 'extra' | 'setup' | 'generate' | 'verify' | 'ship' | 'live';
 /** 流程图里每一环能调的东西。 */
 export interface Rules {
+  selfRepairable: boolean;
   checking: boolean;
   on: Record<Flip, boolean>;
   pick: Record<Pick, string>;

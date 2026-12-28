@@ -5,6 +5,8 @@ import type { Flip, Num, Patch, Pick, Rules, Text } from './types';
 export interface PolicyResponse {
   readonly config: DaemonLocalConfig;
   readonly resolved: ResolvedDaemonPolicy;
+  /** 安装版没有源码，不能自动修复自己。 */
+  readonly selfRepairable: boolean;
   readonly availableModels: readonly string[];
   readonly modelLabels?: Readonly<Record<string, string>>;
   readonly modelsByRunner?: Readonly<Partial<Record<string, readonly string[]>>>;
@@ -17,7 +19,7 @@ const healFlips = { heal: 'enabled', repair: 'autoRepair' } as const satisfies P
 const commands = { setup: 'bootstrapCommand', generate: 'generateCommand', verify: 'verifyCommand', ship: 'shipCommand', live: 'deploymentCheckCommand' } as const satisfies Partial<Record<Text, keyof Fields>>;
 const keys = <T extends object>(o: T) => Object.keys(o) as (keyof T)[];
 
-export function readRules({ config, resolved, availableModels, modelLabels, modelsByRunner }: PolicyResponse, app: string): Rules {
+export function readRules({ config, resolved, selfRepairable, availableModels, modelLabels, modelsByRunner }: PolicyResponse, app: string): Rules {
   const { triage: t, dispatch: d, selfHeal: h } = resolved;
   const local = config.perApp?.[app];
   const mine = local?.dispatch?.runnerProfiles?.[d.runner];
@@ -35,6 +37,7 @@ export function readRules({ config, resolved, availableModels, modelLabels, mode
     ...(mine?.economyWorkerModel !== undefined ? ['light'] : []), ...(mine?.heavyWorkerModel !== undefined ? ['heavy'] : []), ...(mine?.highRiskReviewModel !== undefined ? ['review-model'] : []),
   ];
   return {
+    selfRepairable,
     on: {
       judge: resolved.mode === 'acp-triage' && t.enabled && t.engine !== 'heuristic', append: t.autoAppendRex, autoCheck: t.autoCheck, answer: t.autoReplyNeedsInfo, noise: t.autoCloseNoise,
       shots: t.includeScreenshot, fixBugs: t.autoRunBugfix, improve: t.autonomousDefault, review: d.highRiskReview, autoShip: d.allowAutoShip, recover: d.autoRecover,

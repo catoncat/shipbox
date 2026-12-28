@@ -22,12 +22,13 @@ import {
   resolveEffectiveWorkerTier, resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort,
   resolvePolicyForApp, saveDaemonLocalConfig, selectWorkerModel,
 } from './policy';
-import { plistHasAbandonProcessGroup, readCurrentMacosGuiSessionId } from './launchd';
+import { readCurrentMacosGuiSessionId } from './launchd';
 import { DaemonReconciler, listCloudFeedbackSummaries, toCloudFeedbackDetailLite } from './reconciler';
 import { WorkRecovery } from './recovery';
 import { resolveRepoRootForApp } from './repo';
 import { transitionWorkOrder } from './work-order-transitions';
 import { evaluateSplitSchedule } from './work-order-split-schedule';
+import { serviceKeepsWorkers } from './service';
 import { ShipboxSelfHealer } from './self-heal';
 import { repairedAt } from './self-repair';
 import {
@@ -248,7 +249,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   }
 
   function canPreserve(active: string[]) {
-    return !active.length || (!workerManager.getInProcessActiveWorkOrderIds().length && plistHasAbandonProcessGroup(homeDir));
+    return !active.length || (!workerManager.getInProcessActiveWorkOrderIds().length && serviceKeepsWorkers(homeDir));
   }
 
   function requestRestart({ drain, cancel }: { drain?: boolean; cancel?: boolean } = {}): DaemonRestartResponse {

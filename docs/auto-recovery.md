@@ -64,7 +64,7 @@ Each row is something recovery could make worse, and the rule that prevents it.
 | **Fighting the operator** | Cancel, defer, close, take over and move to requirements all end the chain. Nothing starts while the daemon drains or stops |
 | **Hiding a weak pipeline behind retries** | Automatic runs appear in the order history with their cause and cost |
 
-Self-heal changes the program that runs everything else, so it has its own switch, `selfHeal.autoRepair`, off by default. Without it, self-heal keeps investigating without changing anything.
+Self-heal changes the program that runs everything else, so it has its own switch, `selfHeal.autoRepair`, off by default. It works only when the daemon runs from a source checkout, because an installed release has no source to change. Without it, self-heal keeps investigating without changing anything.
 
 - Shipbox creates a separate worktree from the commit that is running and starts the agent there. The agent commits to a local branch and does not push.
 - The agent is told not to change the daemon configuration, delivery commands, credentials or project repositories.

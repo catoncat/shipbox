@@ -3,13 +3,14 @@ import { parseArgs } from 'node:util';
 import { parseAppId, parseFeedbackKind } from '@shipbox/core';
 import { doCommand, faultsCommand, resumeCommand, settingsCommand } from './cmd-daemon-faults';
 import { adoptRepairCommand } from './cmd-daemon-repair';
+import { probeDaemonHealth, SERVICE_COMMANDS } from './cmd-daemon-service';
 import {
-  AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, bindDaemonRepo, buildSystemdUserUnit, createDaemonLogger,
-  createInboxAdminClient, DaemonStore, DaemonUsageError, getLaunchAgentStatus, getLiveSidecarWorker, installLaunchAgent, LAUNCH_AGENT_LABEL,
+  AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, bindDaemonRepo, createDaemonLogger,
+  createInboxAdminClient, DaemonStore, DaemonUsageError, getLiveSidecarWorker,
   loadDaemonLocalConfig, MAX_CONCURRENT_WORKERS_LIMIT, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveDaemonHttpPort, resolvePolicyForApp, runShipboxDaemon, runWorkerSidecarFromSpec, sanitizeDaemonConfigPatch, saveDaemonLocalConfig,
-  shipWorkOrderAction, startLaunchAgent, stopLaunchAgent, syncCloudFeedbacksToStore, SYSTEMD_USER_SERVICE_NAME, triageWorkOrderOrFeedback,
-  isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, uninstallLaunchAgent, WORK_ORDER_STATUSES,
+  shipWorkOrderAction, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
+  isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, WORK_ORDER_STATUSES,
   type AgentRunnerKind, type AppPolicyOverride, type AttachWorkOrderInRexResult, type DaemonMode, type TriageEngine, type TriagePolicyConfig, type WorkOrderRecord, type WorkOrderStatus,
 } from '@shipbox/daemon';
 import {
@@ -22,14 +23,6 @@ import {
 
 const VALID_MODES = new Set<string>(['acp-triage', 'notify', 'direct-rex']);
 const VALID_ENGINES = new Set<string>(['runner', 'agy-acp', 'heuristic']);
-
-interface DaemonHealthProbe {
-  readonly ok?: boolean;
-  readonly activeWorkers?: string[];
-  readonly sseConnected?: boolean;
-  readonly counts?: { readonly triaging?: number; readonly needsHuman?: number; readonly readyReview?: number; readonly totalOpen?: number };
-  readonly [k: string]: unknown;
-}
 
 function parseWorkOrderStatusFlag(raw: string | undefined): WorkOrderStatus | undefined {
   if (raw === undefined) return undefined;
@@ -71,17 +64,6 @@ async function withDaemonStore<T>(homeDir: string, fn: (store: DaemonStore) => P
   try { return await fn(store); } finally { store.close(); }
 }
 
-async function probeDaemonHealth(httpPort: number): Promise<DaemonHealthProbe | null> {
-  if (httpPort <= 0) return null;
-  try {
-    const res = await fetch(`http://127.0.0.1:${httpPort}/api/health`, { signal: AbortSignal.timeout(1000) });
-    if (!res.ok) return null;
-    return (await res.json()) as DaemonHealthProbe;
-  } catch {
-    return null;
-  }
-}
-
 export function printDaemonHelp(): void {
   process.stdout.write(
     [
@@ -101,9 +83,9 @@ export function printDaemonHelp(): void {
       '  analyze                   Open focused AGY Rex session to cluster & plan open backlog (--app, --json)',
       '  policy                    Inspect or update daemon triage/dispatch policy (--app, --max-workers, --triage-model, --economy-worker-model, --heavy-worker-model, --json)',
       '  settings [json]           Read every pipeline setting through the running daemon, or change some (--app)',
-      `  install                   Install background service (macOS ${LAUNCH_AGENT_LABEL} LaunchAgent, or print Linux systemd unit) (--dry-run, --no-rex)`,
-      '  uninstall                 Bootout and remove the LaunchAgent plist',
-      '  start | stop | status     Manage LaunchAgent service state and probe local HTTP health',
+      '  install                   Install and start the background service: a LaunchAgent on macOS, a systemd user service on Linux (--dry-run, --no-rex)',
+      '  uninstall                 Stop and remove the background service',
+      '  start | stop | status     Control the background service and check that the daemon answers',
       '  restart                   Hot-restart preserving detached workers, or drain active ones (--drain, --force, --cancel, --json)',
       '  adopt-repair <branch>     Check a self-heal repair, switch the running daemon to it, and go back if it does not recover',
       '  logs                      Show recent shipboxd stdout/stderr logs (--tail <n>)',
@@ -216,9 +198,8 @@ async function runDaemonRunAcpSubcommand(argv: readonly string[]): Promise<numbe
   const options = { model: parseNonEmptyFlag(parsed.values.model, '--model'), runner, handback: parsed.values.handback };
   const remote = await workerAction<{ started: boolean }>(homeDir, workOrderId, 'run-acp', options);
   if (remote) {
-    const port = resolveDaemonHttpPort(homeDir);
     while (remote.started) {
-      const health = await probeDaemonHealth(port);
+      const health = await probeDaemonHealth(homeDir);
       if (!health?.activeWorkers) throw new CliUsageError('联系不到守护进程，请查看工单进度，不要重复派单。');
       if (!health.activeWorkers.includes(workOrderId)) break;
       await Bun.sleep(1000);
@@ -336,8 +317,7 @@ async function runDaemonShipSubcommand(argv: readonly string[]): Promise<number>
     }
     return res.ok ? 0 : 1;
   };
-  const health = await probeDaemonHealth(httpPort);
-  if (health?.ok) {
+  if (await probeDaemonHealth(homeDir)) {
     try {
       const res = await fetch(`http://127.0.0.1:${httpPort}/api/work-orders/${encodeURIComponent(workOrderId)}/ship`, {
         method: 'POST',
@@ -490,41 +470,6 @@ async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<numbe
   return 0;
 }
 
-async function runDaemonInstallSubcommand(argv: readonly string[]): Promise<number> {
-  const parsed = parseArgs({
-    args: [...argv], allowPositionals: true, strict: true,
-    options: { 'dry-run': { type: 'boolean', default: false }, 'no-rex': { type: 'boolean', default: false }, json: { type: 'boolean', default: false } },
-  });
-  if (!parsed.values['dry-run']) {
-    const persistedInbox = loadCliGlobalConfig(false).inbox;
-    if (!persistedInbox?.url?.trim() || !persistedInbox?.adminToken?.trim()) {
-      throw new CliUsageError(
-        'LaunchAgent cannot inherit ephemeral shell environment variables. Persist inbox.url and inbox.adminToken in ~/.config/shipbox/config.json before running `shipbox daemon install`.',
-      );
-    }
-  }
-  if (process.platform !== 'darwin') {
-    const unit = buildSystemdUserUnit({
-      cliMainPath: path.resolve(import.meta.dir, 'main.ts'),
-      noRex: parsed.values['no-rex'],
-    });
-    if (parsed.values.json) writeJson({ platform: process.platform, serviceName: SYSTEMD_USER_SERVICE_NAME, unit });
-    else {
-      process.stdout.write(`# Save to ~/.config/systemd/user/${SYSTEMD_USER_SERVICE_NAME}, then run:\n#   systemctl --user daemon-reload && systemctl --user enable --now ${SYSTEMD_USER_SERVICE_NAME}\n\n${unit}`);
-    }
-    return 0;
-  }
-  const res = await installLaunchAgent({
-    cliMainPath: path.resolve(import.meta.dir, 'main.ts'),
-    dryRun: parsed.values['dry-run'],
-    noRex: parsed.values['no-rex'],
-  });
-  if (parsed.values.json) writeJson(res);
-  else if (res.dryRun) process.stdout.write(res.plistXml);
-  else process.stdout.write(`Installed and loaded LaunchAgent: ${res.plistPath}\n`);
-  return 0;
-}
-
 function parseNonNegativeOffset(raw: string | undefined): number {
   if (raw === undefined) return 0;
   const n = Number(raw);
@@ -601,7 +546,7 @@ const DAEMON_SUBCOMMANDS: Readonly<Record<string, (argv: readonly string[]) => n
   run: runDaemonRunSubcommand, sync: runDaemonSyncSubcommand, triage: runDaemonTriageSubcommand,
   'run-acp': runDaemonRunAcpSubcommand, cancel: runDaemonCancelSubcommand, attach: runDaemonAttachSubcommand,
   ship: runDaemonShipSubcommand, analyze: runDaemonAnalyzeSubcommand, policy: runDaemonPolicySubcommand,
-  install: runDaemonInstallSubcommand, 'work-orders': runDaemonWorkOrdersSubcommand,
+  ...SERVICE_COMMANDS, 'work-orders': runDaemonWorkOrdersSubcommand,
   'bind-repo': runDaemonBindRepoSubcommand, logs: runDaemonLogsSubcommand, 'adopt-repair': adoptRepairCommand,
   faults: faultsCommand, resume: resumeCommand, do: doCommand, settings: settingsCommand,
 };
@@ -612,26 +557,6 @@ async function dispatchDaemonSubcommand(argv: readonly string[]): Promise<number
   const handler = DAEMON_SUBCOMMANDS[sub];
   if (handler) return handler(rest);
 
-  const simpleFlags = () => parseArgs({
-    args: [...rest], allowPositionals: false, strict: true,
-    options: { json: { type: 'boolean', default: false } },
-  });
-
-  if (sub === 'uninstall') {
-    const parsed = simpleFlags();
-    const res = await uninstallLaunchAgent();
-    if (parsed.values.json) writeJson(res);
-    else process.stdout.write(`Uninstalled LaunchAgent (${res.plistPath})\n`);
-    return 0;
-  }
-  if (sub === 'start' || sub === 'stop') {
-    const parsed = simpleFlags();
-    if (sub === 'start') await startLaunchAgent();
-    else await stopLaunchAgent();
-    if (parsed.values.json) writeJson({ ok: true, action: sub });
-    else process.stdout.write(`${sub === 'start' ? 'Started' : 'Stopped'} ${LAUNCH_AGENT_LABEL}\n`);
-    return 0;
-  }
   if (sub === 'worker-run') {
     const parsed = parseArgs({
       args: [...rest], allowPositionals: false, strict: true,
@@ -641,69 +566,6 @@ async function dispatchDaemonSubcommand(argv: readonly string[]): Promise<number
     if (!specPath) throw new CliUsageError('worker-run requires --spec <path>');
     return runWorkerSidecarFromSpec(specPath);
   }
-  if (sub === 'restart') {
-    const parsed = parseArgs({
-      args: [...rest], allowPositionals: false, strict: true,
-      options: {
-        drain: { type: 'boolean', default: false },
-        force: { type: 'boolean', default: false },
-        cancel: { type: 'boolean', default: false },
-        json: { type: 'boolean', default: false },
-      },
-    });
-    if (parsed.values.force) {
-      await startLaunchAgent();
-      if (parsed.values.json) writeJson({ ok: true, state: 'restarting', forced: true });
-      else process.stdout.write(`Force-restarted ${LAUNCH_AGENT_LABEL} via launchctl kickstart -k\n`);
-      return 0;
-    }
-    const homeDir = resolveHomeDir();
-    const httpPort = resolveDaemonHttpPort(homeDir);
-    const res = await fetch(`http://127.0.0.1:${httpPort}/api/daemon/restart`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cancel: Boolean(parsed.values.cancel), drain: Boolean(parsed.values.drain) }),
-      signal: AbortSignal.timeout(4000),
-    }).catch(() => null);
-    if (res && res.ok) {
-      const body = (await res.json()) as { state?: string; activeWorkers?: string[]; preservedWorkers?: string[]; message?: string };
-      if (parsed.values.json) writeJson(body);
-      else {
-        const list = body.preservedWorkers?.length ? body.preservedWorkers : body.activeWorkers;
-        process.stdout.write(`${body.message || `state=${body.state}`}${list?.length ? ` [${list.join(', ')}]` : ''}\n`);
-      }
-      return 0;
-    }
-    if (res && res.status === 404) {
-      throw new DaemonUsageError('Running shipboxd predates graceful drain-restart; wait until idle and run `shipbox daemon restart --force`.', 1);
-    }
-    if (parsed.values.cancel) {
-      if (parsed.values.json) writeJson({ ok: true, state: 'idle', message: 'shipboxd is not running' });
-      else process.stdout.write('shipboxd is not running; nothing to cancel\n');
-      return 0;
-    }
-    await startLaunchAgent();
-    if (parsed.values.json) writeJson({ ok: true, state: 'started' });
-    else process.stdout.write(`shipboxd was stopped; started ${LAUNCH_AGENT_LABEL}\n`);
-    return 0;
-  }
-  if (sub === 'status') {
-    const parsed = simpleFlags();
-    const homeDir = resolveHomeDir();
-    const httpPort = resolveDaemonHttpPort(homeDir);
-    const [st, health] = await Promise.all([getLaunchAgentStatus({ homeDir }), probeDaemonHealth(httpPort)]);
-    if (parsed.values.json) writeJson({ ...st, httpPort, health });
-    else {
-      const drainSuffix = (health as { draining?: boolean } | null)?.draining ? ' draining=true' : '';
-      const apiSummary = health
-        ? `api=http://127.0.0.1:${httpPort} sse=${Boolean(health.sseConnected)}${drainSuffix} actionable=${(health.counts?.needsHuman ?? 0) + (health.counts?.readyReview ?? 0)}`
-        : 'api=unreachable';
-      process.stdout.write(
-        `${st.label}: ${st.running ? `running (pid ${st.pid ?? '?'})` : st.loaded ? 'loaded (idle)' : 'stopped'} | plist=${st.plistExists ? st.plistPath : 'missing'} | ${apiSummary}\n`,
-      );
-    }
-    return 0;
-  }
-
   throw new CliUsageError(`Unknown daemon subcommand '${sub}'. Run 'shipbox daemon --help'.`);
 }
 

@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.6.0 (2026-12-28)
+
+**Install and upgrade**
+
+- One command installs Shipbox on macOS or Linux, and `shipbox upgrade` replaces it. An upgrade waits for running orders, backs up orders and settings, and returns to the old version if the new one does not work.
+- `shipbox daemon install`, `start`, `stop`, `restart` and `status` now also manage a background service on Linux.
+- The inbox is available as a Docker image. It saves a copy of its database before a new version opens it.
+
+**Working on orders**
+
+- A web console shows every order, what stopped it and what needs your decision. It is available in English and Chinese, shows costs in US dollars or yuan, and works on a phone.
+- You can take over an order from any terminal and hand it back. This no longer needs Rex or agy.
+- Shipbox can check reports before work starts, continue stopped orders, split large ones and rebuild committed output before it merges. All of this is off until you turn it on.
+- Replies use the language of the person who sent the report.
+- You can create an order yourself and attach screenshots and files to orders, notes and replies.
+
+**For agents**
+
+- The CLI and MCP server can do everything the console does.
+- Each order gets its own copy of the dependencies, and the agent decides which checks to run while it works.
+
+**Changed**
+
+- `shipbox daemon status --json` and `shipbox daemon install --json` return `file` and `definition` instead of `plistPath`, `plistXml` and `unit`.
+
+## 0.5.0 (2026-12-10)
+
+First public release.

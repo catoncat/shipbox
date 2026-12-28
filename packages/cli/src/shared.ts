@@ -9,8 +9,9 @@ import {
   resolveProjectBinding,
   saveGlobalConfig,
 } from '@shipbox/core';
+import { version } from '../package.json';
 
-export const CLI_VERSION = '0.5.0';
+export const CLI_VERSION = version;
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const VALID_AGENTS = new Set<string>(['agy', 'claude', 'codex', 'amp', 'pi']);
 

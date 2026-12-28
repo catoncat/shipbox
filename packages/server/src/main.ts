@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { createInboxApp } from './app';
 import type { UpsertAppInput } from './db';
+import { backUpBeforeUpgrade } from './upgrade-backup';
+import { version } from '../package.json';
 
 function parsePort(raw: string | undefined): number {
   if (!raw?.trim()) return 4190;
@@ -90,6 +92,9 @@ function start(): void {
     'SHIPBOX_RATE_LIMIT_WINDOW_MS',
   );
   const { token: adminToken, ephemeral } = resolveAdminToken();
+
+  const backup = backUpBeforeUpgrade(dataDir, version);
+  if (backup) console.log(`[shipbox-inbox] first start of ${version}, saved the database to ${backup}`);
 
   const instance = createInboxApp({
     dataDir,

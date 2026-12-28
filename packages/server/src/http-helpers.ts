@@ -112,12 +112,13 @@ export function parseOptionalNullableString(raw: unknown, field: string, maxLen:
 /**
  * Clients can send any forwarding header, so only a proxy on this host is believed,
  * and only for the last X-Forwarded-For entry, which is the one the proxy added.
+ * In a container that proxy has another address, so the operator says that nothing else can connect.
  */
 export function extractClientIp(c: Context): string {
   const server = c.env as { requestIP?: (request: Request) => { address: string } | null } | undefined;
   const peer = server?.requestIP?.(c.req.raw)?.address;
   if (!peer) return 'local';
-  if (!LOOPBACK_PEER_RE.test(peer)) return peer;
+  if (!LOOPBACK_PEER_RE.test(peer) && process.env.SHIPBOX_TRUST_PROXY !== '1') return peer;
   return c.req.header('x-forwarded-for')?.split(',').pop()?.trim() || peer;
 }
 

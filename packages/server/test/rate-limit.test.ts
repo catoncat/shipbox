@@ -22,6 +22,10 @@ test('request throttling is per client and expires without retaining idle addres
   for (let i = 0; i < 2; i++) expect((await report(`198.51.100.${i}`, '192.0.2.7')).status).toBe(201);
   expect((await report('198.51.100.9', '192.0.2.7')).status).toBe(429);
   expect((await report('198.51.100.9', '192.0.2.8')).status).toBe(201);
+  // In a container the proxy is not on loopback, and the operator vouches for it.
+  process.env.SHIPBOX_TRUST_PROXY = '1';
+  try { expect((await report('198.51.100.9, 203.0.113.9', '192.0.2.7')).status).toBe(201); }
+  finally { delete process.env.SHIPBOX_TRUST_PROXY; }
 
   let now = 1_000_000;
   const limiter = new SlidingWindowRateLimiter({ maxRequests: 2, windowMs: 10_000, maxKeys: 16, now: () => now });

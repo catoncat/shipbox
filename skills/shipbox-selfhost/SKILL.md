@@ -1,11 +1,22 @@
 ---
 name: shipbox-selfhost
-description: Self-host the Shipbox Inbox Server (@shipbox/server) with systemd and a reverse proxy, bootstrap apps, and verify health and SSE streaming.
+description: Self-host the Shipbox Inbox Server (@shipbox/server) with Docker or systemd behind a reverse proxy, upgrade it, bootstrap apps, and verify health and SSE streaming.
 ---
 
 # Shipbox Self-Hosting Playbook
 
 Use this skill when deploying `@shipbox/server` to a Linux VPS or private network. Shipbox Server runs on **Bun + SQLite + local disk** with zero external database dependencies.
+
+## Deploy with Docker
+
+Use this unless the server already runs services with systemd. Copy [compose.yaml](../../deploy/docker/compose.yaml), [env.example](../../deploy/docker/env.example) and [upgrade.sh](../../deploy/docker/upgrade.sh) into one directory on the server.
+
+1. Rename `env.example` to `.env`, make it readable only by its owner and set `SHIPBOX_ADMIN_TOKEN` to the output of `openssl rand -hex 24`. Keep that value on restarts.
+2. Run `docker compose up -d --wait`, then check `curl -fsS http://127.0.0.1:4190/health`.
+
+The port accepts connections from the server itself only, so the proxy below must run there too. That is why the Compose file sets `SHIPBOX_TRUST_PROXY=1`, which reads visitor addresses from the proxy. The database, screenshots and attachments live in the `shipbox-inbox` volume under `/data`.
+
+To upgrade, run `./upgrade.sh <version>`. A new version saves the database to `/data/backups` before it opens it. If it does not become healthy, the script starts the old version again.
 
 ## Deploy with systemd
 
@@ -56,6 +67,8 @@ shipbox daemon run --app my-app
 Verify `/widget.js` is JavaScript, check `sseConnected` on the local daemon at `http://127.0.0.1:4195/api/health`, submit a synthetic report and verify its arrival. A healthy HTTP endpoint alone cannot detect SSE buffering. Check persistence after a planned restart. Confirm unauthenticated admin requests are denied. Never post full app registration JSON, shell output containing credentials or real reports.
 
 ## Backup Strategy
+
+The server saves its database to `backups/` in the data directory the first time each version starts, and keeps five copies. They protect an upgrade, not the disk, so also copy the data elsewhere.
 
 Run these commands on the host with a protected destination at `/backups`. Pause writes for a consistent database and asset pair. SQLite runs in WAL mode inside `SHIPBOX_DATA_DIR`. Back up safely using SQLite's online backup command rather than raw file copy while writes are active:
 

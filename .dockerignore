@@ -1,0 +1,11 @@
+.git
+.amp
+**/node_modules
+**/dist
+**/data
+**/*.db*
+**/*.sqlite*
+**/*.log
+**/*.pem
+**/*.key
+**/.env*

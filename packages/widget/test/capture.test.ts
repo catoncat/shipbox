@@ -255,8 +255,21 @@ test('captureLayout resets table and tbody heights when offscreen rows are prune
 
   const visualProps = resolveVisualStyleProperties();
   expect(visualProps).toContain('white-space-collapse');
+  expect(visualProps).toContain('text-wrap');
   expect(visualProps).toContain('text-wrap-mode');
   expect(visualProps).toContain('background-position');
   expect(visualProps).toContain('mask-image');
   expect(visualProps).toContain('appearance');
+
+  // Above-viewport layout-shell <tr> gets a height-preserving spacer <td> so scrolled tables stay aligned.
+  const scrolledLayout = captureLayout(createViewportNodeFilter(1440, 900));
+  const aboveRow = makeEl('tr', 'table-row', 42, -500);
+  const aboveCell = makeEl('td', 'table-cell', 42, -500);
+  aboveRow.appendChild(aboveCell);
+  const aboveRowClone = makeEl('tr', 'table-row', 42, -500);
+  expect(scrolledLayout.filter(aboveRow)).toBe(true);
+  expect(scrolledLayout.filter(aboveCell)).toBe(false);
+  scrolledLayout.onCloneEachNode(aboveRowClone);
+  expect(aboveRowClone.children.length).toBe(1);
+  expect((aboveRowClone.children[0] as HTMLElement).style.cssText).toContain('height:42px');
 });

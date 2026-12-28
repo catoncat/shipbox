@@ -48,7 +48,7 @@ const VISUAL_STYLE_CANDIDATES: readonly string[] = [
   'font-variant-numeric', 'font-kerning', 'line-height', 'letter-spacing',
   'text-align', 'text-indent', 'text-transform', 'text-overflow',
   'text-decoration-line', 'text-decoration-style', 'text-decoration-color', 'text-shadow',
-  'white-space', 'white-space-collapse', 'text-wrap-mode', 'text-wrap-style',
+  'white-space', 'white-space-collapse', 'text-wrap', 'text-wrap-mode', 'text-wrap-style',
   'word-break', 'overflow-wrap', 'vertical-align', 'direction', 'writing-mode',
   'list-style-type', 'list-style-position',
 

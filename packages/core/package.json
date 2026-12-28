@@ -1,6 +1,6 @@
 {
   "name": "@shipbox/core",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "MIT",
   "description": "Shared types, validation, reporter HMAC auth, cost ledger, and release-note utilities for Shipbox.",
   "repository": {

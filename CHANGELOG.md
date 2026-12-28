@@ -1,11 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-29)
+
+**Set up**
 
 - Your coding agent can set up Shipbox: send it one sentence from the README or the setup page. `shipbox setup` connects a project without questions, and `shipbox setup --guide` prints the instructions for agents.
 - The first installation starts Shipbox and opens a setup page. There you connect an inbox, a project and an agent, copy the line for your web page and see the first report arrive. Shipbox can run the inbox on your computer itself.
 - `shipbox doctor` checks the daemon, inbox, agent and projects, and says how to fix what is missing.
 - `shipbox daemon install` works before an inbox is set.
+
+**Working on orders**
+
+- Errors with the same cause share one order and are resolved together.
+- Automatic checks with agy finish again. They ended without an answer when the agent tried to run a command.
+- An order that was merged but not deployed can be shipped by hand.
+- New orders appear in the console before triage has finished.
+
+**Console**
+
+- On a phone, order cards, the conversation of an order and the settings menu are easier to read. A switch shows the desktop layout.
+- You can filter orders by reporter and source, and the search completes what you type. Titles of captured errors are short.
+- Feedback you send about the console shows on all your devices.
+
+**Widget**
+
+- You can mark menus and dialogs that are open on the page.
 
 ## 0.6.0 (2026-12-28)
 

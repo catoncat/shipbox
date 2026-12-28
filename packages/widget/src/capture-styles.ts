@@ -28,7 +28,7 @@ const VISUAL_STYLE_CANDIDATES: readonly string[] = [
   'row-gap', 'column-gap',
 
   // Backgrounds, borders, outlines & visual effects
-  'background-color', 'background-image', 'background-position-x', 'background-position-y',
+  'background-color', 'background-image', 'background-position', 'background-position-x', 'background-position-y',
   'background-size', 'background-repeat', 'background-origin', 'background-clip',
   'border-top-width', 'border-top-style', 'border-top-color',
   'border-right-width', 'border-right-style', 'border-right-color',
@@ -39,6 +39,8 @@ const VISUAL_STYLE_CANDIDATES: readonly string[] = [
   'border-collapse', '-webkit-border-horizontal-spacing', '-webkit-border-vertical-spacing', 'table-layout',
   'outline-width', 'outline-style', 'outline-color', 'outline-offset',
   'box-shadow', 'filter', 'backdrop-filter', '-webkit-backdrop-filter', 'mix-blend-mode',
+  'mask-image', 'mask-clip', 'mask-composite', 'mask-mode', 'mask-origin',
+  'mask-position', 'mask-repeat', 'mask-size', 'mask-type', 'appearance',
   'transform', 'transform-origin', 'translate', 'rotate', 'scale', 'zoom',
 
   // Typography & content flow
@@ -46,7 +48,8 @@ const VISUAL_STYLE_CANDIDATES: readonly string[] = [
   'font-variant-numeric', 'font-kerning', 'line-height', 'letter-spacing',
   'text-align', 'text-indent', 'text-transform', 'text-overflow',
   'text-decoration-line', 'text-decoration-style', 'text-decoration-color', 'text-shadow',
-  'white-space', 'word-break', 'overflow-wrap', 'vertical-align', 'direction', 'writing-mode',
+  'white-space', 'white-space-collapse', 'text-wrap-mode', 'text-wrap-style',
+  'word-break', 'overflow-wrap', 'vertical-align', 'direction', 'writing-mode',
   'list-style-type', 'list-style-position',
 
   // Replaced elements & inline SVG paint

@@ -8,6 +8,8 @@ import { buildFileCartItems, uploadCartItemsToEvidences } from '../src/submit-fl
 
 const { captureViewportWithMeta, createViewportNodeFilter } = await import('../src/capture');
 const { resolveVisibleImagesForCapture } = await import('../src/capture-images');
+const { captureLayout } = await import('../src/capture-layout');
+const { resolveVisualStyleProperties } = await import('../src/capture-styles');
 
 test('image budget reduces quality then dimensions, falls back to JPEG and never inflates originals', async () => {
   const large = new File([new Uint8Array(2_400_000)], 'report.PNG', { type: 'image/png' });
@@ -201,4 +203,60 @@ test('tainted cross-origin images never poison later same-origin images and reco
   } finally {
     (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = origCreateBitmap;
   }
+});
+
+test('captureLayout resets table and tbody heights when offscreen rows are pruned and preserves nowrap styles', () => {
+  using fx = browser();
+  const makeEl = (tag: string, display: string, height: number, top: number) => {
+    const el = fx.document.createElement(tag) as unknown as HTMLElement;
+    el.style.display = display;
+    el.style.height = `${height}px`;
+    el.style.minHeight = `${height}px`;
+    el.getBoundingClientRect = () => ({
+      top, bottom: top + height, height, width: 600, x: 0, y: top, left: 0, right: 600, toJSON() {},
+    });
+    return el;
+  };
+
+  // Pruned offscreen <tr> clears explicit height on ancestor tbody + table, leaving visible <tr> untouched.
+  const layout = captureLayout(createViewportNodeFilter(1440, 900));
+  const table = makeEl('table', 'table', 24000, 0);
+  const tbody = makeEl('tbody', 'table-row-group', 24000, 0);
+  const visibleRow = makeEl('tr', 'table-row', 42, 40);
+  const offscreenRow = makeEl('tr', 'table-row', 42, 1800);
+  const tableClone = makeEl('table', 'table', 24000, 0);
+  const tbodyClone = makeEl('tbody', 'table-row-group', 24000, 0);
+  const visibleRowClone = makeEl('tr', 'table-row', 42, 40);
+
+  expect(layout.filter(table)).toBe(true);
+  expect(layout.filter(tbody)).toBe(true);
+  expect(layout.filter(visibleRow)).toBe(true);
+  layout.onCloneEachNode(visibleRowClone);
+  expect(layout.filter(offscreenRow)).toBe(false);
+  layout.onCloneEachNode(tbodyClone);
+  layout.onCloneEachNode(tableClone);
+
+  expect(visibleRowClone.style.height).toBe('42px');
+  expect(tbodyClone.style.height).toBe('auto');
+  expect(tbodyClone.style.minHeight).toBe('auto');
+  expect(tableClone.style.height).toBe('auto');
+  expect(tableClone.style.minHeight).toBe('auto');
+
+  // When only zero-height hidden nodes are pruned, explicit table height is preserved.
+  const shortLayout = captureLayout(createViewportNodeFilter(1440, 900));
+  const shortTable = makeEl('table', 'table', 300, 0);
+  const hiddenNode = makeEl('div', 'none', 0, 0);
+  hiddenNode.setAttribute('hidden', '');
+  const shortClone = makeEl('table', 'table', 300, 0);
+  expect(shortLayout.filter(shortTable)).toBe(true);
+  expect(shortLayout.filter(hiddenNode)).toBe(false);
+  shortLayout.onCloneEachNode(shortClone);
+  expect(shortClone.style.height).toBe('300px');
+
+  const visualProps = resolveVisualStyleProperties();
+  expect(visualProps).toContain('white-space-collapse');
+  expect(visualProps).toContain('text-wrap-mode');
+  expect(visualProps).toContain('background-position');
+  expect(visualProps).toContain('mask-image');
+  expect(visualProps).toContain('appearance');
 });

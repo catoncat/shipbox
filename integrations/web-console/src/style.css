@@ -595,14 +595,18 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 
 /* 窄窗口：侧栏收成图标 */
 @media (width < 74rem) {
-  .app { grid-template-columns: 62px minmax(0, 1fr); }
-  .board > header, .board > .scroll { padding-inline: 24px; }
-  .link { position: relative; justify-content: center; padding: 0; }
-  .link > span:not(.pulse), .brand :is(b, small) { display: none; }
-  .brand { justify-content: center; padding: 0 0 16px; }
-  .link small.hot { position: absolute; top: -2px; right: 0; min-width: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; }
-  .bulk { left: calc(50% + 31px); }
-  .detail { width: min(47rem, 100% - 20rem); }
+  :root[data-desktop], :root[data-desktop] body { overflow-x: auto; }
+  :root[data-desktop] .app { min-width: 1280px; }
+  :root:not([data-desktop]) {
+    .app { grid-template-columns: 62px minmax(0, 1fr); }
+    .board > header, .board > .scroll { padding-inline: 24px; }
+    .link { position: relative; justify-content: center; padding: 0; }
+    .link > span:not(.pulse), .brand :is(b, small) { display: none; }
+    .brand { justify-content: center; padding: 0 0 16px; }
+    .link small.hot { position: absolute; top: -2px; right: 0; min-width: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; }
+    .bulk { left: calc(50% + 31px); }
+    .detail { width: min(47rem, 100% - 20rem); }
+  }
 }
 @container (width < 58rem) { .line { --line-gap: 10px; grid-template-columns: repeat(7, minmax(0, 1fr)) 7rem; } .line button, .line .out div { padding: 11px 12px; gap: 4px 8px; } .orders :is(th, td).say-now, .orders .what small { display: none; } .orders th:nth-last-child(6) { width: auto; } }
 @container (width < 44rem) { .line { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; border-radius: 16px; overflow: hidden; } .line li::before { display: none; } .line button, .line .out div { border-radius: 0; } }
@@ -610,7 +614,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 
 /* 手机：灰底白卡，下一层从右边推入 */
 @media (width < 44rem) {
-  :root { --note: 13px; --body: 16px; --read: 17px; --h: 44px; --row: 48px; --ground: light-dark(#f2f2f6, #000); --card: light-dark(#fff, #1c1c1f); --raised: light-dark(#fff, #2c2c30); }
+  :root:not([data-desktop]) {
+  --note: 13px; --body: 16px; --read: 17px; --h: 44px; --row: 48px; --ground: light-dark(#f2f2f6, #000); --card: light-dark(#fff, #1c1c1f); --raised: light-dark(#fff, #2c2c30);
   .phone-only { display: contents !important; } .round.phone-only { display: grid !important; } .wide-only { display: none; }
   .sidebar { display: none !important; }
   .app { display: block; }
@@ -764,6 +769,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .menu .primary { width: calc(100% - 8px); height: 50px; margin: 8px 4px 0; border-radius: 25px; font-size: 17px; }
   .app > .update.update { right: 16px; bottom: calc(var(--bottom) + 76px); }
   .toast { bottom: calc(var(--bottom) + 76px); max-width: calc(100% - 24px); }
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::backdrop { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }

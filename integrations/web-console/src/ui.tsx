@@ -2,6 +2,7 @@ import { createEffect, createSignal, createUniqueId, Errored, onSettled, Show, t
 import type { JSX } from '@solidjs/web'
 import type { TerminalTakeover } from '@shipbox/daemon/client'
 import { tr } from './lang'
+import { isPhoneLayout } from './viewport'
 
 /** 换了一条才做，刷新时不做。`defer` 只跳过第一次，之后值没变也会触发。 */
 export const onSwitch = (id: () => string | undefined, then: () => void) => createEffect(id, (next, last) => { if (last !== undefined && next !== last) then() })
@@ -139,8 +140,7 @@ export const Guard = (props: ParentProps<{ back?: () => void }>) => (
 function sheet(el: HTMLElement) {
   let from = 0
   let moved = 0
-  const phone = matchMedia('(width < 44rem)')
-  el.addEventListener('touchstart', (e) => { from = phone.matches && el.scrollTop <= 0 ? e.touches[0]!.clientY : 0 }, { passive: true })
+  el.addEventListener('touchstart', (e) => { from = isPhoneLayout() && el.scrollTop <= 0 ? e.touches[0]!.clientY : 0 }, { passive: true })
   el.addEventListener('touchmove', (e) => {
     if (!from) return
     moved = Math.max(0, e.touches[0]!.clientY - from)

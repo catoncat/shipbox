@@ -114,13 +114,14 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
   const stop = members.find(i => i.recovery?.state === 'stopped')?.recovery?.reason;
   const apart = f.orders.flatMap(o => o.blocked ? [{ id: o.id, why: refusalOf(o.blocked) }] : []);
   const uncertain = stop === 'unverifiable' || f.orders.some(o => o.blocked?.code === 'unverifiable');
-  const manual = members.length > 0 && members.every(i => !i.recovery);
+  const noRepo = !stop && f.orders.length > 0 && f.orders.every(o => o.blocked?.code === 'no_repository');
+  const manual = !noRepo && members.length > 0 && members.every(i => !i.recovery);
   const stopped = f.state === 'stopped';
   const checks = f.cause === 'failed' && members[0]?.stage === 'check';
   return {
     id: f.id, app: f.appId ?? '', apps: [...new Set(f.orders.map(o => o.appId))], stage: stageAt[members[0]?.stage ?? 'work'], state: f.state,
     title: checks ? '检查未通过' : causes[f.cause][0],
-    text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : manual ? '自动恢复未开启' : '',
+    text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : noRepo ? '未绑定代码仓库' : manual ? '自动恢复未开启' : '',
     error: reason(f.message), due: ms(f.nextAt) || undefined, orders: f.orders.map(o => o.id), apart,
     fix: !stopped ? undefined : uncertain ? { node: 'ship', name: '设置查询命令' } : stop === 'budget' ? { node: 'heal', name: '调整费用上限' } : manual ? { node: 'heal', name: '自动恢复设置' } : undefined,
   };

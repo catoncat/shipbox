@@ -63,7 +63,8 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
   const files = createAttachments()
   const [sending, setSending] = createSignal(false)
   const kind = () => picked() ?? props.kind
-  const app = () => where() || c.app() || (c.apps().length === 1 ? c.apps()[0]! : '')
+  const creatableApps = () => (c.configuredApps().length ? c.configuredApps() : c.apps())
+  const app = () => where() || (creatableApps().includes(c.app()) ? c.app() : '') || (creatableApps().length === 1 ? creatableApps()[0]! : '')
   const ready = () => !!app() && !!text().trim() && !sending() && !c.offline()
   const submit = async (form: HTMLFormElement) => {
     if (!ready()) return
@@ -84,7 +85,7 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
         <label class="pick"><span>项目</span>
           <select aria-label="项目" value={app()} onChange={(e) => setWhere(e.currentTarget.value)}>
             <option value="" disabled>选择项目</option>
-            <For each={c.apps()}>{(name) => <option value={name} selected={app() === name}>{name}</option>}</For>
+            <For each={creatableApps()}>{(name) => <option value={name} selected={app() === name}>{name}</option>}</For>
           </select>
           <Icon name="updown" size={13} />
         </label>

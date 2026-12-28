@@ -99,9 +99,15 @@ All hooks are optional. Without a hook, Shipbox uses built-in behavior.
 
 For custom terminals, return `targetRef` from `onHandoff` and implement `onHandoffStatus` to return `'closed'` only after verifying that target has exited (`'unknown'` if unverifiable).
 
+### Take over an order
+
+**人工接管** (`shipbox daemon attach <id>`) stops the worker and lets you continue the same conversation. The agent that worked on the order continues it: Claude Code, Codex, Pi or agy. After a `command` or `amp-orb` run, which have no terminal interface, Shipbox uses the agent of the project, or the first one it finds installed. Claude Code and Codex start with your own permission settings.
+
+If [Rex](../packages/daemon/src/rex-live.ts) is installed, a window opens. Otherwise the console and the CLI show one command to run in any terminal on the computer that runs Shipbox. It works once. The order stays yours until that terminal session ends, and then you can hand it back. If you hand it back without running the command, the command stops working. Shipbox cannot type into your terminal, so new feedback waits in the console. Automatic wake-up and self-heal still need Rex.
+
 ### Replace the handoff window
 
-Takeovers, requirement talks, feedback sent to an open session and self-heal all use one contract, [`HandoffHost`](../packages/daemon/src/handoff-window.ts). Rex implements it and is the default. A host does four things:
+Takeovers, requirement talks, feedback sent to an open session and self-heal all use one contract, [`HandoffHost`](../packages/daemon/src/handoff-window.ts). Rex implements it and is the default when it is installed. A host does four things:
 
 | Operation | Purpose |
 | :--- | :--- |

@@ -234,13 +234,14 @@ section.now.fail { background: var(--red-soft); } section.now.fail strong { colo
 section.now.run .plain { background: var(--press); }
 section.now.done strong { color: var(--green); }
 .now .acts { margin-top: 9px; }
+.command { display: flex; align-items: center; gap: 8px; max-width: 100%; margin-top: 5px; padding: 7px 10px; border-radius: 8px; background: var(--fill); color: var(--label); text-align: start; } .command code { flex: 1; min-width: 0; } .command .icon { flex: none; color: var(--label-2); }
 .top section.now { display: flex; align-items: center; gap: 8px 14px !important; padding: 11px 12px 11px 15px; border-radius: 14px; }
 .top .now > :first-child { flex: 1; } .top .now > div:first-child { display: grid; gap: 3px; } .top .now .acts { flex: none; margin: 0; }
 .top .now .lines, .top .now p, .top .now code { max-height: 9.6em; overflow: auto; }
 .top .now > header:first-child { display: flex; align-items: center; gap: 9px; }
 .top .logs { box-shadow: none; padding: 0; } .top .logs summary { justify-content: start; align-items: center; gap: 5px; } .top .logs summary small { margin-left: auto; } .top .logs[open] summary .icon { rotate: 180deg; } .top .logs small { color: var(--label-2); } .family ol { margin-top: 8px; }
 .latest { position: absolute; bottom: calc(100% + 6px); left: 50%; padding: 6px 14px; border-radius: 99px; background: var(--pop); backdrop-filter: var(--blur); box-shadow: var(--float); font-size: var(--note); translate: -50%; }
-@container (width < 30rem) { .top section.now:has(.acts > :nth-child(2)) { flex-wrap: wrap; } .top section.now:has(.acts > :nth-child(2)) > :first-child { flex-basis: 100%; } }
+@container (width < 30rem) { .top section.now:has(.acts > :nth-child(2), .command) { flex-wrap: wrap; } .top section.now:has(.acts > :nth-child(2), .command) > :first-child { flex-basis: 100%; } }
 @media (height < 34rem) { .top .rail { display: none; } }
 .running { padding: 14px 16px; border-radius: 16px; background: var(--card); gap: 11px !important; }
 .running h3 { margin-top: 5px; }

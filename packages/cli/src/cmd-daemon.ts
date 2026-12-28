@@ -296,7 +296,9 @@ async function runDaemonAttachSubcommand(argv: readonly string[]): Promise<numbe
   const res = await workerAction<AttachWorkOrderInRexResult>(homeDir, workOrderId, 'attach-rex', { forceNew: parsed.values.new })
     ?? await withDaemonStore(homeDir, store => attachWorkOrderRex({ workOrderId, store, homeDir, forceNew: parsed.values.new, logger: createDaemonLogger() }));
   if (parsed.values.json) writeJson({ ok: true, workOrderId, ...res });
-  else {
+  else if (res.terminal) {
+    process.stdout.write(res.terminal.started ? `${workOrderId} is already open in a terminal.\n` : `Run this in a terminal to take over ${workOrderId}:\n\n  ${res.terminal.command}\n`);
+  } else {
     const sess = res.acpSessionId ? `  acpSession=${res.acpSessionId}` : '';
     process.stdout.write(`Attached ${workOrderId} in Rex: outcome=${res.outcome}  window=${res.rexWindowId ?? '-'}  block=${res.rexBlockId ?? '-'}${sess}\n`);
   }

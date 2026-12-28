@@ -6,7 +6,7 @@ import { clock, menuForNeed, money, since, useConsole } from './state'
 import { accept, verbs } from './words'
 import { AppMenu, Create, SettingsButton } from './shell'
 import type { Need, NeedDetail } from './types'
-import { agentLocator, copyText, Icon, Long, Menu, onSwitch } from './ui'
+import { agentLocator, copyText, Icon, Long, Menu, onSwitch, TerminalCommand } from './ui'
 
 const groups: { id: Need['state']; name: string }[] = [{ id: 'ask', name: '待确认' }, { id: 'ready', name: '待开发' }, { id: 'raw', name: '待整理' }]
 
@@ -111,6 +111,7 @@ function Paper(props: { need: Need }) {
   return (
     <div class="paper">
       <Show when={thinking()}><p class="typing"><i class="spin" />AI 整理中</p></Show>
+      <Show when={n().terminal && !n().terminal!.started}><section><h2>在终端继续对话</h2><TerminalCommand of={n().terminal} say={c.say} /></section></Show>
       <Show when={n().state === 'ask'}>
         <section class="asks"><h2>待确认问题</h2>
           <div class="ask"><p class="lines">{n().question}</p><div class="acts"><button type="button" class="primary" disabled={!!c.busy()[n().id]} onClick={() => c.run(n().id, 'note', accept)}>{accept}</button></div><Say need={n()} id="answer" hint="输入决定" button="提交" /></div>

@@ -333,7 +333,15 @@ export async function resolveHooksExecution(cfgPath: string, appId: string | nul
   }
 }
 
-export type RexInteractiveRunner = 'pi' | 'agy-acp';
+/** Agents that a person can continue in a terminal, in the order to look for one when the project uses none of them. */
+const interactiveBins = { 'agy-acp': 'agy', claude: 'claude', codex: 'codex', pi: 'pi' } as const satisfies Partial<Record<AgentRunnerKind, string>>;
+export type RexInteractiveRunner = keyof typeof interactiveBins;
+
+const isInteractiveRunner = (runner: AgentRunnerKind): runner is RexInteractiveRunner => runner in interactiveBins;
+
+/** The agent for a conversation with a person. A custom command and a remote agent have no terminal interface. */
+export const interactiveRunner = (runner: AgentRunnerKind): RexInteractiveRunner => isInteractiveRunner(runner) ? runner
+  : (Object.keys(interactiveBins) as RexInteractiveRunner[]).find(kind => Bun.which(interactiveBins[kind])) ?? 'agy-acp';
 
 export interface RexTakeoverTarget {
   readonly rexRunner: RexInteractiveRunner;
@@ -404,16 +412,12 @@ export function resolveRexTakeoverTarget(
 ): RexTakeoverTarget {
   const legacyUntypedSession = !wo.workerRunner && !wo.workerModel?.trim() && Boolean(wo.acpSessionId);
   const orderRunner = legacyUntypedSession ? 'agy-acp' : resolveOrderRunner(wo, policyDispatch.runner);
-  const interactive = orderRunner === 'pi' || orderRunner === 'agy-acp';
-  const rexRunner: RexInteractiveRunner = interactive
-    ? orderRunner
-    : (policyDispatch.runner === 'pi' ? 'pi' : 'agy-acp');
+  const interactive = isInteractiveRunner(orderRunner);
+  const rexRunner = interactive ? orderRunner : interactiveRunner(policyDispatch.runner);
   const resumeSessionId = !forceNew && interactive && wo.acpSessionId ? wo.acpSessionId : null;
   const model = interactive && isModelCompatibleWithRunner(rexRunner, wo.workerModel)
     ? wo.workerModel!.trim()
-    : rexRunner === 'pi'
-      ? normalizeRunnerModel('pi', selectWorkerModel(policyDispatch, wo, 'pi'))
-      : '';
+    : rexRunner === 'agy-acp' ? '' : normalizeRunnerModel(rexRunner, selectWorkerModel(policyDispatch, wo, rexRunner));
   const launcherModel = model || (rexRunner === 'agy-acp'
     ? normalizeRunnerModel('agy-acp', selectWorkerModel(policyDispatch, wo, 'agy-acp'))
     : '');

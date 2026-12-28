@@ -1,4 +1,5 @@
-import { errMsg, isPlainObject } from './env';
+import { errMsg, isPlainObject, resolveHomeDir } from './env';
+import { terminalTakeover } from './handoff-terminal';
 import { MAX_ASSET_BYTES, REQUIREMENT_PRIORITIES, type FeedbackKind } from '@shipbox/core';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -173,7 +174,7 @@ export function computeOwnCostCny(wo: WorkOrderRecord, runs?: readonly WorkOrder
 export function serializeWorkOrder(
   wo: WorkOrderRecord, cloud: CloudFeedbackSummaryLite | null, liveProgress: WorkerLiveProgress | null, metrics: WorkOrderMetrics,
   runs: readonly WorkOrderRun[] = [], deliveries: readonly WorkOrderDelivery[] = [], actions: readonly WorkOrderActionInfo[] = [],
-  recovery: WorkOrderRecovery | null = null,
+  recovery: WorkOrderRecovery | null = null, homeDir = resolveHomeDir(),
 ) {
   const kind: FeedbackKind = wo.status === 'collected' ? 'requirement' : wo.kind ?? cloud?.kind ?? 'feedback';
   const digestUpdatedAt = nonEmpty(cloud?.digestUpdatedAt);
@@ -185,7 +186,7 @@ export function serializeWorkOrder(
   const phase = liveProgress && liveProgress.phase !== 'queued' ? liveProgress.phase : null;
   return {
     ...wo, kind, liveProgress, metrics, stage: recovery?.action === 'check' ? 'verify' as const : workOrderStage(wo, phase, issue?.code ?? null, runs, deliveries),
-    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue, takeover: workOrderTakeover(wo), recovery,
+    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue, takeover: workOrderTakeover(wo), terminal: terminalTakeover(homeDir, wo.sessionRef), recovery,
     ownCostCny: computeOwnCostCny(wo, runs),
     accountSlot: wo.accountSlot !== null && Number.isInteger(wo.accountSlot) && wo.accountSlot >= 0 ? wo.accountSlot : null,
     workerModel: nonEmpty(wo.workerModel),

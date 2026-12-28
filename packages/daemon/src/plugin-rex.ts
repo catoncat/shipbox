@@ -8,11 +8,13 @@ import { triageDirectRex, type AcpTriagePluginOptions } from './plugin-acp-triag
 import { resolvePolicyForApp, type RexInteractiveRunner, type RexTakeoverTarget } from './policy';
 import { existingDirectory } from './repo';
 import { formatResearchBriefContext } from './requirement-research';
-import { handoffProbe, requireHandoffHost, resolveHandoffHost, sendToHandoff, type HandoffHostOptions } from './handoff-host';
+import { handoffProbe, hostOf, resolveHandoffHost, sendToHandoff, takeoverHost, type HandoffHostOptions } from './handoff-host';
+import { isTerminalRef, terminalTakeover, withdrawTerminal } from './handoff-terminal';
 import { handoffWindowRef, latestHandoffOwnerRef, takesMessages } from './handoff-window';
-import { agyLauncher, buildAgyTrustedWorkspaceArgs, piCommand, type InteractiveAgentOptions } from './interactive-agent';
+import { agyLauncher, buildAgyTrustedWorkspaceArgs, cliAgentCommand, piCommand, type InteractiveAgentOptions } from './interactive-agent';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
 import { resolveDaemonDbPath } from './store';
+import type { TerminalTakeover } from './client';
 import type { DaemonEvent, DaemonPlugin, DispatchResult, TriageDecision, WorkOrderRecord } from './types';
 import { enqueueCloudSync } from './cloud-outbox';
 import { claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
@@ -171,6 +173,8 @@ export interface AttachWorkOrderInRexResult {
   readonly rexWindowId: string | null; readonly rexBlockId: string | null; readonly acpSessionId: string | null;
   readonly runner?: RexInteractiveRunner;
   readonly model?: string | null;
+  /** Set when the person has to run a command in their own terminal. */
+  readonly terminal?: TerminalTakeover | null;
 }
 
 function buildRexShipAction(woId: string, allowAutoShip = false): string {
@@ -194,13 +198,13 @@ function handoffPrompt(wo: WorkOrderRecord, opts: AttachWorkOrderInRexOptions, r
   if (!custom && (opts.autoContinue === false || isTerminalWorkOrderStatus(wo.status))) return;
   if (resume && custom) return custom;
   if (resume && wo.status === 'ready_review' && !wo.worktreePath) {
-    return '[Shipbox Rex 接管] 原工作区已清理。先核对上轮结论和反馈，无需改代码可回复用户并结单，否则说明待办。';
+    return '[Shipbox 接管] 原工作区已清理。先核对上轮结论和反馈，无需改代码可回复用户并结单，否则说明待办。';
   }
   const ship = buildRexShipAction(wo.id, opts.allowAutoShip);
   const error = cleanOneLine(wo.workerError, 400);
   if (resume) {
     const task = opts.handedOffFromWorker ? '从中断处继续' : wo.status === 'ready_review' ? '核对待验收改动和交付失败原因' : '检查当前进度';
-    return `[Shipbox Rex 接管] 后台已停，${task}。${error} 验证并提交后，请${ship}。`;
+    return `[Shipbox 接管] 后台已停，${task}。${error} 验证并提交后，请${ship}。`;
   }
   const thread = wo.primaryThreadId ?? wo.threadIds[0];
   return [
@@ -217,20 +221,26 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
   const cwd = worktree ?? opts.repoRoot;
   const label = `接管 · ${wo.appId}`;
 
-  const host = requireHandoffHost(opts);
+  const homeDir = resolveHomeDir(opts.homeDir);
+  const host = hostOf(wo.sessionRef, opts) ?? takeoverHost(opts);
   const windows = host.connect(cwd, wo.appId);
+  // An unused command can be replaced by one that includes the new message.
+  if (opts.resumePrompt?.trim() && isTerminalRef(wo.sessionRef)) withdrawTerminal(homeDir, wo.sessionRef);
   if ((!opts.forceNew || wo.manualControl) && takesMessages(wo.sessionRef)) {
     const { target, complete } = await windows.find(wo.sessionRef);
     if (target) {
       await windows.focus(target).catch(() => {});
       const prompt = opts.resumePrompt?.trim();
       if (prompt && !(await windows.send(target, prompt)).ok) throw new Error(`未能送达原 ${host.name} 窗口，请检查后重试。`);
-      return { outcome: 'woke_existing', rexWindowId: target.windowId, rexBlockId: target.blockId, acpSessionId: wo.acpSessionId };
+      return {
+        outcome: 'woke_existing', rexWindowId: target.windowId, rexBlockId: target.blockId, acpSessionId: wo.acpSessionId,
+        terminal: terminalTakeover(homeDir, target.blockId),
+      };
     }
     if (wo.manualControl && !complete) throw new Error('无法确认原接管窗口已关闭，请稍后再试。');
   }
   if (wo.manualControl && !isTerminalWorkOrderStatus(wo.status)) {
-    const state = await handoffProbe(host)(wo.sessionRef, opts.ownerRef ?? null);
+    const state = await handoffProbe(host, homeDir)(wo.sessionRef, opts.ownerRef ?? null);
     if (state !== 'closed') throw new Error(state === 'open'
       ? `原接管窗口仍在，请回到 ${host.name} 继续，或关闭原窗口后重新接管。`
       : '无法确认原接管窗口已关闭，请核对窗口后重试。');
@@ -247,6 +257,8 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
       effectiveAcpSessionId = randomUUID();
       args.push('--session-id', effectiveAcpSessionId);
     }
+  } else if (target.rexRunner !== 'agy-acp') {
+    args = cliAgentCommand(target.rexRunner, { model: target.model, resume, prompt: handoffPrompt(wo, opts, !!resume) });
   } else {
     args = ['env', '-u', 'SHIPBOX_DAEMON_DB', `SHIPBOX_LEDGER_DB=${resolveDaemonDbPath(opts.homeDir)}`];
     // Fresh AGY sessions choose their own ID after launch. Resumes already have historical billing windows.
@@ -259,11 +271,9 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
     }
   }
   const prompt = handoffPrompt(wo, opts, !!resume);
-  if (prompt) {
-    if (target.rexRunner === 'pi') args.push('--', prompt);
-    else args.push('-i', prompt);
-  }
-  const { windowId, blockId } = await windows.open(label, args);
+  if (prompt && target.rexRunner === 'pi') args.push('--', prompt);
+  if (prompt && target.rexRunner === 'agy-acp') args.push('-i', prompt);
+  const { windowId, blockId } = await takeoverHost(opts).connect(cwd, wo.appId).open(label, args);
   return {
     outcome: resume ? 'resumed_acp' : 'spawned_new',
     rexWindowId: windowId,
@@ -271,5 +281,6 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
     acpSessionId: effectiveAcpSessionId,
     runner: target.rexRunner,
     model: target.model || null,
+    terminal: terminalTakeover(homeDir, blockId),
   };
 }

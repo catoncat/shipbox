@@ -1,5 +1,6 @@
 import { createEffect, createSignal, createUniqueId, Errored, onSettled, Show, type ParentProps } from 'solid-js'
 import type { JSX } from '@solidjs/web'
+import type { TerminalTakeover } from '@shipbox/daemon/client'
 
 /** 换了一条才做，刷新时不做。`defer` 只跳过第一次，之后值没变也会触发。 */
 export const onSwitch = (id: () => string | undefined, then: () => void) => createEffect(id, (next, last) => { if (last !== undefined && next !== last) then() })
@@ -24,6 +25,15 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** 在终端运行的命令，点击复制。已经运行时不再显示。 */
+export function TerminalCommand(props: { of?: TerminalTakeover; say: (notice: { text: string; fail?: boolean }) => void }) {
+  return <Show when={props.of && !props.of.started && props.of.command}>{(command) => (
+    <button type="button" class="command" title="复制命令" onClick={async () => props.say(await copyText(command()) ? { text: '已复制命令' } : { text: '复制失败，请重试', fail: true })}>
+      <code>{command()}</code><Icon name="copy" size={15} />
+    </button>
+  )}</Show>
 }
 
 export function agentLocator(item: { id: string; app: string; title: string; route?: string }): string {

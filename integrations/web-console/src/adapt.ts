@@ -72,7 +72,7 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
     };
   }
   if (i.status === 'dropped') return { state: 'done', label: '已关闭', note: judged };
-  if (i.manualControl || i.takeover === 'open') return { state: 'hand', label: '人工处理中', now: i.takeover === 'open' ? '接管窗口已打开' : '' };
+  if (i.manualControl || i.takeover === 'open') return { state: 'hand', label: '人工处理中', now: i.terminal ? i.terminal.started ? '正在终端中处理' : '在终端运行命令后开始' : i.takeover === 'open' ? '接管窗口已打开' : i.takeover === 'closed' ? '接管窗口已关闭' : '' };
   if (live && live.phase !== 'queued') return { state: 'run', label: live.phase === 'shipping' && i.stage !== 'check' ? '上线中' : phases[live.phase], note: text(live.lastActivity) };
   if (i.status === 'coordinating') return { state: 'run', label: '子工单处理中', note: original(i.coordinationReason) };
   if (i.status === 'triaging') return { state: 'run', label: '分诊中' };
@@ -104,7 +104,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   return {
     id: i.workOrderId, title: i.title, app: i.appId, source: sourceOf(i), person: i.author ?? i.contributors[0], stage: stageAt[i.stage],
     state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, advised: gate === 'owner' && i.nextStep?.kind === 'owner', note: note || undefined, at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
-    fault: fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),
+    fault: fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', terminal: i.terminal ?? undefined, ended: i.takeover === 'closed', can: [...i.availableActions], stamp: stampOf(i),
   };
 }
 
@@ -137,7 +137,7 @@ export function toNeed(i: InboxItem): Need {
   return {
     id: i.workOrderId, title: i.title, app: i.appId, state: asking ? 'ask' : brief ? 'ready' : 'raw', from: people,
     at: ms(i.updatedAt), cost: spent(i), goal: original(asking && !step ? read.goal : brief), topic: i.topic ?? undefined, urgent: i.priority === 'high',
-    question, can: [...i.availableActions], stamp: stampOf(i),
+    question, terminal: i.terminal ?? undefined, can: [...i.availableActions], stamp: stampOf(i),
   };
 }
 

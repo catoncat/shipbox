@@ -693,7 +693,7 @@ test('reopening a shipped order clears stale execution state and does not falsel
   });
 });
 
-test('Rex takeover drops foreign codex session/model on AGY and resumes legacy AGY orders under pi policy', async () => {
+test('Rex takeover continues a codex session, drops a remote session on AGY and resumes legacy AGY orders under pi policy', async () => {
   const { homeDir, repoRoot } = rexCheckout();
 
   const resolvedLog = path.join(homeDir, 'resolved-models.jsonl');
@@ -730,21 +730,21 @@ test('Rex takeover drops foreign codex session/model on AGY and resumes legacy A
   };
 
   using store = new TestStore();
-  const codexOrder = store.seed('wo_codex', 'needs_human', {
+  const remoteOrder = store.seed('wo_remote', 'needs_human', {
     appId: 'demo',
-    workerRunner: 'codex',
-    workerModel: 'gpt-example',
-    acpSessionId: 'codex-sess-1',
-    primaryThreadId: 'fb_codex',
-    threadIds: ['fb_codex'],
+    workerRunner: 'amp-orb',
+    workerModel: 'openai/gpt-example',
+    acpSessionId: 'T-remote-1',
+    primaryThreadId: 'fb_remote',
+    threadIds: ['fb_remote'],
   });
 
-  const codexRes = await attachWorkOrderRex({ workOrderId: codexOrder.id, store, homeDir, logger: silentLogger, execCmd });
-  const codexCmd = extractCmd(spawned[0]);
-  expect(codexCmd).toContain(`SHIPBOX_REX_WORK_ORDER_ID=${codexOrder.id}`);
-  const codexPrompt = codexCmd.includes('-i') ? codexCmd[codexCmd.indexOf('-i') + 1] ?? '' : '';
-  const codexStored = store.getWorkOrder(codexOrder.id);
-  const codexResolvedModels = readFileSync(resolvedLog, 'utf8')
+  const remoteRes = await attachWorkOrderRex({ workOrderId: remoteOrder.id, store, homeDir, logger: silentLogger, execCmd });
+  const remoteCmd = extractCmd(spawned[0]);
+  expect(remoteCmd).toContain(`SHIPBOX_REX_WORK_ORDER_ID=${remoteOrder.id}`);
+  const remotePrompt = remoteCmd.includes('-i') ? remoteCmd[remoteCmd.indexOf('-i') + 1] ?? '' : '';
+  const remoteStored = store.getWorkOrder(remoteOrder.id);
+  const remoteResolvedModels = readFileSync(resolvedLog, 'utf8')
     .trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string);
 
   saveDaemonLocalConfig({
@@ -762,19 +762,19 @@ test('Rex takeover drops foreign codex session/model on AGY and resumes legacy A
   const legacyCmd = extractCmd(spawned[1]);
 
   expect({
-    codexTakeover: {
-      outcome: codexRes.outcome,
-      acpSessionId: codexRes.acpSessionId,
-      hasCodexModelArg: codexCmd.includes('gpt-example'),
-      hasResumeFlag: codexCmd.includes('-r'),
-      hasCodexSessionArg: codexCmd.includes('codex-sess-1'),
-      resolverSawCodexModel: codexResolvedModels.includes('gpt-example'),
-      hasFreshFeedbackPrompt: codexPrompt.includes('feedback_get(id="fb_codex")'),
-      hasStaleResumePrompt: codexPrompt.includes('后台已停，检查当前进度'),
+    remoteTakeover: {
+      outcome: remoteRes.outcome,
+      acpSessionId: remoteRes.acpSessionId,
+      hasRemoteModelArg: remoteCmd.includes('openai/gpt-example'),
+      hasResumeFlag: remoteCmd.includes('-r'),
+      hasRemoteSessionArg: remoteCmd.includes('T-remote-1'),
+      resolverSawRemoteModel: remoteResolvedModels.includes('openai/gpt-example'),
+      hasFreshFeedbackPrompt: remotePrompt.includes('feedback_get(id="fb_remote")'),
+      hasStaleResumePrompt: remotePrompt.includes('后台已停，检查当前进度'),
       stored: {
-        acpSessionId: codexStored?.acpSessionId,
-        workerRunner: codexStored?.workerRunner,
-        workerModel: codexStored?.workerModel,
+        acpSessionId: remoteStored?.acpSessionId,
+        workerRunner: remoteStored?.workerRunner,
+        workerModel: remoteStored?.workerModel,
       },
     },
     legacyAgyTakeover: {
@@ -786,13 +786,13 @@ test('Rex takeover drops foreign codex session/model on AGY and resumes legacy A
       modelArg: legacyCmd.includes('--model') ? legacyCmd[legacyCmd.indexOf('--model') + 1] : null,
     },
   }).toEqual({
-    codexTakeover: {
+    remoteTakeover: {
       outcome: 'spawned_new',
       acpSessionId: null,
-      hasCodexModelArg: false,
+      hasRemoteModelArg: false,
       hasResumeFlag: false,
-      hasCodexSessionArg: false,
-      resolverSawCodexModel: false,
+      hasRemoteSessionArg: false,
+      resolverSawRemoteModel: false,
       hasFreshFeedbackPrompt: true,
       hasStaleResumePrompt: false,
       stored: {
@@ -810,4 +810,11 @@ test('Rex takeover drops foreign codex session/model on AGY and resumes legacy A
       modelArg: 'gemini-example-medium',
     },
   });
+
+  store.seed('wo_codex', 'needs_human', {
+    appId: 'demo', workerRunner: 'codex', workerModel: 'gpt-example', acpSessionId: 'codex-1', primaryThreadId: 'fb_codex', threadIds: ['fb_codex'],
+  });
+  expect(await attachWorkOrderRex({ workOrderId: 'wo_codex', store, homeDir, logger: silentLogger, execCmd }))
+    .toMatchObject({ outcome: 'resumed_acp', acpSessionId: 'codex-1', runner: 'codex', model: 'gpt-example' });
+  expect(extractCmd(spawned[2]).slice(1, 5)).toEqual(['resume', '-m', 'gpt-example', 'codex-1']);
 });

@@ -8,7 +8,7 @@ import { accept, stages, verbs } from './words'
 import { Gallery } from './shots'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Part, Stage } from './types'
-import { agentLocator, copyText, Guard, Icon, Long, Menu, onSwitch } from './ui'
+import { agentLocator, copyText, Guard, Icon, Long, Menu, onSwitch, TerminalCommand } from './ui'
 
 const stageName: Record<Stage, string> = { done: '完成', now: '进行中', fail: '异常', todo: '未开始', skip: '跳过' }
 const Rail = (props: { at: Stage[] }) => (
@@ -43,11 +43,11 @@ function Now(props: { order: Order }) {
   return (
     <section class={['now', toneOf(props.order)]}>
       <Show when={fault()} fallback={<>
-        <div><strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show><Note order={props.order} /></div>
+        <div><strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show><TerminalCommand of={props.order.terminal} say={c.say} /><Note order={props.order} /></div>
         <Show when={next()} keyed>
           {(name) => <div class="acts">
             <button type="button" class="primary" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name, name === 'note' ? accept : undefined)}>{name === 'note' ? accept : verbFor(props.order, name)}</button>
-            <Show when={props.order.state === 'hand' && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>切换到窗口</button></Show>
+            <Show when={props.order.state === 'hand' && !props.order.terminal && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>{props.order.ended ? '重新接管' : '切换到窗口'}</button></Show>
             <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>自动化设置</button>}</Show>
           </div>}
         </Show>

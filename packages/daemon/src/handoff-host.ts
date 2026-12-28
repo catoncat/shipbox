@@ -1,4 +1,5 @@
 import { resolveHomeDir } from './env';
+import { isTerminalRef, terminalHost, terminalState } from './handoff-terminal';
 import { isHandoffRef, type HandoffHost, type HandoffProbe, type HandoffState, type HandoffTarget } from './handoff-window';
 import { resolveRexBinary, rexHost, type RexOptions } from './rex-live';
 
@@ -7,22 +8,25 @@ export interface HandoffHostOptions extends RexOptions {
   readonly handoffHost?: HandoffHost | null;
 }
 
+/** The program that Shipbox can open windows in by itself. */
 export function resolveHandoffHost(opts: HandoffHostOptions): HandoffHost | null {
   if (opts.handoffHost !== undefined) return opts.handoffHost;
   const bin = opts.rexBin === undefined ? resolveRexBinary(opts.homeDir ?? resolveHomeDir()) : opts.rexBin;
   return bin ? rexHost(bin, opts) : null;
 }
 
-export function requireHandoffHost(opts: HandoffHostOptions): HandoffHost {
-  const host = resolveHandoffHost(opts);
-  if (!host) throw new Error('rex binary not found (set SHIPBOX_REX_BIN or install Rex)');
-  return host;
-}
+/** For an action that a person started. Without a program, they get a command to run in their own terminal. */
+export const takeoverHost = (opts: HandoffHostOptions): HandoffHost =>
+  resolveHandoffHost(opts) ?? terminalHost(opts.homeDir ?? resolveHomeDir());
+
+/** The program that holds an existing window. It can differ from the one that opens the next window. */
+export const hostOf = (ref: string | null | undefined, opts: HandoffHostOptions): HandoffHost | null =>
+  isTerminalRef(ref) ? terminalHost(opts.homeDir ?? resolveHomeDir()) : resolveHandoffHost(opts);
 
 /** `undefined` only when neither reference is a handoff window. Anything the host cannot vouch for is `unknown`. */
-export function handoffProbe(host: HandoffHost | null): HandoffProbe {
+export function handoffProbe(host: HandoffHost | null, homeDir = resolveHomeDir()): HandoffProbe {
   const probe = host?.probe();
-  return async (sessionRef, ownerRef) => isHandoffRef(sessionRef) || isHandoffRef(ownerRef)
+  return async (sessionRef, ownerRef) => isTerminalRef(sessionRef) ? terminalState(homeDir, sessionRef) : isHandoffRef(sessionRef) || isHandoffRef(ownerRef)
     ? await probe?.(sessionRef, ownerRef).catch(() => undefined) ?? 'unknown' : undefined;
 }
 
@@ -63,8 +67,8 @@ export async function sendToHandoff(
   opts: HandoffHostOptions & { readonly ref: string; readonly repoRoot: string; readonly line: string },
 ): Promise<HandoffTarget | null> {
   try {
-    const connection = requireHandoffHost(opts).connect(opts.repoRoot);
-    const { target } = await connection.find(opts.ref);
-    return target && (await connection.send(target, opts.line)).ok ? target : null;
+    const connection = hostOf(opts.ref, opts)?.connect(opts.repoRoot);
+    const { target } = await connection?.find(opts.ref) ?? {};
+    return target && connection && (await connection.send(target, opts.line)).ok ? target : null;
   } catch { return null; }
 }

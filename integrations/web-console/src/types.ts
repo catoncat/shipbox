@@ -1,4 +1,4 @@
-import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemonPolicy, WorkOrderAction } from '@shipbox/daemon/client';
+import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction } from '@shipbox/daemon/client';
 
 export type Place = 'live' | 'orders' | 'needs' | 'stats' | 'flow';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
@@ -46,6 +46,10 @@ export interface Order {
   gate?: Gate;
   /** 停在一个带推荐的问题上，可以直接按推荐处理。 */
   advised: boolean;
+  /** 没有接管窗口时，负责人在自己终端里运行的命令。 */
+  terminal?: TerminalTakeover;
+  /** 接管已结束，等负责人重新接管或交还。 */
+  ended?: boolean;
   can: WorkOrderAction[];
   /** 内容变了才重新读详情。 */
   stamp: string;
@@ -138,6 +142,8 @@ export interface Need {
   topic?: string;
   urgent: boolean;
   question?: string;
+  /** 没有接管窗口时，负责人在自己终端里运行的命令。 */
+  terminal?: TerminalTakeover;
   can: WorkOrderAction[];
   stamp: string;
 }

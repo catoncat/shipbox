@@ -5,6 +5,7 @@ import { parseRepoShipboxConfig } from '@shipbox/core';
 import { classifyDeployFailure } from './deploy-classifier';
 import type { ExecCmdFn } from './exec';
 import { handoffProbe, resolveHandoffHost } from './handoff-host';
+import { isTerminalRef, withdrawTerminal } from './handoff-terminal';
 import { isHandoffRef, type HandoffHost } from './handoff-window';
 import { describeInstallFailure } from './install-failure';
 import type { DaemonLogger } from './types';
@@ -271,7 +272,9 @@ export async function cleanupWorktreeIfSafe(opts: CleanupWorktreeOptions): Promi
   if (!isManagedWorktreePath(homeDir, worktreePath)) return keep('outside_managed_root');
   // An agent in a handoff window still needs its working directory after the ship command returns.
   const ref = opts.sessionRef ?? null;
-  if (isHandoffRef(ref) && await handoffProbe(resolveHandoffHost(opts))(ref, null) !== 'closed') {
+  // Nobody ran the command for a day, so nobody is in the directory of this finished order.
+  if (isTerminalRef(ref)) withdrawTerminal(homeDir, ref, 24 * 60 * 60_000);
+  if (isHandoffRef(ref) && await handoffProbe(resolveHandoffHost(opts), homeDir)(ref, null) !== 'closed') {
     return keep('kept_in_use');
   }
   return withRepoWorktreeLock<WorktreeCleanupResult>(repoRoot, async () => {

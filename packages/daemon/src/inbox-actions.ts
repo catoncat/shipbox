@@ -10,11 +10,12 @@ import { resolvePrimaryThreadId, syncUntrackedFeedback } from './work-order-stat
 import { runSingleFeedbackTriage } from './plugin-acp-triage';
 import { createInboxAdminClient, type InboxAdminClient } from './inbox-client';
 import { openBacklogAnalysisInRex, openRequirementsAnalysisInRex, type OpenRequirementsAnalysisResult } from './handoff-analysis';
-import { discoverLiveRexTargets, focusHandoff, resolveHandoffHost, type HandoffHostOptions } from './handoff-host';
+import { terminalTakeover } from './handoff-terminal';
+import { discoverLiveRexTargets, focusHandoff, hostOf, type HandoffHostOptions } from './handoff-host';
 import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef } from './handoff-window';
 import {
   resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
-  resolvePolicyForApp,
+  interactiveRunner, resolvePolicyForApp,
 } from './policy';
 import { listCloudFeedbackSummaries } from './reconciler';
 import { resolveRepoRootForApp } from './repo';
@@ -218,7 +219,7 @@ function analysisTarget(opts: AnalyzeBacklogRexOptions, orders: readonly WorkOrd
     if (repoRoot) break;
   }
   const target = {
-    appId, homeDir, repoRoot: repoRoot ?? process.cwd(),
+    appId, homeDir, runner: interactiveRunner(resolvePolicyForApp(daemonConfig, appId).dispatch.runner), repoRoot: repoRoot ?? process.cwd(),
     rexBin: opts.rexBin, agentBin: opts.agentBin, rexLabelBin: opts.rexLabelBin, execCmd: opts.execCmd, handoffHost: opts.handoffHost,
     executionResolver: (ctx: ExecutionResolveContext) => resolveHooksExecution(cfgPath, appId, ctx),
   };
@@ -279,11 +280,14 @@ async function analyzeSingleRequirementInRex(
   const { target } = analysisTarget(opts, localRequirements, scopedAppId);
   if (isHandoffRef(focusWorkOrder.sessionRef) || focusWorkOrder.manualControl) {
     const ownerRef = focusWorkOrder.manualControl ? latestHandoffOwnerRef(opts.store, focusWorkOrder.id) : null;
-    const host = resolveHandoffHost(target);
+    const host = hostOf(focusWorkOrder.sessionRef, target);
     const existing = await focusHandoff(host, { sessionRef: focusWorkOrder.sessionRef, ownerRef }, target.repoRoot, target.appId);
     if (existing.state === 'focused') {
       const { sessionId, windowId, blockId } = existing.target;
-      return { outcome: 'woke_existing', briefPath: null, count: 1, sessionId, windowId, blockId, workOrder: focusWorkOrder };
+      return {
+        outcome: 'woke_existing', briefPath: null, count: 1, sessionId, windowId, blockId, workOrder: focusWorkOrder,
+        terminal: terminalTakeover(target.homeDir, blockId),
+      };
     }
     if (existing.state === 'open_unfocused') {
       const name = host?.name ?? 'Rex';

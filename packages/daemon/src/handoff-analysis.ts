@@ -1,13 +1,17 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir } from './env';
-import { requireHandoffHost, type HandoffHostOptions } from './handoff-host';
+import { takeoverHost, type HandoffHostOptions } from './handoff-host';
+import { terminalTakeover } from './handoff-terminal';
 import type { HandoffTarget } from './handoff-window';
-import { agyLauncher, type InteractiveAgentOptions } from './interactive-agent';
+import { conversationCommand, type InteractiveAgentOptions } from './interactive-agent';
+import type { RexInteractiveRunner } from './policy';
 import { buildRequirementsBriefMarkdown, type RequirementsBriefInput } from './requirement-digest';
 import type { WorkOrderRecord } from './types';
 
-type AnalysisOptions = HandoffHostOptions & InteractiveAgentOptions & { readonly repoRoot: string; readonly appId?: string | null };
+type AnalysisOptions = HandoffHostOptions & InteractiveAgentOptions & {
+  readonly repoRoot: string; readonly appId?: string | null; readonly runner?: RexInteractiveRunner;
+};
 
 export interface OpenBacklogAnalysisOptions extends AnalysisOptions {
   readonly workOrders: readonly WorkOrderRecord[];
@@ -24,13 +28,15 @@ async function openAnalysis(
   markdown: string, count: number, prompt: string,
 ) {
   const appId = opts.appId?.trim() || 'shipbox';
-  const windows = requireHandoffHost(opts).connect(opts.repoRoot, appId);
-  const dir = path.join(opts.homeDir ?? resolveHomeDir(), '.local/state/shipbox');
+  const homeDir = opts.homeDir ?? resolveHomeDir();
+  const windows = takeoverHost(opts).connect(opts.repoRoot, appId);
+  const dir = path.join(homeDir, '.local/state/shipbox');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const briefPath = path.join(dir, `${kind}-brief-${Date.now()}-${crypto.randomUUID()}.md`);
   writeFileSync(briefPath, markdown, { mode: 0o600, flag: 'wx' });
-  const ids = await windows.open(label, [await agyLauncher(opts, { appId }), '-i', `请先阅读简报 ${briefPath}\n${prompt}`], true);
-  return { briefPath, count, ...ids };
+  const command = await conversationCommand(opts, opts.runner ?? 'agy-acp', appId, `请先阅读简报 ${briefPath}\n${prompt}`);
+  const ids = await windows.open(label, command, true);
+  return { briefPath, count, ...ids, terminal: terminalTakeover(homeDir, ids.blockId) };
 }
 
 export async function openBacklogAnalysisInRex(opts: OpenBacklogAnalysisOptions) {

@@ -5,7 +5,7 @@ import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import type { ExecCmdFn } from './exec';
 import { loadDaemonHooks } from './hooks';
 import { HttpApiError } from './http-helpers';
-import { handoffProbe, resolveHandoffHost, sendToHandoff } from './handoff-host';
+import { handoffProbe, hostOf, sendToHandoff, takeoverHost } from './handoff-host';
 import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef, takesMessages, type HandoffHost } from './handoff-window';
 import { enqueueCloudSync } from './cloud-outbox';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
@@ -90,8 +90,8 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   if (opts.handback) {
     if (!wo.manualControl) throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
     const ownerRef = latestHandoffOwnerRef(opts.store, wo.id);
-    const host = resolveHandoffHost({ ...opts, homeDir });
-    const probe = () => handoffProbe(host)(wo.sessionRef, ownerRef);
+    const host = hostOf(wo.sessionRef, { ...opts, homeDir });
+    const probe = () => handoffProbe(host, homeDir)(wo.sessionRef, ownerRef);
     let windowState = await probe();
     if (windowState === 'open' && takesMessages(wo.sessionRef)) {
       const windows = host!.connect(repoRoot, wo.appId);
@@ -310,7 +310,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       if (current && current.executionEpoch === wo.executionEpoch && (current.status === 'in_progress' || current.status === 'verifying') && !isHandoffRef(current.sessionRef)) {
         transitionWorkOrder(opts.store, {
           id: current.id, appId: current.appId, title: current.title, status: 'needs_human', track: current.track,
-          workerError: `移交 ${resolveHandoffHost({ ...opts, homeDir })?.name ?? 'Rex'} 失败：${errMsg(err)}`,
+          workerError: `移交 ${takeoverHost({ ...opts, homeDir }).name} 失败：${errMsg(err)}`,
         }, { expectedEpoch: wo.executionEpoch, eventKind: 'run_failed' });
       }
     }

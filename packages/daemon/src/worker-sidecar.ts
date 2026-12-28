@@ -50,17 +50,21 @@ function commandLine(pid: number): string | null {
   }
 }
 
-function isOwnedSidecarAlive(record: Pick<SidecarWorkerRecord, 'pid' | 'processMatch'>): boolean {
-  if (!Number.isInteger(record.pid) || record.pid <= 0) return false;
+/** `match` is a part of the expected command line, because the system reuses PIDs. */
+export function isOwnedProcessAlive(pid: number, match?: string): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    process.kill(record.pid, 0);
+    process.kill(pid, 0);
   } catch {
-    // Both ESRCH (gone) and EPERM (reused by another user) mean this PID is not our sidecar.
+    // Both ESRCH (gone) and EPERM (reused by another user) mean this PID is not ours.
     return false;
   }
-  const command = record.processMatch ? commandLine(record.pid) : null;
-  return command === null || command.includes(record.processMatch!);
+  const command = match ? commandLine(pid) : null;
+  return command === null || command.includes(match!);
 }
+
+const isOwnedSidecarAlive = (record: Pick<SidecarWorkerRecord, 'pid' | 'processMatch'>) =>
+  isOwnedProcessAlive(record.pid, record.processMatch);
 
 // Keep process-local hooks, clients and the store out of the serialized spec.
 const settings = [

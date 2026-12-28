@@ -11,7 +11,7 @@ import type { InboxAdminClient } from './inbox-client';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { extractUserFacingResolutionNote } from './ship-command';
 import { dropSupersededRefs } from './recovery-rebuild';
-import { handoffProbe, resolveHandoffHost } from './handoff-host';
+import { handoffProbe, hostOf, resolveHandoffHost } from './handoff-host';
 import { isHandoffRef, latestHandoffOwnerRef, type HandoffHost } from './handoff-window';
 import { isRepoShipLockHeld } from './ship-isolated';
 import type {
@@ -306,8 +306,7 @@ export class DaemonReconciler {
     if (rexOwned.length === 0 && rexFollowed.length === 0) return 0;
 
     const host = resolveHandoffHost(this.opts);
-    const probe = handoffProbe(host);
-    const closed = `${host?.name ?? 'Rex'} 接管窗口已关闭`;
+    const probe = handoffProbe(host, homeDir);
     const nowMs = (this.opts.nowFn ?? Date.now)();
     const graceMs = Math.max(0, this.opts.rexGraceMs ?? DEFAULT_REX_DEAD_GRACE_MS);
     let converged = 0;
@@ -363,6 +362,7 @@ export class DaemonReconciler {
       const partial = !wo.manualControl && wtDirty && effectiveWt ? await capturePartialWorktreeSummary(effectiveWt, execCmd) : null;
       const current = store.getWorkOrder(wo.id);
       if (!sameExecution(wo, current)) continue;
+      const closed = `${hostOf(wo.sessionRef, this.opts)?.name ?? 'Rex'} 接管窗口已关闭`;
       const note = ahead > 0 ? `[${closed}，分支 ${branchName} 有 ${ahead} 笔提交待验收]` : partial;
       const error = current.manualControl ? `${closed}，请恢复接管或确认交还自动开发。`
         : wtDirty ? `${closed}，worktree 存在未提交改动，请重新接管提交后上线`

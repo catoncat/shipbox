@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir } from './env';
 import { QuotaExhaustedError, resolveExecution, type ExecutionResolverFn } from './execution';
-import { normalizeRunnerModel } from './policy';
+import { normalizeRunnerModel, type RexInteractiveRunner } from './policy';
 
 /** Which agent runs inside a handoff window. The window's program only receives the finished command. */
 export interface InteractiveAgentOptions {
@@ -34,6 +34,29 @@ export async function agyLauncher(opts: InteractiveAgentOptions, { appId = '', w
 
 export const piCommand = (model?: string | null): string[] =>
   [process.env.SHIPBOX_PI_BIN?.trim() || 'pi', ...(model ? ['--model', model] : []), '--thinking', 'high', '--approve'];
+
+interface CliAgentStart {
+  readonly model?: string | null;
+  readonly resume?: string | null;
+  readonly prompt?: string;
+}
+
+/** Claude Code and Codex keep their own permission questions here, because a person is there to answer them. */
+export function cliAgentCommand(runner: 'claude' | 'codex', { model, resume, prompt }: CliAgentStart): string[] {
+  const last = prompt ? ['--', prompt] : [];
+  if (runner === 'claude') {
+    return [process.env.SHIPBOX_CLAUDE_BIN?.trim() || 'claude', ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...last];
+  }
+  return [process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', ...(resume ? ['resume'] : []), ...(model ? ['-m', model] : []),
+    ...(resume ? [resume] : []), ...last];
+}
+
+/** A new conversation about a prepared brief. */
+export async function conversationCommand(opts: InteractiveAgentOptions, runner: RexInteractiveRunner, appId: string, prompt: string): Promise<string[]> {
+  if (runner === 'pi') return [...piCommand(), '--', prompt];
+  if (runner === 'agy-acp') return [await agyLauncher(opts, { appId }), '-i', prompt];
+  return cliAgentCommand(runner, { prompt });
+}
 
 export function buildAgyTrustedWorkspaceArgs(paths: readonly (string | null | undefined)[]): string[] {
   const unique = new Set<string>();

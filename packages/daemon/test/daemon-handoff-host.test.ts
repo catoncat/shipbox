@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDefaultGlobalConfig } from '@shipbox/core';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
@@ -142,6 +142,62 @@ test('handing back closes the window when its program can', async () => {
     expect(open.size).toBe(0);
     expect(store.getWorkOrder(id)?.manualControl).toBe(false);
   } finally {
+    await workerManager.dispose();
+  }
+});
+
+test('without a terminal program, a person continues a Claude order with one command', async () => {
+  using store = new TestStore();
+  const { homeDir, repoRoot } = setup();
+  const log = path.join(homeDir, 'claude.log');
+  const claude = path.join(homeDir, 'claude');
+  writeFileSync(claude, `#!/bin/sh\npwd > '${log}'\nprintf '%s\\n' "$@" >> '${log}'\nexec sleep 30\n`, { mode: 0o755 });
+  const savedBin = process.env.SHIPBOX_CLAUDE_BIN;
+  process.env.SHIPBOX_CLAUDE_BIN = claude;
+  const mock = mockAcp(async () => ({ text: 'NO_CODE_CHANGE: true\nUSER_SUMMARY: done' }));
+  const workerManager = new AcpWorkerManager({ homeDir, spawnImpl: mock.spawnImpl, agyBin: '/mock/agy' });
+  const [unused, id] = ['wo_unused', 'wo_cli'].map(name => store.seed(name, 'needs_human', {
+    appId: 'demo', workerRunner: 'claude', workerModel: 'claude-opus-5-5', acpSessionId: 'session-1', workerError: "can't parse",
+  }).id) as [string, string];
+  const opts = { store, homeDir, workerManager, logger: silentLogger, handoffHost: null };
+  const attach = async (workOrderId: string) => (await attachWorkOrderRex({ ...opts, workOrderId })).terminal!;
+  const handback = (workOrderId: string) => triggerWorkOrderAcpWorker({ ...opts, workOrderId, runner: 'agy-acp', handback: true });
+  const reconcile = () => new DaemonReconciler({
+    store, homeDir, rexGraceMs: 0, inbox: null, handoffHost: null, resolveRepoRoot: () => repoRoot,
+  }).reconcileRexWorkOrders();
+  const run = (command: string) => Bun.spawn(['sh', '-c', `exec ${command}`], { stdout: 'pipe', stderr: 'pipe' });
+  try {
+    const first = await attach(unused);
+    expect(first.started).toBe(false);
+    expect(store.getWorkOrder(unused)).toMatchObject({ manualControl: true, status: 'in_progress', acpSessionId: 'session-1', workerRunner: 'claude' });
+    expect(await attach(unused)).toEqual(first);
+    expect(await reconcile()).toBe(0);
+    // Handing back an unused command withdraws it, so it cannot start a second writer later.
+    expect((await handback(unused)).result?.outcome).toBe('completed');
+    const stale = run(first.command);
+    expect(await stale.exited).not.toBe(0);
+    expect(existsSync(log)).toBe(false);
+
+    const { command } = await attach(id);
+    const shell = run(command);
+    while (!existsSync(log) || !readFileSync(log, 'utf8').includes('\n--\n')) await Bun.sleep(10);
+    const seen = readFileSync(log, 'utf8').split('\n');
+    expect(realpathSync(seen[0]!)).toBe(realpathSync(repoRoot));
+    expect(seen.slice(1, 6)).toEqual(['--model', 'claude-opus-5-5', '--resume', 'session-1', '--']);
+    expect(await attach(id)).toEqual({ command, started: true });
+    await expect(handback(id)).rejects.toThrow('请先关闭');
+    expect(await reconcile()).toBe(0);
+
+    // A closed terminal leaves no exit code behind. The missing process is the proof.
+    shell.kill('SIGKILL');
+    await shell.exited;
+    expect(await reconcile()).toBe(1);
+    expect(workOrderTakeover(store.getWorkOrder(id)!)).toBe('closed');
+    expect((await handback(id)).result?.outcome).toBe('completed');
+    expect(store.getWorkOrder(id)?.manualControl).toBe(false);
+  } finally {
+    if (savedBin === undefined) delete process.env.SHIPBOX_CLAUDE_BIN;
+    else process.env.SHIPBOX_CLAUDE_BIN = savedBin;
     await workerManager.dispose();
   }
 });

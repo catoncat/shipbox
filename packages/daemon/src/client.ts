@@ -92,3 +92,9 @@ export interface PipelineFaultResumed {
 
 /** Whether the interactive session that took over this order is still attached. */
 export type WorkOrderTakeover = 'open' | 'closed';
+
+/** A takeover that a person runs in their own terminal. Show `command` until `started`. */
+export interface TerminalTakeover {
+  readonly command: string;
+  readonly started: boolean;
+}

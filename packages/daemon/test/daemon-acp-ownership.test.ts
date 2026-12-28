@@ -472,3 +472,26 @@ test('a detached sidecar aborts promptly when it loses execution ownership in th
     await manager.dispose();
   }
 });
+
+test('a running sidecar stays known on a system without ps', () => {
+  const { wo, opts } = fixture();
+  const now = new Date().toISOString();
+  const sleeper = Bun.spawn(['sleep', '15'], { argv0: 'worker-run', stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+  const record = {
+    workOrderId: wo.id, executionEpoch: 1, runId: 'run', pid: sleeper.pid, processMatch: 'worker-run',
+    startedAt: now, updatedAt: now, phase: 'running' as const, accountSlot: null, model: 'sandbox', lastActivity: '',
+  };
+  const { PATH } = process.env;
+  try {
+    writeSidecarWorkerRecord(opts.homeDir, record);
+    process.env.PATH = opts.homeDir;
+    expect(getLiveSidecarWorker(opts.homeDir, wo.id)?.pid).toBe(sleeper.pid);
+    process.env.PATH = PATH;
+    // The number now belongs to some other program.
+    writeSidecarWorkerRecord(opts.homeDir, { ...record, processMatch: 'something-else' });
+    expect(getLiveSidecarWorker(opts.homeDir, wo.id)).toBeNull();
+  } finally {
+    process.env.PATH = PATH;
+    sleeper.kill('SIGKILL');
+  }
+});

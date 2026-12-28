@@ -39,6 +39,17 @@ export function isSidecarPublishing(store: DaemonStoreApi | undefined, record: P
   return Boolean(delivery && (delivery.status === 'merging' || delivery.status === 'deploying' || delivery.pushed || delivery.deployed));
 }
 
+/** Null when the system cannot tell. Slim Linux images have no `ps`, and BusyBox has one without `-p`. */
+function commandLine(pid: number): string | null {
+  try {
+    if (process.platform === 'linux') return readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+    const res = Bun.spawnSync(['ps', '-p', String(pid), '-o', 'command='], { stdout: 'pipe', stderr: 'ignore' });
+    return res.exitCode === 0 ? res.stdout.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function isOwnedSidecarAlive(record: Pick<SidecarWorkerRecord, 'pid' | 'processMatch'>): boolean {
   if (!Number.isInteger(record.pid) || record.pid <= 0) return false;
   try {
@@ -47,13 +58,8 @@ function isOwnedSidecarAlive(record: Pick<SidecarWorkerRecord, 'pid' | 'processM
     // Both ESRCH (gone) and EPERM (reused by another user) mean this PID is not our sidecar.
     return false;
   }
-  if (record.processMatch && process.platform !== 'win32') {
-    const res = Bun.spawnSync(['ps', '-p', String(record.pid), '-o', 'command='], { stdout: 'pipe', stderr: 'ignore' });
-    if (res.exitCode !== 0) return false;
-    const cmd = new TextDecoder().decode(res.stdout).trim();
-    if (!cmd || !cmd.includes(record.processMatch)) return false;
-  }
-  return true;
+  const command = record.processMatch ? commandLine(record.pid) : null;
+  return command === null || command.includes(record.processMatch!);
 }
 
 // Keep process-local hooks, clients and the store out of the serialized spec.

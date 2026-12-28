@@ -123,13 +123,11 @@ h2 .more, .prose + .more { color: var(--tint); } .prose + .more { justify-self: 
 .now-page { display: grid; gap: 28px; }
 
 /* 流水线：七环连成一条，一个点是一张单 */
-.line { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 7.4rem; }
+.line { --line-gap: 14px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 7.4rem; gap: var(--line-gap); }
 .line li { position: relative; display: grid; }
-.line li + li::before { content: ''; position: absolute; z-index: 1; top: 50%; left: -4px; width: 7px; height: 7px; border: solid var(--label-3); border-width: 1.5px 1.5px 0 0; rotate: 45deg; translate: 0 -50%; }
-.line button, .line .out div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; padding: 11px 14px; background: var(--card); text-align: left; }
+.line li + li::before { content: ''; position: absolute; z-index: 1; top: 50%; left: calc(var(--line-gap) / -2); width: 6px; height: 6px; border: solid var(--label-3); border-width: 1.5px 1.5px 0 0; rotate: 45deg; translate: calc(-50% - 2px) -50%; pointer-events: none; }
+.line button, .line .out div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; padding: 11px 14px; border-radius: 14px; background: var(--card); text-align: left; }
 .line span { grid-column: 1 / -1; font-size: var(--note); color: var(--label-2); white-space: nowrap; }
-.line li:first-child button { border-radius: 16px 0 0 16px; }
-.line .out div { border-radius: 0 16px 16px 0; }
 .line b { font-size: 20px; line-height: 1.3; }
 .line :is(:disabled b, .quiet) { font-weight: 400; }
 .line button:disabled { color: var(--label-2); }
@@ -519,8 +517,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .bulk { left: calc(50% + 31px); }
   .detail { width: min(47rem, 100% - 20rem); }
 }
-@container (width < 58rem) { .orders :is(th, td).say-now, .orders .what small { display: none; } .orders th:nth-last-child(6) { width: auto; } }
-@container (width < 44rem) { .line { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; border-radius: 16px; overflow: hidden; } .line li::before { display: none; } .line li:is(:first-child, .out) > * { border-radius: 0; } }
+@container (width < 58rem) { .line { --line-gap: 10px; grid-template-columns: repeat(7, minmax(0, 1fr)) 7rem; } .line button, .line .out div { padding: 11px 12px; gap: 4px 8px; } .orders :is(th, td).say-now, .orders .what small { display: none; } .orders th:nth-last-child(6) { width: auto; } }
+@container (width < 44rem) { .line { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; border-radius: 16px; overflow: hidden; } .line li::before { display: none; } .line li > * { border-radius: 0; } }
 @container (width < 40rem) { .troubles li:has(.acts) { flex-direction: column; align-items: stretch; padding: 0 14px 13px 0; gap: 0; } .troubles li:has(.acts) .about { padding-bottom: 9px; } .troubles .acts { justify-content: start; padding-left: 46px; } }
 
 /* 手机：灰底白卡，下一层从右边推入 */

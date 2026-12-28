@@ -13,7 +13,7 @@ const TAILSCALE_CANDIDATES = [
 
 export function parseTailscaleServeUrl(rawJson: string, localPort: number): string | null {
   if (!Number.isInteger(localPort) || localPort <= 0) return null;
-  let parsed: { Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }> };
+  let parsed: { TCP?: Record<string, { HTTP?: boolean }>; Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }> };
   try {
     parsed = JSON.parse(rawJson) as typeof parsed;
   } catch {
@@ -23,6 +23,8 @@ export function parseTailscaleServeUrl(rawJson: string, localPort: number): stri
   if (!web || typeof web !== 'object') return null;
   const targets = new Set([`http://127.0.0.1:${localPort}`, `http://localhost:${localPort}`]);
   for (const [hostPort, cfg] of Object.entries(web)) {
+    // The access guard accepts remote changes from HTTPS pages only, so a plain HTTP entry is not a usable link.
+    if (parsed.TCP?.[hostPort.slice(hostPort.lastIndexOf(':') + 1)]?.HTTP) continue;
     const handlers = cfg?.Handlers;
     if (!handlers || typeof handlers !== 'object') continue;
     for (const [mountPath, handler] of Object.entries(handlers)) {

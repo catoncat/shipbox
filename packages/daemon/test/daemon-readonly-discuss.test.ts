@@ -244,13 +244,17 @@ test('repo-readonly-mcp accepts common alias args and string line numbers for pa
 
 test('parseTailscaleServeUrl resolves matching local port without hardcoding hosts', () => {
   const sample = JSON.stringify({
+    TCP: { 443: { HTTPS: true }, 8081: { HTTP: true }, 8082: { HTTP: true }, 8447: { HTTPS: true } },
     Web: {
+      'box.example.ts.net:8081': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4195' } } },
+      'box.example.ts.net:8082': { Handlers: { '/': { Proxy: 'http://127.0.0.1:6000' } } },
       'box.example.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:5173' } } },
       'box.example.ts.net:8447': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4195/' } } },
     },
   });
   expect(parseTailscaleServeUrl(sample, 4195)).toBe('https://box.example.ts.net:8447/console/');
   expect(parseTailscaleServeUrl(sample, 5173)).toBe('https://box.example.ts.net/console/');
+  expect(parseTailscaleServeUrl(sample, 6000)).toBeNull();
   expect(parseTailscaleServeUrl(sample, 9999)).toBeNull();
   expect(parseTailscaleServeUrl('not-json', 4195)).toBeNull();
 });

@@ -115,6 +115,7 @@ h2 b { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 /* 页面 */
 .board { display: flex; flex-direction: column; min-height: 0; }
 .board > header { display: flex; align-items: flex-start; gap: 8px; padding: 20px 32px 14px; }
+.board > header .filter { height: var(--h); }
 .board > header h1 { flex: 1; font-size: 24px; }
 .board > header h1 small { display: block; text-wrap: balance; word-break: keep-all; margin-top: 3px; font-size: var(--body); font-weight: 400; letter-spacing: 0; }
 .board > .scroll { padding: 0 32px 40px; container-type: inline-size; }
@@ -123,13 +124,11 @@ h2 .more, .prose + .more { color: var(--tint); } .prose + .more { justify-self: 
 .now-page { display: grid; gap: 28px; }
 
 /* 流水线：七环连成一条，一个点是一张单 */
-.line { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 7.4rem; }
+.line { --line-gap: 14px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 7.4rem; gap: var(--line-gap); }
 .line li { position: relative; display: grid; }
-.line li + li::before { content: ''; position: absolute; z-index: 1; top: 50%; left: -4px; width: 7px; height: 7px; border: solid var(--label-3); border-width: 1.5px 1.5px 0 0; rotate: 45deg; translate: 0 -50%; }
-.line button, .line .out div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; padding: 11px 14px; background: var(--card); text-align: left; }
+.line li + li::before { content: ''; position: absolute; z-index: 1; top: 50%; left: calc(var(--line-gap) / -2); width: 6px; height: 6px; border: solid var(--label-3); border-width: 1.5px 1.5px 0 0; rotate: 45deg; translate: calc(-50% - 2px) -50%; pointer-events: none; }
+.line button, .line .out div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; padding: 11px 14px; border-radius: 14px; background: var(--card); text-align: left; }
 .line span { grid-column: 1 / -1; font-size: var(--note); color: var(--label-2); white-space: nowrap; }
-.line li:first-child button { border-radius: 16px 0 0 16px; }
-.line .out div { border-radius: 0 16px 16px 0; }
 .line b { font-size: 20px; line-height: 1.3; }
 .line :is(:disabled b, .quiet) { font-weight: 400; }
 .line button:disabled { color: var(--label-2); }
@@ -519,8 +518,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .bulk { left: calc(50% + 31px); }
   .detail { width: min(47rem, 100% - 20rem); }
 }
-@container (width < 58rem) { .orders :is(th, td).say-now, .orders .what small { display: none; } .orders th:nth-last-child(6) { width: auto; } }
-@container (width < 44rem) { .line { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; border-radius: 16px; overflow: hidden; } .line li::before { display: none; } .line li:is(:first-child, .out) > * { border-radius: 0; } }
+@container (width < 58rem) { .line { --line-gap: 10px; grid-template-columns: repeat(7, minmax(0, 1fr)) 7rem; } .line button, .line .out div { padding: 11px 12px; gap: 4px 8px; } .orders :is(th, td).say-now, .orders .what small { display: none; } .orders th:nth-last-child(6) { width: auto; } }
+@container (width < 44rem) { .line { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; border-radius: 16px; overflow: hidden; } .line li::before { display: none; } .line button, .line .out div { border-radius: 0; } }
 @container (width < 40rem) { .troubles li:has(.acts) { flex-direction: column; align-items: stretch; padding: 0 14px 13px 0; gap: 0; } .troubles li:has(.acts) .about { padding-bottom: 9px; } .troubles .acts { justify-content: start; padding-left: 46px; } }
 
 /* 手机：灰底白卡，下一层从右边推入 */
@@ -608,3 +607,114 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   *, ::before, ::after, ::backdrop { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 .linked p { display: grid; gap: 2px; padding: 6px 0; line-height: 1.5; } .linked p small { color: var(--label-2); }
+
+/* 桌面 PWA 无边框窗口（Window Controls Overlay）：顶部栏可拖拽并避让系统窗口控制按钮 */
+@media (display-mode: window-controls-overlay) {
+  :root {
+    --wco-x: env(titlebar-area-x, 0px);
+    --wco-y: env(titlebar-area-y, 0px);
+    --wco-w: env(titlebar-area-width, 100vw);
+    --wco-h: env(titlebar-area-height, 0px);
+    --wco-top: calc(var(--wco-y) + var(--wco-h));
+    --wco-right: max(0px, calc(100vw - var(--wco-x) - var(--wco-w)));
+  }
+
+  .sidebar {
+    margin: 0;
+    padding: max(14px, calc(var(--wco-top) + 4px)) 8px 8px;
+    border-radius: 0;
+    border-right: 0.5px solid var(--sep);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .sidebar :is(button, a, input, select, textarea, [popover]) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  .board > header,
+  .list > header,
+  .need > header.bar {
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .board > header :is(button, a, input, select, textarea, [popover]),
+  .list > header :is(button, a, input, select, textarea, [popover]),
+  .need > header.bar :is(button, a, input, select, textarea, [popover]) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  .board > header {
+    padding-top: max(20px, calc(var(--wco-y) + 12px));
+    padding-right: max(32px, calc(var(--wco-right) + 16px));
+  }
+  .list > header {
+    padding-top: max(20px, calc(var(--wco-y) + 12px));
+  }
+  .need > header.bar {
+    padding-top: max(14px, calc(var(--wco-y) + 10px));
+    padding-right: max(24px, calc(var(--wco-right) + 16px));
+  }
+  .need:not(:has(> header))::before {
+    content: '';
+    display: block;
+    flex: none;
+    height: var(--wco-top);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+
+  .detail {
+    top: max(10px, var(--wco-top));
+  }
+  .offline {
+    top: max(14px, calc(var(--wco-top) + 6px));
+  }
+}
+
+@media (display-mode: window-controls-overlay) and (44rem <= width < 74rem) {
+  .app {
+    grid-template-columns: max(62px, calc(var(--wco-x) + 8px)) minmax(0, 1fr);
+  }
+  .board > header {
+    padding-right: max(24px, calc(var(--wco-right) + 16px));
+  }
+  .bulk {
+    left: calc(50% + max(31px, calc((var(--wco-x) + 8px) / 2)));
+  }
+}
+
+@media (display-mode: window-controls-overlay) and (width < 44rem) {
+  .app::before {
+    content: '';
+    position: fixed;
+    z-index: 6;
+    top: var(--wco-y);
+    left: var(--wco-x);
+    width: var(--wco-w);
+    height: var(--wco-h);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .board, .needs, .detail, .need, .inspector {
+    padding-top: max(env(safe-area-inset-top), var(--wco-top));
+  }
+  .detail {
+    top: 0;
+  }
+  .board > header,
+  .list > header {
+    padding: 10px 16px 8px 20px;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+  .need > header.bar {
+    padding: 6px 16px;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+  .offline {
+    top: auto;
+  }
+}

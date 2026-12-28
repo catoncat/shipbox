@@ -48,8 +48,18 @@ export type InboxStatusUpdateInput = {
   readonly relatedIds?: readonly string[] | null;
   readonly digestUpdatedAt?: string | null;
 };
+export interface InboxApp {
+  readonly appId: string; readonly name: string; readonly ingestKey: string;
+  readonly allowedOrigins: readonly string[]; readonly requireAssertion: boolean;
+}
+export interface InboxAppUpsertInput {
+  readonly appId: string; readonly name: string; readonly allowedOrigins: readonly string[];
+  readonly requireAssertion?: boolean;
+}
 export interface InboxAdminClient {
   readonly errors?: ErrorInbox;
+  listApps?(): Promise<InboxApp[]>;
+  upsertApp?(input: InboxAppUpsertInput): Promise<InboxApp>;
   createFeedback?(input: InboxCreateInput): Promise<string>;
   uploadAsset?(input: { readonly appId: string; readonly name: string; readonly bytes: Uint8Array<ArrayBuffer> }): Promise<string>;
   reviewObservation?(id: string, decision: 'confirm' | 'dismiss'): Promise<boolean>;
@@ -100,6 +110,22 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
   };
   const errorUrl = (fingerprint: string) => `/v1/admin/errors/${encodeURIComponent(fingerprint)}`;
   return {
+    listApps: async () => {
+      const res = await authed('/v1/admin/apps');
+      const data = await res.json().catch(() => null) as { apps?: InboxApp[]; code?: string; error?: string } | null;
+      if (!res.ok || !Array.isArray(data?.apps)) {
+        throw new InboxRejectedError(data?.code ?? 'cloud_apps_failed', data?.error ?? `Inbox returned HTTP ${res.status}`);
+      }
+      return data.apps;
+    },
+    upsertApp: async input => {
+      const res = await authed('/v1/admin/apps', { method: 'POST', body: JSON.stringify(input) });
+      const data = await res.json().catch(() => null) as { app?: InboxApp; code?: string; error?: string } | null;
+      if (!res.ok || !data?.app) {
+        throw new InboxRejectedError(data?.code ?? 'cloud_app_failed', data?.error ?? `Inbox returned HTTP ${res.status}`);
+      }
+      return data.app;
+    },
     errors: {
       listErrors: async ({ appId, source, limit }) => {
         const res = await authed('/v1/admin/errors?' + new URLSearchParams({ appId, source, status: 'open', limit: String(limit) }));

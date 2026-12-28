@@ -1,3 +1,4 @@
+import { signReporterAssertion } from '@shipbox/core';
 import { errMsg } from './env';
 import type { InboxAdminClient } from './inbox-client';
 import type { DaemonLogger } from './types';
@@ -7,10 +8,12 @@ const CONSOLE_APP_NAME = 'Shipbox 控制台';
 const LOCAL_ORIGINS = ['http://127.0.0.1:*', 'http://localhost:*', 'http://[::1]:*'] as const;
 const REGISTER_TIMEOUT_MS = 2_000;
 const RETRY_MS = 30_000;
+const ASSERTION_TTL_SECONDS = 7 * 86_400;
 
 export interface ConsoleWidget {
   readonly appId: string;
   readonly ingestKey: string;
+  readonly reporterSecret: string;
   readonly baseUrl: string;
   readonly origin: string;
 }
@@ -38,8 +41,15 @@ function originOf(url: string | null | undefined): string | null {
 const escapeAttr = (value: string) => value
   .replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
+/**
+ * Everyone who can open the console already sees every order, so all its browsers share one reporter.
+ * The `all` scope also shows feedback sent before that, under each browser's own anonymous token.
+ */
 export function consoleWidgetScript(widget: ConsoleWidget): string {
-  return `<script defer id="shipbox-console-widget" src="/console/widget.js" data-app="${escapeAttr(widget.appId)}" data-key="${escapeAttr(widget.ingestKey)}" data-endpoint="${escapeAttr(widget.baseUrl)}" data-mode="menu" data-locale="auto" data-error-reporting="false"></script>`;
+  const assertion = signReporterAssertion(widget.reporterSecret, {
+    appId: widget.appId, sub: 'console', viewScope: 'all', ttlSeconds: ASSERTION_TTL_SECONDS,
+  });
+  return `<script defer id="shipbox-console-widget" src="/console/widget.js" data-app="${escapeAttr(widget.appId)}" data-key="${escapeAttr(widget.ingestKey)}" data-endpoint="${escapeAttr(widget.baseUrl)}" data-assertion="${escapeAttr(assertion)}" data-mode="menu" data-locale="auto" data-error-reporting="false"></script>`;
 }
 
 /**
@@ -78,12 +88,9 @@ export function createConsoleFeedback(options: CreateConsoleFeedbackOptions): ()
       name: existing?.name?.trim() || CONSOLE_APP_NAME,
       allowedOrigins: origins,
     });
-    if (app.requireAssertion) {
-      logger?.warn('console feedback widget skipped: console app requires reporter assertion', { appId: CONSOLE_APP_ID });
-      return null;
-    }
     if (!app.ingestKey?.trim()) throw new Error('Inbox returned no ingest key for console app');
-    return { appId: app.appId, ingestKey: app.ingestKey, baseUrl, origin };
+    if (!app.reporterSecret?.trim()) throw new Error('Inbox returned no reporter secret for console app');
+    return { appId: app.appId, ingestKey: app.ingestKey, reporterSecret: app.reporterSecret, baseUrl, origin };
   };
 
   const bounded = async (work: Promise<ConsoleWidget | null>): Promise<ConsoleWidget | null> => {

@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { going, since, useConsole } from './state'
+import { sourceIcon } from './words'
 import { Board } from './shell'
 import { Beads, Table } from './table'
 import type { Flip, Num, Pick, Rules, Text } from './types'
@@ -222,7 +223,14 @@ function Leads() {
       <div class="group"><For each={c.leads()} keyed={(l) => l.kind + l.id}>
         {(l) => (
           <div class="line-row lead">
-            <span><strong>{l().title}</strong><small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small></span>
+            <span class="lead-main">
+              <span class="src" title={tr(l().kind)}><Icon name={sourceIcon[l().kind]} size={15} /></span>
+              <span>
+                <strong>{l().title}</strong>
+                <Show when={l().rawTitle}>{(raw) => <code class="lead-raw">{raw()}</code>}</Show>
+                <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small>
+              </span>
+            </span>
             <Show when={l().kind === '线索'}><button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button></Show>
             <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{l().kind === '线索' ? tr`关闭` : tr`标为已处理`}</button>
           </div>

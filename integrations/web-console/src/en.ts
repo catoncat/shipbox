@@ -109,6 +109,7 @@ export const en = {
   '未设置 · {0}': 'Not set · {0}', 保存: 'Save', '{0} 条': '{0}', '出现 {0} 次': 'Seen {0} {0|time|times}', 创建工单: 'Create order', 标为已处理: 'Mark as handled', 打开需求池: 'Open backlog', 异常处理: 'When something fails', 当前工单: 'Orders here', '{0} 个': '{0}',
 
   // 列表
+  '接口报错 {0} · {1}': 'API error {0} · {1}', '接口报错 · {0}': 'API error · {0}', 网络请求失败: 'Network request failed', 页面资源加载失败: 'Page resource failed to load', 页面未处理报错: 'Unhandled runtime error', '页面脚本报错 · {0}': 'Script error · {0}',
   按进度: 'By progress', 最近更新: 'Recently updated', 费用最高: 'Highest cost', 轮次最多: 'Most runs', '搜索标题、提交人、编号': 'Search title, reporter or ID', 搜索工单: 'Search orders', 来源: 'Source', 全部来源: 'All sources', 排序: 'Sort', 无搜索结果: 'No results', 暂无工单: 'No orders',
   批量操作: 'Bulk actions', '已选 {0} 个': '{0} selected', 取消选择: 'Clear selection', 近一日上线: 'Live in 24 h', '{0} 条报错': '{0} {0|error|errors}', '{0} 条线索': '{0} {0|finding|findings}', 未开单: 'Not yet orders', '，': ', ',
   重试中: 'Retrying', 立即重试: 'Retry now', 全部恢复: 'Resume all', 恢复: 'Resume', '{0} 个需单独处理：{1}': '{0} {0|needs|need} separate handling: {1}', '{0}自动重试': 'Retries {0}', '{0}设置': '{0} settings', 显示全部: 'Show all', '处理中 {0} · 排队中 {1}': '{0} active, {1} queued',

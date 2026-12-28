@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { useConsole } from './state'
-import { verbs, views } from './words'
+import { sourceIcon, verbs, views } from './words'
 import { Board } from './shell'
 import { Table } from './table'
 import type { Order, Source } from './types'
@@ -23,7 +23,7 @@ function Desk() {
   const inView = (id: string) => c.inApp().filter((o) => views.find((v) => v.id === id)!.has.includes(o.state))
   const list = createMemo(() => {
     const word = query().trim().toLowerCase()
-    const found = inView(word ? 'all' : view()).filter((o) => (!source() || o.source === source()) && (!word || [o.title, o.id, o.person, o.label, o.now].join(' ').toLowerCase().includes(word)))
+    const found = inView(word ? 'all' : view()).filter((o) => (!source() || o.source === source()) && (!word || [o.title, o.rawTitle, o.id, o.person, o.label, o.now].join(' ').toLowerCase().includes(word)))
     return sort() ? [...found].sort(sorts.find((s) => s[0] === sort())![2]) : c.sorted(found)
   })
   const flip = (id: string) => setPicks((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
@@ -37,8 +37,8 @@ function Desk() {
           <For each={views.filter((v) => v.id !== 'later' || inView('later').length)}>{(v) => <button type="button" aria-pressed={!query() && view() === v.id ? 'true' : 'false'} onClick={() => { setQuery(''); setPicks([]); setView(v.id) }}>{v.name}<small>{inView(v.id).filter((o) => !o.split).length}</small></button>}</For>
         </div>
         <span class="grow" />
-        <Menu label={tr`来源`} class="filter" trigger={<>{tr(source() || tr`全部来源`)}<Icon name="updown" size={13} /></>}>
-          <For each={['', ...sources] as (Source | '')[]}>{(s) => <button type="button" class="item" data-close onClick={() => setSource(s)}><span>{tr(s || tr`全部来源`)}</span><Show when={source() === s}><Icon name="check" size={16} /></Show></button>}</For>
+        <Menu label={tr`来源`} class="filter" trigger={<><Show when={source() || undefined}>{(s) => <Icon name={sourceIcon[s()]} size={14} />}</Show>{tr(source() || tr`全部来源`)}<Icon name="updown" size={13} /></>}>
+          <For each={['', ...sources] as (Source | '')[]}>{(s) => <button type="button" class="item" data-close onClick={() => setSource(s)}><Icon name={s ? sourceIcon[s] : 'inbox'} size={16} /><span>{tr(s || tr`全部来源`)}</span><Show when={source() === s}><Icon name="check" size={16} /></Show></button>}</For>
         </Menu>
         <Menu label={tr`排序`} class="filter" trigger={<>{sorts.find((s) => s[0] === sort())![1]}<Icon name="updown" size={13} /></>}>
           <For each={sorts}>{(s) => <button type="button" class="item" data-close onClick={() => setSort(s[0])}><span>{s[1]}</span><Show when={sort() === s[0]}><Icon name="check" size={16} /></Show></button>}</For>

@@ -122,7 +122,7 @@ export const en = {
   未记录: 'Not recorded', '分诊 {0}': 'triage {0}', '另有 {0} 轮未记录': '{0} more {0|run|runs} not recorded', 用时: 'Time', 'AI 执行 {0}': 'AI {0}', '等待提交人 {0}': 'waiting for reporter {0}', '复制 {0}': 'Copy {0}', '已复制{0}': '{0} copied', 关联反馈: 'Linked feedback', 页面诊断: 'Page diagnostics',
   '{0} 提交': 'from {0}', 'AI 的取舍': 'What the AI chose', '交给 AI 处理': 'Give to AI', '只读代码，仅负责人可见': 'Reads code only. Only the owner sees it', '补充给进行中的 AI': 'Reaches the running AI', 发送后开始处理: 'Starts work when sent', 发送给提交人: 'Goes to the reporter', '问 AI 代码现状': 'Ask about the current code',
   '回复 {0}': 'Reply to {0}', 输入返工要求: 'What needs rework', 输入决定: 'Your decision', 补充要求: 'Add instructions', 发送对象: 'Send to', 发送: 'Send', '拆分成多个子工单，先查看代码，不做修改，只给出拆分方案': 'Split this into child orders. Read the code first, change nothing, and only propose the plan',
-  '已复制，可粘贴给 Agent': 'Copied. Paste it to your agent', 工单详情: 'Order details', 详情: 'Details', 更多操作: 'More actions', '复制给本地 Agent': 'Copy for a local agent', 生成拆分方案: 'Propose a split', 回到最新: 'Jump to latest',
+  '已复制，可粘贴给 Agent': 'Copied. Paste it to your agent', 工单详情: 'Order details', 详情: 'Details', 更多操作: 'More actions', '复制给本地 Agent': 'Copy for a local agent', 生成拆分方案: 'Propose a split', 回到最新: 'Jump to latest', 展开状态和进度: 'Show status and progress', 收起状态和进度: 'Hide status and progress',
 
   // 需求池
   待开发: 'Ready', 待整理: 'Not summarized', 暂无需求: 'No requirements', 紧急: 'Urgent', 发送后开始: 'Starts when sent', 原始反馈: 'Original feedback', 相关需求: 'Related requirements', 'AI 整理中': 'AI is summarizing', 在终端继续对话: 'Continue in a terminal', 待确认问题: 'Question for you', 提交: 'Submit',

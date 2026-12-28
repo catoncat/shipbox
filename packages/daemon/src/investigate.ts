@@ -165,9 +165,11 @@ export async function runReadOnlyInvestigation(
       lastModel = effectiveModel;
       lastSlot = account?.slot ?? null;
 
-      const env: Record<string, string | undefined> = { ...process.env, ...account?.env };
-      delete env.REX_BLOCK;
-      delete env.REX_SERVER;
+      const env: Record<string, string | undefined> = {
+        ...account?.env,
+        REX_BLOCK: undefined,
+        REX_SERVER: undefined,
+      };
 
       client = new AcpRpcClient({
         agyBin: opts.agyBin ?? account?.bin ?? undefined,

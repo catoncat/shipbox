@@ -1,6 +1,6 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createDefaultGlobalConfig, saveGlobalConfig } from '@shipbox/core';
@@ -13,6 +13,7 @@ import {
   type DaemonEvent, type ExecCmdFn,
 } from '../src/index';
 import { saveHealState } from '../src/self-heal-state';
+import { acquireProcessLock } from '../src/process-lock';
 import { ADMIN_TOKEN, buildIsolatedEnv, createTestHarness, runBin, SHIPBOX_BIN } from './helpers';
 import { makeEvent, makeFeedback, silentLogger, TestStore } from './worker-fixture';
 
@@ -305,7 +306,7 @@ test('explicit isolated homeDir ignores ambient SHIPBOX_* path/port overrides an
       ledger: '/live/state/ledger.db',
     });
 
-    // Fail-closed test guard blocks any test from opening or mutating real user Shipbox state.
+    // Fail-closed test guard blocks direct and symlinked writes to real user Shipbox state.
     const realHome = os.homedir();
     expect(() => new DaemonStore(path.join(realHome, '.config', 'shipbox', 'daemon.db'))).toThrow(/Refusing to touch live Shipbox state/);
     expect(() => saveDaemonLocalConfig({}, path.join(realHome, '.config', 'shipbox', 'daemon.json'))).toThrow(/Refusing to touch live Shipbox state/);
@@ -317,6 +318,10 @@ test('explicit isolated homeDir ignores ambient SHIPBOX_* path/port overrides an
     expect(() => saveHealState(realHome, {
       activeSession: null, launchTimestampsMs: [], cooldownByKey: {}, repairs: [],
     })).toThrow(/Refusing to touch live Shipbox state/);
+    await expect(acquireProcessLock(path.join(realHome, '.local', 'state', 'shipbox', 'locks', 'test.lock'), false)).rejects.toThrow(/Refusing to touch live Shipbox state/);
+    const symlinkHome = harness.makeTempDir('symlink-slot-home');
+    symlinkSync(path.join(realHome, '.config'), path.join(symlinkHome, '.config'));
+    expect(() => new DaemonStore(path.join(symlinkHome, '.config', 'shipbox', 'daemon.db'))).toThrow(/Refusing to touch live Shipbox state/);
 
     const env = buildIsolatedEnv(isolatedHome, { SHIPBOX_DAEMON_HTTP_PORT: '5123' });
     expect(env.HOME).toBe(isolatedHome);

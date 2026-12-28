@@ -63,7 +63,7 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
   const files = createAttachments()
   const [sending, setSending] = createSignal(false)
   const kind = () => picked() ?? props.kind
-  const creatableApps = () => (c.configuredApps().length ? c.configuredApps() : c.apps())
+  const creatableApps = () => c.configuredApps()
   const app = () => where() || (creatableApps().includes(c.app()) ? c.app() : '') || (creatableApps().length === 1 ? creatableApps()[0]! : '')
   const ready = () => !!app() && !!text().trim() && !sending() && !c.offline()
   const submit = async (form: HTMLFormElement) => {

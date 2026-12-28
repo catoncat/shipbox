@@ -242,7 +242,7 @@ export class WorkRecovery {
       }
       if (!await this.ready(item)) {
         this.hold(wo.id, 5 * MINUTE);
-        if (group) notReady.add(group);
+        if (group && !this.stopped.has(wo.id)) notReady.add(group);
         continue;
       }
       // The checks above took time. Someone may have acted on the order since.

@@ -161,14 +161,30 @@ function Now() {
   )
 }
 
-function Summary() {
+function SummaryMeta() {
   const c = useConsole()
-  const count = (...s: string[]) => c.inApp().filter((o) => s.includes(o.state) && !o.split).length
+  const active = () => c.inApp().filter((o) => (o.state === 'run' || o.state === 'hand') && !o.split).length
+  const queued = () => c.inApp().filter((o) => o.state === 'queue' && !o.split).length
   return (
-    <>
-      {tr`概览`}<Show when={c.loaded()}><small>{tr`处理中 ${count('run', 'hand')} · 排队中 ${count('queue')}`}</small></Show>
-      <Show when={c.health().healing}><button type="button" class="more" onClick={() => c.attempt(() => api.watchHealing().then(() => undefined), { text: tr`已切换到自检窗口` })}>{tr`Shipbox 自检中`}</button></Show>
-    </>
+    <Show when={c.loaded() || c.health().healing}>
+      <div class="head-meta">
+        <Show when={c.loaded()}>
+          <span class={['head-stat', { active: active() > 0 }]}>
+            <i class="dot" aria-hidden="true" />
+            <span>{tr`处理中#概览`}</span>
+            <b>{active()}</b>
+          </span>
+          <span class={['head-stat', { queued: queued() > 0 }]}>
+            <i class="dot" aria-hidden="true" />
+            <span>{tr`排队中`}</span>
+            <b>{queued()}</b>
+          </span>
+        </Show>
+        <Show when={c.health().healing}>
+          <button type="button" class="more" onClick={() => c.attempt(() => api.watchHealing().then(() => undefined), { text: tr`已切换到自检窗口` })}>{tr`Shipbox 自检中`}</button>
+        </Show>
+      </div>
+    </Show>
   )
 }
-export const LivePage = () => <Board name={tr`概览`} create title={<Summary />}><Now /></Board>
+export const LivePage = () => <Board name={tr`概览`} create title={tr`概览`} meta={<SummaryMeta />}><Now /></Board>

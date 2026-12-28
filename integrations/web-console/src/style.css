@@ -115,6 +115,7 @@ h2 b { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 /* 页面 */
 .board { display: flex; flex-direction: column; min-height: 0; }
 .board > header { display: flex; align-items: flex-start; gap: 8px; padding: 20px 32px 14px; }
+.board > header .filter { height: var(--h); }
 .board > header h1 { flex: 1; font-size: 24px; }
 .board > header h1 small { display: block; text-wrap: balance; word-break: keep-all; margin-top: 3px; font-size: var(--body); font-weight: 400; letter-spacing: 0; }
 .board > .scroll { padding: 0 32px 40px; container-type: inline-size; }

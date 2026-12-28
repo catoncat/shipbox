@@ -16,9 +16,11 @@ export function buildIsolatedEnv(homeDir: string, extraEnv?: Record<string, stri
     ...(process.env as Record<string, string>),
     HOME: homeDir,
   };
+  const testGuardHome = process.env.SHIPBOX_TEST_GUARD_REAL_HOME;
   for (const key of Object.keys(env)) {
     if (key.startsWith('SHIPBOX_')) delete env[key];
   }
+  if (testGuardHome) env.SHIPBOX_TEST_GUARD_REAL_HOME = testGuardHome;
   delete env.AGY_COST_EXTRA_DIRS;
   delete env.ANTIGRAVITY_CONVERSATION_ID;
   delete env.AGY_CONVERSATION_ID;

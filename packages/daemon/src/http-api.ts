@@ -346,7 +346,8 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       })) pending.add(wo.id);
     }
     const progress = deps.listWorkerProgress?.();
-    const counts = countOrders(orders.filter(wo => !pending.has(wo.id)), Object.keys(deps.loadConfig().repoPaths ?? {}), appId, progress);
+    const configuredApps = Object.keys(deps.loadConfig().repoPaths ?? {}).sort();
+    const counts = countOrders(orders.filter(wo => !pending.has(wo.id)), configuredApps, appId, progress);
     const scoped = appId ? orders.filter(w => w.appId === appId) : orders;
     const bucket = parseBucket(c.req.query('bucket'));
     const { entries, page } = orderList(scoped, feedback, bucket, progress);
@@ -372,7 +373,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
         return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(needle));
       })
       .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl, notes.get(workOrder.id)));
-    return jsonWithEtag(c, { ok: true, items, ...counts, overview });
+    return jsonWithEtag(c, { ok: true, items, ...counts, configuredApps, overview });
   });
 
   app.get('/api/faults', c => jsonWithEtag(c, { ok: true, items: deps.listFaults?.(c.req.query('app')?.trim() || undefined) ?? [] }));

@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DeliveryRepo } from './delivery-repo';
-import { resolveHomeDir, resolveHomeScopedEnv } from './env';
+import { assertNotLiveStateInTest, resolveHomeDir, resolveHomeScopedEnv } from './env';
 import { PromptLedger } from './prompt-cost';
 import { RunRepo } from './run-repo';
 import { initStoreSchema, upsertRow } from './store-schema';
@@ -98,6 +98,7 @@ export class DaemonStore {
 
   constructor(dbPath = resolveDaemonDbPath()) {
     this.dbPath = dbPath === ':memory:' ? ':memory:' : path.resolve(dbPath);
+    assertNotLiveStateInTest(this.dbPath);
     if (this.dbPath !== ':memory:') {
       const dir = path.dirname(this.dbPath);
       mkdirSync(dir, { recursive: true, mode: 0o700 });

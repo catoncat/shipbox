@@ -1,6 +1,6 @@
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { resolveHomeDir } from './env';
+import { assertNotLiveStateInTest, resolveHomeDir } from './env';
 import type { WorkerOptions } from './acp-worker-accounts';
 import { killProcessTree } from './exec';
 import { isPidAlive } from './process-lock';
@@ -55,8 +55,9 @@ export function resolveSidecarLogPath(homeDir: string, workOrderId: string): str
 }
 
 export function writeSidecarWorkerRecord(homeDir: string, record: SidecarWorkerRecord): void {
-  mkdirSync(resolveSidecarWorkersDir(homeDir), { recursive: true, mode: 0o700 });
   const target = resolveSidecarStatePath(homeDir, record.workOrderId);
+  assertNotLiveStateInTest(target);
+  mkdirSync(resolveSidecarWorkersDir(homeDir), { recursive: true, mode: 0o700 });
   const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 });
   renameSync(tmp, target);

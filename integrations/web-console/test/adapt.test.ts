@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { InboxItem } from '@shipbox/daemon/client';
-import { toDetail, toNeed, toOrder, type OrderResponse } from '../src/adapt';
+import type { InboxItem, PipelineFault } from '@shipbox/daemon/client';
+import { toDetail, toFault, toNeed, toOrder, type OrderResponse } from '../src/adapt';
 
 const item = (more: Partial<InboxItem>) => ({
   workOrderId: 'wo', title: 't', appId: 'app', status: 'needs_human', stage: 'triage', contributors: [], availableActions: [], metrics: {},
@@ -78,4 +78,25 @@ test('a missing cost stays unknown, a recorded zero stays zero, and credits are 
     ],
   } as unknown as OrderResponse);
   expect(detail).toMatchObject({ unknownCosts: 1, billed: 1.25 });
+});
+
+test('stopped faults show the concrete stop reason instead of claiming auto-recover is off', () => {
+  const editedItem = item({
+    workOrderId: 'wo_ed', appId: 'shipbox-console', stage: 'work',
+    issue: { code: 'daemon_restarted', message: 'Interrupted by previous daemon shutdown; ready to retry' },
+    recovery: { state: 'stopped', cause: 'daemon_restarted', action: null, attempt: 0, nextAt: null, reason: 'edited' },
+  });
+  const editedFault: PipelineFault = {
+    id: 'f_ed', cause: 'daemon_restarted', message: 'Interrupted by previous daemon shutdown; ready to retry',
+    appId: 'shipbox-console', state: 'stopped', nextAt: null, since: '2026-01-01T00:00:00.000Z',
+    orders: [{ id: 'wo_ed', appId: 'shipbox-console', title: 't', blocked: { code: 'edited', message: '停下以后有人改过这张单的代码，请单独处理。' } }],
+  };
+  expect(toFault(editedFault, new Map([['wo_ed', editedItem]]))).toMatchObject({ state: 'stopped', text: '停止后代码有改动，未自动恢复' });
+
+  const unboundItem = item({ workOrderId: 'wo_ub', appId: 'ghost', stage: 'work', issue: { code: 'failed', message: 'boom' } });
+  const unboundFault: PipelineFault = {
+    id: 'f_ub', cause: 'failed', message: 'boom', appId: 'ghost', state: 'stopped', nextAt: null, since: '2026-01-01T00:00:00.000Z',
+    orders: [{ id: 'wo_ub', appId: 'ghost', title: 't', blocked: { code: 'no_repository', message: '这个项目还没有绑定代码仓库。' } }],
+  };
+  expect(toFault(unboundFault, new Map([['wo_ub', unboundItem]]))).toMatchObject({ state: 'stopped', text: '未绑定代码仓库' });
 });

@@ -1,4 +1,5 @@
-import { resolveDaemonHttpPort, resolveHomeDir } from '@shipbox/daemon';
+import { existsSync } from 'node:fs';
+import { resolveDaemonConfigPath, resolveDaemonHttpPort, resolveHomeDir, TEST_LIVE_STATE_GUARD_ENV } from '@shipbox/daemon';
 import type {
   DaemonLocalConfig, InboxItem, OperatorNote, PipelineFault, PipelineFaultResumed, ResolvedDaemonPolicy, WorkOrderActionInfo,
 } from '@shipbox/daemon/client';
@@ -12,7 +13,11 @@ interface OrderResponse {
 
 /** Only the running daemon knows what an order can do right now, so there is no offline fallback. */
 async function api<T>(route: string, body?: object, options: { method?: 'PATCH'; key?: string; timeoutMs?: number } = {}): Promise<T> {
-  const port = resolveDaemonHttpPort(resolveHomeDir());
+  const homeDir = resolveHomeDir();
+  if (process.env[TEST_LIVE_STATE_GUARD_ENV] && !process.env.SHIPBOX_DAEMON_HTTP_PORT?.trim() && !existsSync(resolveDaemonConfigPath(homeDir))) {
+    throw new CliUsageError('Refusing to connect to default live daemon port during tests; configure httpPort in an isolated daemon.json or SHIPBOX_DAEMON_HTTP_PORT.');
+  }
+  const port = resolveDaemonHttpPort(homeDir);
   if (port <= 0) throw new CliUsageError('Daemon HTTP API is disabled (httpPort <= 0).');
   const res = await fetch(`http://127.0.0.1:${port}${route}`, {
     signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),

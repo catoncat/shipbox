@@ -22,7 +22,7 @@ import {
   type AcpWorkerRunResult, type CancelWorkOrderResult,
 } from './worker-runtime';
 import {
-  getLiveSidecarWorker, listLiveSidecarWorkers, signalSidecarWorker, type DetachedWorkerConfig,
+  getLiveSidecarWorker, isSidecarPublishing, listLiveSidecarWorkers, matchesSidecarOwner, signalSidecarWorker, type DetachedWorkerConfig,
 } from './worker-sidecar';
 import { WorkerSlots } from './worker-slots';
 import { capturePartialWorktreeSummary } from './worktree';
@@ -189,18 +189,24 @@ export class AcpWorkerManager {
   async handoffWorkOrderToRex(id: string): Promise<boolean> {
     const job = this.jobs.get(id);
     const home = this.sidecarHome;
-    const sidecar = this.liveSidecar(id);
+    // Check disk without filtering by current run so a lingering stale sidecar cannot race with Rex.
+    const sidecar = home ? getLiveSidecarWorker(home, id) : null;
     if (!job && !sidecar) return false;
-    if (sidecar?.phase === 'shipping' || job?.progress.current?.phase === 'shipping') {
+    const publishing = job?.progress.current?.phase === 'shipping'
+      || (sidecar ? isSidecarPublishing(this.opts.store, sidecar) : false);
+    if (publishing) {
       throw new Error('正在发布，请完成后再接管');
     }
     job?.controller.abort(new WorkOrderHandedOffError());
     const busy = '后台任务尚未停止，请稍后再接管';
-    if (home && sidecar && !await signalSidecarWorker(home, sidecar, 'SIGUSR1')) {
-      throw new Error(busy);
+    if (home && sidecar) {
+      const currentOwner = this.opts.store ? matchesSidecarOwner(sidecar, this.opts.store.getWorkOrder(id)) : true;
+      const stopped = await signalSidecarWorker(home, sidecar, currentOwner ? 'SIGUSR1' : 'SIGTERM')
+        || (!currentOwner && await signalSidecarWorker(home, sidecar, 'SIGKILL'));
+      if (!stopped) throw new Error(busy);
     }
     if (job) await Promise.race([job.done.catch(() => {}), Bun.sleep(2500)]);
-    if (this.jobs.has(id) || this.liveSidecar(id)) throw new Error(busy);
+    if (this.jobs.has(id) || (home && getLiveSidecarWorker(home, id))) throw new Error(busy);
     return true;
   }
 

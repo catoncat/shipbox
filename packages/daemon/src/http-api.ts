@@ -6,7 +6,7 @@ import { ExecutionOwnershipError } from './work-order-transitions';
 import type { DeliveryPeople, FeedbackDiagnostics, FeedbackMessageRecord, FeedbackSummaryItem } from '@shipbox/core';
 import { Hono } from 'hono';
 import { compress } from 'hono/compress';
-import { DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath, resolveHomeDir } from './env';
+import { assertNotLiveStateInTest, DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveGlobalConfigPath, resolveHomeDir } from './env';
 import {
   HttpApiError, buildDetailShots, buildProofShots, countOrders, computeMetricsFromBatch, computeSingleWorkOrderHistory,
   accessGuard, assertRemotePolicyPatch, filterAndSortByBucket, isRemoteRequest, jsonWithEtag, loadBatchHistorySources, optBool, optString, optStringList, parseBucket, proxyBinary,
@@ -18,6 +18,7 @@ import { resolveWorkOrderProofsDir } from './proof-gate';
 import { InboxRejectedError, type InboxAdminClient } from './inbox-client';
 import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, resolveErrorFamily } from './error-families';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
+import { listConfiguredApps } from './repo';
 import { collectWorkOrderThreadIds, importCloudFeedback, syncUntrackedFeedback } from './work-order-state';
 import type { RunRequirementDigestResult } from './requirement-digest';
 import type { RunRequirementResearchResult } from './requirement-research';
@@ -346,7 +347,12 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       })) pending.add(wo.id);
     }
     const progress = deps.listWorkerProgress?.();
-    const configuredApps = Object.keys(deps.loadConfig().repoPaths ?? {}).sort();
+    const daemonConfig = deps.loadConfig();
+    const configuredApps = listConfiguredApps({
+      daemonConfig,
+      globalConfig: deps.homeDir ? loadDaemonGlobalConfig(false, deps.homeDir) : undefined,
+      homeDir: deps.homeDir,
+    });
     const counts = countOrders(orders.filter(wo => !pending.has(wo.id)), configuredApps, appId, progress);
     const scoped = appId ? orders.filter(w => w.appId === appId) : orders;
     const bucket = parseBucket(c.req.query('bucket'));
@@ -565,7 +571,11 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   const loadPricing = () => (deps.loadPricing ?? (() => loadDaemonGlobalConfig(false, deps.homeDir)))();
   const savePricing = (cfg: GlobalShipboxConfig) => {
     if (deps.savePricing) deps.savePricing(cfg);
-    else saveGlobalConfig(cfg, resolveGlobalConfigPath(deps.homeDir));
+    else {
+      const configPath = resolveGlobalConfigPath(deps.homeDir);
+      assertNotLiveStateInTest(configPath);
+      saveGlobalConfig(cfg, configPath);
+    }
   };
   const pricingSnapshot = (cfg: GlobalShipboxConfig) => ({
     models: cfg.models,

@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { assertNotLiveStateInTest } from './env';
 
 export function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -24,6 +25,7 @@ export function isProcessLockHeld(file: string) {
 export async function acquireProcessLock(
   file: string, wait: boolean, assertOwner?: () => void,
 ): Promise<(() => void) | null> {
+  assertNotLiveStateInTest(file);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const owner = `${process.pid}\n${crypto.randomUUID()}\n`;
   for (;;) {

@@ -14,4 +14,6 @@ for (const key of Object.keys(process.env)) {
   if (key.startsWith('SHIPBOX_')) delete process.env[key];
 }
 for (const key of AMBIENT_KEYS) delete process.env[key];
-process.env.SHIPBOX_TEST_GUARD_REAL_HOME = os.homedir();
+const guardHomes = new Set<string>([os.homedir()]);
+try { guardHomes.add(os.userInfo().homedir); } catch { /* ignore when uid has no passwd entry */ }
+process.env.SHIPBOX_TEST_GUARD_REAL_HOME = [...guardHomes].filter(Boolean).join(':');

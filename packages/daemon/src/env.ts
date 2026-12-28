@@ -1,4 +1,5 @@
 import type { DaemonLogger } from './types';
+import { existsSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type GlobalShipboxConfig, loadGlobalConfig } from '@shipbox/core';
@@ -30,23 +31,39 @@ export function buildSanitizedChildEnv(
   return childEnv as Record<string, string>;
 }
 
+function canonicalPath(targetPath: string): string {
+  let current = path.resolve(targetPath);
+  const tail: string[] = [];
+  while (!existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) return path.resolve(targetPath);
+    tail.push(path.basename(current));
+    current = parent;
+  }
+  try { current = realpathSync(current); } catch { /* fall back to lexical path */ }
+  return tail.length ? path.join(current, ...tail.reverse()) : current;
+}
+
 /** Fail closed if a test process attempts to open or mutate the real user's live Shipbox state. */
 export function assertNotLiveStateInTest(targetPath: string): void {
-  const realHome = process.env[TEST_LIVE_STATE_GUARD_ENV]?.trim();
-  if (!realHome || targetPath === ':memory:') return;
-  const resolvedTarget = path.resolve(targetPath);
-  const liveRoots = [
-    path.resolve(realHome, '.config', 'shipbox'),
-    path.resolve(realHome, '.local', 'state', 'shipbox', 'workers'),
-    path.resolve(realHome, '.local', 'state', 'shipbox', 'locks'),
-    path.resolve(realHome, '.local', 'state', 'shipbox', 'incidents'),
-    path.resolve(realHome, '.local', 'state', 'shipbox', 'self-heal-state.json'),
-  ];
-  for (const root of liveRoots) {
-    if (resolvedTarget === root || resolvedTarget.startsWith(root + path.sep)) {
-      throw new Error(
-        `Refusing to touch live Shipbox state (${resolvedTarget}) during tests; pass ':memory:' or an isolated temp homeDir.`,
-      );
+  const rawHomes = process.env[TEST_LIVE_STATE_GUARD_ENV]?.trim();
+  if (!rawHomes || targetPath === ':memory:') return;
+  const resolvedTarget = canonicalPath(targetPath);
+  const homes = rawHomes.split(path.delimiter).map(h => h.trim()).filter(Boolean);
+  for (const realHome of homes) {
+    const liveRoots = [
+      path.resolve(realHome, '.config', 'shipbox'),
+      path.resolve(realHome, '.local', 'state', 'shipbox', 'workers'),
+      path.resolve(realHome, '.local', 'state', 'shipbox', 'locks'),
+      path.resolve(realHome, '.local', 'state', 'shipbox', 'incidents'),
+      path.resolve(realHome, '.local', 'state', 'shipbox', 'self-heal-state.json'),
+    ].map(canonicalPath);
+    for (const root of liveRoots) {
+      if (resolvedTarget === root || resolvedTarget.startsWith(root + path.sep)) {
+        throw new Error(
+          `Refusing to touch live Shipbox state (${resolvedTarget}) during tests; pass ':memory:' or an isolated temp homeDir.`,
+        );
+      }
     }
   }
 }
@@ -81,8 +98,10 @@ export function resolveLegacyAgyCostPath(homeDir?: string): string {
 }
 
 export function loadDaemonGlobalConfig(writeIfMissing = false, homeDir?: string): GlobalShipboxConfig {
+  const configPath = resolveGlobalConfigPath(homeDir);
+  if (writeIfMissing) assertNotLiveStateInTest(configPath);
   return loadGlobalConfig({
-    configPath: resolveGlobalConfigPath(homeDir),
+    configPath,
     agyCostPath: resolveLegacyAgyCostPath(homeDir),
     writeIfMissing,
   });

@@ -11,7 +11,7 @@ import { formatLiveNotes } from './operator-notes';
 import { discoverInstalledSkills } from './skills';
 import type { DaemonLogger, WorkOrderRecord } from './types';
 import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
-import { createSidecarSpec, getLiveSidecarWorker, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
+import { createSidecarSpec, getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
 import { prepareWorkerPromptContext } from './worker-prompt';
 import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
 import {
@@ -266,8 +266,12 @@ export async function launchAndWatchDetachedSidecar(input: {
     const waiting = input.acquireSlot();
     if (waiting) await waiting;
     signal.throwIfAborted();
+    assertExecutionOwner(store, wo.id, wo.executionEpoch);
     const lingering = getLiveSidecarWorker(opts.homeDir, wo.id);
     if (lingering && lingering.runId !== wo.activeRunId) {
+      if (isSidecarPublishing(store, lingering)) {
+        throw new Error('旧后台 Worker 正在合入或部署中，已阻止并发启动');
+      }
       logger.warn('Stopping lingering sidecar before spawning replacement', {
         workOrderId: wo.id, pid: lingering.pid, staleRunId: lingering.runId, runId: wo.activeRunId,
       });

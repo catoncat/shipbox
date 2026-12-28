@@ -3,7 +3,6 @@ import path from 'node:path';
 import { assertNotLiveStateInTest, resolveHomeDir } from './env';
 import type { WorkerOptions } from './acp-worker-accounts';
 import { killProcessTree } from './exec';
-import { isPidAlive } from './process-lock';
 import type { DaemonStoreApi, WorkOrderRecord } from './types';
 import type { WorkerProgress } from './worker-runtime';
 
@@ -20,6 +19,8 @@ export interface SidecarWorkerRecord extends WorkerProgress {
   readonly runId: string;
   readonly pid: number;
   readonly guiSessionId?: string | null;
+  /** Expected substring in the process command line to guard against OS PID reuse. */
+  readonly processMatch?: string;
 }
 
 type Owner = Pick<SidecarWorkerRecord, 'workOrderId' | 'executionEpoch' | 'runId'>;
@@ -27,6 +28,32 @@ type Owner = Pick<SidecarWorkerRecord, 'workOrderId' | 'executionEpoch' | 'runId
 export function matchesSidecarOwner(record: Owner, wo: WorkOrderRecord | null): boolean {
   return !!wo?.activeRunId && record.workOrderId === wo.id && record.executionEpoch === wo.executionEpoch
     && record.runId === wo.activeRunId;
+}
+
+/** True while the sidecar is merging, deploying, or has already pushed/deployed. */
+export function isSidecarPublishing(store: DaemonStoreApi | undefined, record: Pick<SidecarWorkerRecord, 'phase' | 'runId'>): boolean {
+  if (record.phase === 'shipping') return true;
+  if (!store) return false;
+  const run = store.runs.get(record.runId);
+  const delivery = run ? store.deliveries.latest(run) : null;
+  return Boolean(delivery && (delivery.status === 'merging' || delivery.status === 'deploying' || delivery.pushed || delivery.deployed));
+}
+
+function isOwnedSidecarAlive(record: Pick<SidecarWorkerRecord, 'pid' | 'processMatch'>): boolean {
+  if (!Number.isInteger(record.pid) || record.pid <= 0) return false;
+  try {
+    process.kill(record.pid, 0);
+  } catch {
+    // Both ESRCH (gone) and EPERM (reused by another user) mean this PID is not our sidecar.
+    return false;
+  }
+  if (record.processMatch && process.platform !== 'win32') {
+    const res = Bun.spawnSync(['ps', '-p', String(record.pid), '-o', 'command='], { stdout: 'pipe', stderr: 'ignore' });
+    if (res.exitCode !== 0) return false;
+    const cmd = new TextDecoder().decode(res.stdout).trim();
+    if (!cmd || !cmd.includes(record.processMatch)) return false;
+  }
+  return true;
 }
 
 // Keep process-local hooks, clients and the store out of the serialized spec.
@@ -82,7 +109,7 @@ function parseSidecarRecord(file: string): SidecarWorkerRecord | null {
 function readLive(home: string, file: string, store?: DaemonStoreApi): SidecarWorkerRecord | null {
   const record = parseSidecarRecord(file);
   if (!record) return null;
-  if (!isPidAlive(record.pid)) {
+  if (!isOwnedSidecarAlive(record)) {
     removeSidecarWorkerRecord(home, record.workOrderId, record.pid, record.runId);
     return null;
   }
@@ -158,7 +185,7 @@ export function spawnDetachedWorkerSidecar(spec: WorkerSidecarSpec) {
     child.unref();
     const startedAt = new Date().toISOString();
     writeSidecarWorkerRecord(homeDir, {
-      workOrderId, executionEpoch, runId, pid: child.pid, startedAt, updatedAt: startedAt,
+      workOrderId, executionEpoch, runId, pid: child.pid, processMatch: 'worker-run', startedAt, updatedAt: startedAt,
       ...(spec.guiSessionId ? { guiSessionId: spec.guiSessionId } : {}),
       phase: 'starting_acp', accountSlot: null, model: workerModel,
       lastActivity: '独立 Worker 进程启动中…',

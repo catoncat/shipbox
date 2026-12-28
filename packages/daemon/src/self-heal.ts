@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { errMsg, resolveHomeDir } from './env';
+import { assertNotLiveStateInTest, errMsg, resolveHomeDir } from './env';
 import { defaultExecCmd } from './exec';
 import { QUOTA_ERR_RE, QuotaExhaustedError } from './execution';
 import { normalizeRunnerModel } from './policy';
@@ -138,6 +138,7 @@ function writeIncidentBrief(
   homeDir: string, incident: SelfHealIncident, repo: string, port: number, now: number, blockedOrders?: string[],
 ) {
   const dir = path.join(healStateDir(homeDir), 'incidents');
+  assertNotLiveStateInTest(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const { error, detail, ...info } = incident;
   const slug = (info.workOrderId || info.appId || 'daemon').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);

@@ -13,7 +13,8 @@ import { configureSplitLimits } from './work-order-split';
 import { ShipboxSelfHealer } from './self-heal';
 import { DaemonStore } from './store';
 import type { DaemonLogger, SelfHealIncident, WorkOrderRecord } from './types';
-import { getLiveSidecarWorker, listLiveSidecarWorkers, matchesSidecarOwner, removeSidecarWorkerRecord, resolveSidecarWorkersDir, writeSidecarWorkerRecord, type WorkerSidecarSpec } from './worker-sidecar';
+import { ExecutionOwnershipError } from './work-order-transitions';
+import { getLiveSidecarWorker, isSidecarPublishing, listLiveSidecarWorkers, matchesSidecarOwner, removeSidecarWorkerRecord, resolveSidecarWorkersDir, writeSidecarWorkerRecord, type WorkerSidecarSpec } from './worker-sidecar';
 
 // One sidecar per order: publish the selection before a sibling reads the load.
 export function shareSidecarLoad(
@@ -101,12 +102,20 @@ async function runSidecar(spec: WorkerSidecarSpec, wo: WorkOrderRecord, store: D
   const progress = new WorkerProgressTracker(workOrderId, spec.workerModel);
   let last = progress.current;
   const syncProgress = () => {
+    if (controller.signal.aborted) return;
     const snapshot = progress.current;
+    if (!matchesSidecarOwner(spec, store.getWorkOrder(workOrderId))) {
+      if (!isSidecarPublishing(store, { phase: snapshot?.phase ?? 'starting_acp', runId })) {
+        logger.warn('Detached worker lost ownership; aborting run', { workOrderId, pid: process.pid, runId });
+        controller.abort(new ExecutionOwnershipError(workOrderId, executionEpoch));
+      }
+      return;
+    }
     if (!snapshot || snapshot === last) return;
     store.atomic(() => {
       if (getLiveSidecarWorker(homeDir, workOrderId, store)?.pid !== process.pid) return;
       writeSidecarWorkerRecord(homeDir, {
-        ...snapshot, executionEpoch, runId, pid: process.pid,
+        ...snapshot, executionEpoch, runId, pid: process.pid, processMatch: 'worker-run',
         ...(spec.guiSessionId ? { guiSessionId: spec.guiSessionId } : {}),
       });
       last = snapshot;

@@ -108,7 +108,7 @@ An order that already has an automatic step takes that step now, and it counts l
 | **Resuming orders that stopped for another reason** | The whole error is compared. When the texts differ, the orders stay apart. Two causes with identical text still end up together |
 | **Publishing twice** | An unknown deployment is never repeated by a joint request. Without a check command the order is left out, with one it keeps its schedule |
 | **Publishing where that is not allowed** | With `allowAutoShip` off, a joint request only starts workers |
-| **Overriding a person** | Orders with edits made after the last run and orders whose change was reverted are left out, and the response says why. Any later action on an order withdraws the request for it |
+| **Overriding a person** | Orders with edits made after the last run and orders whose change was reverted are left out, and the response says why. Once detected, automatic recovery stops checking those orders until a new run starts or the daemon restarts. Any later action on an order withdraws the request for it |
 | **Crowding out new work** | A step still needs a free worker and an empty queue |
 | **An old request acting much later** | It expires after 24 hours |
 

@@ -45,3 +45,20 @@ export function resolveRepoRootForApp(appId: string, opts: {
   }
   return existingDirectory(opts.store?.getOrchestrator(appId)?.repoRoot, home);
 }
+
+/** App ids with a resolvable local repository in daemon.json repoPaths or config.json projects. */
+export function listConfiguredApps(opts: {
+  readonly globalConfig?: GlobalShipboxConfig;
+  readonly daemonConfig: DaemonLocalConfig;
+  readonly homeDir?: string;
+}): string[] {
+  const candidates = new Set<string>(Object.keys(opts.daemonConfig.repoPaths ?? {}));
+  for (const [key, preset] of Object.entries(opts.globalConfig?.projects ?? {})) {
+    const id = (preset.appId?.trim() || key).trim();
+    if (id) candidates.add(id);
+  }
+  if (!opts.globalConfig) return [...candidates].sort();
+  return [...candidates]
+    .filter(appId => Boolean(resolveRepoRootForApp(appId, { globalConfig: opts.globalConfig!, daemonConfig: opts.daemonConfig, homeDir: opts.homeDir })))
+    .sort();
+}

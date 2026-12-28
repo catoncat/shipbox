@@ -39,7 +39,7 @@ export function railOf(o: Order): Stage[] {
   const at: Stage = o.state === 'run' || o.state === 'hand' ? 'now' : o.state === 'heal' || o.state === 'stuck' ? 'fail' : 'todo'
   const done = o.state === 'done'
   return stages.map((_, i) => {
-    if (i === 1 && o.stage !== 1) return 'skip'
+    if (i === 1 && o.stage !== 1) return o.verified ? 'done' : 'skip'
     if (done) return shipped(o) || i < o.stage ? 'done' : 'skip'
     return i < o.stage ? 'done' : i === o.stage ? at : 'todo'
   })

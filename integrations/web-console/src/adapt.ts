@@ -127,7 +127,7 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   return held(i.triageRoute === 'needs_human' ? 'owner' : 'fix');
 }
 
-const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.recovery?.state, i.recovery?.action].join('|');
+const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.recovery?.state, i.recovery?.action].join('|');
 
 export function toOrder(i: InboxItem, fault?: Fault): Order {
   const { state, label, now = '', gate, note } = standing(i, fault);
@@ -139,7 +139,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   const workSec = i.metrics?.firstDispatchedAt && i.metrics.activeWorkSec != null ? i.metrics.activeWorkSec : undefined;
   const leadSec = i.metrics?.totalLeadSec ?? undefined;
   return {
-    id: i.workOrderId, title, ...(title !== i.title ? { rawTitle: i.title } : {}), app: i.appId, source, person: i.author ?? i.contributors[0], stage: stageAt[i.stage],
+    id: i.workOrderId, title, ...(title !== i.title ? { rawTitle: i.title } : {}), app: i.appId, source, person: i.author ?? i.contributors[0], stage: stageAt[i.stage], verified: i.verified,
     state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, advised: gate === 'owner' && i.nextStep?.kind === 'owner', note: note || undefined,
     at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt, reportedAt, workSec, leadSec,
     round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,

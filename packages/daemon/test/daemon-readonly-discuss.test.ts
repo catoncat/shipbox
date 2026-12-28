@@ -2,6 +2,9 @@ import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { discussWorkOrder, getPendingDiscussion, isDiscussionActive, runReadOnlyInvestigation } from '../src/investigate';
+import { isOutage } from '../src/intake-check-plan';
+import { runReadOnlyAgent } from '../src/readonly-agent';
+import { errorIssueCode } from '../src/work-order-eligibility';
 import { DEFAULT_DISPATCH_POLICY, selectInvestigateModel } from '../src/policy';
 import { projectIndex } from '../src/project-evidence';
 import { startReadOnlyRepoMcp, verifyFileCitations } from '../src/repo-readonly-mcp';
@@ -257,4 +260,60 @@ test('parseTailscaleServeUrl resolves matching local port without hardcoding hos
   expect(parseTailscaleServeUrl(sample, 6000)).toBeNull();
   expect(parseTailscaleServeUrl(sample, 9999)).toBeNull();
   expect(parseTailscaleServeUrl('not-json', 4195)).toBeNull();
+});
+
+test('runReadOnlyAgent wires repo_ro MCP for agy-acp and does not misclassify empty/cancelled replies as provider outages', async () => {
+  const repo = makeRepo();
+  const homeDir = harness.makeTempDir('ro-agent-home-');
+  const acp = mockAcp(async turn => {
+    turn.sendUpdate('{"verdict":"confirmed"}');
+    return {};
+  });
+  const reply = await runReadOnlyAgent({
+    runner: 'agy-acp',
+    model: 'gemini-4-neon-medium',
+    appId: 'app',
+    cwd: repo,
+    homeDir,
+    agyBin: 'agy',
+    blocks: [{ type: 'text', text: 'check this' }],
+    systemPrompt: 'check rules',
+    timeoutMs: 10_000,
+    idleTimeoutMs: 5_000,
+    spawnImpl: acp.spawnImpl,
+    executionResolver: async () => ({
+      source: 'default', model: 'gemini-4-neon-medium', bin: 'agy', env: {}, slot: 1, exhausted: false,
+    }),
+  });
+  expect(reply.text).toBe('{"verdict":"confirmed"}');
+  const newSession = acp.frames.find(f => f.method === 'session/new') as any;
+  expect(newSession.params.mcpServers).toHaveLength(1);
+  expect(newSession.params.mcpServers[0].name).toBe('repo_ro');
+  expect(newSession.params._meta.antigravity.systemPrompt.append).toContain('repo_ro');
+
+  const cancelledAcp = mockAcp(async () => ({ text: '', stopReason: 'cancelled' } as any));
+  let caught: Error | null = null;
+  try {
+    await runReadOnlyAgent({
+      runner: 'agy-acp',
+      model: 'gemini-4-neon-medium',
+      appId: 'app',
+      cwd: repo,
+      homeDir,
+      agyBin: 'agy',
+      blocks: [{ type: 'text', text: 'check this' }],
+      systemPrompt: 'check rules',
+      timeoutMs: 10_000,
+      idleTimeoutMs: 5_000,
+      spawnImpl: cancelledAcp.spawnImpl,
+      executionResolver: async () => ({
+        source: 'default', model: 'gemini-4-neon-medium', bin: 'agy', env: {}, slot: 1, exhausted: false,
+      }),
+    });
+  } catch (err) {
+    caught = err as Error;
+  }
+  expect(caught?.message).toContain('turn cancelled (empty reply)');
+  expect(errorIssueCode(caught!.message)).toBe('failed');
+  expect(isOutage(caught!.message)).toBe(false);
 });

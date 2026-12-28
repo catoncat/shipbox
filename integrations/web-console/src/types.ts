@@ -23,6 +23,8 @@ export interface Order {
   person?: string;
   /** 停在七个环节里的哪一个，从 0 数起。 */
   stage: number;
+  /** 是否已完成过核实。 */
+  verified?: boolean;
   state: State;
   label: string;
   resolution?: ResolutionKind | null;

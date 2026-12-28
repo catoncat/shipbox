@@ -253,6 +253,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
       const workOrder = serializeWorkOrder(
         wo, cloud, live ?? null, metrics, history.runs.get(wo.id), history.deliveries.get(wo.id), workOrderActions(actions, wo), recoveryOf(wo), deps.homeDir,
+        history.events.get(wo.id)?.some(e => e.kind === 'check_completed') ?? false,
       );
       return { workOrder, cloud, metrics };
     });
@@ -423,6 +424,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({
       ok: true, workOrder: serializeWorkOrder(
         wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deps.store.deliveries.list(wo.id), available, recoveryOf(wo), deps.homeDir,
+        deps.store.listWorkOrderEvents(wo.id).some(e => e.kind === 'check_completed'),
       ),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),

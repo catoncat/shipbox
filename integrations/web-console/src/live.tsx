@@ -1,10 +1,10 @@
 import { createMemo, createSignal, For, Loading, Show } from 'solid-js'
 import { going, shipped, until, useConsole } from './state'
-import { accept, gates, stages } from './words'
+import { accept, gates, sourceIcon, stages } from './words'
 import * as api from './api'
 import { Board } from './shell'
 import { Beads, Table } from './table'
-import type { Fault, Gate, Lead } from './types'
+import type { Fault, Gate, Lead, Source } from './types'
 import { Icon } from './ui'
 import { tr } from './lang'
 
@@ -86,17 +86,27 @@ function Trouble(props: { fault: Fault; on: boolean; onPick: () => void }) {
   )
 }
 
+const allSources: Source[] = ['反馈', '报错', '线索', '需求', '拆分']
+const coreSources = new Set<Source>(['反馈', '报错'])
+
 function Now() {
   const c = useConsole()
   const [filter, setFilter] = createSignal<Filter>()
+  const [source, setSource] = createSignal<Source | ''>('')
   const toggle = (next: Filter) => setFilter((f) => (JSON.stringify(f) === JSON.stringify(next) ? undefined : next))
   const stage = () => { const f = filter(); return f && 'stage' in f ? f.stage : undefined }
   const fault = () => { const f = filter(); const id = f && 'fault' in f ? f.fault : undefined; return c.faults().find((x) => x.id === id) }
   const gate = () => { const f = filter(); return f && 'gate' in f ? f.gate : undefined }
   const asks = createMemo(() => c.sorted(c.inApp().filter((o) => o.gate === 'owner')))
   const held = createMemo(() => (Object.keys(gates) as Gate[]).filter((id) => id !== 'owner').map((id) => ({ id, apps: c.inApp().filter((o) => o.gate === id).map((o) => o.app) })).filter((g) => g.apps.length))
-  const list = createMemo(() => c.sorted(c.inApp().filter((o) => going(o)
+  const baseList = createMemo(() => c.sorted(c.inApp().filter((o) => going(o)
     && (stage() === undefined || (o.stage === stage() && !o.split)) && (!fault() || o.fault === fault()!.id) && (!gate() || o.gate === gate()))))
+  const sourceCount = (s: Source | '') => baseList().filter((o) => !o.split && (!s || o.source === s)).length
+  const visibleSources = createMemo(() => allSources.filter((s) => coreSources.has(s) || sourceCount(s) > 0 || source() === s))
+  const list = createMemo(() => {
+    const s = source()
+    return s ? baseList().filter((o) => o.source === s) : baseList()
+  })
   const title = () => (fault() ? fault()!.title : gate() ? gates[gate()!].label : stage() !== undefined ? stages[stage()!] : tr`进行中`)
   return (
     <div class="now-page">
@@ -135,8 +145,16 @@ function Now() {
         </section>
       </Show>
       <Loading><Unopened /></Loading>
-      <Show when={list().length || filter()}><section>
-        <h2>{title()}<Show when={filter()} fallback={<span>{tr`${list().filter((o) => !o.split).length} 个工单`}</span>}><button type="button" class="more" onClick={() => setFilter(undefined)}>{tr`显示全部`}</button></Show></h2>
+      <Show when={baseList().length || filter() || source()}><section>
+        <h2>{title()}<Show when={filter() || source()} fallback={<span>{tr`${list().filter((o) => !o.split).length} 个工单`}</span>}><button type="button" class="more" onClick={() => { setFilter(undefined); setSource('') }}>{tr`显示全部`}</button></Show></h2>
+        <Show when={baseList().length || source()}>
+          <div class="buckets source-tabs" role="group" aria-label={tr`来源`}>
+            <button type="button" aria-pressed={source() === '' ? 'true' : 'false'} onClick={() => setSource('')}>{tr`全部`}<small>{sourceCount('')}</small></button>
+            <For each={visibleSources()}>
+              {(s) => <button type="button" aria-pressed={source() === s ? 'true' : 'false'} onClick={() => setSource(s)}><Icon name={sourceIcon[s]} size={14} />{tr(s)}<small>{sourceCount(s)}</small></button>}
+            </For>
+          </div>
+        </Show>
         <Show when={list().length} fallback={<p class="none">{tr`暂无工单`}</p>}><Table orders={list()} /></Show>
       </section></Show>
     </div>

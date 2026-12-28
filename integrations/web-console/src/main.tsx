@@ -1,5 +1,6 @@
 import { createEffect, Match, Switch } from 'solid-js'
 import { render } from '@solidjs/web'
+import './viewport'
 import './style.css'
 import { DetailPane } from './detail'
 import { FlowPage } from './flow'
@@ -21,6 +22,7 @@ function App() {
     else root.dataset.look = look
     tintBar()
   })
+  createEffect(() => c.desktopView(), () => { tintBar() })
   // Shipbox 更新时会断开一下，连上就马上看有没有新版本。
   createEffect(() => c.offline(), (reason) => { if (!reason) void checkUpdate() })
   // 装成应用后，图标上显示等你回答的需求数。

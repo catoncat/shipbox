@@ -3,7 +3,7 @@
 export const en = {
   // 外壳
   已复制远程链接: 'Remote link copied', '复制失败，请重试': 'Could not copy. Try again', 未连接: 'Not connected', 等待重启: 'Restart pending', 收件箱: 'Inbox', 已连接: 'Connected',
-  远程链接: 'Remote link', 外观: 'Appearance', 跟随系统: 'System', 浅色: 'Light', 深色: 'Dark', 语言: 'Language', 金额: 'Currency', 安装应用: 'Install app',
+  远程链接: 'Remote link', 外观: 'Appearance', 跟随系统: 'System', 浅色: 'Light', 深色: 'Dark', 语言: 'Language', 金额: 'Currency', 桌面视图: 'Desktop view', 安装应用: 'Install app',
   当前任务完成后重启: 'Restarts when current work ends', '重启 Shipbox': 'Restart Shipbox', 当前任务完成后执行: 'After current work ends', 选择项目: 'Choose a project', 全部项目: 'All projects',
   项目: 'Project', 设置: 'Settings', 反馈: 'Feedback', 标注当前页: 'Mark up this page', 反馈记录: 'Feedback history', 新建: 'New', 类型: 'Type', 工单: 'Order', 需求: 'Requirement',
   '进入需求池，确认后开始开发': 'Goes to the backlog and starts once confirmed', 'AI 分诊后按流程设置处理': 'AI triages it, then the flow settings apply', 内容: 'Details',

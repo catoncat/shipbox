@@ -6,7 +6,7 @@ import { applyUpdate, update } from './pwa'
 import { feedbackAvailable, openFeedback } from './feedback'
 import { places, useConsole, type Look } from './state'
 import type { Place } from './types'
-import { BrandMark, copyText, Icon, Menu, Segments } from './ui'
+import { BrandMark, copyText, Icon, Menu, Segments, Switch } from './ui'
 import { tr, choose, lang, currency, type Currency, type Lang } from './lang'
 
 const shortRemote = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/console\/?$/, '')
@@ -66,6 +66,12 @@ export function Settings() {
             <span>{tr`金额`}</span>
             <Segments<Currency> label={tr`金额`} value={currency} options={[['cny', '¥ CNY'], ['usd', '$ USD']]} onPick={(to) => choose('currency', to)} />
           </div>
+          <Show when={c.desktopView() || c.narrow()}>
+            <div class="set-row">
+              <span>{tr`桌面视图`}</span>
+              <Switch label={tr`桌面视图`} on={c.desktopView()} onFlip={c.setDesktopView} />
+            </div>
+          </Show>
         </div>
         <div class="set-card">
           <Show when={c.installer()}>

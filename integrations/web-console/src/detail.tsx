@@ -11,6 +11,7 @@ import { Story } from './story'
 import type { Child, Detail, Live, Order, Part, Stage } from './types'
 import { agentLocator, copyText, Guard, Icon, Long, Menu, onSwitch, TerminalCommand } from './ui'
 import { tr } from './lang'
+import { isPhoneLayout } from './viewport'
 
 const stageName: Record<Stage, string> = { done: tr`完成`, now: tr`进行中#这一轮`, fail: tr`异常`, todo: tr`未开始`, skip: tr`跳过` }
 const Rail = (props: { at: Stage[] }) => (
@@ -411,7 +412,7 @@ export function DetailPane() {
                 onClick={(e) => { if ((e.target as Element).closest('summary, .more')) follow = false }}>
                 <div ref={(el) => sizes.observe(el)}><Loading on={c.currentId()} fallback={<div class="empty slow">{tr`加载中`}</div>}><Body order={order()} /></Loading></div>
               </div>
-              <footer><Show when={away()}><button type="button" class="latest" onClick={scrollBottom}>{tr`回到最新`}</button></Show><Composer order={order()} onAsk={scrollBottom} onFocus={() => { if (matchMedia('(width < 44rem)').matches) setTopOpen(false) }} /></footer>
+              <footer><Show when={away()}><button type="button" class="latest" onClick={scrollBottom}>{tr`回到最新`}</button></Show><Composer order={order()} onAsk={scrollBottom} onFocus={() => { if (isPhoneLayout()) setTopOpen(false) }} /></footer>
             </>
           )}
         </Show>

@@ -6,6 +6,7 @@ import { play } from './sound'
 import { stages, verbs, views } from './words'
 import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Place, Rules, Snapshot, Stage, State, Tone } from './types'
 import { tr, money } from './lang'
+import { desktopView, isPhoneLayout, narrow, setDesktopView } from './viewport'
 
 export const places: { id: Place; name: string; icon: string }[] = [
   { id: 'live', name: tr`概览`, icon: 'activity' },
@@ -84,7 +85,6 @@ export function clock(at: number) {
 
 interface Notice { text: string; fail?: boolean; follow?: string; busy?: boolean }
 interface Read<T> { item?: T; error?: string }
-const phone = matchMedia('(width < 44rem)')
 const urgency: State[] = ['run', 'hand', 'queue', 'stuck', 'heal', 'held', 'reply', 'later', 'done']
 const slow = new Set<WorkOrderAction>(['digest', 'triage', 'ship'])
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : tr`操作失败，请重试`)
@@ -280,7 +280,7 @@ function createConsole() {
     if (untrack(place) !== 'flow') visit('flow')
     if (new Set(of).size === 1 && of[0] !== untrack(app)) { chosen ??= untrack(app); setApp(of[0]!) }
     setNode(id)
-    if (phone.matches) setNodeOpen(true)
+    if (isPhoneLayout()) setNodeOpen(true)
   }
 
   onSettled(() => {
@@ -312,7 +312,7 @@ function createConsole() {
     place, visit, app, setApp: pickApp, apps: () => board.apps, configuredApps: () => board.configuredApps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.orders.filter((o) => o.gate === 'owner').length, need, needOpen, start, create, leads, review,
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
     open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
-    busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now, installer,
+    busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }
 }

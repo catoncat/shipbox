@@ -15,7 +15,8 @@ import {
 } from './feedback-media';
 import type { InboxAdminClient } from './inbox-client';
 import type { FeedbackDetail } from './triage-prompt';
-import type { AgentRunnerKind, DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
+import type { AgentRunnerKind, DaemonLogger, DaemonStoreApi, OwnerLanguage, WorkOrderRecord } from './types';
+import { languageRule } from './worker-protocol';
 import { updateWorkOrderMetadata } from './work-order-transitions';
 
 const RESEARCH_TIMEOUT_MS = 8 * 60_000;
@@ -54,6 +55,7 @@ export interface RunRequirementResearchOptions {
   readonly executionResolver?: ExecutionResolverFn | null;
   readonly runnerCommand?: string | null;
   readonly focusPrompt?: string | null;
+  readonly language?: OwnerLanguage;
   readonly includeScreenshot?: boolean;
   readonly logger?: DaemonLogger;
   readonly nowIso?: string;
@@ -72,7 +74,7 @@ export interface RunRequirementResearchResult {
 const RESEARCH_INSTRUCTIONS = [
   '你是 Shipbox 需求预研协作者（STRICT READ-ONLY）。',
   '硬约束：严禁修改任何文件、严禁创建分支或提交、严禁写入数据库、严禁部署或给提报人发消息；仅做只读代码/数据结构/附件核实，15 轮内收敛。',
-  '请输出结构化中文 Markdown《需求预研与方案草稿》，严格包含以下 4 节：',
+  '请输出结构化 Markdown，严格包含以下 4 节，标题和正文都用给负责人看的语言：',
   '## 现状与核实',
   '- 基于仓库真实文件、字段或附件核对事实，标明关键文件路径或字段；未验证项如实注明，不推测。',
   '## 可行方案对比',
@@ -88,9 +90,11 @@ export function buildRequirementResearchPrompt(
   feedback: FeedbackDetail | null,
   notes: readonly Pick<OperatorNote, 'body' | 'createdAt' | 'files'>[],
   focusPrompt?: string | null,
+  language: OwnerLanguage = 'auto',
 ): string {
   const lines = [
     RESEARCH_INSTRUCTIONS,
+    languageRule(language),
     '',
     `工单：${wo.id} | 应用：${wo.appId} | 状态：${wo.status} | 标题：${wo.title}`,
     wo.triageSummary ? `已有摘要：${wo.triageSummary}` : '',
@@ -129,7 +133,7 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
     ? opts.feedback
     : (inbox ? await inbox.getFeedback(threadId).catch(() => null) : null);
   const notes = store.operatorNotes.list(wo.id);
-  const promptText = buildRequirementResearchPrompt(wo, feedback, notes, opts.focusPrompt);
+  const promptText = buildRequirementResearchPrompt(wo, feedback, notes, opts.focusPrompt, opts.language);
   const media = opts.includeScreenshot !== false && feedback && inbox
     ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger).catch(() => null)
     : null;

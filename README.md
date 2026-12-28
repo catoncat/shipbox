@@ -8,7 +8,7 @@ Someone marks a problem on your web page. You or a coding agent fix it, and the 
 | --- | --- |
 | ![A person draws a red box around the Amount column of an orders page, types a note and can send it.](docs/images/widget-report.webp) | ![The same page later. The report is marked resolved and the reply sits under the original screenshot.](docs/images/widget-reply.webp) |
 
-If you let Shipbox start the agent, the web console shows what each one is doing, what stopped and what needs your decision. The console is in Chinese for now.
+If you let Shipbox start the agent, the web console shows what each one is doing, what stopped and what needs your decision. The console is in English and Chinese, and shows costs in US dollars or yuan.
 
 ![The web console. A line of stages from received to live, two orders waiting for a model quota that Shipbox will retry, two orders waiting for the owner, and a table with the status and cost of each order.](docs/images/web-console.webp)
 

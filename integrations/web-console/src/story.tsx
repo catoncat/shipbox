@@ -4,6 +4,7 @@ import { about, clock, money, span } from './state'
 import { Markdown } from './markdown'
 import type { Delivery, Entry, SayChannel, SayFrom } from './types'
 import { Icon } from './ui'
+import { tr } from './lang'
 
 type Of<K extends Entry['kind']> = Extract<Entry, { kind: K }>
 
@@ -21,16 +22,16 @@ function Round(props: { entry: Of<'round'>; open: boolean }) {
     <details class="round-card" open={props.open}>
       <summary>
         <i class={['dot', e().tone]} />
-        <strong>第 {e().n} 轮<span>{e().trigger}</span></strong>
+        <strong>{tr`第 ${e().n} 轮`}<span>{e().trigger}</span></strong>
         <em class={e().tone}>{e().outcome}</em>
-        <small>{[e().sec && span(e().sec!), e().cost !== undefined && about(e().cost!), e().billed !== undefined && `Amp 实扣 $${e().billed!.toFixed(2)}`, e().unknownCost && '费用未记录'].filter(Boolean).join(' · ')}</small>
+        <small>{[e().sec && span(e().sec!), e().cost !== undefined && about(e().cost!), e().billed !== undefined && tr`Amp 实扣 $${e().billed!.toFixed(2)}`, e().unknownCost && tr`费用未记录`].filter(Boolean).join(' · ')}</small>
         <Icon name="down" size={15} />
       </summary>
       <div>
         <Show when={e().note}><p>{e().note}</p></Show>
         <Show when={e().error}><code class="error">{e().error}</code></Show>
         <Show when={e().deliveries.length}><ul class="tries"><For each={e().deliveries} keyed={(d) => d.sha}>{(d) => <Try d={d()} />}</For></ul></Show>
-        <small>{[`${clock(e().at)} 开始`, e().model].filter(Boolean).join(' · ')}</small>
+        <small>{[tr`${clock(e().at)} 开始`, e().model].filter(Boolean).join(' · ')}</small>
       </div>
     </details>
   )
@@ -39,23 +40,23 @@ function Round(props: { entry: Of<'round'>; open: boolean }) {
 /** 分诊是 AI 写给 AI 的记录，默认收起。 */
 const Judge = (props: { entry: Of<'judge'> }) => (
   <details class="round-card">
-    <summary><i class="dot quiet" /><strong>分诊</strong><small>{props.entry.cost ? money(props.entry.cost) : ''}</small><Icon name="down" size={15} /></summary>
+    <summary><i class="dot quiet" /><strong>{tr`分诊`}</strong><small>{props.entry.cost ? money(props.entry.cost) : ''}</small><Icon name="down" size={15} /></summary>
     <div class="judge">
       <p>{props.entry.text}</p>
-      <Show when={props.entry.accept.length}><h3>验收标准</h3><ul><For each={props.entry.accept}>{(line) => <li><Icon name="check" size={13} />{line}</li>}</For></ul></Show>
+      <Show when={props.entry.accept.length}><h3>{tr`验收标准`}</h3><ul><For each={props.entry.accept}>{(line) => <li><Icon name="check" size={13} />{line}</li>}</For></ul></Show>
       <small>{props.entry.model}</small>
     </div>
   </details>
 )
 
-const speaker = (from: SayFrom, name: string) => from === 'owner' ? '负责人' : from === 'ai' ? 'AI' : name;
+const speaker = (from: SayFrom, name: string) => from === 'owner' ? tr`负责人` : from === 'ai' ? 'AI' : name;
 const channelName = (from: SayFrom, channel: SayChannel) =>
-  from === 'reporter' ? '提交人'
-    : channel === 'report' ? '新建内容 · 仅负责人可见'
-    : channel === 'thread' ? (from === 'shipbox' ? '自动回复提交人' : '回复提交人')
-      : channel === 'note' ? '补充说明 · 仅负责人可见'
-        : channel === 'discuss' ? '问 AI · 仅负责人可见'
-          : '仅负责人可见';
+  from === 'reporter' ? tr`提交人`
+    : channel === 'report' ? tr`新建内容 · 仅负责人可见`
+    : channel === 'thread' ? (from === 'shipbox' ? tr`自动回复提交人` : tr`回复提交人`)
+      : channel === 'note' ? tr`补充说明 · 仅负责人可见`
+        : channel === 'discuss' ? tr`问 AI · 仅负责人可见`
+          : tr`仅负责人可见`;
 
 export const Files = (props: { names?: string[] }) => <For each={props.names ?? []} keyed={false}>{(f) => <span class="file"><Icon name="file" size={14} />{f()}</span>}</For>
 
@@ -83,7 +84,7 @@ export function Discuss(props: { entry: { at: number; question: string; files?: 
   const meta = () => [e().cost !== undefined && about(e().cost!), e().model].filter(Boolean).join(' · ')
   return (
     <div class="discuss">
-      <Message from="owner" channel="discuss" name="负责人" at={e().at} files={e().files}><p>{e().question}</p></Message>
+      <Message from="owner" channel="discuss" name={tr`负责人`} at={e().at} files={e().files}><p>{e().question}</p></Message>
       <Message from="ai" channel="answer" name="AI">
         <Markdown text={e().answer} />
         <Show when={meta()}><small>{meta()}</small></Show>
@@ -94,11 +95,11 @@ export function Discuss(props: { entry: { at: number; question: string; files?: 
 
 export const PendingDiscuss = (props: { question: string; files?: string[]; at: number }) => (
   <div class="discuss">
-    <Message from="owner" channel="discuss" name="负责人" at={props.at} files={props.files}><p>{props.question}</p></Message>
+    <Message from="owner" channel="discuss" name={tr`负责人`} at={props.at} files={props.files}><p>{props.question}</p></Message>
     <Message from="ai" channel="answer" name="AI">
       <div class="thinking" role="status">
         <i class="spin" />
-        <span>AI 正在查看代码</span>
+        <span>{tr`AI 正在查看代码`}</span>
       </div>
     </Message>
   </div>
@@ -109,7 +110,7 @@ export function Story(props: { entries: Entry[]; pending?: { question: string; f
   const last = () => props.entries.findLastIndex((e) => e.kind === 'round')
   return (
     <section class="talk">
-      <h2>处理记录</h2>
+      <h2>{tr`处理记录`}</h2>
       <For each={props.entries} keyed={false}>
         {(e, i) => (
           <>

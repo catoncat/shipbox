@@ -5,6 +5,7 @@ import {
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Need, NeedDetail, Order, Part, Shot, Source, Stage, State, Tone } from './types';
 import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, stageAt, triggers } from './words';
+import { authorName, fromDaemon, tr } from './lang';
 
 /** GET /api/work-orders/:id 里用到的部分。 */
 export interface OrderResponse {
@@ -22,11 +23,11 @@ export interface OrderResponse {
 }
 
 const ms = (iso: string | null | undefined) => (iso && Date.parse(iso)) || 0;
-const text = (s: string | null | undefined) => s?.replace(/\s+/g, ' ').trim() ?? '';
+const text = (s: string | null | undefined) => fromDaemon(s?.replace(/\s+/g, ' ').trim() ?? '');
 /** 执行器加在前面的外壳不说明原因。 */
 const reason = (s: string | null | undefined) => text(s).replace(/^Runner '[^']+' failed \(\d+\): /, '');
 /** AI 写的原文：去掉来源前缀、证据编号和本机文件链接。只放在详情里，不放进列表和标题。 */
-const original = (s: string | null | undefined) => (s ?? '').replace(/^\s*\[[^\]\n]{2,8}\]\s*/, '').replace(/(?:\[\d+\])+/g, '').replace(/\[([^\]]+)\]\(file:[^)]*\)/g, '$1').trim();
+const original = (s: string | null | undefined) => fromDaemon((s ?? '').replace(/^\s*\[[^\]\n]{2,8}\]\s*/, '').replace(/(?:\[\d+\])+/g, '').replace(/\[([^\]]+)\]\(file:[^)]*\)/g, '$1').trim());
 /** 只有写给提交人看的那段才算处理结果，其余是工作记录。 */
 const resultOf = (s: string | null | undefined) => /USER_SUMMARY|更新说明|用户说明/.test(s ?? '') ? text(extractConciseResolution(s)) : '';
 const spent = (i: Pick<InboxItem, 'triageCostCny' | 'workerCostCny'>) => i.triageCostCny == null && i.workerCostCny == null ? undefined : (i.triageCostCny ?? 0) + (i.workerCostCny ?? 0);
@@ -59,37 +60,37 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
     const summary = resultOf(i.workerSummary);
     const cloudNote = original(i.cloudResolutionNote?.replace(/^已上线[:：]\s*/, ''));
     const fallbackNow = i.resolutionKind === 'deployed'
-      ? (!i.metrics.firstDispatchedAt ? '外部上线，已确认版本' : '')
-      : i.resolutionKind === 'merged_only' ? '已合并，未确认上线'
-      : i.resolutionKind === 'answered_no_code' ? '无需改代码'
-      : i.resolutionKind === 'cloud_resolved' ? '外部已结单，未确认上线'
-      : i.resolutionKind === 'manual_closed' ? '人工已结单，未确认上线'
-      : '早期记录，无上线核验';
+      ? (!i.metrics.firstDispatchedAt ? tr`外部上线，已确认版本` : '')
+      : i.resolutionKind === 'merged_only' ? tr`已合并，未确认上线`
+      : i.resolutionKind === 'answered_no_code' ? tr`无需改代码`
+      : i.resolutionKind === 'cloud_resolved' ? tr`外部已结单，未确认上线`
+      : i.resolutionKind === 'manual_closed' ? tr`人工已结单，未确认上线`
+      : tr`早期记录，无上线核验`;
     return {
       state: 'done', label: resolutionOf(i.resolutionKind),
       now: summary || fallbackNow,
       note: !summary && cloudNote ? cloudNote : undefined,
     };
   }
-  if (i.status === 'dropped') return { state: 'done', label: '已关闭', note: judged };
-  if (i.manualControl || i.takeover === 'open') return { state: 'hand', label: '人工处理中', now: i.terminal ? i.terminal.started ? '正在终端中处理' : '在终端运行命令后开始' : i.takeover === 'open' ? '接管窗口已打开' : i.takeover === 'closed' ? '接管窗口已关闭' : '' };
-  if (live && live.phase !== 'queued') return { state: 'run', label: live.phase === 'shipping' && i.stage !== 'check' ? '上线中' : phases[live.phase], note: text(live.lastActivity) };
-  if (i.status === 'coordinating') return { state: 'run', label: '子工单处理中', note: original(i.coordinationReason) };
-  if (i.status === 'triaging') return { state: 'run', label: '分诊中' };
-  if (i.status === 'in_progress' || i.status === 'verifying') return { state: 'run', label: '开发中' };
-  if (i.status === 'queued') return { state: 'queue', label: '排队中', now: live?.queueReason === 'project_limit' ? '项目并行数已满' : '' };
-  if (i.status === 'needs_info') return { state: 'reply', label: '待补充', now: text(i.pendingQuestion?.body) || (i.nextStep?.kind === 'question' ? original(i.nextStep.issue) : ''), note: i.pendingQuestion || i.nextStep?.kind === 'question' ? '' : original(i.nextStep?.issue ?? i.cloudProgressNote) };
-  if (i.status === 'deferred') return { state: 'later', label: '已搁置', now: text(i.deferReason) };
+  if (i.status === 'dropped') return { state: 'done', label: tr`已关闭`, note: judged };
+  if (i.manualControl || i.takeover === 'open') return { state: 'hand', label: tr`人工处理中`, now: i.terminal ? i.terminal.started ? tr`正在终端中处理` : tr`在终端运行命令后开始` : i.takeover === 'open' ? tr`接管窗口已打开` : i.takeover === 'closed' ? tr`接管窗口已关闭` : '' };
+  if (live && live.phase !== 'queued') return { state: 'run', label: live.phase === 'shipping' && i.stage !== 'check' ? tr`上线中` : phases[live.phase], note: text(live.lastActivity) };
+  if (i.status === 'coordinating') return { state: 'run', label: tr`子工单处理中`, note: original(i.coordinationReason) };
+  if (i.status === 'triaging') return { state: 'run', label: tr`分诊中` };
+  if (i.status === 'in_progress' || i.status === 'verifying') return { state: 'run', label: tr`开发中` };
+  if (i.status === 'queued') return { state: 'queue', label: tr`排队中`, now: live?.queueReason === 'project_limit' ? tr`项目并行数已满` : '' };
+  if (i.status === 'needs_info') return { state: 'reply', label: tr`待补充`, now: text(i.pendingQuestion?.body) || (i.nextStep?.kind === 'question' ? original(i.nextStep.issue) : ''), note: i.pendingQuestion || i.nextStep?.kind === 'question' ? '' : original(i.nextStep?.issue ?? i.cloudProgressNote) };
+  if (i.status === 'deferred') return { state: 'later', label: tr`已搁置`, now: text(i.deferReason) };
   if (fault) return { state: fault.state === 'stopped' ? 'stuck' : 'heal', label: causes[i.issue?.code ?? 'failed'][1], now: fault.text };
-  if (i.nextStep?.kind === 'retry') return { state: 'heal', label: '待重试', now: recovering.waiting, note: original(i.nextStep.issue) };
+  if (i.nextStep?.kind === 'retry') return { state: 'heal', label: tr`待重试`, now: recovering.waiting, note: original(i.nextStep.issue) };
   if (i.issue) return { state: 'stuck', label: causes[i.issue.code][1], note: reason(i.issue.message) };
-  if (i.status === 'ready_review') return { ...held('merge', ''), ...(i.availableActions.includes('ship') ? {} : { label: '待审核', now: '' }), note: resultOf(i.workerSummary) };
+  if (i.status === 'ready_review') return { ...held('merge', ''), ...(i.availableActions.includes('ship') ? {} : { label: tr`待审核`, now: '' }), note: resultOf(i.workerSummary) };
   const next = i.recovery;
-  if (next?.state === 'checking') return { state: 'run', label: '核实中' };
-  if (next?.action === 'check') return { state: 'queue', label: '等待核实' };
-  if (next?.action === 'start') return { state: 'queue', label: '排队中', now: '核实通过' };
-  if (next?.action === 'split') return { state: 'queue', label: '等待拆分' };
-  if (planOf(i).length) return { state: 'held', label: '待拆分', now: '确认后创建子工单', gate: 'owner' };
+  if (next?.state === 'checking') return { state: 'run', label: tr`核实中` };
+  if (next?.action === 'check') return { state: 'queue', label: tr`等待核实` };
+  if (next?.action === 'start') return { state: 'queue', label: tr`排队中`, now: tr`核实通过` };
+  if (next?.action === 'split') return { state: 'queue', label: tr`等待拆分` };
+  if (planOf(i).length) return { state: 'held', label: tr`待拆分`, now: tr`确认后创建子工单`, gate: 'owner' };
   if (i.nextStep) return held(i.nextStep.kind === 'verify' ? 'check' : 'owner', original(i.nextStep.issue));
   if (i.stage === 'intake' || unjudged(i.triageReason)) return held('judge', '');
   // 分诊的结论就是要人看，打开自动开发也不会开始。
@@ -120,10 +121,10 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
   const checks = f.cause === 'failed' && members[0]?.stage === 'check';
   return {
     id: f.id, app: f.appId ?? '', apps: [...new Set(f.orders.map(o => o.appId))], stage: stageAt[members[0]?.stage ?? 'work'], state: f.state,
-    title: checks ? '检查未通过' : causes[f.cause][0],
-    text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : noRepo ? '未绑定代码仓库' : manual ? '自动恢复未开启' : '',
+    title: checks ? tr`检查未通过` : causes[f.cause][0],
+    text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : noRepo ? tr`未绑定代码仓库` : manual ? tr`自动恢复未开启` : '',
     error: reason(f.message), due: ms(f.nextAt) || undefined, orders: f.orders.map(o => o.id), apart,
-    fix: !stopped ? undefined : uncertain ? { node: 'ship', name: '设置查询命令' } : stop === 'budget' ? { node: 'heal', name: '调整费用上限' } : manual ? { node: 'heal', name: '自动恢复设置' } : undefined,
+    fix: !stopped ? undefined : uncertain ? { node: 'ship', name: tr`设置查询命令` } : stop === 'budget' ? { node: 'heal', name: tr`调整费用上限` } : manual ? { node: 'heal', name: tr`自动恢复设置` } : undefined,
   };
 }
 
@@ -133,7 +134,7 @@ export function toNeed(i: InboxItem): Need {
   const read = readRequirementBrief(brief);
   const question = step ?? (read.question ? original(read.question) : undefined);
   const asking = !!question && !i.pendingNotes;
-  const people = i.contributors.length > 1 ? `${i.contributors[0]} 等 ${i.contributors.length} 人` : i.contributors[0] ?? i.author ?? '自动创建';
+  const people = i.contributors.length > 1 ? tr`${i.contributors[0]} 等 ${i.contributors.length} 人` : i.contributors[0] ?? i.author ?? tr`自动创建`;
   return {
     id: i.workOrderId, title: i.title, app: i.appId, state: asking ? 'ask' : brief ? 'ready' : 'raw', from: people,
     at: ms(i.updatedAt), cost: spent(i), goal: original(asking && !step ? read.goal : brief), topic: i.topic ?? undefined, urgent: i.priority === 'high',
@@ -144,7 +145,7 @@ export function toNeed(i: InboxItem): Need {
 /** 图片走当前页面的地址，换一台设备打开也能看到。 */
 const here = (url: string) => { const u = new URL(url, location.href); return u.pathname + u.search; };
 const shotsOf = (r: OrderResponse): Shot[] => r.screenshotUrls.map(s => ({
-  url: here(s.url), label: s.kind === 'proof' ? `完成后 ${s.label}` : s.label === 'Primary screenshot' ? '反馈截图' : s.label, note: s.note ?? undefined,
+  url: here(s.url), label: s.kind === 'proof' ? tr`完成后 ${fromDaemon(s.label)}` : s.label === 'Primary screenshot' ? tr`反馈截图` : fromDaemon(s.label), note: s.note ?? undefined,
 }));
 
 const outcomeTone: Partial<Record<WorkOrderRound['outcome'], Tone>> = { running: 'run', shipped: 'done', failed: 'fail', ready_review: 'wait' };
@@ -156,7 +157,7 @@ function toDelivery(d: RoundDelivery): Delivery {
   const mark = (i: number): Stage => i < at || at < 0 ? 'done' : i > at ? 'todo' : bad ? 'fail' : d.status === 'succeeded' ? 'skip' : 'now';
   return {
     sha: d.candidateSha.slice(0, 7), label: deliveryOf(d), tone: d.deployed ? 'done' : bad ? 'fail' : d.status === 'succeeded' ? 'quiet' : 'run',
-    stages: ['检查', '合并', '上线'].map((name, i) => [name, mark(i)]),
+    stages: [tr`检查`, tr`合并`, tr`上线`].map((name, i) => [name, mark(i)]),
   };
 }
 
@@ -165,14 +166,14 @@ export const OWNER_AUTHOR = '负责人';
 
 function messagesOf(thread: CloudFeedbackDetailLite | null): Entry[] {
   if (!thread) return [];
-  if (!thread.messages?.length) return thread.message ? [{ at: ms(thread.createdAt), kind: 'say', from: 'reporter', channel: 'thread', name: thread.author ?? '提交人', text: thread.message, files: [] }] : [];
+  if (!thread.messages?.length) return thread.message ? [{ at: ms(thread.createdAt), kind: 'say', from: 'reporter', channel: 'thread', name: thread.author ?? tr`提交人`, text: thread.message, files: [] }] : [];
   return thread.messages.map((m): Entry => {
-    if (m.role === 'system') return { at: ms(m.createdAt), kind: 'gap', text: m.body };
+    if (m.role === 'system') return { at: ms(m.createdAt), kind: 'gap', text: fromDaemon(m.body) };
     const reporter = m.role === 'reporter' || m.role === 'user';
     const owner = m.author === OWNER_AUTHOR;
     return {
       at: ms(m.createdAt), kind: 'say', from: owner ? 'owner' : reporter ? 'reporter' : 'shipbox', channel: owner && reporter ? 'report' : 'thread',
-      name: reporter ? m.author ?? '提交人' : owner ? OWNER_AUTHOR : !m.author || m.author === 'shipboxd' ? 'Shipbox' : m.author, text: m.body,
+      name: reporter ? m.author ?? tr`提交人` : owner ? tr`负责人` : !m.author || m.author === 'shipboxd' ? 'Shipbox' : authorName(m.author), text: m.body,
       files: (m.evidences ?? []).flatMap(e => e.kind === 'file' && e.originalName ? [e.originalName] : []),
     };
   });
@@ -188,7 +189,7 @@ function storyOf(r: OrderResponse): Entry[] {
   const judged = original(wo.triageSummary) || (unjudged(wo.triageReason) ? '' : original(wo.triageReason));
   const entries: Entry[] = [
     ...said,
-    ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: '负责人', text: n.body, files: noteFiles(n) })),
+    ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: tr`负责人`, text: n.body, files: noteFiles(n) })),
     ...(r.discussions ?? []).map((d): Entry => ({
       at: ms(d.createdAt), kind: 'discuss', question: d.question, files: noteFiles(d), answer: d.answer,
       model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,
@@ -208,8 +209,8 @@ function storyOf(r: OrderResponse): Entry[] {
 }
 
 const childState = (c: OrderResponse['splitChildren'][number]): [Stage, string] =>
-  c.status === 'shipped' ? ['done', resolutionOf(c.resolutionKind)] : c.status === 'dropped' ? ['skip', '已关闭']
-    : c.status === 'in_progress' || c.status === 'verifying' ? ['now', '开发中'] : c.status === 'ready_review' ? ['fail', '待上线'] : ['todo', '未开始'];
+  c.status === 'shipped' ? ['done', resolutionOf(c.resolutionKind)] : c.status === 'dropped' ? ['skip', tr`已关闭`]
+    : c.status === 'in_progress' || c.status === 'verifying' ? ['now', tr`开发中`] : c.status === 'ready_review' ? ['fail', tr`待上线`] : ['todo', tr`未开始`];
 
 function partsOf(i: InboxItem): Part[] {
   const items = planOf(i), titles = new Map(items.map(p => [p.localKey, p.title]));
@@ -228,18 +229,18 @@ export function toDetail(r: OrderResponse): Detail {
     spent: { total: m.totalLeadSec ?? (ms(m.reportedAt) ? (Date.now() - ms(m.reportedAt)) / 1000 : undefined), work: m.firstDispatchedAt ? m.activeWorkSec ?? undefined : undefined, wait: m.userWaitSec || undefined },
     story: storyOf(r),
     pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, files: noteFiles(r.pendingDiscussion), at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
-    blocked: r.actions.flatMap(a => a.blocked && a.blocked.code !== 'not_applicable' ? [{ name: a.action, why: refusalOf(a.blocked) }] : []),
+    blocked: r.actions.flatMap(a => a.blocked && a.blocked.code !== 'not_applicable' ? [{ name: a.action, why: refusalOf(a.blocked), busy: a.blocked.code === 'discussion_active' }] : []),
     decided: r.rounds.findLast(x => x.decided)?.decided ?? undefined,
     children: r.splitChildren.map((c): Child => { const [state, label] = childState(c); return { id: c.id, seq: c.childSeq ?? 0, title: c.title, state, label, paths: [...c.scopePaths ?? []] }; }).sort((a, b) => a.seq - b.seq),
     parallel: wo.splitMode === 'parallel', plan: partsOf(wo),
     facts: [
-      ...(thread?.route ? [{ name: '页面', value: thread.route }] : []), ...(model ? [{ name: 'Agent', value: model }] : []),
-      ...((thread?.resolvedCommit ?? wo.resolvedCommit) ? (() => { const sha = (thread?.resolvedCommit ?? wo.resolvedCommit)!; return [{ name: '对应提交', value: sha, short: sha.slice(0, 8), copy: true }]; })() : []),
-      { name: '工单编号', value: id, copy: true },
-      ...(wo.worktreePath ? [{ name: '代码目录', value: wo.worktreePath, short: '…/' + wo.worktreePath.split('/').slice(-2).join('/'), copy: true }] : []), ...(wo.acpSessionId ? [{ name: '会话编号', value: wo.acpSessionId, copy: true }] : []),
+      ...(thread?.route ? [{ name: tr`页面`, value: thread.route }] : []), ...(model ? [{ name: 'Agent', value: model }] : []),
+      ...((thread?.resolvedCommit ?? wo.resolvedCommit) ? (() => { const sha = (thread?.resolvedCommit ?? wo.resolvedCommit)!; return [{ name: tr`对应提交`, value: sha, short: sha.slice(0, 8), copy: true }]; })() : []),
+      { name: tr`工单编号`, value: id, copy: true },
+      ...(wo.worktreePath ? [{ name: tr`代码目录`, value: wo.worktreePath, short: '…/' + wo.worktreePath.split('/').slice(-2).join('/'), copy: true }] : []), ...(wo.acpSessionId ? [{ name: tr`会话编号`, value: wo.acpSessionId, copy: true }] : []),
     ],
     logs: [...(thread?.diagnostics?.consoleErrors ?? []).map(e => e.message), ...(thread?.diagnostics?.failedRequests ?? []).map(q => `${q.method} ${q.path} ${q.status}`)],
-    linked: r.linkedThreads.map(t => ({ name: t.author ?? '提交人', at: ms(t.createdAt), text: t.message || t.title })),
+    linked: r.linkedThreads.map(t => ({ name: t.author ?? tr`提交人`, at: ms(t.createdAt), text: t.message || t.title })),
   };
 }
 

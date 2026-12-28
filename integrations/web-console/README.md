@@ -6,9 +6,15 @@ Open <http://127.0.0.1:4195/console/> while the daemon runs. There is nothing to
 
 The page has no rights of its own. It calls the same [daemon control API](../../docs/api-reference.md) as every other console, and the daemon only listens on `127.0.0.1`.
 
+## Language and currency
+
+The page follows the language of the browser: Chinese for any `zh` locale, English otherwise. Costs show in yuan with Chinese and in US dollars with English. Change either one in the connection menu at the bottom of the sidebar. The choice is kept per browser. Shipbox stores costs in yuan and converts them with `usdToCny` from `~/.config/shipbox/config.json`.
+
+The language that agents use for titles and questions is a separate setting, [`dispatch.language`](../../docs/hooks-and-runners.md#the-language-an-agent-writes-in).
+
 ## Install it as an app
 
-Chrome and Edge offer **安装应用** in the connection menu at the bottom of the sidebar. In Safari on a Mac, choose File › Add to Dock. The app has its own window, and its icon shows how many orders wait for an answer.
+Chrome and Edge offer **Install app** in the connection menu at the bottom of the sidebar. In Safari on a Mac, choose File › Add to Dock. The app has its own window, and its icon shows how many orders wait for an answer.
 
 The page opens even while Shipbox is stopped and shows how to start it. Only the files of the page are kept in the browser. Orders are never stored there. When console feedback is enabled, the cached page contains the inbox address and ingest key, and feedback drafts stay in browser storage.
 
@@ -28,7 +34,7 @@ To allow only some devices of a login, add `"remoteDevices"` with every Tailscal
 
 Console feedback is off by default. To enable it, add `"consoleFeedback": true` to `~/.config/shipbox/daemon.json` and restart Shipbox. To turn it off again, remove the setting or set it to `false` and restart; the inbox app and browser drafts remain. The daemon then registers a `shipbox-console` app in your configured inbox, serves the widget from `/console/widget.js`, and injects its settings into the console page. Feedback goes to your own inbox; bind the Shipbox repository to `shipbox-console` if AI should work on it. Without a repository binding, configured model triage can still process the feedback and incur model cost, with screenshots included by default; use the app's policy to turn that off if you do not want it.
 
-The sidebar (or the message button in the phone header) has **反馈**: 标注当前页 annotates the console page, and 反馈记录 shows feedback submitted from this browser and replies. Screenshots can include orders, costs and other console data, so review what you attach. Error beacons stay off. Feedback history is kept per browser and console address.
+The sidebar (or the message button in the phone header) has **Feedback**: *Mark up this page* annotates the console page, and *Feedback history* shows feedback submitted from this browser and replies. Screenshots can include orders, costs and other console data, so review what you attach. Error beacons stay off. Feedback history is kept per browser and console address.
 
 The inbox URL and admin token stay in your local Shipbox config; the built page has no private host or key. The daemon allows only the configured inbox origin for API calls and images, and if the inbox is unreachable the console keeps working without the widget.
 
@@ -46,6 +52,8 @@ Set `SHIPBOX_DAEMON_URL` to use a daemon on another port. The stack is Solid 2 w
 | `src/api.ts` | HTTP requests |
 | `src/adapt.ts` | Turns daemon facts into the states on the page |
 | `src/words.ts` | Names every daemon code on the page |
+| `src/lang.ts` | Picks language and currency, translates and formats |
+| `src/en.ts`, `src/en-system.ts` | English for the page and for stored daemon texts, checked by `bun run lint` |
 | `GLOSSARY.md` | One term per concept, checked by `bun run lint` |
 | `src/rules.ts` | Converts between the flow chart and `daemon.json` |
 | `src/state.tsx` | One shared poll, the open order and the actions |

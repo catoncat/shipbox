@@ -622,7 +622,7 @@ export function formatCostRetroPrompt(snapshot: CostRetroSnapshot): string {
     JSON.stringify(compact),
     '```',
     '',
-    'Output a concise Chinese brief: (1) 2-line health verdict vs 7d baseline, (2) up to 3 highest-leverage concrete improvements (routing, repo docs/skills, productizing repeated edits into config/mini-apps, or Shipbox daemon tweaks) citing order IDs and evidence — or stop in 3 lines if healthy.',
+    'Output a concise brief in the language of the order titles: (1) 2-line health verdict vs 7d baseline, (2) up to 3 highest-leverage concrete improvements (routing, repo docs/skills, productizing repeated edits into config/mini-apps, or Shipbox daemon tweaks) citing order IDs and evidence — or stop in 3 lines if healthy.',
   ].join('\n');
 }
 

@@ -22,6 +22,11 @@ test('a change on the flow chart reaches the daemon and leaves the rest alone', 
   expect(read(config, 'shop').own).toEqual(expect.arrayContaining(['autoShip', 'timeout', 'ship']));
   expect(read(config, 'other').on.autoShip).toBe(false);
 
+  // One project can have an owner language of its own.
+  change({ pick: { language: 'en' } }, 'shop');
+  expect([resolvePolicyForApp(config).dispatch.language, resolvePolicyForApp(config, 'shop').dispatch.language]).toEqual(['auto', 'en']);
+  expect(read(config, 'shop').own).toContain('language');
+
   change({ text: { ship: '' } }, 'shop');
   expect(resolvePolicyForApp(config, 'shop').dispatch.shipCommand).toBeNull();
   // Looking for problems in Shipbox itself is one setting for all apps.

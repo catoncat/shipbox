@@ -9,14 +9,14 @@ import type { InboxAdminClient } from './inbox-client';
 import { buildSkillInjectionPrompt, resolveSkillsForRoute, type InstalledSkill } from './skills';
 import { resolveWorkerFileHints } from './route-hints';
 import { cleanOneLine, formatFeedbackDiagnosticsLines, formatFeedbackSubmitterLine, type FeedbackDetail } from './triage-prompt';
-import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
+import type { DaemonLogger, DaemonStoreApi, OwnerLanguage, WorkOrderRecord } from './types';
 import { buildWorkOrderContext } from './work-order-context';
 import { formatResearchBriefContext } from './requirement-research';
 import { formatDiscussionContext } from './work-order-discussions';
 import { enqueueCloudSync } from './cloud-outbox';
 import { collectWorkOrderThreadIds } from './work-order-state';
 import { assertExecutionOwner } from './work-order-transitions';
-import { OWNER_DECISION_RULE, WORKER_PROTOCOL_PROMPT } from './worker-protocol';
+import { languageRule, OWNER_DECISION_RULE, WORKER_PROTOCOL_PROMPT } from './worker-protocol';
 import { sanitizeWorktreeBranch } from './worktree';
 
 function shouldIncludeExistingOrders(wo: WorkOrderRecord, feedback: FeedbackDetail | null, operatorPrompt?: string): boolean {
@@ -36,6 +36,7 @@ export async function prepareWorkerPromptContext(opts: {
   readonly branchName: string;
   readonly allowAutoShip: boolean;
   readonly verifyCommand?: string | null;
+  readonly language?: OwnerLanguage;
   readonly operatorPrompt?: string;
   readonly homeDir: string;
   readonly catalog: readonly InstalledSkill[];
@@ -156,6 +157,7 @@ export function buildWorkerPrompt(opts: {
   readonly branchName?: string;
   readonly allowAutoShip?: boolean;
   readonly verifyCommand?: string | null;
+  readonly language?: OwnerLanguage;
   readonly operatorPrompt?: string;
   readonly discussionBrief?: string;
   readonly skillPrompt: string;
@@ -223,11 +225,12 @@ export function buildWorkerPrompt(opts: {
     opts.allowAutoShip
       ? '- Auto-ship mode (direct-to-main, no PR): daemon handles merge, deployment and worktree cleanup. For release notes use shipbox release write --title <title> --item <change> [--conv "$PI_SESSION_ID"] (never pass fb_... as --conv; for L1/L2 add --why/--usage/--unchanged).'
       : '- Worktree-only mode: wait for human review unless resumed interactively in Rex and asked to ship.',
-    '- needs_info: with audience "reporter", only for a fact that the reporter knows and you cannot find, such as which record, what they meant or an unstated standard; ask in plain Chinese about a visible page, button or number, with no internal context. With audience "owner", to answer or clarify operatorInstructions; it is never sent to the reporter.',
+    '- needs_info: with audience "reporter", only for a fact that the reporter knows and you cannot find, such as which record, what they meant or an unstated standard; ask in plain words about a visible page, button or number, with no internal context. With audience "owner", to answer or clarify operatorInstructions; it is never sent to the reporter.',
     'UNSTATED STANDARD: the request relies on a business standard that people already apply (a limit, a range, who qualifies, which cases count), and neither the conversation, operatorInstructions, ownerAnswers, the code nor the docs state it. The reporter works by it, so do not invent it. Look up what the records show people actually do, then return needs_info with audience "reporter" and "standard", show what you found in the question for them to correct, and ask only what the standard is. This asks for a fact. Whether to widen access or change pay still follows the defer rule below.',
     OWNER_DECISION_RULE,
     opts.ownerAnswers?.length && 'ownerAnswers: what the owner decided on other orders in this app. When one of them settles the same question for the same data and the same people, follow it and say so in "decided" instead of asking again. It never covers a wider case.\n'
       + opts.ownerAnswers.map(({ question, answer }) => `- ${cleanOneLine(question, 400)} => ${cleanOneLine(answer, 200)}`).join('\n'),
     WORKER_PROTOCOL_PROMPT,
+    languageRule(opts.language ?? 'auto'),
   ].filter(Boolean).join('\n');
 }

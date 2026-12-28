@@ -25,11 +25,11 @@ export function readRules({ config, resolved, availableModels, modelLabels, mode
   const models = modelsByRunner?.[d.runner] ?? availableModels.filter(m => isModelCompatibleWithRunner(d.runner, m));
   const pick: Record<Pick, string> = {
     runner: d.runner, triage: t.model, bug: d.workerModelByTrack.A, improve: d.workerModelByTrack.B, light: d.economyWorkerModel ?? '', heavy: d.heavyWorkerModel ?? '',
-    review: d.highRiskReviewModel,
+    review: d.highRiskReviewModel, language: d.language,
   };
   const own: string[] = [
     ...flip(triageFlips, t, local?.triage), ...flip(dispatchFlips, d, local?.dispatch), ...flip(commands, d, local?.dispatch), ...(local?.mode ? ['judge'] : []),
-    ...(local?.triage?.promptAppend !== undefined ? ['extra'] : []), ...(local?.dispatch?.runner ? ['runner'] : []), ...(local?.dispatch?.maxConcurrentWorkers ? ['workers'] : []),
+    ...(local?.triage?.promptAppend !== undefined ? ['extra'] : []), ...(local?.dispatch?.runner ? ['runner'] : []), ...(local?.dispatch?.language ? ['language'] : []), ...(local?.dispatch?.maxConcurrentWorkers ? ['workers'] : []),
     ...(local?.dispatch?.workerTimeoutMs ? ['timeout'] : []), ...(local?.dispatch?.recoverBudgetCny ? ['budget'] : []), ...(mine?.triageModel !== undefined ? ['triage'] : []),
     ...(mine?.workerModelByTrack?.A !== undefined ? ['bug'] : []), ...(mine?.workerModelByTrack?.B !== undefined ? ['improve-model'] : []),
     ...(mine?.economyWorkerModel !== undefined ? ['light'] : []), ...(mine?.heavyWorkerModel !== undefined ? ['heavy'] : []), ...(mine?.highRiskReviewModel !== undefined ? ['review-model'] : []),
@@ -45,7 +45,7 @@ export function readRules({ config, resolved, availableModels, modelLabels, mode
     pick, own, runner: d.runner, profile: d.runnerProfiles[d.runner]!, split: !!(mine ?? config.dispatch?.runnerProfiles?.[d.runner]),
     num: { workers: d.maxConcurrentWorkers, timeout: Math.round(d.workerTimeoutMs / 60_000), budget: d.recoverBudgetCny, launches: h.maxLaunchesPerHour },
     text: { extra: t.promptAppend, setup: d.bootstrapCommand ?? '', generate: d.generateCommand ?? '', verify: d.verifyCommand ?? '', ship: d.shipCommand ?? '', live: d.deploymentCheckCommand ?? '' },
-    models: [...new Set([...models, ...keys(pick).filter(k => k !== 'runner').map(k => pick[k])])].filter(Boolean).map(id => ({ id, name: modelLabels?.[id] ?? id })),
+    models: [...new Set([...models, ...keys(pick).filter(k => k !== 'runner' && k !== 'language').map(k => pick[k])])].filter(Boolean).map(id => ({ id, name: modelLabels?.[id] ?? id })),
   };
 }
 
@@ -69,7 +69,7 @@ export function writeRules(patch: Patch, now: Rules, app: string): DaemonLocalCo
   };
   const sizes: Partial<Record<Num, number>> = num ?? {};
   const dispatch = {
-    ...chosen(on, dispatchFlips), ...Object.fromEntries(Object.entries(chosen(text, commands)).map(([k, v]) => [k, v || null])), ...(pick?.runner ? { runner } : {}),
+    ...chosen(on, dispatchFlips), ...Object.fromEntries(Object.entries(chosen(text, commands)).map(([k, v]) => [k, v || null])), ...(pick?.runner ? { runner } : {}), ...(pick?.language ? { language: pick.language as ResolvedDaemonPolicy['dispatch']['language'] } : {}),
     ...(sizes.workers ? { maxConcurrentWorkers: sizes.workers } : {}), ...(sizes.timeout ? { workerTimeoutMs: sizes.timeout * 60_000 } : {}), ...(sizes.budget ? { recoverBudgetCny: sizes.budget } : {}),
     ...(keys(profile).length ? { runnerProfiles: { [runner]: now.split ? profile : { ...now.profile, ...profile } } } : {}),
   };

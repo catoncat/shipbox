@@ -12,6 +12,7 @@ import { buildSkillInjectionPrompt, discoverInstalledSkills, findMissingSkillIds
 import { buildTriageSystemPrompt, buildTriageUserPrompt, cleanOneLine, formatFeedbackDiagnosticsLines,
   normalizeVerdictObj } from './triage-prompt';
 import type { AcpTriageVerdict, WorkOrderRecord } from './types';
+import { languageRule } from './worker-protocol';
 import type { Intake } from './plugin-acp-triage';
 
 const WARNED_MISSING_SKILLS = new Set<string>();
@@ -90,7 +91,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     });
     const skills = resolveSkillsForRoute({ route: 'needs_human', policySkills: triage.injectSkills, catalog });
     const append = [triage.intakeMode === 'live' && intakeInstruction,
-      existing?.kind === 'requirement' && 'Check this collected requirement only. Only reply_user C or needs_human B allowed. Never develop, merge or close.', triage.promptAppend, before?.promptAppend, buildSkillInjectionPrompt(skills)].filter(Boolean).join('\n\n');
+      existing?.kind === 'requirement' && 'Check this collected requirement only. Only reply_user C or needs_human B allowed. Never develop, merge or close.', triage.promptAppend, before?.promptAppend, buildSkillInjectionPrompt(skills), languageRule(dispatch.language)].filter(Boolean).join('\n\n');
     const systemPromptAppend = buildTriageSystemPrompt(append, triage.autonomousDefault, {
       economy: !!dispatch.economyWorkerModel, heavy: !!dispatch.heavyWorkerModel,
     });

@@ -8,7 +8,7 @@ export const intakeInstruction = [
   'When the reporter relies on a business standard without stating it (a limit, a range, who qualifies), dispatch auto_acp: the worker looks up what people actually do and asks the reporter to correct what it found.',
   'Check for conflicts between earlier and later statements first. If the reporter requested an exception AND a general approval chain, first ask if the exception is inside that chain. Ask about intent, never ask them to authorize it. Do not combine unrelated policy decisions.',
   'When an enabled lookup below can settle a number discrepancy, choose needs_human B with nextStep={"kind":"verify","issue":"one specific check","query":{…}}. Without a matching lookup, dispatch auto_acp: the worker checks code and records. Never guess dates, amounts or identity.',
-  'With needs_human, include replyDraft={"body":"one or two plain Chinese sentences on the actual subject and what remains to confirm"}. Use ONLY this reporter’s own visible facts. No internal reasoning, names of other people, IDs, paths, links, personal data, promises, technical details or claims of actions taken. No quickReplies or confirmation request on an informational update.',
+  'With needs_human, include replyDraft={"body":"one or two plain sentences on the actual subject and what remains to confirm"}. Use ONLY this reporter’s own visible facts. No internal reasoning, names of other people, IDs, paths, links, personal data, promises, technical details or claims of actions taken. No quickReplies or confirmation request on an informational update.',
 ].join('\n');
 
 export function intakeEngine(policy: ResolvedDaemonPolicy) {

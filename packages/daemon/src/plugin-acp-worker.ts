@@ -11,7 +11,7 @@ import { resolveRepoRootForApp } from './repo';
 import type { InstalledSkill } from './skills';
 import type {
   AgentRunnerKind, DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin, DaemonPluginContext,
-  DaemonStoreApi, DispatchResult, SelfHealIncidentHandler, TriageDecision, WorkerLiveProgress, WorkerTier, WorkOrderRecord, WorkOrderRoundTrigger,
+  DaemonStoreApi, DispatchResult, OwnerLanguage, SelfHealIncidentHandler, TriageDecision, WorkerLiveProgress, WorkerTier, WorkOrderRecord, WorkOrderRoundTrigger,
 } from './types';
 import {
   claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata,
@@ -39,7 +39,7 @@ export interface AcpWorkerManagerOptions {
   readonly logger?: DaemonLogger; readonly promptTimeoutMs?: number; readonly idleTimeoutMs?: number; readonly orphanedTaskSettleMs?: number; readonly killGraceMs?: number;
   readonly allowAutoShip?: boolean; readonly autoRecover?: boolean; readonly autoReplyNeedsInfo?: boolean; readonly shipCommand?: string | null;
   readonly deploymentCheckCommand?: string | null;
-  readonly verifyCommand?: string | null; readonly bootstrapCommand?: string | null; readonly generateCommand?: string | null;
+  readonly verifyCommand?: string | null; readonly bootstrapCommand?: string | null; readonly generateCommand?: string | null; readonly language?: OwnerLanguage;
   readonly highRiskReview?: boolean; readonly highRiskReviewModel?: string;
   readonly skillsCatalog?: readonly InstalledSkill[];
   readonly executionResolver?: ExecutionResolverFn | null;

@@ -7,6 +7,7 @@ import { feedbackAvailable, openFeedback } from './feedback'
 import { places, useConsole, type Look } from './state'
 import type { Place } from './types'
 import { BrandMark, copyText, Icon, Menu, Segments } from './ui'
+import { tr, choose, lang, currency, type Currency, type Lang } from './lang'
 
 const shortRemote = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/console\/?$/, '')
 
@@ -14,24 +15,30 @@ export function Settings() {
   const c = useConsole()
   const copyRemote = async (url: string) => {
     const ok = await copyText(url)
-    c.say(ok ? { text: '已复制远程链接' } : { text: '复制失败，请重试', fail: true })
+    c.say(ok ? { text: tr`已复制远程链接` } : { text: tr`复制失败，请重试`, fail: true })
   }
   return (
     <Loading>
       <p class="menu-title">Shipbox</p>
-      <div class="cell"><span>Shipbox</span><b class={c.offline() ? 'fail' : 'ok'}>{c.offline() ? '未连接' : c.health().draining ? '等待重启' : c.health().version}</b></div>
-      <div class="cell"><span>收件箱</span><b class={c.offline() ? '' : c.health().connected ? 'ok' : 'fail'}>{c.offline() ? '—' : c.health().connected ? '已连接' : '未连接'}</b></div>
+      <div class="cell"><span>Shipbox</span><b class={c.offline() ? 'fail' : 'ok'}>{c.offline() ? tr`未连接` : c.health().draining ? tr`等待重启` : c.health().version}</b></div>
+      <div class="cell"><span>{tr`收件箱`}</span><b class={c.offline() ? '' : c.health().connected ? 'ok' : 'fail'}>{c.offline() ? '—' : c.health().connected ? tr`已连接` : tr`未连接`}</b></div>
       <Show when={c.health().remoteUrl}>{(url) => (
         <button type="button" class="item" data-close onClick={() => void copyRemote(url())}>
           <Icon name="copy" size={17} />
-          <span>远程链接<small>{shortRemote(url())}</small></span>
+          <span>{tr`远程链接`}<small>{shortRemote(url())}</small></span>
         </button>
       )}</Show>
-      <div class="cell"><span>外观</span>
-        <Segments<Look> label="外观" value={c.look()} options={[['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onPick={c.setLook} />
+      <div class="cell"><span>{tr`外观`}</span>
+        <Segments<Look> label={tr`外观`} value={c.look()} options={[['auto', tr`跟随系统`], ['light', tr`浅色`], ['dark', tr`深色`]]} onPick={c.setLook} />
       </div>
-      <Show when={c.installer()}><button type="button" class="item" data-close onClick={c.install}><Icon name="install" size={17} /><span>安装应用</span></button></Show>
-      <button type="button" class="item" data-close disabled={!!c.offline() || c.health().draining} onClick={() => c.attempt(api.restart, { text: '当前任务完成后重启' })}><Icon name="redo" size={17} /><span>重启 Shipbox<small>当前任务完成后执行</small></span></button>
+      <div class="cell"><span>{tr`语言`}</span>
+        <Segments<Lang> label={tr`语言`} value={lang} options={[['zh', '中文'], ['en', 'English']]} onPick={(to) => choose('lang', to)} />
+      </div>
+      <div class="cell"><span>{tr`金额`}</span>
+        <Segments<Currency> label={tr`金额`} value={currency} options={[['cny', '¥ CNY'], ['usd', '$ USD']]} onPick={(to) => choose('currency', to)} />
+      </div>
+      <Show when={c.installer()}><button type="button" class="item" data-close onClick={c.install}><Icon name="install" size={17} /><span>{tr`安装应用`}</span></button></Show>
+      <button type="button" class="item" data-close disabled={!!c.offline() || c.health().draining} onClick={() => c.attempt(api.restart, { text: tr`当前任务完成后重启` })}><Icon name="redo" size={17} /><span>{tr`重启 Shipbox`}<small>{tr`当前任务完成后执行`}</small></span></button>
     </Loading>
   )
 }
@@ -39,12 +46,12 @@ export function Settings() {
 export function AppMenu() {
   const c = useConsole()
   return (
-    <Menu label="选择项目" class="filter" trigger={<>{c.app() || '全部项目'}<Icon name="updown" size={13} /></>}>
-      <p class="menu-title">项目</p>
+    <Menu label={tr`选择项目`} class="filter" trigger={<>{c.app() || tr`全部项目`}<Icon name="updown" size={13} /></>}>
+      <p class="menu-title">{tr`项目`}</p>
       <For each={['', ...c.apps()]}>
         {(name) => (
           <button type="button" class="item" data-close onClick={() => c.setApp(name)}>
-            <span>{name || '全部项目'}</span><Show when={c.app() === name}><Icon name="check" size={16} /></Show>
+            <span>{name || tr`全部项目`}</span><Show when={c.app() === name}><Icon name="check" size={16} /></Show>
           </button>
         )}
       </For>
@@ -53,19 +60,19 @@ export function AppMenu() {
 }
 
 /** 手机上没有侧栏，连接和外观放在每页右上角。 */
-export const SettingsButton = () => <span class="phone-only"><Menu label="设置" class="round" trigger={<Icon name="gear" size={20} />}><Settings /></Menu></span>
+export const SettingsButton = () => <span class="phone-only"><Menu label={tr`设置`} class="round" trigger={<Icon name="gear" size={20} />}><Settings /></Menu></span>
 
 /** 标注当前页和查看反馈记录；收件箱未接入时不显示。 */
 function FeedbackMenu(props: { round?: boolean }) {
   return (
     <Show when={feedbackAvailable()}>
       <Menu
-        label="反馈" class={props.round ? 'round' : 'link'} side={props.round ? undefined : 'up'}
-        trigger={props.round ? <Icon name="message" size={20} /> : <><Icon name="message" size={18} /><span>反馈</span></>}
+        label={tr`反馈`} class={props.round ? 'round' : 'link'} side={props.round ? undefined : 'up'}
+        trigger={props.round ? <Icon name="message" size={20} /> : <><Icon name="message" size={18} /><span>{tr`反馈`}</span></>}
       >
-        <p class="menu-title">反馈</p>
-        <button type="button" class="item" data-close onClick={() => openFeedback('mark')}><Icon name="plus" size={17} /><span>标注当前页</span></button>
-        <button type="button" class="item" data-close onClick={() => openFeedback('history')}><Icon name="message" size={17} /><span>反馈记录</span></button>
+        <p class="menu-title">{tr`反馈`}</p>
+        <button type="button" class="item" data-close onClick={() => openFeedback('mark')}><Icon name="plus" size={17} /><span>{tr`标注当前页`}</span></button>
+        <button type="button" class="item" data-close onClick={() => openFeedback('history')}><Icon name="message" size={17} /><span>{tr`反馈记录`}</span></button>
       </Menu>
     </Show>
   )
@@ -92,29 +99,29 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
     setSending(false)
   }
   return (
-    <Menu label="新建" class="primary create-open" trigger={<><Icon name="plus" size={16} /><span class="wide-only">新建</span></>}>
+    <Menu label={tr`新建`} class="primary create-open" trigger={<><Icon name="plus" size={16} /><span class="wide-only">{tr`新建`}</span></>}>
       <form
         class="create" onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget) }}
         onDragOver={files.over} onDrop={files.drop} onPaste={files.paste}
       >
-        <Segments label="类型" value={kind()} options={[['feedback', '工单'], ['requirement', '需求']]} onPick={setPicked} />
-        <p>{kind() === 'requirement' ? '进入需求池，确认后开始开发' : 'AI 分诊后按流程设置处理'}</p>
-        <label class="pick"><span>项目</span>
-          <select aria-label="项目" value={app()} onChange={(e) => setWhere(e.currentTarget.value)}>
-            <option value="" disabled>选择项目</option>
+        <Segments label={tr`类型`} value={kind()} options={[['feedback', tr`工单`], ['requirement', tr`需求`]]} onPick={setPicked} />
+        <p>{kind() === 'requirement' ? tr`进入需求池，确认后开始开发` : tr`AI 分诊后按流程设置处理`}</p>
+        <label class="pick"><span>{tr`项目`}</span>
+          <select aria-label={tr`项目`} value={app()} onChange={(e) => setWhere(e.currentTarget.value)}>
+            <option value="" disabled>{tr`选择项目`}</option>
             <For each={creatableApps()}>{(name) => <option value={name} selected={app() === name}>{name}</option>}</For>
           </select>
           <Icon name="updown" size={13} />
         </label>
         <textarea
-          rows={6} maxlength={4000} aria-label="内容" placeholder={kind() === 'requirement' ? '要解决的问题和期望结果' : '哪个页面、什么问题、期望结果'}
+          rows={6} maxlength={4000} aria-label={tr`内容`} placeholder={kind() === 'requirement' ? tr`要解决的问题和期望结果` : tr`哪个页面、什么问题、期望结果`}
           value={text()} onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }}
         />
         <AttachedList of={files} disabled={sending()} />
         <AttachButton of={files} wide disabled={sending()} />
         <Show when={files.refused()}><p class="danger" role="alert">{files.refused()}</p></Show>
-        <button type="submit" class="primary" disabled={!ready()}>{sending() ? '提交中' : kind() === 'requirement' ? '新建需求' : '新建工单'}</button>
+        <button type="submit" class="primary" disabled={!ready()}>{sending() ? tr`提交中` : kind() === 'requirement' ? tr`新建需求` : tr`新建工单`}</button>
       </form>
     </Menu>
   )
@@ -128,7 +135,7 @@ export const Board = (props: { name: string; class?: string; create?: boolean; t
       <span class="phone-only"><FeedbackMenu round /></span>
       <SettingsButton />
     </header>
-    <div class="scroll"><Loading fallback={<div class="empty slow">加载中</div>}>{props.children}</Loading></div>
+    <div class="scroll"><Loading fallback={<div class="empty slow">{tr`加载中`}</div>}>{props.children}</Loading></div>
   </section>
 )
 
@@ -142,9 +149,9 @@ function Badge(props: { place: Place }) {
 export function Sidebar() {
   const c = useConsole()
   /** 第一次还没读到时先画出侧栏，不等数据。 */
-  const Link = () => <Loading fallback={<><span class="pulse wait" /><span>连接中</span></>}><span class={['pulse', { off: !!c.offline() || !c.health().connected }]} /><span>{c.offline() ? '未连接' : c.health().connected ? '已连接' : '收件箱未连接'}</span></Loading>
+  const Link = () => <Loading fallback={<><span class="pulse wait" /><span>{tr`连接中`}</span></>}><span class={['pulse', { off: !!c.offline() || !c.health().connected }]} /><span>{c.offline() ? tr`未连接` : c.health().connected ? tr`已连接` : tr`收件箱未连接`}</span></Loading>
   return (
-    <nav class="sidebar" aria-label="主导航">
+    <nav class="sidebar" aria-label={tr`主导航`}>
       <div class="brand"><BrandMark /><b>Shipbox</b></div>
       {places.map((p) => (
         <button type="button" class={['link', { apart: p.id === 'stats' }]} aria-label={p.name} aria-current={c.place() === p.id ? 'page' : undefined} onClick={() => c.visit(p.id)}>
@@ -153,7 +160,7 @@ export function Sidebar() {
       ))}
       <span class="grow" />
       <FeedbackMenu />
-      <Menu label="连接和外观" class="link" side="up" trigger={<Link />}><Settings /></Menu>
+      <Menu label={tr`连接和外观`} class="link" side="up" trigger={<Link />}><Settings /></Menu>
     </nav>
   )
 }
@@ -161,7 +168,7 @@ export function Sidebar() {
 export function Tabs() {
   const c = useConsole()
   return (
-    <nav class="tabs" aria-label="主导航" style={{ '--i': places.findIndex((p) => p.id === c.place()) }}>
+    <nav class="tabs" aria-label={tr`主导航`} style={{ '--i': places.findIndex((p) => p.id === c.place()) }}>
       {places.map((p) => (
         <button type="button" aria-current={c.place() === p.id ? 'page' : undefined} onClick={() => c.visit(p.id)}>
           <Icon name={p.icon} size={22} /><span>{p.name}</span><Badge place={p.id} />
@@ -179,9 +186,9 @@ export function Offline() {
     <Show when={c.offline()}>
       <div class="offline" role="alert">
         <Icon name="alert" size={18} />
-        <p><b>{c.offline()}</b><small>{c.loaded() ? '显示的是断开前的内容' : '启动后自动连接'}</small></p>
-        <button type="button" class="plain" onClick={() => { void navigator.clipboard?.writeText(command); c.say({ text: '已复制启动命令' }) }}><code>{command}</code></button>
-        <button type="button" class="primary" onClick={c.reload}>重新连接</button>
+        <p><b>{c.offline()}</b><small>{c.loaded() ? tr`显示的是断开前的内容` : tr`启动后自动连接`}</small></p>
+        <button type="button" class="plain" onClick={() => { void navigator.clipboard?.writeText(command); c.say({ text: tr`已复制启动命令` }) }}><code>{command}</code></button>
+        <button type="button" class="primary" onClick={c.reload}>{tr`重新连接`}</button>
       </div>
     </Show>
   )
@@ -193,7 +200,7 @@ export function Update() {
   return (
     <Show when={update() && !c.offline()}>
       <button type="button" class="update" disabled={update() === 'busy'} onClick={applyUpdate}>
-        <Icon name="redo" size={15} /><span role="status">有新版本</span><b>{update() === 'busy' ? '更新中' : '更新'}</b>
+        <Icon name="redo" size={15} /><span role="status">{tr`有新版本`}</span><b>{update() === 'busy' ? tr`更新中` : tr`更新`}</b>
       </button>
     </Show>
   )
@@ -206,7 +213,7 @@ export function Toast() {
       {(n) => (
         <div class={['toast', { fail: n().fail }]} role={n().fail ? 'alert' : 'status'}>
           <Show when={n().busy} fallback={<Icon name={n().fail ? 'alert' : 'check'} size={16} />}><i class="spin" /></Show>{n().text}
-          <Show when={n().follow}>{(id) => <button type="button" onClick={() => { c.visit('orders'); c.open(id()); c.hush() }}>查看</button>}</Show>
+          <Show when={n().follow}>{(id) => <button type="button" onClick={() => { c.visit('orders'); c.open(id()); c.hush() }}>{tr`查看`}</button>}</Show>
         </div>
       )}
     </Show>

@@ -77,7 +77,7 @@ export class RunRepo {
   ownerLoadSince(startedAt: string, appId = '') {
     return this.db.query<{ asked: number; accepted: number; decided: number; overturned: number }, [string, string]>(
       `SELECT COUNT(*) FILTER (WHERE e.kind = 'owner_asked') AS asked,
-         COUNT(*) FILTER (WHERE e.kind = 'owner_asked' AND ${firstAnswer} LIKE '按推荐%') AS accepted, COUNT(DISTINCT e.work_order_id) FILTER (WHERE e.kind = 'decided') AS decided,
+         COUNT(*) FILTER (WHERE e.kind = 'owner_asked' AND (${firstAnswer} LIKE '按推荐%' OR ${firstAnswer} LIKE 'Go with the recommendation%')) AS accepted, COUNT(DISTINCT e.work_order_id) FILTER (WHERE e.kind = 'decided') AS decided,
          COUNT(DISTINCT e.work_order_id) FILTER (WHERE e.kind = 'decided' AND EXISTS (SELECT 1 FROM work_order_events r
            WHERE r.work_order_id = e.work_order_id AND r.id > e.id AND r.kind = 'reopened')) AS overturned
        FROM work_order_events e JOIN work_orders wo ON wo.id = e.work_order_id

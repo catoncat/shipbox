@@ -1,6 +1,7 @@
 import { For, Show } from 'solid-js'
 import { money, since, span, toneOf, until, useConsole } from './state'
 import type { Order } from './types'
+import { tr } from './lang'
 
 /** 处理中的显示用时，待重试的显示倒计时，其余显示更新时间。 */
 function When(props: { order: Order }) {
@@ -20,15 +21,15 @@ export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: 
   const nested = (o: Order) => !!o.parent && props.orders.some((p) => p.id === o.parent)
   return (
     <table class={['orders', { picking: !!props.picks?.length }]}>
-      <thead><tr><Show when={props.onPick}><th class="tick"><span class="hide">选择</span></th></Show><th>工单</th><th>状态</th><th class="say-now">说明</th><th class="num">时间</th><th class="num">轮次</th><th class="num">费用</th></tr></thead>
+      <thead><tr><Show when={props.onPick}><th class="tick"><span class="hide">{tr`选择`}</span></th></Show><th>{tr`工单`}</th><th>{tr`状态`}</th><th class="say-now">{tr`说明`}</th><th class="num">{tr`时间`}</th><th class="num">{tr`轮次`}</th><th class="num">{tr`费用`}</th></tr></thead>
       <tbody>
         <For each={props.orders} keyed={(o) => o.id}>
           {(o) => (
             <tr class={{ child: nested(o()) }} aria-selected={c.currentId() === o().id ? 'true' : undefined} onClick={() => c.open(o().id)}>
               <Show when={props.onPick}>
-                <td class="tick" onClick={(e) => e.stopPropagation()}><label><input type="checkbox" aria-label={`选中 ${o().title}`} checked={props.picks!.includes(o().id)} onChange={() => props.onPick!(o().id)} /></label></td>
+                <td class="tick" onClick={(e) => e.stopPropagation()}><label><input type="checkbox" aria-label={tr`选中 ${o().title}`} checked={props.picks!.includes(o().id)} onChange={() => props.onPick!(o().id)} /></label></td>
               </Show>
-              <td class="what"><button type="button">{o().title}</button><small>{o().app} · {o().source}</small></td>
+              <td class="what"><button type="button">{o().title}</button><small>{o().app} · {tr(o().source)}</small></td>
               <td class="state"><em class={toneOf(o())}><i class={o().live ? 'spin' : 'dot'} />{o().label}</em></td>
               <td class="say-now" title={o().now}>{o().now}</td>
               <td class="num"><When order={o()} /></td>

@@ -1,3 +1,4 @@
+import { tr } from './lang'
 /**
  * 声音按交互的意思分，每种一个声：
  * press 点按钮和列表行；shift 换栏目；pick 在菜单里选中一项；open/close 弹出和收起；
@@ -236,7 +237,7 @@ export function play(kind: Sound): void {
 function soundOf(el: HTMLElement): Sound {
   if (el.dataset.sound) return el.dataset.sound as Sound
   if (el.role === 'switch') return el.ariaChecked === 'true' ? 'off' : 'on'
-  if (el.matches('[aria-label^=返回], [aria-label^=关闭], [aria-label^=取消]')) return 'close'
+  if ([tr`返回`, tr`关闭`, tr`取消选择`].includes(el.ariaLabel ?? '')) return 'close'
   if (el.matches('[popovertarget]')) return 'open'
   if (el.closest('nav, .segments, .buckets')) return 'shift'
   if (el.closest('.menu')) return 'pick'

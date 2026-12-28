@@ -2,6 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import { isImageUploadFile, MAX_RAW_IMAGE_INPUT_BYTES } from '../../../packages/widget/src/image-compress'
 import { ALLOWED_UPLOAD_EXTS, MAX_UPLOAD_BYTES, UPLOAD_ACCEPT_ATTR } from '../../../packages/widget/src/types-local'
 import { Icon } from './ui'
+import { tr } from './lang'
 
 interface Attached { file: File; url?: string }
 const free = (gone: Attached[]) => { for (const { url } of gone) if (url) URL.revokeObjectURL(url) }
@@ -16,9 +17,9 @@ export function createAttachments() {
     let why = ''
     for (const file of files) {
       const image = isImageUploadFile(file)
-      if (!image && !ALLOWED_UPLOAD_EXTS.has(file.name.split('.').at(-1)!.toLowerCase())) why = '不支持此文件类型'
-      else if (file.size > (image ? MAX_RAW_IMAGE_INPUT_BYTES : MAX_UPLOAD_BYTES)) why = image ? '图片不能超过 20 MB' : '附件不能超过 5 MB'
-      else if (added.length >= room) why = '附件不能超过 20 个'
+      if (!image && !ALLOWED_UPLOAD_EXTS.has(file.name.split('.').at(-1)!.toLowerCase())) why = tr`不支持此文件类型`
+      else if (file.size > (image ? MAX_RAW_IMAGE_INPUT_BYTES : MAX_UPLOAD_BYTES)) why = image ? tr`图片不能超过 20 MB` : tr`附件不能超过 5 MB`
+      else if (added.length >= room) why = tr`附件不能超过 20 个`
       else added.push({ file, url: image ? URL.createObjectURL(file) : undefined })
     }
     setRefused(why)
@@ -45,12 +46,12 @@ type Attachments = ReturnType<typeof createAttachments>
 
 export const AttachedList = (props: { of: Attachments; disabled?: boolean }) => (
   <Show when={props.of.list().length}>
-    <ul class="attached" aria-label="附件">
+    <ul class="attached" aria-label={tr`附件`}>
       <For each={props.of.list()}>
         {(f) => (
           <li>
             <Show when={f.url} fallback={<span class="file"><Icon name="file" size={14} /><span>{f.file.name}</span></span>}><img src={f.url} alt={f.file.name} /></Show>
-            <button type="button" aria-label={`移除 ${f.file.name}`} disabled={props.disabled} onClick={() => props.of.remove([f])}><Icon name="x" size={12} /></button>
+            <button type="button" aria-label={tr`移除 ${f.file.name}`} disabled={props.disabled} onClick={() => props.of.remove([f])}><Icon name="x" size={12} /></button>
           </li>
         )}
       </For>
@@ -64,8 +65,8 @@ export function AttachButton(props: { of: Attachments; wide?: boolean; disabled?
   return (
     <>
       <input ref={(el) => { picker = el }} type="file" multiple hidden accept={UPLOAD_ACCEPT_ATTR} onChange={(e) => { props.of.add(e.currentTarget.files ?? []); e.currentTarget.value = '' }} />
-      <button type="button" class={props.wide ? 'item' : 'clip'} aria-label="上传截图或附件" disabled={props.disabled} onClick={() => picker.click()}>
-        <Show when={props.wide}><span>上传截图或附件<small>可粘贴或拖入</small></span></Show><Icon name="clip" size={16} />
+      <button type="button" class={props.wide ? 'item' : 'clip'} aria-label={tr`上传截图或附件`} disabled={props.disabled} onClick={() => picker.click()}>
+        <Show when={props.wide}><span>{tr`上传截图或附件`}<small>{tr`可粘贴或拖入`}</small></span></Show><Icon name="clip" size={16} />
       </button>
     </>
   )

@@ -6,6 +6,7 @@ import { Board } from './shell'
 import { Beads, Table } from './table'
 import type { Fault, Gate, Lead } from './types'
 import { Icon } from './ui'
+import { tr } from './lang'
 
 type Filter = { stage: number } | { fault: string } | { gate: Gate }
 /** 每个阶段在流程页对应的环节。 */
@@ -30,7 +31,7 @@ function Line(props: { at?: number; onPick: (stage: number) => void }) {
           </li>
         )}
       </For>
-      <li class="out"><div><span>近一日上线</span><b class={out() ? 'done' : 'quiet'}>{shown(out())}</b></div></li>
+      <li class="out"><div><span>{tr`近一日上线`}</span><b class={out() ? 'done' : 'quiet'}>{shown(out())}</b></div></li>
     </ol>
   )
 }
@@ -38,12 +39,12 @@ function Line(props: { at?: number; onPick: (stage: number) => void }) {
 /** 线索和报错还不是工单，不算进流水线，单独说有几条。 */
 function Unopened() {
   const c = useConsole()
-  const count = (kind: Lead['kind']) => { const n = c.leads().filter((l) => l.kind === kind).length; return n ? `${n} 条${kind}` : '' }
+  const count = (kind: Lead['kind']) => { const n = c.leads().filter((l) => l.kind === kind).length; return n ? kind === '报错' ? tr`${n} 条报错` : tr`${n} 条线索` : '' }
   return (
     <Show when={c.leads().length}>
-      <section><h2>未开单</h2>
+      <section><h2>{tr`未开单`}</h2>
         <div class="group"><button type="button" class="line-row" onClick={() => c.inspect('check')}>
-          <span><strong>{[count('报错'), count('线索')].filter(Boolean).join('，')}</strong></span><Icon name="right" size={15} />
+          <span><strong>{[count('报错'), count('线索')].filter(Boolean).join(tr`，`)}</strong></span><Icon name="right" size={15} />
         </button></div>
       </section>
     </Show>
@@ -57,25 +58,25 @@ export function Resume(props: { fault: Fault; class: string }) {
   const c = useConsole()
   const f = () => props.fault
   const busy = () => f().state === 'trying' || f().state === 'resuming'
-  const name = () => (f().state === 'trying' ? '重试中' : f().state === 'resuming' ? '等待执行' : f().state === 'waiting' ? '立即重试' : f().orders.length - f().apart.length > 1 ? '全部恢复' : '恢复')
+  const name = () => (f().state === 'trying' ? tr`重试中` : f().state === 'resuming' ? tr`等待执行` : f().state === 'waiting' ? tr`立即重试` : f().orders.length - f().apart.length > 1 ? tr`全部恢复` : tr`恢复`)
   // 每个工单都不能一起恢复时，原因已经写在旁边，不再放一个点不了的按钮。
   return <Show when={!stuck(f())}><button type="button" class={busy() ? 'plain' : props.class} disabled={busy()} onClick={() => c.recover(f())}>{name()}</button></Show>
 }
 
 /** 数量跟在标题后面，右侧只放按钮，每行有没有按钮都对得齐。 */
-const Count = (props: { n: number }) => <span class="count">{props.n} 个工单</span>
+const Count = (props: { n: number }) => <span class="count">{tr`${props.n} 个工单`}</span>
 
 /** 一个异常：影响几个工单、Shipbox 在怎么处理、能做什么。 */
 function Trouble(props: { fault: Fault; on: boolean; onPick: () => void }) {
   const c = useConsole()
   const f = () => props.fault
   /** 只有一个工单、原因也相同时，不重复说。 */
-  const apart = () => { const { apart: [first, ...rest], orders, text } = f(); return !first || first.why === text ? '' : orders.length > 1 ? `${rest.length + 1} 个需单独处理：${first.why}` : first.why }
+  const apart = () => { const { apart: [first, ...rest], orders, text } = f(); return !first || first.why === text ? '' : orders.length > 1 ? tr`${rest.length + 1} 个需单独处理：${first.why}` : first.why }
   return (
     <li class={[f().state === 'stopped' ? 'fail' : 'wait', { on: props.on }]}>
       <button type="button" class="about" aria-pressed={props.on ? 'true' : 'false'} onClick={props.onPick}>
         <Show when={f().state === 'stopped'} fallback={<i class={f().state === 'waiting' ? 'rest' : 'spin'} />}><Icon name="alert" size={18} /></Show>
-        <span><strong>{f().title}<Count n={f().orders.length} /></strong><small>{f().state === 'waiting' && f().due ? `${until(f().due!, c.now())}自动重试` : f().text}</small><Show when={apart()}><small>{apart()}</small></Show></span>
+        <span><strong>{f().title}<Count n={f().orders.length} /></strong><small>{f().state === 'waiting' && f().due ? tr`${until(f().due!, c.now())}自动重试` : f().text}</small><Show when={apart()}><small>{apart()}</small></Show></span>
       </button>
       <span class="acts">
         <Show when={f().fix}>{(fix) => <button type="button" class={stuck(f()) ? 'primary' : 'plain'} onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
@@ -96,7 +97,7 @@ function Now() {
   const held = createMemo(() => (Object.keys(gates) as Gate[]).filter((id) => id !== 'owner').map((id) => ({ id, apps: c.inApp().filter((o) => o.gate === id).map((o) => o.app) })).filter((g) => g.apps.length))
   const list = createMemo(() => c.sorted(c.inApp().filter((o) => going(o)
     && (stage() === undefined || (o.stage === stage() && !o.split)) && (!fault() || o.fault === fault()!.id) && (!gate() || o.gate === gate()))))
-  const title = () => (fault() ? fault()!.title : gate() ? gates[gate()!].label : stage() !== undefined ? stages[stage()!] : '进行中')
+  const title = () => (fault() ? fault()!.title : gate() ? gates[gate()!].label : stage() !== undefined ? stages[stage()!] : tr`进行中`)
   return (
     <div class="now-page">
       <Line at={stage()} onPick={(i) => toggle({ stage: i })} />
@@ -115,19 +116,19 @@ function Now() {
         </section>
       </Show>
       <Show when={c.faults().length}>
-        <section><h2>异常</h2>
+        <section><h2>{tr`异常`}</h2>
           <ul class="troubles"><For each={c.faults()} keyed={(f) => f.id}>{(f) => <Trouble fault={f()} on={fault()?.id === f().id} onPick={() => toggle({ fault: f().id })} />}</For></ul>
         </section>
       </Show>
       <Show when={held().length}>
-        <section><h2>待处理</h2>
+        <section><h2>{tr`待处理`}</h2>
           <ul class="troubles"><For each={held()} keyed={(g) => g.id}>
             {(g) => (
               <li class={['held', { on: gate() === g().id }]}>
                 <button type="button" class="about" aria-pressed={gate() === g().id ? 'true' : 'false'} onClick={() => toggle({ gate: g().id })}>
                   <Icon name="pause" size={18} /><span><strong>{gates[g().id].label}<Count n={g().apps.length} /></strong><small>{gates[g().id].note}</small></span>
                 </button>
-                <Show when={nodes[g().id]}>{(node) => <span class="acts"><button type="button" class="plain" onClick={() => c.inspect(g().id, g().apps)}>{node()}设置</button></span>}</Show>
+                <Show when={nodes[g().id]}>{(node) => <span class="acts"><button type="button" class="plain" onClick={() => c.inspect(g().id, g().apps)}>{tr`${node()}设置`}</button></span>}</Show>
               </li>
             )}
           </For></ul>
@@ -135,8 +136,8 @@ function Now() {
       </Show>
       <Loading><Unopened /></Loading>
       <Show when={list().length || filter()}><section>
-        <h2>{title()}<Show when={filter()} fallback={<span>{list().filter((o) => !o.split).length} 个工单</span>}><button type="button" class="more" onClick={() => setFilter(undefined)}>显示全部</button></Show></h2>
-        <Show when={list().length} fallback={<p class="none">暂无工单</p>}><Table orders={list()} /></Show>
+        <h2>{title()}<Show when={filter()} fallback={<span>{tr`${list().filter((o) => !o.split).length} 个工单`}</span>}><button type="button" class="more" onClick={() => setFilter(undefined)}>{tr`显示全部`}</button></Show></h2>
+        <Show when={list().length} fallback={<p class="none">{tr`暂无工单`}</p>}><Table orders={list()} /></Show>
       </section></Show>
     </div>
   )
@@ -147,9 +148,9 @@ function Summary() {
   const count = (...s: string[]) => c.inApp().filter((o) => s.includes(o.state) && !o.split).length
   return (
     <>
-      概览<Show when={c.loaded()}><small>处理中 {count('run', 'hand')} · 排队中 {count('queue')}</small></Show>
-      <Show when={c.health().healing}><button type="button" class="more" onClick={() => c.attempt(() => api.watchHealing().then(() => undefined), { text: '已切换到自检窗口' })}>Shipbox 自检中</button></Show>
+      {tr`概览`}<Show when={c.loaded()}><small>{tr`处理中 ${count('run', 'hand')} · 排队中 ${count('queue')}`}</small></Show>
+      <Show when={c.health().healing}><button type="button" class="more" onClick={() => c.attempt(() => api.watchHealing().then(() => undefined), { text: tr`已切换到自检窗口` })}>{tr`Shipbox 自检中`}</button></Show>
     </>
   )
 }
-export const LivePage = () => <Board name="概览" create title={<Summary />}><Now /></Board>
+export const LivePage = () => <Board name={tr`概览`} create title={<Summary />}><Now /></Board>

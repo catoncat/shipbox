@@ -129,12 +129,12 @@ export async function digestWorkOrderRequirement(opts: CloudActionBaseOptions & 
   if (!wo) throw new Error(`WorkOrder '${opts.workOrderId}' not found`);
   await using ctx = triageContext(opts);
   const daemonConfig = ctx.loadDaemonConfig();
-  const { triage } = resolvePolicyForApp(daemonConfig, wo.appId);
+  const { triage, dispatch } = resolvePolicyForApp(daemonConfig, wo.appId);
   const repoRoot = resolveRepoRootForApp(wo.appId, {
     globalConfig: ctx.loadGlobalConfig(), daemonConfig, store: ctx.store, homeDir: ctx.homeDir,
   });
   return await runRequirementDigest({
-    ...ctx, workOrder: wo, threadId: resolvePrimaryThreadId(wo) ?? wo.id, cwd: repoRoot ?? ctx.homeDir,
+    ...ctx, workOrder: wo, threadId: resolvePrimaryThreadId(wo) ?? wo.id, cwd: repoRoot ?? ctx.homeDir, language: dispatch.language,
     triagePool: triage.engine === 'heuristic' ? null : ctx.triagePool,
     model: triage.model, maxSessionTurns: triage.maxSessionTurns, includeScreenshot: triage.includeScreenshot,
   });
@@ -166,6 +166,7 @@ export async function researchWorkOrderRequirement(opts: CloudActionBaseOptions 
     executionResolver: execCtx => resolveHooksExecution(cfgPath, execCtx.appId, execCtx, opts.logger),
     runnerCommand: dispatch.runnerCommand,
     focusPrompt: opts.prompt,
+    language: dispatch.language,
     includeScreenshot: triage.includeScreenshot,
     logger: opts.logger,
   });

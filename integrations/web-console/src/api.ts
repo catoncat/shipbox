@@ -7,6 +7,7 @@ import { isNeed, toDetail, toFault, toLeads, toLive, toNeed, toNeedDetail, toOrd
 import { readRules, writeRules, type PolicyResponse } from './rules';
 import { refusalOf, resolutionOf, verbs } from './words';
 import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Rules, Snapshot, Stats } from './types';
+import { tr, setRate } from './lang';
 
 /** 连不上 Shipbox，和它拒绝了某个操作是两回事。 */
 export class Unreachable extends Error {}
@@ -17,11 +18,11 @@ const cached = new Map<string, { etag: string; data: unknown }>();
 async function conditional<T>(path: string): Promise<T> {
   const prev = cached.get(path);
   const res = await fetch(path, { cache: 'no-store', headers: prev ? { 'If-None-Match': prev.etag } : undefined })
-    .catch(() => { throw new Unreachable('Shipbox 未运行'); });
+    .catch(() => { throw new Unreachable(tr`Shipbox 未运行`); });
   if (res.status === 304 && prev) return prev.data as T;
   const data = await res.json().catch(() => null) as (T & { error?: string; code?: string }) | null;
-  if (!data) throw new Unreachable('Shipbox 无响应');
-  if (!res.ok) throw new Error(refusalOf({ code: data.code, message: data.error ?? `操作失败（${res.status}）` }));
+  if (!data) throw new Unreachable(tr`Shipbox 无响应`);
+  if (!res.ok) throw new Error(refusalOf({ code: data.code, message: data.error ?? tr`操作失败（${res.status}）` }));
   const etag = res.headers.get('etag');
   if (etag) cached.set(path, { etag, data });
   else cached.delete(path);
@@ -30,10 +31,10 @@ async function conditional<T>(path: string): Promise<T> {
 
 async function call<T>(path: string, init?: { method: string; body: object; headers?: Record<string, string> }): Promise<T> {
   const res = await fetch(path, init && { method: init.method, headers: { 'Content-Type': 'application/json', ...init.headers }, body: JSON.stringify(init.body) })
-    .catch(() => { throw new Unreachable('Shipbox 未运行'); });
+    .catch(() => { throw new Unreachable(tr`Shipbox 未运行`); });
   const data = await res.json().catch(() => null) as (T & { error?: string; code?: string }) | null;
-  if (!data) throw new Unreachable('Shipbox 无响应');
-  if (!res.ok) throw new Error(refusalOf({ code: data.code, message: data.error ?? `操作失败（${res.status}）` }));
+  if (!data) throw new Unreachable(tr`Shipbox 无响应`);
+  if (!res.ok) throw new Error(refusalOf({ code: data.code, message: data.error ?? tr`操作失败（${res.status}）` }));
   return data;
 }
 const post = <T>(path: string, body: object = {}, headers?: Record<string, string>) => call<T>(path, { method: 'POST', body, headers });
@@ -41,7 +42,7 @@ const order = (id: string) => `/api/work-orders/${encodeURIComponent(id)}`;
 const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURIComponent(app)}` : path;
 
 interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: string[]; overview: InboxOverviewStats }
-interface HealthResponse { version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; selfHeal?: { activeSession: { alive: boolean } | null } }
+interface HealthResponse { version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; selfHeal?: { activeSession: { alive: boolean } | null } }
 
 let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
 
@@ -49,6 +50,7 @@ export async function snapshot(): Promise<Snapshot> {
   const [inbox, faults, health] = await Promise.all([
     conditional<InboxResponse>('/api/inbox'), conditional<{ items: PipelineFault[] }>('/api/faults'), call<HealthResponse>('/api/health'),
   ]);
+  setRate(health.usdToCny);
   if (!lastBoard || lastBoard.inbox !== inbox || lastBoard.faults !== faults.items) {
     const items = new Map(inbox.items.map(i => [i.workOrderId, i]));
     const stopped = faults.items.map(f => toFault(f, items));
@@ -86,20 +88,20 @@ export function effect(name: WorkOrderAction): Partial<Order> | undefined {
   switch (name) {
     case 'run':
     case 'handback':
-    case 'develop': return { ...idle, state: 'queue', label: '排队中', now: '', at };
-    case 'ship': return { ...idle, state: 'run', label: '上线中', now: '', at };
-    case 'split': return { ...idle, state: 'run', label: '子工单处理中', now: '', at };
-    case 'takeover': return { ...idle, state: 'hand', label: '人工处理中', now: '', at };
-    case 'defer': return { ...idle, state: 'later', label: '已搁置', now: '', at };
-    case 'close': return { ...idle, state: 'done', label: '已结单', now: '', at };
-    case 'drop': return { ...idle, state: 'done', label: '已关闭', now: '', at };
+    case 'develop': return { ...idle, state: 'queue', label: tr`排队中`, now: '', at };
+    case 'ship': return { ...idle, state: 'run', label: tr`上线中`, now: '', at };
+    case 'split': return { ...idle, state: 'run', label: tr`子工单处理中`, now: '', at };
+    case 'takeover': return { ...idle, state: 'hand', label: tr`人工处理中`, now: '', at };
+    case 'defer': return { ...idle, state: 'later', label: tr`已搁置`, now: '', at };
+    case 'close': return { ...idle, state: 'done', label: tr`已结单`, now: '', at };
+    case 'drop': return { ...idle, state: 'done', label: tr`已关闭`, now: '', at };
   }
 }
 
 const base64 = (file: File) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
-  reader.onerror = () => reject(new Error('附件读取失败'));
+  reader.onerror = () => reject(new Error(tr`附件读取失败`));
   reader.readAsDataURL(file);
 });
 
@@ -120,7 +122,7 @@ const sending = new Map<string, string>();
 export async function act(id: string, name: WorkOrderAction, text = '', files: File[] = []): Promise<string | undefined> {
   const { workOrder, actions } = await call<OrderResponse>(order(id));
   const info = actions.find(a => a.action === name);
-  if (!info) throw new Error('当前版本不支持此操作');
+  if (!info) throw new Error(tr`当前版本不支持此操作`);
   if (info.blocked) throw new Error(refusalOf(info.blocked));
   const reply = name === 'reply' ? [id, text, ...files.map(identity)].join('\n') : '';
   if (reply && !sending.has(reply)) sending.set(reply, crypto.randomUUID());
@@ -132,7 +134,7 @@ export async function act(id: string, name: WorkOrderAction, text = '', files: F
   if (name === 'ship') return resolutionOf(result.workOrder?.resolutionKind);
   if (name !== 'note') return;
   // 守护进程只在说明已保存、但工单暂时不能开始时才附带说明。
-  return result.startsAfterRestart ? '已保存，重启后开始' : result.message ? '已保存，工单暂未开始' : result.dispatched ? verbs.run.said : undefined;
+  return result.startsAfterRestart ? tr`已保存，重启后开始` : result.message ? tr`已保存，工单暂未开始` : result.dispatched ? verbs.run.said : undefined;
 }
 
 /** 返回工单编号。分诊结束后，工单才会出现在列表里。 */
@@ -147,8 +149,8 @@ export async function create(app: string, kind: 'feedback' | 'requirement', text
 
 export async function resume(fault: string): Promise<string> {
   const { resumed, blocked } = await post<PipelineFaultResumed>(`/api/faults/${encodeURIComponent(fault)}/resume`);
-  const left = blocked.length ? `，${blocked.length} 个需单独处理` : '';
-  return `${resumed.length} 个工单已开始恢复${left}`;
+  const left = blocked.length ? tr`，${blocked.length} 个需单独处理` : '';
+  return tr`${resumed.length} 个工单已开始恢复${left}`;
 }
 
 export const rules = async (app: string): Promise<Rules> => readRules(await call<PolicyResponse>(inApp('/api/policy', app)), app);

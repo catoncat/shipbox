@@ -7,17 +7,18 @@ import { accept, verbs } from './words'
 import { AppMenu, Create, SettingsButton } from './shell'
 import type { Need, NeedDetail } from './types'
 import { agentLocator, copyText, Icon, Long, Menu, onSwitch, TerminalCommand } from './ui'
+import { tr } from './lang'
 
-const groups: { id: Need['state']; name: string }[] = [{ id: 'ask', name: '待确认' }, { id: 'ready', name: '待开发' }, { id: 'raw', name: '待整理' }]
+const groups: { id: Need['state']; name: string }[] = [{ id: 'ask', name: tr`待确认` }, { id: 'ready', name: tr`待开发` }, { id: 'raw', name: tr`待整理` }]
 
 function List() {
   const c = useConsole()
   return (
-    <section class="list" aria-label="需求">
-      <header><h1>需求池</h1><Loading><AppMenu /><Create kind="requirement" /></Loading><SettingsButton /></header>
+    <section class="list" aria-label={tr`需求`}>
+      <header><h1>{tr`需求池`}</h1><Loading><AppMenu /><Create kind="requirement" /></Loading><SettingsButton /></header>
       <div class="scroll">
-        <Loading fallback={<div class="empty slow">加载中</div>}>
-          <Show when={c.needs().length} fallback={<div class="empty"><Icon name="check" size={30} /><b>暂无需求</b></div>}>
+        <Loading fallback={<div class="empty slow">{tr`加载中`}</div>}>
+          <Show when={c.needs().length} fallback={<div class="empty"><Icon name="check" size={30} /><b>{tr`暂无需求`}</b></div>}>
             <For each={groups}>
               {(g) => (
                 <Show when={c.needs().some((n) => n.state === g.id)}>
@@ -27,7 +28,7 @@ function List() {
                       {(n) => (
                         <button type="button" class="row" aria-current={c.need()?.id === n().id ? 'true' : undefined} onClick={() => c.open(n().id)}>
                           <strong>{n().title}</strong><time>{since(n().at, c.now())}</time>
-                          <small>{n().from}</small><em class={n().urgent ? 'wait' : 'quiet'}>{n().urgent ? '紧急' : n().topic ?? n().app}</em>
+                          <small>{n().from}</small><em class={n().urgent ? 'wait' : 'quiet'}>{n().urgent ? tr`紧急` : n().topic ?? n().app}</em>
                         </button>
                       )}
                     </For>
@@ -53,7 +54,7 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
   const activeTo = () => (canDiscuss() ? to() : 'note')
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
   const files = createAttachments()
-  const hint = () => (waitingAsk() ? 'AI 正在查看代码' : activeTo() === 'discuss' ? '问 AI 代码现状' : props.hint)
+  const hint = () => (waitingAsk() ? tr`AI 正在查看代码` : activeTo() === 'discuss' ? tr`问 AI 代码现状` : props.hint)
   return (
     <form class="composer" onDragOver={files.over} onDrop={files.drop} onPaste={files.paste} onSubmit={async (e) => {
       e.preventDefault()
@@ -72,14 +73,14 @@ function Say(props: { need: Need; id: string; hint: string; button?: string; all
       <AttachedList of={files} />
       <Show when={files.refused()}><p class="danger" role="alert">{files.refused()}</p></Show>
       <Show when={canDiscuss()}>
-        <Menu label="发送对象" class="target" side="up" trigger={<>{activeTo() === 'discuss' ? '问 AI' : verbs.develop.name}<Icon name="updown" size={12} /></>}>
-          <button type="button" class="item" data-close onClick={() => setTo('discuss')}><span>问 AI<small>只读代码，仅负责人可见</small></span><Show when={activeTo() === 'discuss'}><Icon name="check" size={16} /></Show></button>
-          <button type="button" class="item" data-close onClick={() => setTo('note')}><span>{verbs.develop.name}<small>发送后开始</small></span><Show when={activeTo() === 'note'}><Icon name="check" size={16} /></Show></button>
+        <Menu label={tr`发送对象`} class="target" side="up" trigger={<>{activeTo() === 'discuss' ? tr`问 AI` : verbs.develop.name}<Icon name="updown" size={12} /></>}>
+          <button type="button" class="item" data-close onClick={() => setTo('discuss')}><span>{tr`问 AI`}<small>{tr`只读代码，仅负责人可见`}</small></span><Show when={activeTo() === 'discuss'}><Icon name="check" size={16} /></Show></button>
+          <button type="button" class="item" data-close onClick={() => setTo('note')}><span>{verbs.develop.name}<small>{tr`发送后开始`}</small></span><Show when={activeTo() === 'note'}><Icon name="check" size={16} /></Show></button>
         </Menu>
       </Show>
       <input id={props.id} autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
       <AttachButton of={files} />
-      <Show when={props.button} fallback={<button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>}>
+      <Show when={props.button} fallback={<button type="submit" class="send" aria-label={tr`发送`} disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>}>
         <button type="submit" class="primary" disabled={!text().trim() || waitingAsk()}>{props.button}</button>
       </Show>
     </form>
@@ -91,13 +92,13 @@ function Extra(props: { detail: NeedDetail }) {
   const d = () => props.detail
   return (
     <>
-      <Show when={d().research}><section><h2>方案调研</h2><Long text={d().research!} /></section></Show>
+      <Show when={d().research}><section><h2>{tr`方案调研`}</h2><Long text={d().research!} /></section></Show>
       <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
       <Show when={d().quotes.length}>
-        <section><h2>原始反馈</h2><ul class="quotes"><For each={d().quotes} keyed={false}>{(q) => <li><p>{q().text}</p><Files names={q().files} /><small>{q().name} · {clock(q().at)}</small></li>}</For></ul></section>
+        <section><h2>{tr`原始反馈`}</h2><ul class="quotes"><For each={d().quotes} keyed={false}>{(q) => <li><p>{q().text}</p><Files names={q().files} /><small>{q().name} · {clock(q().at)}</small></li>}</For></ul></section>
       </Show>
       <Show when={d().related.length}>
-        <section><h2>相关需求</h2><div class="group"><For each={d().related} keyed={(r) => r.id}>{(r) => <button type="button" class="line-row" onClick={() => c.open(r().id)}><span><strong>{r().title}</strong></span><Icon name="right" size={15} /></button>}</For></div></section>
+        <section><h2>{tr`相关需求`}</h2><div class="group"><For each={d().related} keyed={(r) => r.id}>{(r) => <button type="button" class="line-row" onClick={() => c.open(r().id)}><span><strong>{r().title}</strong></span><Icon name="right" size={15} /></button>}</For></div></section>
       </Show>
     </>
   )
@@ -110,32 +111,32 @@ function Paper(props: { need: Need }) {
   const thinking = () => { const name = c.busy()[n().id]; return name === 'digest' ? name : undefined }
   return (
     <div class="paper">
-      <Show when={thinking()}><p class="typing"><i class="spin" />AI 整理中</p></Show>
-      <Show when={n().terminal && !n().terminal!.started}><section><h2>在终端继续对话</h2><TerminalCommand of={n().terminal} say={c.say} /></section></Show>
+      <Show when={thinking()}><p class="typing"><i class="spin" />{tr`AI 整理中`}</p></Show>
+      <Show when={n().terminal && !n().terminal!.started}><section><h2>{tr`在终端继续对话`}</h2><TerminalCommand of={n().terminal} say={c.say} /></section></Show>
       <Show when={n().state === 'ask'}>
-        <section class="asks"><h2>待确认问题</h2>
-          <div class="ask"><p class="lines">{n().question}</p><div class="acts"><button type="button" class="primary" disabled={!!c.busy()[n().id]} onClick={() => c.run(n().id, 'note', accept)}>{accept}</button></div><Say need={n()} id="answer" hint="输入决定" button="提交" /></div>
+        <section class="asks"><h2>{tr`待确认问题`}</h2>
+          <div class="ask"><p class="lines">{n().question}</p><div class="acts"><button type="button" class="primary" disabled={!!c.busy()[n().id]} onClick={() => c.run(n().id, 'note', accept)}>{accept}</button></div><Say need={n()} id="answer" hint={tr`输入决定`} button={tr`提交`} /></div>
         </section>
       </Show>
-      <Show when={n().goal}><section><h2>需求说明</h2><Long text={n().goal} /></section></Show>
+      <Show when={n().goal}><section><h2>{tr`需求说明`}</h2><Long text={n().goal} /></section></Show>
       <Show when={n().state === 'raw' && !thinking()}>
-        <Show when={n().can.includes('digest')}><section><button type="button" class="plain fit" onClick={() => c.run(n().id, 'digest')}>AI 整理</button></section></Show>
+        <Show when={n().can.includes('digest')}><section><button type="button" class="plain fit" onClick={() => c.run(n().id, 'digest')}>{tr`AI 整理`}</button></section></Show>
       </Show>
-      <Loading on={n().id} fallback={<div class="empty slow">加载中</div>}>
+      <Loading on={n().id} fallback={<div class="empty slow">{tr`加载中`}</div>}>
         <Show when={detail()?.notes.length}>
-          <section><h2>补充说明</h2><div class="talk">
-            <For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <Message from="owner" channel="note" name="负责人" at={x().at} files={x().files}><p>{x().text}</p></Message>}</For>
+          <section><h2>{tr`补充说明`}</h2><div class="talk">
+            <For each={detail()!.notes} keyed={(x) => x.id}>{(x) => <Message from="owner" channel="note" name={tr`负责人`} at={x().at} files={x().files}><p>{x().text}</p></Message>}</For>
           </div></section>
         </Show>
         <Show when={detail()?.discussions.length || c.askingFor(n().id) || detail()?.pendingDiscussion}>
-          <section><h2>问 AI 记录</h2><div class="talk">
+          <section><h2>{tr`问 AI 记录`}</h2><div class="talk">
             <For each={detail()?.discussions ?? []} keyed={(x) => x.id}>{(d) => <Discuss entry={d()} />}</For>
             <Show when={c.askingFor(n().id) ?? detail()?.pendingDiscussion}>{(p) => <PendingDiscuss question={p().question} files={p().files} at={p().at} />}</Show>
           </div></section>
         </Show>
-        <Show when={detail()} fallback={<Show when={c.needError()}><p class="none">原始反馈加载失败：{c.needError()}</p></Show>}>{(d) => <Extra detail={d()} />}</Show>
+        <Show when={detail()} fallback={<Show when={c.needError()}><p class="none">{tr`原始反馈加载失败：${c.needError()}`}</p></Show>}>{(d) => <Extra detail={d()} />}</Show>
       </Loading>
-      <p class="none">{[n().app, n().topic, n().cost ? `费用 ${money(n().cost!)}` : ''].filter(Boolean).join(' · ')}</p>
+      <p class="none">{[n().app, n().topic, n().cost ? tr`费用 ${money(n().cost!)}` : ''].filter(Boolean).join(' · ')}</p>
     </div>
   )
 }
@@ -149,15 +150,15 @@ function Desk(props: { need: Need }) {
   const ready = () => props.need.can.includes('develop') && !c.busy()[props.need.id]
   const copyLocator = async (need: Need) => {
     const ok = await copyText(agentLocator({ id: need.id, app: need.app, title: need.title }))
-    c.say(ok ? { text: '已复制，可粘贴给 Agent' } : { text: '复制失败，请重试', fail: true })
+    c.say(ok ? { text: tr`已复制，可粘贴给 Agent` } : { text: tr`复制失败，请重试`, fail: true })
   }
   return (
     <main class="need">
       <header class="bar">
-        <button type="button" class="round phone-only" aria-label="返回" onClick={c.close}><Icon name="back" size={22} /></button>
+        <button type="button" class="round phone-only" aria-label={tr`返回`} onClick={c.close}><Icon name="back" size={22} /></button>
         <h1>{props.need.title}</h1>
-        <Menu label="更多操作" class="round" trigger={<Icon name="more" size={20} />}>
-          <button type="button" class="item" data-close onClick={() => void copyLocator(props.need)}><Icon name="copy" size={17} /><span>复制给本地 Agent</span></button>
+        <Menu label={tr`更多操作`} class="round" trigger={<Icon name="more" size={20} />}>
+          <button type="button" class="item" data-close onClick={() => void copyLocator(props.need)}><Icon name="copy" size={17} /><span>{tr`复制给本地 Agent`}</span></button>
           <For each={menuForNeed(props.need)}>
             {(name) => <button type="button" class={['item', { danger: name === 'drop' }]} data-close onClick={() => c.run(props.need.id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbs[name].name}</span></button>}
           </For>
@@ -165,7 +166,7 @@ function Desk(props: { need: Need }) {
         <Show when={props.need.state !== 'ask'}><button type="button" class="primary" disabled={!ready()} onClick={() => c.start(props.need)}>{verbs.develop.name}</button></Show>
       </header>
       <div class="scroll" ref={(el) => { scroller = el }}><Paper need={props.need} /></div>
-      <Show when={props.need.state !== 'ask'}><footer><Say need={props.need} id="tell" hint="补充要求并开始开发" allowDiscuss onAsk={scrollBottom} /></footer></Show>
+      <Show when={props.need.state !== 'ask'}><footer><Say need={props.need} id="tell" hint={tr`补充要求并开始开发`} allowDiscuss onAsk={scrollBottom} /></footer></Show>
     </main>
   )
 }
@@ -175,7 +176,7 @@ export function NeedsPage() {
   return (
     <div class="needs" data-open={c.needOpen() ? '' : undefined}>
       <List />
-      <Loading><Show when={c.need()} fallback={<main class="need"><div class="empty"><Icon name="layers" size={34} /><Show when={c.needs().length}><p>未选择需求</p></Show></div></main>}>{(n) => <Desk need={n()} />}</Show></Loading>
+      <Loading><Show when={c.need()} fallback={<main class="need"><div class="empty"><Icon name="layers" size={34} /><Show when={c.needs().length}><p>{tr`未选择需求`}</p></Show></div></main>}>{(n) => <Desk need={n()} />}</Show></Loading>
     </div>
   )
 }

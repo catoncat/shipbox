@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isClosedFeedbackStatus, isUnconfirmedObservation } from '@shipbox/core';
+import { isClosedFeedbackStatus, isUnconfirmedObservation, reporterNote } from '@shipbox/core';
 import type { WorkOrderRecovery } from './client';
 import { closeWorkOrderAndSyncCloud } from './cloud-outbox';
 import { errMsg } from './env';
@@ -23,6 +23,7 @@ import { selectWorkerModel } from './policy';
 import { runReadOnlyAgent } from './readonly-agent';
 import { DAILY_BUDGET_FACTOR, faultKey } from './recovery-plan';
 import { parkForOwner, isPersonReport } from './requirement-handoff';
+import { languageRule } from './worker-protocol';
 import type { ResolvedDaemonPolicy, SelfHealIncident, WorkOrderEventKind, WorkOrderRecord } from './types';
 import { triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
 import { collectWorkOrderThreadIds, isMergeableWorkOrder, resolvePrimaryThreadId, sameExecution } from './work-order-state';
@@ -35,7 +36,6 @@ const TIMEOUT_MS = 8 * MINUTE;
 const IDLE_MS = 3 * MINUTE;
 const MAX_OPEN_ORDERS = 40;
 const REPRODUCE = '先复现问题。能复现就修复并验证，不能复现就说明依据，不改代码。';
-const FALLBACK_REPLY = '已对照当前版本核查，没有发现需要修改的地方。如果仍然遇到，请在这里补充具体情况，会重新处理。';
 
 export interface IntakeCheckOptions extends Omit<OrderAction, 'workOrderId' | 'inbox'>, Omit<IntakeSourcesOptions, 'store' | 'logger'> {
   readonly homeDir: string;
@@ -280,7 +280,7 @@ export class IntakeCheck {
       ? await fetchThreadImageBlocks(inbox, rest.feedback.id, rest.feedback, logger, { maxImages: 4 }).catch(() => null) : null;
     return runReadOnlyAgent({
       runner: dispatch.runner, runnerCommand: dispatch.runnerCommand, appId: order.appId, cwd, homeDir, executionResolver,
-      model: selectWorkerModel(dispatch, { track: 'B', workerTier: 'standard' }), systemPrompt: CHECK_INSTRUCTIONS,
+      model: selectWorkerModel(dispatch, { track: 'B', workerTier: 'standard' }), systemPrompt: `${CHECK_INSTRUCTIONS}\n${languageRule(dispatch.language)}`,
       blocks: [{ type: 'text', text: buildCheckPrompt({ order, ...rest }) }, ...(media?.imageBlocks ?? [])],
       timeoutMs: TIMEOUT_MS, idleTimeoutMs: IDLE_MS, signal: this.abort.signal, logger,
     });
@@ -339,7 +339,7 @@ export class IntakeCheck {
     };
 
     if (found.verdict === 'rejected') {
-      const note = feedback && isPersonReport(feedback) ? safeText(found.reply ?? undefined) ?? FALLBACK_REPLY : `${found.summary}\n${evidence}`.slice(0, 2000);
+      const note = feedback && isPersonReport(feedback) ? safeText(found.reply ?? undefined) ?? reporterNote('checkedNoChange') : `${found.summary}\n${evidence}`.slice(0, 2000);
       await closeWorkOrderAndSyncCloud({
         ...close, workOrder: order, status: 'dropped', triageSummary: `${found.summary}\n${evidence}`,
         beforeClose: () => { conclude('不属实', { triageRoute: 'ignore' }); },

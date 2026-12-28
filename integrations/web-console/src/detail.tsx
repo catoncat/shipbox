@@ -9,8 +9,9 @@ import { Gallery } from './shots'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Part, Stage } from './types'
 import { agentLocator, copyText, Guard, Icon, Long, Menu, onSwitch, TerminalCommand } from './ui'
+import { tr } from './lang'
 
-const stageName: Record<Stage, string> = { done: '完成', now: '进行中', fail: '异常', todo: '未开始', skip: '跳过' }
+const stageName: Record<Stage, string> = { done: tr`完成`, now: tr`进行中#这一轮`, fail: tr`异常`, todo: tr`未开始`, skip: tr`跳过` }
 const Rail = (props: { at: Stage[] }) => (
   <ol class="rail">
     <For each={props.at} keyed={false}>
@@ -26,7 +27,7 @@ const Rail = (props: { at: Stage[] }) => (
 /** AI 或系统留下的原文。要人确认时直接展开，其余收起。 */
 const Note = (props: { order: Order }) => (
   <Show when={props.order.note}>
-    {(note) => <Show when={props.order.gate !== 'owner'} fallback={<p class="lines">{note()}</p>}><details class="logs"><summary>详细说明<Icon name="down" size={14} /></summary><p class="lines">{note()}</p></details></Show>}
+    {(note) => <Show when={props.order.gate !== 'owner'} fallback={<p class="lines">{note()}</p>}><details class="logs"><summary>{tr`详细说明`}<Icon name="down" size={14} /></summary><p class="lines">{note()}</p></details></Show>}
   </Show>
 )
 
@@ -47,16 +48,16 @@ function Now(props: { order: Order }) {
         <Show when={next()} keyed>
           {(name) => <div class="acts">
             <button type="button" class="primary" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name, name === 'note' ? accept : undefined)}>{name === 'note' ? accept : verbFor(props.order, name)}</button>
-            <Show when={props.order.state === 'hand' && !props.order.terminal && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>{props.order.ended ? '重新接管' : '切换到窗口'}</button></Show>
-            <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>自动化设置</button>}</Show>
+            <Show when={props.order.state === 'hand' && !props.order.terminal && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>{props.order.ended ? tr`重新接管` : tr`切换到窗口`}</button></Show>
+            <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>{tr`自动化设置`}</button>}</Show>
           </div>}
         </Show>
       </>}>
         {(f) => (
           <>
             <div><strong>{f().title}</strong>
-            <p>{[why() ?? (f().due ? `${until(f().due!, c.now())}重试` : f().text), others() && `另有 ${others()} 个工单受影响`].filter(Boolean).join(' · ')}</p>
-            <Show when={f().error}><details class="logs"><summary>报错原文<Icon name="down" size={14} /></summary><code class="error">{f().error}</code></details></Show></div>
+            <p>{[why() ?? (f().due ? tr`${until(f().due!, c.now())}重试` : f().text), others() && tr`另有 ${others()} 个工单受影响`].filter(Boolean).join(' · ')}</p>
+            <Show when={f().error}><details class="logs"><summary>{tr`报错原文`}<Icon name="down" size={14} /></summary><code class="error">{f().error}</code></details></Show></div>
             <div class="acts">
               <Show when={f().fix}>{(fix) => <button type="button" class={stuck(f()) ? 'primary' : 'plain'} onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
               <Resume fault={f()} class={stuck(f()) ? 'plain' : 'primary'} />
@@ -75,11 +76,11 @@ function Running(props: { order: Order }) {
     <section class="running">
       <ul class="plan"><For each={live().steps} keyed={false}>{(step) => <li class={step().state}><i><Show when={step().state === 'done'}><Icon name="check" size={14} /></Show></i>{step().title}</li>}</For></ul>
       <Show when={live().said ?? props.order.note}>{(said) => <div class="said"><Long text={said()} /></div>}</Show>
-      <Show when={live().helpers.length}><h3>子代理</h3>
-        <ul class="helpers"><For each={live().helpers} keyed={(h) => h.id}>{(h) => <li><i class={h().active ? 'spin' : 'over'} /><span>{h().last}</span><small>{h().steps} 步 · {span(h().sec)}</small></li>}</For></ul>
+      <Show when={live().helpers.length}><h3>{tr`子代理`}</h3>
+        <ul class="helpers"><For each={live().helpers} keyed={(h) => h.id}>{(h) => <li><i class={h().active ? 'spin' : 'over'} /><span>{h().last}</span><small>{tr`${h().steps} 步`} · {span(h().sec)}</small></li>}</For></ul>
       </Show>
-      <Show when={live().files.length}><h3>改动文件</h3>
-        <ul class="files"><For each={live().files} keyed={false}>{(f) => <li><b class={added(f().mark) ? 'add' : ''}>{added(f().mark) ? '新增' : f().mark === 'D' ? '删除' : '修改'}</b><code>{f().path}</code></li>}</For></ul>
+      <Show when={live().files.length}><h3>{tr`改动文件`}</h3>
+        <ul class="files"><For each={live().files} keyed={false}>{(f) => <li><b class={added(f().mark) ? 'add' : ''}>{added(f().mark) ? tr`新增` : f().mark === 'D' ? tr`删除` : tr`修改`}</b><code>{f().path}</code></li>}</For></ul>
       </Show>
     </section>
   )
@@ -90,7 +91,7 @@ function RunningNow(props: { order: Order }) {
   const c = useConsole()
   return (
     <section class="now run">
-      <header><i class="spin" /><strong>{props.order.round ? `第 ${props.order.round} 轮 · ` : ''}{props.order.label}</strong><time>{span((c.now() - props.order.at) / 1000)}</time></header>
+      <header><i class="spin" /><strong>{props.order.round ? tr`第 ${props.order.round} 轮 · ` : ''}{props.order.label}</strong><time>{span((c.now() - props.order.at) / 1000)}</time></header>
       <Show when={props.order.can.includes('cancel')}><div class="acts"><button type="button" class="plain" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, 'cancel')}>{verbs.cancel.name}</button></div></Show>
     </section>
   )
@@ -100,7 +101,7 @@ const added = (mark: string) => mark === 'A' || mark === '??'
 
 /** 拆分后有哪些子工单，确认前先看这里。 */
 const Plan = (props: { parts: Part[] }) => (
-  <section><h2>拆分方案</h2>
+  <section><h2>{tr`拆分方案`}</h2>
     <ol class="group kids">
       <For each={props.parts} keyed={false}>
         {(part, i) => (
@@ -108,7 +109,7 @@ const Plan = (props: { parts: Part[] }) => (
             <i class="no">{i + 1}</i>
             <span>
               <strong>{part().title}</strong><Show when={part().accept}><small>{part().accept}</small></Show>
-              <Show when={part().after.length}><small>「{part().after.join('」「')}」完成后开始</small></Show>
+              <Show when={part().after.length}><small>{tr`「${part().after.join(tr`」「`)}」完成后开始`}</small></Show>
               <small class="paths"><For each={part().paths}>{(p) => <code>{p}</code>}</For></small>
             </span>
             <em>{part().kind}</em>
@@ -122,7 +123,7 @@ const Plan = (props: { parts: Part[] }) => (
 function Children(props: { kids: Child[]; parallel: boolean }) {
   const c = useConsole()
   return (
-    <details class="logs family"><summary>子工单 {props.kids.filter((k) => k.state === 'done').length}/{props.kids.length} 已完成<Icon name="down" size={14} /><small>{props.parallel ? '同时处理' : '依次处理'}</small></summary>
+    <details class="logs family"><summary>{tr`子工单 ${props.kids.filter((k) => k.state === 'done').length}/${props.kids.length} 已完成`}<Icon name="down" size={14} /><small>{props.parallel ? tr`同时处理` : tr`依次处理`}</small></summary>
       <ol class={['group kids chain', { apart: props.parallel }]}>
         <For each={props.kids} keyed={(k) => k.id}>
           {(kid) => (
@@ -145,40 +146,40 @@ function Facts(props: { order: Order; detail: Detail }) {
   const d = () => props.detail
   const list = (...parts: (string | false | 0 | undefined)[]) => parts.filter(Boolean).join(' · ')
   const rows = (): Detail['facts'] => [
-    ...(props.order.person ? [{ name: '提交人', value: props.order.person }] : []), { name: '项目', value: props.order.app },
-    { name: '费用', value: list(props.order.cost === undefined ? d().unknownCosts ? '未记录' : '—' : about(props.order.cost), d().triage && `分诊 ${money(d().triage)}`, d().unknownCosts && props.order.cost !== undefined && `另有 ${d().unknownCosts} 轮未记录`, d().billed !== undefined && `Amp 实扣 $${d().billed!.toFixed(2)}`) },
-    ...(d().spent.total === undefined ? [] : [{ name: '用时', value: list(span(d().spent.total!), d().spent.work && `AI 执行 ${span(d().spent.work!)}`, d().spent.wait && `等待提交人 ${span(d().spent.wait!)}`) }]),
-    ...(props.order.round ? [{ name: '轮次', value: list(`${props.order.round} 轮`, d().rework && `返工 ${d().rework} 次`, d().retry && `重试 ${d().retry} 次`) }] : []),
+    ...(props.order.person ? [{ name: tr`提交人`, value: props.order.person }] : []), { name: tr`项目`, value: props.order.app },
+    { name: tr`费用`, value: list(props.order.cost === undefined ? d().unknownCosts ? tr`未记录` : '—' : about(props.order.cost), d().triage && tr`分诊 ${money(d().triage)}`, d().unknownCosts && props.order.cost !== undefined && tr`另有 ${d().unknownCosts} 轮未记录`, d().billed !== undefined && tr`Amp 实扣 $${d().billed!.toFixed(2)}`) },
+    ...(d().spent.total === undefined ? [] : [{ name: tr`用时`, value: list(span(d().spent.total!), d().spent.work && tr`AI 执行 ${span(d().spent.work!)}`, d().spent.wait && tr`等待提交人 ${span(d().spent.wait!)}`) }]),
+    ...(props.order.round ? [{ name: tr`轮次`, value: list(tr`${props.order.round} 轮`, d().rework && tr`返工 ${d().rework} 次`, d().retry && tr`重试 ${d().retry} 次`) }] : []),
     ...d().facts,
   ]
   return (
     <div class="facts">
       <dl>
         <For each={rows()} keyed={false}>
-          {(fact) => <div><dt>{fact().name}</dt><dd><Show when={fact().copy} fallback={fact().value}><button type="button" title={`复制 ${fact().value}`} onClick={() => { void navigator.clipboard?.writeText(fact().value); c.say({ text: `已复制${fact().name}` }) }}><code>{fact().short ?? fact().value}</code></button></Show></dd></div>}
+          {(fact) => <div><dt>{fact().name}</dt><dd><Show when={fact().copy} fallback={fact().value}><button type="button" title={tr`复制 ${fact().value}`} onClick={() => { void navigator.clipboard?.writeText(fact().value); c.say({ text: tr`已复制${fact().name}` }) }}><code>{fact().short ?? fact().value}</code></button></Show></dd></div>}
         </For>
       </dl>
-      <Show when={props.detail.linked.length}><details class="logs linked"><summary>关联反馈<small>{props.detail.linked.length} 条</small></summary><For each={props.detail.linked} keyed={false}>{(m) => <p><small>{m().name} · {clock(m().at)}</small>{m().text}</p>}</For></details></Show>
-      <Show when={props.detail.logs.length}><details class="logs"><summary>页面诊断<small>{props.detail.logs.length} 条</small></summary><For each={props.detail.logs} keyed={false}>{(line) => <code>{line()}</code>}</For></details></Show>
+      <Show when={props.detail.linked.length}><details class="logs linked"><summary>{tr`关联反馈`}<small>{tr`${props.detail.linked.length} 条`}</small></summary><For each={props.detail.linked} keyed={false}>{(m) => <p><small>{m().name} · {clock(m().at)}</small>{m().text}</p>}</For></details></Show>
+      <Show when={props.detail.logs.length}><details class="logs"><summary>{tr`页面诊断`}<small>{tr`${props.detail.logs.length} 条`}</small></summary><For each={props.detail.logs} keyed={false}>{(line) => <code>{line()}</code>}</For></details></Show>
     </div>
   )
 }
 
 /** 上面一行只写最常看的几项，其余在「详情」里。 */
 const summary = (order: Order, d?: Detail) => [
-  order.person && `${order.person} 提交`, order.cost === undefined ? '' : about(order.cost), d?.spent.total !== undefined && span(d.spent.total), order.round && `${order.round} 轮`,
+  order.person && tr`${order.person} 提交`, order.cost === undefined ? '' : about(order.cost), d?.spent.total !== undefined && span(d.spent.total), order.round && tr`${order.round} 轮`,
 ].filter(Boolean).join(' · ')
 
 function Body(props: { order: Order }) {
   const c = useConsole()
   const pending = () => c.askingFor(props.order.id) ?? (c.detail()?.id === props.order.id ? c.detail()?.pendingDiscussion : undefined)
   return (
-    <Show when={c.detail()?.id === props.order.id && c.detail()} fallback={<div class="empty"><Icon name="alert" size={30} /><b>{c.detailError()}</b><button type="button" class="plain" onClick={c.reload}>重试</button></div>}>
+    <Show when={c.detail()?.id === props.order.id && c.detail()} fallback={<div class="empty"><Icon name="alert" size={30} /><b>{c.detailError()}</b><button type="button" class="plain" onClick={c.reload}>{tr`重试`}</button></div>}>
       {(d) => (
         <div class="story">
           <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
           <Show when={d().story.length || pending()}><Story entries={d().story} pending={pending()} /></Show>
-          <Show when={d().decided}><section><h2>AI 的取舍</h2><p class="lines">{d().decided}</p></section></Show>
+          <Show when={d().decided}><section><h2>{tr`AI 的取舍`}</h2><p class="lines">{d().decided}</p></section></Show>
           <Show when={d().plan.length}><Plan parts={d().plan} /></Show>
           <Show when={props.order.live}><Running order={props.order} /></Show>
         </div>
@@ -193,7 +194,7 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
   const [text, setText] = createSignal('')
   const isAsking = () => Boolean(
     c.askingFor(props.order.id)
-    || (c.detail()?.id === props.order.id && (c.detail()?.pendingDiscussion || c.detail()!.blocked.some((b) => b.name === 'discuss' && b.why.includes('稍候')))),
+    || (c.detail()?.id === props.order.id && (c.detail()?.pendingDiscussion || c.detail()!.blocked.some((b) => b.name === 'discuss' && b.busy))),
   )
   const canDiscuss = () => props.order.can.includes('discuss') || isAsking()
   const canReply = () => Boolean(props.order.person && props.order.person !== OWNER_AUTHOR && props.order.can.includes('reply'))
@@ -209,20 +210,20 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
     return targets().includes(t) ? t : 'note'
   }
   const targetLabel = (t: 'discuss' | 'note' | 'reply') =>
-    t === 'discuss' ? '问 AI' : t === 'note' ? '交给 AI 处理' : props.order.person!
+    t === 'discuss' ? tr`问 AI` : t === 'note' ? tr`交给 AI 处理` : props.order.person!
   const targetNote = (t: 'discuss' | 'note' | 'reply') =>
-    t === 'discuss' ? '只读代码，仅负责人可见'
-      : t === 'note' ? (props.order.live ? '补充给进行中的 AI' : '发送后开始处理')
-        : '发送给提交人'
+    t === 'discuss' ? tr`只读代码，仅负责人可见`
+      : t === 'note' ? (props.order.live ? tr`补充给进行中的 AI` : tr`发送后开始处理`)
+        : tr`发送给提交人`
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
   const files = createAttachments()
   const hint = () => waitingAsk()
-    ? 'AI 正在查看代码'
+    ? tr`AI 正在查看代码`
     : activeTo() === 'discuss'
-      ? '问 AI 代码现状'
+      ? tr`问 AI 代码现状`
       : activeTo() === 'reply'
-        ? `回复 ${props.order.person}`
-        : props.order.state === 'done' ? '输入返工要求' : props.order.gate === 'owner' ? '输入决定' : '补充要求'
+        ? tr`回复 ${props.order.person}`
+        : props.order.state === 'done' ? tr`输入返工要求` : props.order.gate === 'owner' ? tr`输入决定` : tr`补充要求`
   return (
     <form class="composer" onDragOver={files.over} onDrop={files.drop} onPaste={files.paste} onSubmit={async (e) => {
       e.preventDefault()
@@ -242,7 +243,7 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
       <AttachedList of={files} />
       <Show when={files.refused()}><p class="danger" role="alert">{files.refused()}</p></Show>
       <Show when={targets().length > 1}>
-        <Menu label="发送对象" class="target" side="up" trigger={<>{targetLabel(activeTo())}<Icon name="updown" size={12} /></>}>
+        <Menu label={tr`发送对象`} class="target" side="up" trigger={<>{targetLabel(activeTo())}<Icon name="updown" size={12} /></>}>
           <For each={targets()}>
             {(t) => <button type="button" class="item" data-close onClick={() => setTo(t)}><span>{targetLabel(t)}<small>{targetNote(t)}</small></span><Show when={activeTo() === t}><Icon name="check" size={16} /></Show></button>}
           </For>
@@ -250,12 +251,12 @@ function Composer(props: { order: Order; onAsk?: () => void }) {
       </Show>
       <input id="reply" autocomplete="off" aria-label={hint()} placeholder={hint()} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
       <AttachButton of={files} />
-      <button type="submit" class="send" aria-label="发送" disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>
+      <button type="submit" class="send" aria-label={tr`发送`} disabled={!text().trim() || waitingAsk()}><Icon name="up" size={17} /></button>
     </form>
   )
 }
 
-const askToSplit = '拆分成多个子工单，先查看代码，不做修改，只给出拆分方案'
+const askToSplit = tr`拆分成多个子工单，先查看代码，不做修改，只给出拆分方案`
 
 /** 工单详情从右边滑出来，盖住一部分页面，左边的表还能点。 */
 export function DetailPane() {
@@ -273,31 +274,31 @@ export function DetailPane() {
   const loaded = (id: string) => { const d = c.detail(); return d?.id === id ? d : undefined }
   const parent = createMemo(() => c.orders().find((o) => o.id === c.current()?.parent))
   const copyLocator = async (order: Order) => {
-    const route = c.detail()?.id === order.id ? c.detail()?.facts.find((f) => f.name === '页面')?.value : undefined
+    const route = c.detail()?.id === order.id ? c.detail()?.facts.find((f) => f.name === tr`页面`)?.value : undefined
     const ok = await copyText(agentLocator({ id: order.id, app: order.app, title: order.title, route }))
-    c.say(ok ? { text: '已复制，可粘贴给 Agent' } : { text: '复制失败，请重试', fail: true })
+    c.say(ok ? { text: tr`已复制，可粘贴给 Agent` } : { text: tr`复制失败，请重试`, fail: true })
   }
   return (
-    <aside class="detail" aria-label="工单详情" data-open={c.opened() && c.currentId() ? '' : undefined}>
+    <aside class="detail" aria-label={tr`工单详情`} data-open={c.opened() && c.currentId() ? '' : undefined}>
       <Guard back={c.close}><Loading>
         <Show when={c.current()}>
           {(order) => (
             <>
               <header class="bar">
-                <button type="button" class="round" aria-label="关闭" onClick={c.close}><span class="phone-only"><Icon name="back" size={22} /></span><span class="wide-only"><Icon name="x" size={17} /></span></button>
-                <p class="crumb"><Show when={parent()} fallback={`${order().app} · ${order().source}`}>{(p) => <button type="button" onClick={() => c.open(p().id)}><Icon name="split" size={14} />{p().title}</button>}</Show></p>
-                <Menu label="详情" class="plain" trigger="详情">
-                  <Loading><Show when={loaded(order().id)} fallback={<p class="menu-note">加载中</p>}>{(d) => <Facts order={order()} detail={d()} />}</Show></Loading>
+                <button type="button" class="round" aria-label={tr`关闭`} onClick={c.close}><span class="phone-only"><Icon name="back" size={22} /></span><span class="wide-only"><Icon name="x" size={17} /></span></button>
+                <p class="crumb"><Show when={parent()} fallback={`${order().app} · ${tr(order().source)}`}>{(p) => <button type="button" onClick={() => c.open(p().id)}><Icon name="split" size={14} />{p().title}</button>}</Show></p>
+                <Menu label={tr`详情`} class="plain" trigger={tr`详情`}>
+                  <Loading><Show when={loaded(order().id)} fallback={<p class="menu-note">{tr`加载中`}</p>}>{(d) => <Facts order={order()} detail={d()} />}</Show></Loading>
                 </Menu>
-                <Menu label="更多操作" class="round" trigger={<Icon name="more" size={20} />}>
-                  <button type="button" class="item" data-close onClick={() => void copyLocator(order())}><Icon name="copy" size={17} /><span>复制给本地 Agent</span></button>
+                <Menu label={tr`更多操作`} class="round" trigger={<Icon name="more" size={20} />}>
+                  <button type="button" class="item" data-close onClick={() => void copyLocator(order())}><Icon name="copy" size={17} /><span>{tr`复制给本地 Agent`}</span></button>
                   <For each={menuFor(order())}>
                     {(name) => <>
                       <button type="button" class={['item', { danger: name === 'drop' || name === 'cancel' }]} data-close onClick={() => c.run(order().id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbFor(order(), name)}</span></button>
                       <Show when={name === 'run' && !order().can.includes('split') && !order().round && !order().parent}>
                         <button type="button" class="item" data-close onClick={() => {
                           void c.run(order().id, 'note', askToSplit)
-                        }}><Icon name="split" size={17} /><span>生成拆分方案</span></button>
+                        }}><Icon name="split" size={17} /><span>{tr`生成拆分方案`}</span></button>
                       </Show>
                     </>}
                   </For>
@@ -313,9 +314,9 @@ export function DetailPane() {
               </div>
               <div class="scroll" ref={(el) => { sizes.disconnect(); scroller = el; sizes.observe(el) }} onScroll={(e) => { follow = atEnd(e.currentTarget); setAway(!follow) }}
                 onClick={(e) => { if ((e.target as Element).closest('summary, .more')) follow = false }}>
-                <div ref={(el) => sizes.observe(el)}><Loading on={c.currentId()} fallback={<div class="empty slow">加载中</div>}><Body order={order()} /></Loading></div>
+                <div ref={(el) => sizes.observe(el)}><Loading on={c.currentId()} fallback={<div class="empty slow">{tr`加载中`}</div>}><Body order={order()} /></Loading></div>
               </div>
-              <footer><Show when={away()}><button type="button" class="latest" onClick={scrollBottom}>回到最新</button></Show><Composer order={order()} onAsk={scrollBottom} /></footer>
+              <footer><Show when={away()}><button type="button" class="latest" onClick={scrollBottom}>{tr`回到最新`}</button></Show><Composer order={order()} onAsk={scrollBottom} /></footer>
             </>
           )}
         </Show>

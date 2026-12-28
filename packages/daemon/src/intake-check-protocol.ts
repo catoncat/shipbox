@@ -41,7 +41,7 @@ export const CHECK_INSTRUCTIONS = [
   'decision：只用于必须扩大数据权限、改变真实收付款或工资、提成、绩效算法，或对真实数据做不可撤销操作的情况。写 question（只问一件事）、2–4 个 options（每项写明影响）和 recommendation。其他没说清的地方（口径、默认值、文案、布局）按最符合提交人目的的做法选定，写进 acceptance，仍用 confirmed。',
   'duplicate：与下面某个未完成工单是同一个问题，duplicateOf 填它的编号。只是相关不算。',
   'changesAccess：解决它是否必须让某些人看到或操作现在看不到的数据。收紧权限填 false。changesMoney：是否必须改变真实收付款，或工资、提成、绩效的算法。只改报表口径、展示，或把算错的数改回既有规则，填 false。执行者动手前会再核对一次，只在有依据时填 true。',
-  'reply：仅在 rejected 时填写，用 1–2 句中文向提交人说明结论，不出现路径、代码、编号或内部术语。',
+  'reply：仅在 rejected 时填写，用 1–2 句话向提交人说明结论，不出现路径、代码、编号或内部术语。',
 ].join('\n');
 
 export interface CheckSubject {

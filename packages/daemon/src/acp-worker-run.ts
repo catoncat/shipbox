@@ -161,7 +161,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       store.operatorNotes.list(id).filter(n => n.deliveredAt !== null).map(n => n.id),
     );
     const { primaryThreadId, promptBlocks, feedbackRoute, noteIds } = await prepareWorkerPromptContext({
-      wo: started, worktreePath, repoRoot, branchName, allowAutoShip, verifyCommand: opts.verifyCommand,
+      wo: started, worktreePath, repoRoot, branchName, allowAutoShip, verifyCommand: opts.verifyCommand, language: opts.language,
       operatorPrompt, homeDir, catalog: opts.skillsCatalog ?? discoverInstalledSkills(homeDir), store, inbox, logger,
     });
     const blocks: readonly AcpContentBlock[] = runner === 'amp-orb'

@@ -413,7 +413,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .chart-flow > svg .faint { stroke: var(--press); } .chart-flow > svg .off { stroke-dasharray: 2 6; }
 .chart-flow > svg .go { stroke: var(--tint); stroke-width: 3; stroke-dasharray: 6 24; animation: go 2.2s linear infinite; }
 .pills { position: absolute; display: flex; flex-direction: column; justify-content: space-between; } .pills span { display: grid; place-items: center; height: 26px; border-radius: 13px; background: var(--fill); color: var(--label-2); font-size: var(--note); }
-.pills.across { flex-direction: row; gap: 5px; } .across span { flex: 1; }
+.pills.across { flex-direction: row; gap: 5px; } .across span { flex: auto; padding-inline: 5px; }
 .node { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 0 12px; border-radius: 14px; background: var(--card); text-align: left; transition: background-color 0.15s, box-shadow 0.15s, scale 0.4s var(--spring); }
 .node:not(.small) { background: light-dark(#fff, #34343a); box-shadow: var(--lift); }
 .node span { display: flex; align-items: center; gap: 6px; } .node .icon { color: var(--label-2); } .node b { flex: 1; } .node span small { color: var(--label); font-weight: 600; }
@@ -572,7 +572,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .meters { padding: 12px 0; border-radius: 20px; background: var(--card); } .meters div { padding-inline: 14px 8px; } .meters dd { font-size: 18px; }
   .tiles { grid-template-columns: 1fr 1fr; } .tiles div:nth-child(3) { box-shadow: none; padding-left: 14px; } .tiles dd { font-size: 24px; }
   .round-card, section.now, .running, .group, .ask { border-radius: 20px; }
-  .round-card > summary { flex-wrap: wrap; padding-block: 12px; } .round-card > summary > strong { flex-basis: 60%; } .round-card > summary > small { order: 1; margin-left: 18px; } .round-card > summary .icon { order: 2; margin-left: auto; }
+  .round-card > summary { flex-wrap: wrap; padding-block: 12px; } .round-card > summary > strong { flex-basis: 50%; } .round-card > summary > small { order: 1; margin-left: 18px; } .round-card > summary .icon { order: 2; margin-left: auto; }
   .shots.pair { gap: 10px; }
  .menu:has(.facts) { width: 100%; } .facts div { padding: 12px 0; }
   .detail footer { padding: 6px 16px var(--bottom); }

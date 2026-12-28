@@ -1,6 +1,7 @@
 import { createEffect, createSignal, createUniqueId, Errored, onSettled, Show, type ParentProps } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import type { TerminalTakeover } from '@shipbox/daemon/client'
+import { tr } from './lang'
 
 /** 换了一条才做，刷新时不做。`defer` 只跳过第一次，之后值没变也会触发。 */
 export const onSwitch = (id: () => string | undefined, then: () => void) => createEffect(id, (next, last) => { if (last !== undefined && next !== last) then() })
@@ -30,7 +31,7 @@ export async function copyText(text: string): Promise<boolean> {
 /** 在终端运行的命令，点击复制。已经运行时不再显示。 */
 export function TerminalCommand(props: { of?: TerminalTakeover; say: (notice: { text: string; fail?: boolean }) => void }) {
   return <Show when={props.of && !props.of.started && props.of.command}>{(command) => (
-    <button type="button" class="command" title="复制命令" onClick={async () => props.say(await copyText(command()) ? { text: '已复制命令' } : { text: '复制失败，请重试', fail: true })}>
+    <button type="button" class="command" title={tr`复制命令`} onClick={async () => props.say(await copyText(command()) ? { text: tr`已复制命令` } : { text: tr`复制失败，请重试`, fail: true })}>
       <code>{command()}</code><Icon name="copy" size={15} />
     </button>
   )}</Show>
@@ -127,7 +128,7 @@ export const Guard = (props: ParentProps<{ back?: () => void }>) => (
   <Errored fallback={(error, reset) => {
     console.error(error())
     const again = () => { props.back?.(); reset() }
-    return <div class="empty" role="alert"><Icon name="alert" size={30} /><b>内容加载失败</b><button type="button" class="plain" onClick={again}>{props.back ? '返回' : '重试'}</button></div>
+    return <div class="empty" role="alert"><Icon name="alert" size={30} /><b>{tr`内容加载失败`}</b><button type="button" class="plain" onClick={again}>{props.back ? tr`返回` : tr`重试`}</button></div>
   }}>{props.children}</Errored>
 )
 
@@ -161,7 +162,7 @@ export function Long(props: { text: string }) {
   return (
     <>
       <p class={['prose lines', { clamp: long() && !open() }]}>{props.text}</p>
-      <Show when={long()}><button type="button" class="more" aria-expanded={open() ? 'true' : 'false'} onClick={() => setOpen(!open())}>{open() ? '收起' : '展开全文'}</button></Show>
+      <Show when={long()}><button type="button" class="more" aria-expanded={open() ? 'true' : 'false'} onClick={() => setOpen(!open())}>{open() ? tr`收起` : tr`展开全文`}</button></Show>
     </>
   )
 }

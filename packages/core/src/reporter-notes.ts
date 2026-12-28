@@ -24,6 +24,7 @@ const NOTES = {
   intakeReview: ['反馈已保存，等待进一步核对。', 'Your feedback is saved and waiting for a closer check.'],
   waitingOwner: ['正在等待负责人确认。有补充可以继续发在这里。', 'Waiting for a maintainer to confirm. You can add details here.'],
   spreadsheetCheck: ['你发来的表格需要先核对数据来源、计算方式和查看范围。确认前会保留现有做法。', 'The data source, calculations and access for your spreadsheet need checking first. Nothing changes until that is confirmed.'],
+  checkedNoChange: ['已对照当前版本核查，没有发现需要修改的地方。如果仍然遇到，请在这里补充具体情况，会重新处理。', 'We checked the current version and found nothing to change. If you still see the problem, add details here and we will look again.'],
   investigating: ['正在核查你反馈的问题，有进展会在这里更新。', 'Your report is being investigated. Updates will appear here.'],
   arranging: ['已收到反馈，正在安排处理…', 'Your feedback was received and is being scheduled…'],
   sessionNotified: ['已收到补充回复，已通知开发会话继续跟进…', 'Your follow-up was received and passed on to the developer…'],

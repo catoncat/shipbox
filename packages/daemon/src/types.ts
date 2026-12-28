@@ -515,6 +515,8 @@ export interface DispatchPolicyConfig {
   readonly deploymentCheckCommand: string | null;
   readonly verifyCommand: string | null;
   readonly bootstrapCommand: string | null;
+  /** The language of titles, reasons and questions for the owner. `auto` follows each reporter. */
+  readonly language: OwnerLanguage;
   /** Writes the files Git marks `linguist-generated` again after Shipbox merges main into an order branch. */
   readonly generateCommand: string | null;
   /** Conditional pre-ship semantic review of high-risk diffs (deps / SQL / auth / heavy runtime paths). */
@@ -612,6 +614,8 @@ export interface DaemonPolicyHooks {
     readonly availableSkillIds: readonly string[];
   }) => MaybePromise<readonly string[] | void>;
 }
+
+export type OwnerLanguage = 'auto' | 'zh' | 'en';
 
 export interface DaemonLocalConfig extends AppPolicyOverride {
   readonly splitLimits?: SplitLimitsPatch;

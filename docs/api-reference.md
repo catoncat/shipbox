@@ -114,7 +114,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | :--- | :--- | :--- |
 | `GET` | `/` | Redirects to the web console |
 | `GET` | `/console/*` | The built [web console](../integrations/web-console/README.md) |
-| `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status |
+| `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status, `usdToCny` for showing costs in dollars |
 | `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|deferred\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. Supports conditional `If-None-Match` (`304`) with `Cache-Control: no-store`. Archived items trim full worker/triage prose (available on `/api/work-orders/:id`) while keeping search (`q`) and concise user summaries intact. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket`. `stage` says where each order is in the pipeline, or where it stopped. `pendingNotes` counts what a person added since the last run |
 | `POST` | `/api/feedback` | Create a report or requirement as the owner with `{ appId, kind, body, assetIds? }`. `kind` is `feedback` or `requirement`. Only admins see it in the app. Returns the future `workOrderId`: the order appears once triage has read the report. Retry with the same `Idempotency-Key` header |
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |

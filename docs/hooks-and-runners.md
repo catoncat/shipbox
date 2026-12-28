@@ -43,6 +43,14 @@ dist/** linguist-generated
 
 Shipbox then merges the latest main branch into the order branch before the checks, runs the command and commits its output. The checks see what will be merged, and a conflict in marked files needs no agent. A conflict in source files still goes to the agent. The command may only change marked files. Without this setting Shipbox merges main at publish time and does not rebuild anything.
 
+## The language an agent writes in
+
+A reply to a reporter always uses the language of that reporter's latest message. This needs no setting.
+
+`dispatch.language` sets the language of what you read: titles, reasons, acceptance criteria and questions. With `auto`, the default, it follows the reporter too. Set `zh` or `en` when your reporters write in other languages than you do, globally or under `perApp`. The web console has it under **Triage**. The setting guides the agent and nothing is translated afterwards, so older orders keep their language.
+
+Short status texts that Shipbox itself writes are stored in Chinese. The widget and the web console show them in English to English viewers.
+
 ## Built-in Agent Runners
 
 Set `triage.engine` (`heuristic | runner | agy-acp`) and `dispatch.runner` (`claude | codex | agy-acp | command | amp-orb | pi`):

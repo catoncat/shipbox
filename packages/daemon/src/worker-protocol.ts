@@ -1,6 +1,6 @@
 import { cleanOneLine } from './feedback-media';
 import { parseSplitProposal } from './work-order-split';
-import type { SplitProposalItem } from './types';
+import type { OwnerLanguage, SplitProposalItem } from './types';
 
 /** The only decisions that wait for the owner. Workers, recovery and repair share this text. */
 export const OWNER_DECISION_RULE = [
@@ -9,14 +9,22 @@ export const OWNER_DECISION_RULE = [
   'Before defer, finish the investigation and commit the parts that need no decision. Then ask one question.',
 ].join('\n');
 
+/** People read what the agent writes, so each text follows its reader. `auto` has no fixed owner language. */
+export const languageRule = (language: OwnerLanguage) => [
+  'LANGUAGE: Write what the reporter reads (userSummary, replies, questions and quick replies for the reporter, a personal app plan) in the language of the reporter\'s own latest message.',
+  `Write what the owner reads (titles, reasons, acceptance, decisions, summaries, reports) in ${language === 'zh' ? 'Chinese' : language === 'en' ? 'English' : 'that language too'}.`,
+  `Without a message from a reporter, use ${language === 'zh' ? 'Chinese' : language === 'en' ? 'English' : 'the language of the project\'s own docs'} for both.`,
+  'The language of these instructions does not matter. Keep JSON keys, enum values and quoted markers exactly as given.',
+].join(' ');
+
 export const WORKER_PROTOCOL_PROMPT = [
   'End your reply with exactly one ```shipbox-worker JSON block using version 1. Put any implementation and verification notes before it.',
   '```shipbox-worker',
-  '{"version":1,"action":"deliver","userSummary":"已修复列表显示问题。"}',
+  '{"version":1,"action":"deliver","userSummary":"<1–2 plain sentences for the reporter>"}',
   '```',
-  'Pick one action. deliver and no_code require userSummary (1–2 plain-Chinese sentences for the reporter, without internal details). no_code requires zero commits. deliver takes an optional "decided": one plain-Chinese sentence for the owner with what the request left open and what you chose. Omit it when nothing was open or the owner already answered it.',
-  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"],"standard":"<only for UNSTATED STANDARD: its name>"}. "reporter" is sent to the external submitter: plain Chinese, zero internal discussion. "owner" is shown only to the owner: use it to answer or clarify operatorInstructions. A decision for the owner uses defer. Leave the change unshipped.',
-  'defer requires userSummary and deferReason. The owner answers deferReason in one line: in Chinese, state the request, then a line 待决策点： with one question, the option you recommend and why, and what the other option changes for the people who use the product. Put file names, field names, commit ids and how you investigated before the block instead.',
+  'Pick one action. deliver and no_code require userSummary (1–2 plain sentences for the reporter, without internal details). no_code requires zero commits. deliver takes an optional "decided": one plain sentence for the owner with what the request left open and what you chose. Omit it when nothing was open or the owner already answered it.',
+  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"],"standard":"<only for UNSTATED STANDARD: its name>"}. "reporter" is sent to the external submitter: plain words, zero internal discussion. "owner" is shown only to the owner: use it to answer or clarify operatorInstructions. A decision for the owner uses defer. Leave the change unshipped.',
+  'defer requires userSummary and deferReason. The owner answers deferReason in one line: state the request, then start a line with the marker 待决策点： (keep it in every language) and give one question, the option you recommend and why, and what the other option changes for the people who use the product. Put file names, field names, commit ids and how you investigated before the block instead.',
   'For deliver, if the actual changes introduce a material risk (e.g. relaxing a lookup limit), include reviewRisk with one sentence naming the changed behavior and its consequence for independent review. Otherwise omit it.',
   'Default: keep all related work in this single work order and implement it here; do not split small UI/style items or checklist entries into separate orders.',
   'Decide whether to split before editing. With existing commits or local edits, keep the work and never split or reset. For independent delivery units in an untouched worktree, immediately return action split_proposal with userSummary and splitItems: [{localKey, action, title, acceptance, scopePaths, mergeRejectionReason, dependsOn?, dedupeKey?, acceptanceSource?, targetWorkOrderId?, brief?}].',
@@ -26,7 +34,7 @@ export const WORKER_PROTOCOL_PROMPT = [
 export const WORKER_DELIVER_BLOCK = [
   'End your reply with exactly one ```shipbox-worker JSON block, with your notes before it:',
   '```shipbox-worker',
-  '{"version":1,"action":"deliver","userSummary":"<1–2 plain-Chinese sentences for the reporter>"}',
+  '{"version":1,"action":"deliver","userSummary":"<1–2 plain sentences for the reporter, in the language they wrote in>"}',
   '```',
 ].join('\n');
 
@@ -151,7 +159,7 @@ export function readModelJson(text: string): unknown {
 }
 
 export const REVIEW_PROTOCOL_PROMPT =
-  'Reply with one JSON object only: {"verdict":"pass"} (optional "reason") or {"verdict":"block","reason":"<one concise Chinese sentence naming the file and defect>"}.';
+  'Reply with one JSON object only: {"verdict":"pass"} (optional "reason") or {"verdict":"block","reason":"<one concise sentence naming the file and defect, in the language of the order title>"}.';
 
 function extractValidReviewDecisions(text: string): Array<{ verdict: 'pass' | 'block'; reason: string }> {
   const decisions: Array<{ verdict: 'pass' | 'block'; reason: string }> = [];

@@ -5,17 +5,18 @@ import { setAutoReloadGuard } from './pwa'
 import { play } from './sound'
 import { stages, verbs, views } from './words'
 import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Place, Rules, Snapshot, Stage, State, Tone } from './types'
+import { tr, money } from './lang'
 
 export const places: { id: Place; name: string; icon: string }[] = [
-  { id: 'live', name: '概览', icon: 'activity' },
-  { id: 'orders', name: '工单', icon: 'inbox' },
-  { id: 'needs', name: '需求池', icon: 'layers' },
-  { id: 'stats', name: '统计', icon: 'chart' },
-  { id: 'flow', name: '流程', icon: 'flow' }
+  { id: 'live', name: tr`概览`, icon: 'activity' },
+  { id: 'orders', name: tr`工单#页面`, icon: 'inbox' },
+  { id: 'needs', name: tr`需求池`, icon: 'layers' },
+  { id: 'stats', name: tr`统计`, icon: 'chart' },
+  { id: 'flow', name: tr`流程`, icon: 'flow' }
 ]
 export const going = (o: Order) => views.find((v) => v.id === 'going')!.has.includes(o.state)
 const tones: Record<State, Tone> = { run: 'run', hand: 'run', queue: 'quiet', heal: 'wait', stuck: 'fail', held: 'wait', reply: 'quiet', later: 'quiet', done: 'quiet' }
-export const shipped = (o: Order) => o.label === '已上线'
+export const shipped = (o: Order) => o.label === tr`已上线`
 export const toneOf = (o: Order): Tone => (shipped(o) ? 'done' : tones[o.state])
 
 const orderMenu: WorkOrderAction[] = ['split', 'run', 'handback', 'ship', 'triage', 'takeover', 'unsplit', 'to_requirement', 'close', 'cancel', 'drop']
@@ -23,10 +24,10 @@ const needMenu: WorkOrderAction[] = ['digest', 'follow_up', 'drop']
 /** 能做什么由守护进程说了算，这里只排顺序。说话另有输入框。 */
 export const menuFor = (o: Order) => orderMenu.filter((name) => o.can.includes(name) && !idle(o, name))
 /** 守护进程允许、但在这一步点了没有意义的操作：有问题待答时不回答就继续，开发过再分诊，还没有改动就上线。 */
-const idle = (o: Order, name: WorkOrderAction) => name === 'run' ? o.advised : name === 'triage' ? o.round > 0 : name === 'ship' && o.stage < stages.indexOf('检查')
+const idle = (o: Order, name: WorkOrderAction) => name === 'run' ? o.advised : name === 'triage' ? o.round > 0 : name === 'ship' && o.stage < stages.indexOf(tr`检查`)
 export const menuForNeed = (n: Need) => needMenu.filter((name) => n.can.includes(name))
 export const verbFor = (o: Order, name: WorkOrderAction) =>
-  name !== 'run' ? verbs[name].name : o.state === 'done' ? '返工' : o.fault ? '重试此工单' : o.state === 'reply' ? '跳过补充，开始处理' : o.round ? verbs.run.name : '开始处理'
+  name !== 'run' ? verbs[name].name : o.state === 'done' ? tr`返工` : o.fault ? tr`重试此工单` : o.state === 'reply' ? tr`跳过补充，开始处理` : o.round ? verbs.run.name : tr`开始处理`
 
 /** 走到哪一步，由所在环节和状态推出来。没有单独核实过的单，核实那一格空着。 */
 export function showRail(o: Order): boolean {
@@ -43,26 +44,26 @@ export function railOf(o: Order): Stage[] {
   })
 }
 
-export const money = (n: number) => `¥${n.toFixed(2)}`
+export { money }
 /** 有证据的零是准确的，其余是估算。 */
-export const about = (n: number) => n ? `约 ${money(n)}` : money(0)
+export const about = (n: number) => n ? tr`约 ${money(n)}` : money(0)
 export function span(sec: number) {
   const s = Math.max(0, Math.round(sec))
-  if (s < 60) return `${s} 秒`
-  if (s < 3600) return `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
-  if (s < 172_800) return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`
-  return `${Math.floor(s / 86_400)} 天 ${Math.floor((s % 86_400) / 3600)} 小时`
+  if (s < 60) return tr`${s} 秒`
+  if (s < 3600) return tr`${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
+  if (s < 172_800) return tr`${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`
+  return tr`${Math.floor(s / 86_400)} 天 ${Math.floor((s % 86_400) / 3600)} 小时`
 }
 export function since(at: number, now: number) {
   const min = Math.floor(Math.max(0, now - at) / 60_000)
-  return min < 1 ? '刚刚' : min < 60 ? `${min} 分钟前` : min < 1440 ? `${Math.floor(min / 60)} 小时前` : `${Math.floor(min / 1440)} 天前`
+  return min < 1 ? tr`刚刚` : min < 60 ? tr`${min} 分钟前` : min < 1440 ? tr`${Math.floor(min / 60)} 小时前` : tr`${Math.floor(min / 1440)} 天前`
 }
-export const until = (at: number, now: number) => (at <= now ? '即将' : at - now < 60_000 ? `${Math.ceil((at - now) / 1000)} 秒后` : at - now < 7_200_000 ? `${Math.ceil((at - now) / 60_000)} 分钟后` : `${Math.round((at - now) / 3_600_000)} 小时后`)
+export const until = (at: number, now: number) => (at <= now ? tr`即将` : at - now < 60_000 ? tr`${Math.ceil((at - now) / 1000)} 秒后` : at - now < 7_200_000 ? tr`${Math.ceil((at - now) / 60_000)} 分钟后` : tr`${Math.round((at - now) / 3_600_000)} 小时后`)
 /** 今天只写钟点，再早就带上日期。 */
 export function clock(at: number) {
   const d = new Date(at)
   const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  return d.toDateString() === new Date().toDateString() ? time : `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${time}`
+  return d.toDateString() === new Date().toDateString() ? time : tr`${d.getMonth() + 1} 月 ${d.getDate()} 日 ${time}`
 }
 
 interface Notice { text: string; fail?: boolean; follow?: string; busy?: boolean }
@@ -70,7 +71,7 @@ interface Read<T> { item?: T; error?: string }
 const phone = matchMedia('(width < 44rem)')
 const urgency: State[] = ['run', 'hand', 'queue', 'stuck', 'heal', 'held', 'reply', 'later', 'done']
 const slow = new Set<WorkOrderAction>(['digest', 'triage', 'ship'])
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : tr`操作失败，请重试`)
 const read = async <T,>(work: Promise<T>): Promise<Read<T>> => { try { return { item: await work } } catch (error) { return { error: messageOf(error) } } }
 const nothing: Snapshot = { orders: [], faults: [], needs: [], apps: [], configuredApps: [], health: { version: '', connected: false, draining: false, healing: false } }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -161,7 +162,7 @@ function createConsole() {
   }
   const reload = () => { void refresh(board); void refresh(opening); void refresh(needing) }
   /** 执行一次写操作，点下去就说正在做，失败时说清原因。守护进程有话要说，就用它的话。 */
-  async function attempt(work: () => Promise<unknown>, done?: Notice, doing = '处理中') {
+  async function attempt(work: () => Promise<unknown>, done?: Notice, doing = tr`处理中`) {
     if (done) say({ text: doing, busy: true })
     try {
       const told = await work()
@@ -188,7 +189,7 @@ function createConsole() {
     // 需求开始开发后会离开需求池，提示里给出去处。
     const follow = name === 'note' && untrack(place) === 'needs' ? id : undefined
     setBusy((b) => ({ ...b, [id]: name }))
-    const ok = await attempt(() => send(id, name, text, files), { text: verbs[name].said, follow }, name === 'ship' ? '上线中' : slow.has(name) ? 'AI 处理中' : undefined)
+    const ok = await attempt(() => send(id, name, text, files), { text: verbs[name].said, follow }, name === 'ship' ? tr`上线中` : slow.has(name) ? tr`AI 处理中` : undefined)
     setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }
@@ -211,22 +212,22 @@ function createConsole() {
   const runAll = (ids: string[], name: WorkOrderAction) => attempt(async () => {
     const failed: string[] = []
     for (const id of ids) await send(id, name).catch((error: unknown) => { failed.push(messageOf(error)) })
-    if (failed.length) throw new Error(`${failed.length} 个工单操作失败：${failed[0]}`)
-  }, { text: `${ids.length} 个工单${verbs[name].said}` })
-  const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: '已开始恢复' })
+    if (failed.length) throw new Error(tr`${failed.length} 个工单操作失败：${failed[0]}`)
+  }, { text: tr`${ids.length} 个工单${verbs[name].said}` })
+  const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: tr`已开始恢复` })
   const start = (n: Need) => { const { id } = n; setNeedOpen(false); return attempt(() => api.act(id, 'develop'), { text: verbs.develop.said, follow: id }) }
   /** 提交后还没出现在列表里的工单，出现时提示一次。 */
   const awaited = new Set<string>()
   const create = (where: string, kind: 'feedback' | 'requirement', text: string, files: File[]) =>
-    attempt(async () => { awaited.add(await api.create(where, kind, text, files)) }, { text: kind === 'requirement' ? '已提交，等待整理' : '已提交，等待分诊' }, '提交中')
+    attempt(async () => { awaited.add(await api.create(where, kind, text, files)) }, { text: kind === 'requirement' ? tr`已提交，等待整理` : tr`已提交，等待分诊` }, tr`提交中`)
   const announce = () => {
     const id = [...awaited].find(nameOf)
     if (!id || untrack(notice)) return
     awaited.delete(id)
-    say({ text: last.needs.some((n) => n.id === id) ? '需求已创建' : '工单已创建', follow: id })
+    say({ text: last.needs.some((n) => n.id === id) ? tr`需求已创建` : tr`工单已创建`, follow: id })
   }
   const review = async (lead: Lead, decision: 'confirm' | 'dismiss') => {
-    const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? '已创建工单' : '已关闭' })
+    const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? tr`已创建工单` : tr`已关闭` })
     void refresh(waiting)
     return ok
   }
@@ -236,7 +237,7 @@ function createConsole() {
     yield api.save(where, patch, was)
     void refresh(ruling)
   })
-  const change = (patch: Patch, said = '已保存') => {
+  const change = (patch: Patch, said = tr`已保存`) => {
     const was = untrack(() => ruling.item)
     return was ? attempt(() => save(patch, untrack(app), was).then(() => undefined), { text: said }) : Promise.resolve(false)
   }

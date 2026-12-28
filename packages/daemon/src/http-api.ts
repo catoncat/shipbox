@@ -286,7 +286,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const remoteUrl = readRemoteUrl();
     return c.json({
       ok: true, service: 'shipboxd', version: deps.version ?? DAEMON_VERSION, port: resolvePort(),
-      remoteUrl: remoteUrl ?? undefined,
+      remoteUrl: remoteUrl ?? undefined, usdToCny: loadPricing().usdToCny,
       sseConnected: rt.sseConnected, cursor: deps.store.getCursor(deps.appId),
       uptimeSec: Math.max(0, Math.floor((Date.now() - rt.startedAtMs) / 1000)),
       lastEventAt: rt.lastEventAt, ...counts,

@@ -113,7 +113,7 @@ export interface Detail {
   /** 还没有执行的拆分方案，执行后为空。 */
   plan: Part[];
   /** 哪些操作现在不能做，以及为什么。 */
-  blocked: { name: WorkOrderAction; why: string }[];
+  blocked: { name: WorkOrderAction; why: string; busy: boolean }[];
   facts: { name: string; value: string; short?: string; copy?: boolean }[];
   logs: string[];
   linked: { name: string; at: number; text: string }[];
@@ -168,7 +168,7 @@ export interface Snapshot { orders: Order[]; faults: Fault[]; needs: Need[]; app
 export type Stats = InboxOverviewStats;
 
 export type Flip = 'append' | 'autoCheck' | 'judge' | 'answer' | 'noise' | 'shots' | 'fixBugs' | 'improve' | 'review' | 'autoShip' | 'recover' | 'heal' | 'repair';
-export type Pick = 'triage' | 'runner' | 'bug' | 'improve' | 'light' | 'heavy' | 'review';
+export type Pick = 'triage' | 'language' | 'runner' | 'bug' | 'improve' | 'light' | 'heavy' | 'review';
 export type Num = 'workers' | 'timeout' | 'budget' | 'launches';
 export type Text = 'extra' | 'setup' | 'generate' | 'verify' | 'ship' | 'live';
 /** 流程图里每一环能调的东西。 */

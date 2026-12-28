@@ -11,7 +11,8 @@ import { resolvePrimaryThreadId } from './work-order-state';
 import { updateWorkOrderMetadata } from './work-order-transitions';
 import { MAX_BRIEF_CHARS, writeRequirementBrief } from './requirement-brief';
 import { extractResearchBriefRef } from './requirement-research';
-import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
+import type { DaemonLogger, DaemonStoreApi, OwnerLanguage, WorkOrderRecord } from './types';
+import { languageRule } from './worker-protocol';
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
 /** Fits a whole stored research draft: its recommendations come last. */
@@ -30,6 +31,7 @@ export interface RunRequirementDigestOptions {
   readonly triagePool?: AcpTriageSessionPool | null;
   readonly model: string;
   readonly cwd: string;
+  readonly language: OwnerLanguage;
   readonly maxSessionTurns?: number;
   readonly includeScreenshot?: boolean;
   readonly logger?: DaemonLogger;
@@ -132,7 +134,7 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
       ...digestContext(rows),
     ].filter(Boolean).join('\n');
     const res = await triagePool.prompt({
-      appId: workOrder.appId, cwd: opts.cwd, model, systemPromptAppend: DIGEST_INSTRUCTIONS,
+      appId: workOrder.appId, cwd: opts.cwd, model, systemPromptAppend: `${DIGEST_INSTRUCTIONS}\n${languageRule(opts.language)}`,
       maxSessionTurns: opts.maxSessionTurns ?? 15, blocks: [{ type: 'text', text }, ...media?.imageBlocks ?? []],
     });
     costCny = res.costCny;

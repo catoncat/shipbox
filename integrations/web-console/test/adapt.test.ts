@@ -128,3 +128,28 @@ test('auto-collected error titles are summarized for lists while keeping the raw
   }]);
   expect(leads[0]).toMatchObject({ kind: '报错', title: '接口报错 500 · /api/models', rawTitle: raw });
 });
+
+test('orders preserve update time, report time, and processing duration separately', () => {
+  const running = toOrder(item({
+    status: 'in_progress', stage: 'work',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:10:00.000Z',
+    liveProgress: { phase: 'running', startedAt: '2026-01-01T00:05:00.000Z', lastActivity: 'working' },
+    metrics: { reportedAt: '2026-01-01T00:00:00.000Z', firstDispatchedAt: '2026-01-01T00:05:00.000Z', activeWorkSec: 300, totalLeadSec: null, roundCount: 1 },
+  } as unknown as Partial<InboxItem>));
+  expect(running.at).toBe(Date.parse('2026-01-01T00:05:00.000Z'));
+  expect(running.updatedAt).toBe(Date.parse('2026-01-01T00:10:00.000Z'));
+  expect(running.reportedAt).toBe(Date.parse('2026-01-01T00:00:00.000Z'));
+  expect(running.workSec).toBe(300);
+  expect(running.leadSec).toBeUndefined();
+
+  const waiting = toOrder(item({
+    status: 'needs_human', stage: 'verify',
+    createdAt: '2026-01-01T00:02:00.000Z',
+    updatedAt: '2026-01-01T00:08:00.000Z',
+    metrics: { reportedAt: '2026-01-01T00:02:00.000Z', firstDispatchedAt: null, activeWorkSec: null, totalLeadSec: null, roundCount: 0 },
+  } as unknown as Partial<InboxItem>));
+  expect(waiting.updatedAt).toBe(Date.parse('2026-01-01T00:08:00.000Z'));
+  expect(waiting.reportedAt).toBe(Date.parse('2026-01-01T00:02:00.000Z'));
+  expect(waiting.workSec).toBeUndefined();
+});

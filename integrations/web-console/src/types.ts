@@ -33,6 +33,14 @@ export interface Order {
   note?: string;
   /** 最近一次有动静的时刻。在跑的单是这一轮的开始。 */
   at: number;
+  /** 最近更新时间。 */
+  updatedAt: number;
+  /** 首次提交或创建时间。 */
+  reportedAt: number;
+  /** 累计处理耗时（秒）。 */
+  workSec?: number;
+  /** 结束工单的总耗时（秒）。 */
+  leadSec?: number;
   round: number;
   /** 按用量估算。没有记录时不填，和 0 不同。 */
   cost?: number;

@@ -13,6 +13,44 @@ export const DAEMON_SCOPED_ENV_KEYS = [
   'SHIPBOX_DAEMON_HTTP_PORT',
 ] as const;
 
+export const TEST_LIVE_STATE_GUARD_ENV = 'SHIPBOX_TEST_GUARD_REAL_HOME';
+
+/** Build child process env stripping ambient daemon-scoped path/port overrides unless explicitly set. */
+export function buildSanitizedChildEnv(
+  extraEnv?: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const childEnv: Record<string, string | undefined> = { ...process.env };
+  for (const key of DAEMON_SCOPED_ENV_KEYS) delete childEnv[key];
+  if (extraEnv) {
+    for (const [key, value] of Object.entries(extraEnv)) {
+      if (value === undefined) delete childEnv[key];
+      else childEnv[key] = value;
+    }
+  }
+  return childEnv as Record<string, string>;
+}
+
+/** Fail closed if a test process attempts to open or mutate the real user's live Shipbox state. */
+export function assertNotLiveStateInTest(targetPath: string): void {
+  const realHome = process.env[TEST_LIVE_STATE_GUARD_ENV]?.trim();
+  if (!realHome || targetPath === ':memory:') return;
+  const resolvedTarget = path.resolve(targetPath);
+  const liveRoots = [
+    path.resolve(realHome, '.config', 'shipbox'),
+    path.resolve(realHome, '.local', 'state', 'shipbox', 'workers'),
+    path.resolve(realHome, '.local', 'state', 'shipbox', 'locks'),
+    path.resolve(realHome, '.local', 'state', 'shipbox', 'incidents'),
+    path.resolve(realHome, '.local', 'state', 'shipbox', 'self-heal-state.json'),
+  ];
+  for (const root of liveRoots) {
+    if (resolvedTarget === root || resolvedTarget.startsWith(root + path.sep)) {
+      throw new Error(
+        `Refusing to touch live Shipbox state (${resolvedTarget}) during tests; pass ':memory:' or an isolated temp homeDir.`,
+      );
+    }
+  }
+}
+
 export const errMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export class DaemonUsageError extends Error {

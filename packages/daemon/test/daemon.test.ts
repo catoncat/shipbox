@@ -1,15 +1,18 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createDefaultGlobalConfig, saveGlobalConfig } from '@shipbox/core';
 import {
-  computeBackoffMs, createRexAgyCodexPlugin, createSseClient, DEFAULT_DAEMON_HTTP_PORT,
+  computeBackoffMs, createRexAgyCodexPlugin, createSseClient, DaemonStore, DEFAULT_DAEMON_HTTP_PORT, defaultExecCmd,
   getLaunchAgentStatus, installLaunchAgent, LAUNCH_AGENT_LABEL, PluginBus, readDaemonLogs,
   resolveDaemonConfigPath, resolveDaemonDbPath, resolveDaemonHttpPort, resolveDaemonLedgerDbPath, resolveGlobalConfigPath,
-  resolveHomeDir, resolveRepoRootForApp, spawnAgent, startLaunchAgent, stopLaunchAgent, uninstallLaunchAgent,
+  resolveHomeDir, resolveRepoRootForApp, saveDaemonLocalConfig, spawnAgent, startLaunchAgent, stopLaunchAgent, uninstallLaunchAgent,
+  writeSidecarWorkerRecord,
   type DaemonEvent, type ExecCmdFn,
 } from '../src/index';
+import { saveHealState } from '../src/self-heal-state';
 import { ADMIN_TOKEN, buildIsolatedEnv, createTestHarness, runBin, SHIPBOX_BIN } from './helpers';
 import { makeEvent, makeFeedback, silentLogger, TestStore } from './worker-fixture';
 
@@ -275,9 +278,10 @@ test('explicit isolated homeDir ignores ambient SHIPBOX_* path/port overrides an
     expect(resolveGlobalConfigPath()).toBe('/live/state/config.json');
     expect(resolveDaemonHttpPort()).toBe(4999);
 
-    // spawnAgent strips ambient daemon-scoped path/port overrides unless explicitly provided in opts.env.
+    // spawnAgent and defaultExecCmd both strip ambient daemon-scoped path/port overrides unless explicitly provided.
     process.env.SHIPBOX_DAEMON_DB = '/live/state/daemon.db';
-    const proc = spawnAgent([process.execPath, '-e', 'console.log(JSON.stringify({ db: process.env.SHIPBOX_DAEMON_DB ?? null, cfg: process.env.SHIPBOX_DAEMON_CONFIG_PATH ?? null, gcfg: process.env.SHIPBOX_CONFIG_PATH ?? null, port: process.env.SHIPBOX_DAEMON_HTTP_PORT ?? null, ledger: process.env.SHIPBOX_LEDGER_DB ?? null }))'], {
+    const envProbe = 'console.log(JSON.stringify({ db: process.env.SHIPBOX_DAEMON_DB ?? null, cfg: process.env.SHIPBOX_DAEMON_CONFIG_PATH ?? null, gcfg: process.env.SHIPBOX_CONFIG_PATH ?? null, port: process.env.SHIPBOX_DAEMON_HTTP_PORT ?? null, ledger: process.env.SHIPBOX_LEDGER_DB ?? null }))';
+    const proc = spawnAgent([process.execPath, '-e', envProbe], {
       cwd: isolatedHome,
       env: { SHIPBOX_LEDGER_DB: '/live/state/readonly-ledger.db' },
     });
@@ -290,6 +294,29 @@ test('explicit isolated homeDir ignores ambient SHIPBOX_* path/port overrides an
       port: null,
       ledger: '/live/state/readonly-ledger.db',
     });
+
+    const execRes = await defaultExecCmd(process.execPath, ['-e', envProbe], { cwd: isolatedHome });
+    expect(execRes.exitCode).toBe(0);
+    expect(JSON.parse(execRes.stdout.trim())).toEqual({
+      db: null,
+      cfg: null,
+      gcfg: null,
+      port: null,
+      ledger: '/live/state/ledger.db',
+    });
+
+    // Fail-closed test guard blocks any test from opening or mutating real user Shipbox state.
+    const realHome = os.homedir();
+    expect(() => new DaemonStore(path.join(realHome, '.config', 'shipbox', 'daemon.db'))).toThrow(/Refusing to touch live Shipbox state/);
+    expect(() => saveDaemonLocalConfig({}, path.join(realHome, '.config', 'shipbox', 'daemon.json'))).toThrow(/Refusing to touch live Shipbox state/);
+    expect(() => writeSidecarWorkerRecord(realHome, {
+      workOrderId: 'wo_guard_test', executionEpoch: 1, runId: 'run_1', pid: process.pid,
+      startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      phase: 'running', accountSlot: null, model: 'test', lastActivity: 'test',
+    })).toThrow(/Refusing to touch live Shipbox state/);
+    expect(() => saveHealState(realHome, {
+      activeSession: null, launchTimestampsMs: [], cooldownByKey: {}, repairs: [],
+    })).toThrow(/Refusing to touch live Shipbox state/);
 
     const env = buildIsolatedEnv(isolatedHome, { SHIPBOX_DAEMON_HTTP_PORT: '5123' });
     expect(env.HOME).toBe(isolatedHome);

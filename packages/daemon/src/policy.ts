@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseAppId } from '@shipbox/core';
-import { DaemonUsageError, errMsg, isPlainObject, resolveHomeDir, resolveHomeScopedEnv } from './env';
+import { assertNotLiveStateInTest, DaemonUsageError, errMsg, isPlainObject, resolveHomeDir, resolveHomeScopedEnv } from './env';
 import type { ExecutionResolveContext } from './execution';
 import { loadDaemonHooks } from './hooks';
 import { DEFAULT_SKILLS_BY_ROUTE } from './skills';
@@ -429,6 +429,7 @@ export function loadDaemonLocalConfig(configPath = resolveDaemonConfigPath()): D
 }
 
 export function saveDaemonLocalConfig(cfg: DaemonLocalConfig, configPath = resolveDaemonConfigPath()): void {
+  assertNotLiveStateInTest(configPath);
   const dir = path.dirname(configPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try { chmodSync(dir, 0o700); } catch {}

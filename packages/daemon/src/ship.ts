@@ -12,6 +12,7 @@ import { syncBeforeChecks } from './generated-files';
 import { finishShipment, type DeployRecoveryTimingOptions } from './ship-recovery';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderDelivery, WorkOrderRecord } from './types';
 import { changedBranch, prepareCheckout } from './ship-main';
+import { shipMergedOnly } from './ship-merged';
 import { shipBlocker } from './work-order-eligibility';
 import { readWorkOrderCycleHistory } from './work-order-state';
 import {
@@ -83,6 +84,9 @@ export interface ShipWorkOrderResult extends Pick<WorkOrderDelivery, 'merged' | 
 }
 
 export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWorkOrderResult> {
+  if (!opts.delivery && opts.workOrder.status === 'shipped' && opts.workOrder.resolutionKind === 'merged_only') {
+    return shipMergedOnly(opts);
+  }
   const { repoRoot, store, workOrder: initial } = opts;
   const { id } = initial;
   const homeDir = opts.homeDir ?? resolveHomeDir();

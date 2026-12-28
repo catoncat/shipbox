@@ -43,6 +43,12 @@ export const isMergeableWorkOrder = (
   wo: Pick<WorkOrderRecord, 'status' | 'kind' | 'manualControl'> & { readonly parentId?: string | null },
 ): boolean => !wo.manualControl && !wo.parentId && wo.kind !== 'requirement' && MERGEABLE_WORK_ORDER_STATUSES.has(wo.status);
 
+/** Placeholder created on intake so a new order is visible in the console before triage finishes. */
+export function isPendingInitialIntake(wo: WorkOrderRecord): boolean {
+  if (wo.activeRunId || wo.manualControl || wo.executionEpoch !== 0 || wo.triageRoute || wo.triageReason) return false;
+  return wo.status === 'triaging' || (wo.kind === 'requirement' && wo.status === 'collected');
+}
+
 export function canCloudStatusOverwriteLocal(
   current: WorkOrderStatus,
   target: WorkOrderStatus,

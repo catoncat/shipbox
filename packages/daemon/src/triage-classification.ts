@@ -36,7 +36,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
       hookFailure = '策略 Hook 加载失败，已暂停自动处理，请人工核对。';
     }
   }
-  const openWorkOrders = existing ? [] : store.listOpenWorkOrders(appId).filter(isMergeableWorkOrder);
+  const openWorkOrders = existing ? [] : store.listOpenWorkOrders(appId).filter(o => o.id !== ctx.id && isMergeableWorkOrder(o));
   const hookCtx = { event, policy, openWorkOrders, repoRoot, feedback };
   let before: Awaited<ReturnType<NonNullable<ShipboxDaemonHooks['beforeTriage']>>> | undefined;
   if (!hookFailure && hooks?.beforeTriage) {

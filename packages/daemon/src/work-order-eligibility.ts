@@ -38,7 +38,9 @@ export function followUpBlocker(wo: WorkOrderRecord) {
 }
 
 export function shipBlocker(store: DaemonStoreApi, wo: WorkOrderRecord) {
-  if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '工单已结束，不能再次合入部署。');
+  if (isTerminalWorkOrderStatus(wo.status) && !(wo.status === 'shipped' && wo.resolutionKind === 'merged_only')) {
+    return block('work_order_closed', '工单已结束，不能再次合入部署。');
+  }
   const takenOver = wo.status === 'in_progress' && (wo.manualControl || isHandoffRef(wo.sessionRef));
   return ['in_progress', 'queued', 'verifying'].includes(wo.status) && !takenOver
     ? block('work_order_active', `工单 ${wo.id} 当前处于 ${wo.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`) : splitExecutionBlocker(store, wo);
@@ -121,7 +123,8 @@ function notApplicable(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrde
     case 'wake': return wo.status !== 'deferred';
     case 'split': return Boolean(wo.splitPlan?.appliedKey);
     case 'to_requirement': return isRequirement(wo);
-    case 'ship': return !wo.worktreePath && !ctx.store.deliveries.list(wo.id).length;
+    case 'ship': return !wo.worktreePath && !ctx.store.deliveries.list(wo.id).length
+      && !(wo.status === 'shipped' && wo.resolutionKind === 'merged_only');
     case 'check':
     case 'develop':
     case 'digest':

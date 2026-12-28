@@ -5,7 +5,7 @@ import { isSplitParent } from './work-order-split-schedule';
 import { DAEMON_REPLY_AUTHOR, OWNER_REPLY_AUTHOR, type InboxAdminClient } from './inbox-client';
 import { reopenForAnswer } from './requirement-handoff';
 import { emitSelfHealIncident } from './self-heal';
-import { applyReportedStatus, canCloudStatusOverwriteLocal, collectWorkOrderThreadIds, resolveCloudClosure, resolveCloudClosureCommit, sameExecution } from './work-order-state';
+import { applyReportedStatus, canCloudStatusOverwriteLocal, collectWorkOrderThreadIds, isPendingInitialIntake, resolveCloudClosure, resolveCloudClosureCommit, sameExecution } from './work-order-state';
 import { verifyExternalCommitResolution } from './external-resolution';
 import type { ExecCmdFn } from './exec';
 import { resolveHomeDir } from './env';
@@ -201,7 +201,7 @@ export class PluginBus {
         if (!dryRun) applyReportedStatus(store, existing, 'needs_human', 'cloud_resolved');
         return 'synced:needs_human';
       }
-      if (existing) return 'ignored:duplicate_created';
+      if (existing && !isPendingInitialIntake(existing)) return 'ignored:duplicate_created';
     }
 
     // Legacy events have no source. On transport errors the stream replays from the last acknowledged event.

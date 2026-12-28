@@ -39,6 +39,7 @@ function primaryActionOf(order: Order): WorkOrderAction | undefined {
     held: (order.advised ? ['note'] as const : asks ? ['split', 'run'] as const : ['ship', 'run', order.gate === 'merge' ? 'close' : 'triage'] as const).find((n) => order.can.includes(n)),
     later: 'run' as const,
     hand: 'handback' as const,
+    done: order.resolution === 'merged_only' ? 'ship' as const : undefined,
   } as Partial<Record<Order['state'], WorkOrderAction>>)[order.state]
   return name && order.can.includes(name) ? name : undefined
 }

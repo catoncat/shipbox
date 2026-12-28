@@ -137,7 +137,7 @@ export async function act(id: string, name: WorkOrderAction, text = '', files: F
   return result.startsAfterRestart ? tr`已保存，重启后开始` : result.message ? tr`已保存，工单暂未开始` : result.dispatched ? verbs.run.said : undefined;
 }
 
-/** 返回工单编号。分诊结束后，工单才会出现在列表里。 */
+/** 返回工单编号。守护进程会立刻建单，随后异步分诊。 */
 export async function create(app: string, kind: 'feedback' | 'requirement', text: string, files: File[]): Promise<string> {
   const draft = [app, kind, text, ...files.map(identity)].join('\n');
   if (!sending.has(draft)) sending.set(draft, crypto.randomUUID());

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { intakeEnabled } from './intake-step';
 import { registerWorkOrderActions } from './http-work-orders';
 import { isClosedFeedbackStatus, isUnconfirmedObservation, parseGlobalConfig, saveGlobalConfig, type GlobalShipboxConfig } from '@shipbox/core';
-import { ExecutionOwnershipError } from './work-order-transitions';
+import { ExecutionOwnershipError, transitionWorkOrder } from './work-order-transitions';
 import type { DeliveryPeople, FeedbackDiagnostics, FeedbackMessageRecord, FeedbackSummaryItem } from '@shipbox/core';
 import { Hono } from 'hono';
 import { compress } from 'hono/compress';
@@ -19,6 +19,7 @@ import { InboxRejectedError, type InboxAdminClient } from './inbox-client';
 import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, resolveErrorFamily } from './error-families';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
 import { listConfiguredApps } from './repo';
+import { cleanOneLine } from './triage-prompt';
 import { collectWorkOrderThreadIds, importCloudFeedback, syncUntrackedFeedback } from './work-order-state';
 import type { RunRequirementDigestResult } from './requirement-digest';
 import type { RunRequirementResearchResult } from './requirement-research';
@@ -460,7 +461,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({ ok: true, assetId: await deps.uploadAsset({ appId, name, bytes }).catch(rejected) }, 201);
   });
 
-  // The inbox event starts triage, like any other report.
+  // Persist an initial order immediately so it appears in the console before SSE triage finishes.
   app.post('/api/feedback', async c => {
     if (!deps.createFeedback) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
     const body = await readJsonObject(c, false);
@@ -471,7 +472,17 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const id = await deps.createFeedback({
       appId, kind: body.kind, message, clientMessageId: c.req.header('Idempotency-Key'), assetIds: optStringList(body.assetIds, 'assetIds'),
     }).catch(rejected);
-    return c.json({ ok: true, threadId: id, workOrderId: deps.store.findWorkOrderForThread(appId, id)?.id ?? `wo_${id}` });
+    const existing = deps.store.findWorkOrderForThread(appId, id);
+    const workOrderId = existing?.id ?? `wo_${id}`;
+    if (!existing) {
+      const requirement = body.kind === 'requirement';
+      const title = cleanOneLine(message, 140) || `Feedback ${id}`;
+      transitionWorkOrder(deps.store, {
+        id: workOrderId, appId, title, status: requirement ? 'collected' : 'triaging',
+        track: requirement ? 'C' : 'B', kind: body.kind, primaryThreadId: id, threadIds: [id],
+      });
+    }
+    return c.json({ ok: true, threadId: id, workOrderId });
   });
 
   app.get('/api/observations', async c => {

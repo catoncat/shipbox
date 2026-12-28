@@ -11,6 +11,7 @@ import { routeSplitParentReply } from './triage-split-reply';
 import { checksEnabled } from './intake-check-plan';
 import { isPersonReport } from './requirement-handoff';
 import { isSplitParent } from './work-order-split-schedule';
+import { isPendingInitialIntake } from './work-order-state';
 import { formatFeedbackAttachmentsLines, formatReporterNoteBody } from './feedback-media';
 import type { loadDaemonHooks } from './hooks';
 import type { discoverLiveRexTargets } from './handoff-host';
@@ -94,22 +95,22 @@ function intake(opts: RunSingleFeedbackTriageOptions) {
 
 export type Intake = ReturnType<typeof intake>;
 
-function saveOrder(ctx: Intake, fields: TransitionWorkOrderInput, resolutionNote?: string): WorkOrderRecord {
-  const { existing, store, threadId, event, feedback } = ctx;
-  const primaryThreadId = existing?.primaryThreadId ?? threadId;
-  const createdAt = existing?.createdAt ?? feedback?.createdAt ?? event.createdAt;
+function saveOrder(ctx: Intake, fields: TransitionWorkOrderInput, resolutionNote?: string, current = ctx.existing): WorkOrderRecord {
+  const { store, threadId, event, feedback } = ctx;
+  const primaryThreadId = current?.primaryThreadId ?? threadId;
+  const createdAt = current?.createdAt ?? feedback?.createdAt ?? event.createdAt;
   if (!ctx.dryRun) {
     return transitionWorkOrder(store, { ...fields, createdAt, primaryThreadId, threadIds: [threadId] }, {
-      expectedEpoch: existing?.executionEpoch, reopen: !!existing && isTerminalWorkOrderStatus(existing.status), resolutionNote,
+      expectedEpoch: current?.executionEpoch, reopen: !!current && isTerminalWorkOrderStatus(current.status), resolutionNote,
     });
   }
   return {
     executionEpoch: 0, activeRunId: null, sessionRef: null, worktreePath: null,
     triageReason: null, triageRoute: null, triageCostCny: null, triageModel: null, triageSummary: null, acceptance: null,
     acpSessionId: null, accountSlot: null, workerModel: null, workerSummary: null, workerError: null,
-    ...existing, resolutionKind: null, ...fields, primaryThreadId, createdAt, updatedAt: new Date().toISOString(),
-    threadIds: [...new Set([...(existing?.threadIds ?? []), threadId])],
-    injectedSkills: [...(fields.injectedSkills ?? existing?.injectedSkills ?? [])],
+    ...current, resolutionKind: null, ...fields, primaryThreadId, createdAt, updatedAt: new Date().toISOString(),
+    threadIds: [...new Set([...(current?.threadIds ?? []), threadId])],
+    injectedSkills: [...(fields.injectedSkills ?? current?.injectedSkills ?? [])],
   };
 }
 
@@ -121,7 +122,7 @@ async function collect(ctx: Intake, title: string, repoRoot: string | null, requ
   const splitExisting = existing && isSplitParent(store, existing);
   if (!requirement) {
     const direct = mode === 'direct-rex' && !splitExisting;
-    const keep = existing && !isTerminalWorkOrderStatus(existing.status) && existing.status !== 'needs_info';
+    const keep = existing && !isPendingInitialIntake(existing) && !isTerminalWorkOrderStatus(existing.status) && existing.status !== 'needs_info';
     const status = keep ? existing.status : direct ? 'triaging' : 'needs_human';
     const track = existing?.track ?? (direct ? 'A' : 'B');
     const reason = policy.mode === 'notify' ? 'Notify-only mode (no autonomous dispatch)' : 'Triage disabled; parked for human review';
@@ -195,7 +196,13 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     return collect(ctx, requirement ? cleanOneLine(feedback?.title, 140) || title : title, repoRoot, requirement, mode);
   }
 
-  const plan = await classify(ctx, title, globalConfig, repoRoot);
+  const pendingInitial = !!existing && isPendingInitialIntake(existing);
+  const prior = pendingInitial ? null : existing;
+  const placeholder = !existing && !dryRun
+    ? saveOrder(ctx, { id, appId, title, status: 'triaging', track: 'B', kind: 'feedback' })
+    : pendingInitial ? existing : null;
+  const baseline = placeholder ?? existing;
+  const plan = await classify(pendingInitial ? { ...ctx, existing: null } : ctx, title, globalConfig, repoRoot);
   const { modelResult, injectedSkills, duplicate, pairCandidates, rex, ownerAlive } = plan;
   let { verdict, route, track } = plan;
   if (checking && (verdict.route !== 'reply_user' && verdict.route !== 'needs_human' || verdict.replyDraft?.plan)) {
@@ -211,8 +218,8 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   const expectedMessageId = feedback?.messages?.findLast(m => m.role !== 'system')?.id
     ?? (typeof event.payload.messageId === 'string' ? event.payload.messageId : undefined);
   const reply = event.eventType === 'feedback.replied';
-  const closed = !!existing && isTerminalWorkOrderStatus(existing.status);
-  const splitParent = existing && isSplitParent(store, existing);
+  const closed = !!prior && isTerminalWorkOrderStatus(prior.status);
+  const splitParent = prior && isSplitParent(store, prior);
   const finish = (wo: WorkOrderRecord, fields: Partial<TriageDecision> = {}) =>
     result(wo, verdict, repoRoot, costCny, { route, verdict, injectedSkills, ...fields });
 
@@ -242,7 +249,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   }
   function takeover() {
     const latest = store.getWorkOrder(id);
-    if (!latest || (!latest.manualControl && existing?.executionEpoch === latest.executionEpoch && existing.status === latest.status && existing.nextStep?.since === latest.nextStep?.since && existing.nextStep?.claimedAt === latest.nextStep?.claimedAt)) return;
+    if (!latest || (!latest.manualControl && baseline?.executionEpoch === latest.executionEpoch && baseline.status === latest.status && baseline.nextStep?.since === latest.nextStep?.since && baseline.nextStep?.claimedAt === latest.nextStep?.claimedAt)) return;
     const order = preserve(latest, 'Preserved the in-flight work order change');
     return order.manualControl ? manual(order, event, repoRoot, costCny)
       : finish(order, { reason: '分诊期间工单已变化，保留当前处理结果。' });
@@ -282,6 +289,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
         appendAcceptance: pair ? verdict.acceptance : undefined,
       });
       if (order) {
+        if (placeholder && order.id !== placeholder.id) store.deleteWorkOrder(placeholder.id);
         if (order.activeRunId && !pair && order.status !== 'queued') {
           const atts = formatFeedbackAttachmentsLines(feedback).join('；');
           store.operatorNotes.add(order.id, [note, atts && `${atts}（请用 feedback_get 读取附件）`].filter(Boolean).join('\n'), event.createdAt, threadId);
@@ -319,7 +327,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   const trackFailure = !!modelResult?.failure && (timeout || timeoutRetry) && intakeEnabled(policy,true);
   const tracked = !!((live || trackFailure) && (dispatch || checking) && modelResult && !splitParent
     && !closed && expectedMessageId && feedback?.id === threadId && feedback.appId === appId
-    && eligibleIntake(feedback, existing, asked));
+    && eligibleIntake(feedback, prior, asked));
   const allowSend = !ctx.continuation || intakeEnabled(resolvePolicyForApp(ctx.loadDaemonConfig(), appId), timeoutRetry);
   if (!allowSend && existing) return finish(preserve(existing, '跟进已停用'));
   const queueQuestion = !!(live && tracked && draft?.body && !draft.plan);
@@ -380,16 +388,16 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   const order = store.atomic(() => {
     const saved = saveOrder(ctx, {
       id, appId, kind: checking ? 'requirement' : 'feedback', status: checking ? 'collected' : status, track: preserved?.track ?? (checking ? 'C' : track),
-      injectedSkills: preserved?.injectedSkills ?? injectedSkills, nextStep, ...charges(existing),
-      title: preserved?.title ?? (reply && existing && route === 'ignore' ? existing.title : verdict.title),
-      triageRoute: route, triageReason: source + category + verdict.reason, triageSummary: summaryFor(existing, verdict, reply),
-      acceptance: preserved ? preserved.acceptance : verdict.acceptance ?? existing?.acceptance ?? null,
+      injectedSkills: preserved?.injectedSkills ?? injectedSkills, nextStep, ...charges(prior),
+      title: preserved?.title ?? (reply && prior && route === 'ignore' ? prior.title : verdict.title),
+      triageRoute: route, triageReason: source + category + verdict.reason, triageSummary: summaryFor(prior, verdict, reply),
+      acceptance: preserved ? preserved.acceptance : verdict.acceptance ?? prior?.acceptance ?? null,
       workerTier: preserved ? preserved.workerTier : route === 'auto_acp' || route === 'needs_human' ? verdict.workerTier ?? 'standard' : null,
       workerError: status === 'needs_human' ? modelResult?.failure?.message ?? null : null,
-    }, verdict.replyDraft?.body);
+    }, verdict.replyDraft?.body, baseline);
     if (!dryRun) {
       if (expectedMessageId) store.recordThreadMessage(saved.id, threadId, expectedMessageId);
-      record(saved, existing?.status ?? null);
+      record(saved, baseline?.status ?? null);
       if (waiting && nextStep && live) pending = enqueueStep(store,saved,threadId,publicDraft,expectedMessageId!);
       else if (waiting) store.enqueueOutbox({
         workOrderId: saved.id, threadId, action: 'update_status',

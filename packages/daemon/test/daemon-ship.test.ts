@@ -850,3 +850,32 @@ test('an unlanded vanished isolated receipt republishes onto newer origin/main, 
   expect(blocked.code).toBe('deployment_unknown');
   expect(publishes).toBe(1);
 });
+
+test('manual ship deploys a merged_only order without a worktree and upgrades sibling merged_only orders', async () => {
+  const f = fixture('origin');
+  const first = await shipWorkOrder({ ...f.options, shipCommand: undefined });
+  expect(first).toMatchObject({ ok: true, merged: true, deployed: false });
+  expect(first.workOrder).toMatchObject({ status: 'shipped', resolutionKind: 'merged_only', worktreePath: null });
+
+  const sibling = f.sibling('second_merged');
+  const second = await shipWorkOrder({ ...f.options, workOrder: sibling, shipCommand: undefined });
+  expect(second).toMatchObject({ ok: true, merged: true, deployed: false });
+  expect(second.workOrder).toMatchObject({ status: 'shipped', resolutionKind: 'merged_only', worktreePath: null });
+
+  const { workOrderActions } = await import('../src/work-order-eligibility');
+  const ctx = { store: f.store, draining: false, workerActive: () => false, checkEnabled: () => false };
+  expect(workOrderActions(ctx, second.workOrder).find(a => a.action === 'ship')?.blocked).toBeNull();
+
+  // Without a deploy command (only git push), manual ship refuses honestly and keeps merged_only.
+  const noCmd = await shipWorkOrder({ ...f.options, workOrder: second.workOrder, shipCommand: undefined });
+  expect(noCmd).toMatchObject({ ok: false, code: 'nothing_to_ship', merged: true, deployed: false });
+  expect(f.store.getWorkOrder(second.workOrder.id)?.resolutionKind).toBe('merged_only');
+
+  // With a real deploy command, manual ship deploys mainline and upgrades both merged_only orders to deployed.
+  const deployed = await shipWorkOrder({ ...f.options, workOrder: second.workOrder, shipCommand: 'echo DEPLOYED' });
+  expect(deployed).toMatchObject({ ok: true, code: 'shipped', merged: true, deployed: true });
+  expect(deployed.workOrder).toMatchObject({ status: 'shipped', resolutionKind: 'deployed' });
+  expect(deployed.convergedWorkOrderIds).toEqual([first.workOrder.id]);
+  expect(f.store.getWorkOrder(first.workOrder.id)).toMatchObject({ status: 'shipped', resolutionKind: 'deployed' });
+  expect(workOrderActions(ctx, deployed.workOrder).find(a => a.action === 'ship')?.blocked?.code).toBe('work_order_closed');
+});

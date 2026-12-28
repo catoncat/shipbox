@@ -56,7 +56,6 @@ const paths: Record<string, string> = {
   redo: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
   ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
-  box: '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12M3.3 7 12 12l8.7-5"/>',
   bug: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
   bulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4"/>',
   chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>',
@@ -75,6 +74,41 @@ const paths: Record<string, string> = {
 export function Icon(props: { name: string; size?: number }) {
   return (
     <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width={props.size ?? 18} height={props.size ?? 18} innerHTML={paths[props.name]} />
+  )
+}
+
+export function BrandMark() {
+  return (
+    <svg class="mark" aria-hidden="true" viewBox="0 0 64 64" width="28" height="28" fill="none">
+      <defs>
+        <linearGradient id="sb-logo-bg" x1="8" y1="4" x2="56" y2="62" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#26252c" />
+          <stop offset="100%" stop-color="#15151a" />
+        </linearGradient>
+        <radialGradient id="sb-logo-glow" cx="32" cy="12" r="38" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#f5b363" stop-opacity="0.19" />
+          <stop offset="100%" stop-color="#f5b363" stop-opacity="0" />
+        </radialGradient>
+        <linearGradient id="sb-logo-cat" x1="32" y1="11" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff" />
+          <stop offset="100%" stop-color="#e9eef7" />
+        </linearGradient>
+        <linearGradient id="sb-logo-box" x1="32" y1="32" x2="32" y2="53.5" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#f5b764" />
+          <stop offset="100%" stop-color="#d47820" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" rx="16" fill="url(#sb-logo-bg)" />
+      <rect width="64" height="64" rx="16" fill="url(#sb-logo-glow)" />
+      <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5" />
+      <path d="M15.8 33.8C15.5 30.2 15.8 26.8 16.6 23.6C17.0 19.8 17.5 15.8 18.8 12.8C19.5 11.1 21.7 10.7 23.1 11.9L27.7 15.6C29.1 15.2 30.5 15.0 32 15.0C33.5 15.0 34.9 15.2 36.3 15.6L40.9 11.9C42.3 10.7 44.5 11.1 45.2 12.8C46.5 15.8 47.0 19.8 47.4 23.6C48.2 26.8 48.5 30.2 48.2 33.8H15.8Z" fill="url(#sb-logo-cat)" />
+      <ellipse cx="25.8" cy="25.0" rx="2.35" ry="2.65" fill="#161822" />
+      <ellipse cx="38.2" cy="25.0" rx="2.35" ry="2.65" fill="#161822" />
+      <path d="M14.2 33.0L8.8 37.2C8.0 37.8 8.4 39.2 9.5 39.2H15.2V33.0H14.2Z" fill="#bf681a" />
+      <path d="M49.8 33.0L55.2 37.2C56.0 37.8 55.6 39.2 54.5 39.2H48.8V33.0H49.8Z" fill="#bf681a" />
+      <rect x="13.5" y="32.4" width="37" height="20.8" rx="4.5" fill="url(#sb-logo-box)" />
+      <rect x="27.5" y="37.4" width="9" height="2.6" rx="1.3" fill="#944b0f" fill-opacity="0.45" />
+    </svg>
   )
 }
 

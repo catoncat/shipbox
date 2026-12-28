@@ -6,7 +6,7 @@ import { applyUpdate, update } from './pwa'
 import { feedbackAvailable, openFeedback } from './feedback'
 import { places, useConsole, type Look } from './state'
 import type { Place } from './types'
-import { copyText, Icon, Menu, Segments } from './ui'
+import { BrandMark, copyText, Icon, Menu, Segments } from './ui'
 
 const shortRemote = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/console\/?$/, '')
 
@@ -145,7 +145,7 @@ export function Sidebar() {
   const Link = () => <Loading fallback={<><span class="pulse wait" /><span>连接中</span></>}><span class={['pulse', { off: !!c.offline() || !c.health().connected }]} /><span>{c.offline() ? '未连接' : c.health().connected ? '已连接' : '收件箱未连接'}</span></Loading>
   return (
     <nav class="sidebar" aria-label="主导航">
-      <div class="brand"><span class="mark"><Icon name="box" size={17} /></span><b>Shipbox</b></div>
+      <div class="brand"><BrandMark /><b>Shipbox</b></div>
       {places.map((p) => (
         <button type="button" class={['link', { apart: p.id === 'stats' }]} aria-label={p.name} aria-current={c.place() === p.id ? 'page' : undefined} onClick={() => c.visit(p.id)}>
           <Icon name={p.icon} /><span>{p.name}</span><Badge place={p.id} />

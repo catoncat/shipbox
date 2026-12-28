@@ -1,15 +1,36 @@
 import { For, Show } from 'solid-js'
-import { money, since, span, toneOf, until, useConsole } from './state'
+import { briefSpan, money, span, toneOf, until, updatedSince, useConsole } from './state'
 import { sourceIcon } from './words'
 import type { Order } from './types'
 import { Icon } from './ui'
 import { tr } from './lang'
 
-/** 处理中的显示用时，待重试的显示倒计时，其余显示更新时间。 */
+/** 明确区分已处理/已等待时长与最近更新时间，不让用户猜测单一时间含义。 */
 function When(props: { order: Order }) {
   const c = useConsole()
   const due = () => (props.order.state === 'heal' ? c.faults().find((f) => f.id === props.order.fault)?.due : undefined)
-  return <>{props.order.live ? span((c.now() - props.order.at) / 1000) : due() ? until(due()!, c.now()) : since(props.order.at, c.now())}</>
+  const parts = (): [string, string?] => {
+    const o = props.order
+    const now = c.now()
+    const upd = updatedSince(o.updatedAt, now)
+    if (o.live) return [tr`已处理 ${span((now - o.at) / 1000)}`, upd]
+    if (due()) {
+      const retry = tr`${until(due()!, now)}重试`
+      return o.workSec ? [tr`已处理 ${briefSpan(o.workSec)}`, retry] : [retry, upd]
+    }
+    if (o.state === 'done') {
+      const sec = o.workSec ?? o.leadSec
+      return sec && sec > 0 ? [tr`用时 ${briefSpan(sec)}`, upd] : [upd]
+    }
+    if (o.workSec && o.workSec > 0) return [tr`已处理 ${briefSpan(o.workSec)}`, upd]
+    return [tr`已等待 ${briefSpan(Math.max(0, (now - o.reportedAt) / 1000))}`, upd]
+  }
+  return (
+    <span class="when" title={parts().filter(Boolean).join(' · ')}>
+      <span class="when-main">{parts()[0]}</span>
+      <Show when={parts()[1]}>{(sub) => <><span class="when-sep" aria-hidden="true">·</span><span class="when-sub">{sub()}</span></>}</Show>
+    </span>
+  )
 }
 
 /** 一个点是一个工单。只排一行，放不下的不画，总数看旁边的数字。 */
@@ -17,13 +38,13 @@ export const Beads = (props: { orders: Order[] }) => (
   <i class="beads" aria-hidden="true"><For each={props.orders} keyed={(o) => o.id}>{(o) => <i class={[toneOf(o()), { busy: !!o().live }]} />}</For></i>
 )
 
-/** 工单表。现场和工单页共用，行高固定，一屏能看二十多单。 */
-export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: string) => void }) {
+/** 工单表。概览和工单页共用，桌面紧凑表格，手机独立卡片。 */
+export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: string) => void; sort?: string }) {
   const c = useConsole()
   const nested = (o: Order) => !!o.parent && props.orders.some((p) => p.id === o.parent)
   return (
-    <table class={['orders', { picking: !!props.picks?.length }]}>
-      <thead><tr><Show when={props.onPick}><th class="tick"><span class="hide">{tr`选择`}</span></th></Show><th>{tr`工单`}</th><th>{tr`状态`}</th><th class="say-now">{tr`说明`}</th><th class="num">{tr`时间`}</th><th class="num">{tr`轮次`}</th><th class="num">{tr`费用`}</th></tr></thead>
+    <table class={['orders', { picking: !!props.picks?.length, 'sort-cost': props.sort === 'cost', 'sort-round': props.sort === 'round' }]}>
+      <thead><tr><Show when={props.onPick}><th class="tick"><span class="hide">{tr`选择`}</span></th></Show><th>{tr`工单`}</th><th>{tr`状态`}</th><th class="say-now">{tr`说明`}</th><th class="num col-when">{tr`时间`}</th><th class="num col-round">{tr`轮次`}</th><th class="num col-cost">{tr`费用`}</th></tr></thead>
       <tbody>
         <For each={props.orders} keyed={(o) => o.id}>
           {(o) => (
@@ -37,12 +58,15 @@ export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: 
                   <button type="button">{o().title}</button>
                   <small>{o().app}</small>
                 </span>
+                <Show when={o().person}>
+                  {(who) => <span class="who-line"><Icon name="user" size={12} /><span>{who()}</span></span>}
+                </Show>
               </td>
               <td class="state"><em class={toneOf(o())}><i class={o().live ? 'spin' : 'dot'} />{o().label}</em></td>
               <td class="say-now" title={o().now}>{o().now}</td>
-              <td class="num"><When order={o()} /></td>
-              <td class="num">{o().round || '—'}</td>
-              <td class="num">{o().cost === undefined ? '—' : money(o().cost!)}</td>
+              <td class="num col-when"><When order={o()} /></td>
+              <td class="num col-round"><span class="metric-val">{o().round ? tr`${o().round} 轮` : '—'}</span><span class="metric-raw">{o().round || '—'}</span></td>
+              <td class="num col-cost"><span class="metric-val">{o().cost === undefined ? tr`未记录` : money(o().cost!)}</span><span class="metric-raw">{o().cost === undefined ? '—' : money(o().cost!)}</span></td>
             </tr>
           )}
         </For>

@@ -134,9 +134,15 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   const live = !!i.liveProgress && i.liveProgress.phase !== 'queued';
   const source = sourceOf(i);
   const title = source === '报错' ? formatErrorTitle(i.title) : i.title;
+  const updatedAt = ms(i.updatedAt);
+  const reportedAt = ms(i.metrics?.reportedAt) || ms(i.createdAt) || updatedAt;
+  const workSec = i.metrics?.firstDispatchedAt && i.metrics.activeWorkSec != null ? i.metrics.activeWorkSec : undefined;
+  const leadSec = i.metrics?.totalLeadSec ?? undefined;
   return {
     id: i.workOrderId, title, ...(title !== i.title ? { rawTitle: i.title } : {}), app: i.appId, source, person: i.author ?? i.contributors[0], stage: stageAt[i.stage],
-    state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, advised: gate === 'owner' && i.nextStep?.kind === 'owner', note: note || undefined, at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
+    state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, advised: gate === 'owner' && i.nextStep?.kind === 'owner', note: note || undefined,
+    at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt, reportedAt, workSec, leadSec,
+    round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', terminal: i.terminal ?? undefined, ended: i.takeover === 'closed', can: [...i.availableActions], stamp: stampOf(i),
   };
 }

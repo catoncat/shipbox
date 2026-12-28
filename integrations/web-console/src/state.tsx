@@ -54,9 +54,25 @@ export function span(sec: number) {
   if (s < 172_800) return tr`${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`
   return tr`${Math.floor(s / 86_400)} 天 ${Math.floor((s % 86_400) / 3600)} 小时`
 }
+/** 列表用的简短时长，分钟以上不带秒，减少跳动。 */
+export function briefSpan(sec: number) {
+  const s = Math.max(0, Math.round(sec))
+  if (s < 60) return tr`${s} 秒`
+  if (s < 3600) return tr`${Math.floor(s / 60)} 分钟`
+  if (s < 172_800) {
+    const h = Math.floor(s / 3600)
+    const m = Math.floor((s % 3600) / 60)
+    return h < 12 && m > 0 ? tr`${h} 小时 ${m} 分` : tr`${h} 小时`
+  }
+  return tr`${Math.floor(s / 86_400)} 天`
+}
 export function since(at: number, now: number) {
   const min = Math.floor(Math.max(0, now - at) / 60_000)
   return min < 1 ? tr`刚刚` : min < 60 ? tr`${min} 分钟前` : min < 1440 ? tr`${Math.floor(min / 60)} 小时前` : tr`${Math.floor(min / 1440)} 天前`
+}
+export function updatedSince(at: number, now: number) {
+  const min = Math.floor(Math.max(0, now - at) / 60_000)
+  return min < 1 ? tr`刚刚更新` : tr`更新 ${since(at, now)}`
 }
 export const until = (at: number, now: number) => (at <= now ? tr`即将` : at - now < 60_000 ? tr`${Math.ceil((at - now) / 1000)} 秒后` : at - now < 7_200_000 ? tr`${Math.ceil((at - now) / 60_000)} 分钟后` : tr`${Math.round((at - now) / 3_600_000)} 小时后`)
 /** 今天只写钟点，再早就带上日期。 */

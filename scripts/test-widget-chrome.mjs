@@ -208,7 +208,7 @@ const PAGE_MEASURE = (scrollTop) => `(async () => {
   const bgVisible = bg ? getComputedStyle(bg).display !== 'none' : false;
   return { latencyMs, stageShow: stage.classList.contains('show'), bgW, bgH, bgVisible,
     scrolled: sc.scrollTop, nodes: document.getElementsByTagName('*').length,
-    popovers: document.querySelectorAll('[popover]').length, imgs: document.images.length,
+    popovers: document.querySelectorAll('[popover]:not([data-shipbox-root])').length, imgs: document.images.length,
     reqsDuring: reqs1.imgReqs - reqs0.imgReqs };
 })()`;
 

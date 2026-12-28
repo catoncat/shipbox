@@ -272,4 +272,43 @@ test('captureLayout resets table and tbody heights when offscreen rows are prune
   scrolledLayout.onCloneEachNode(aboveRowClone);
   expect(aboveRowClone.children.length).toBe(1);
   expect((aboveRowClone.children[0] as HTMLElement).style.cssText).toContain('height:42px');
+
+  // Open [popover]:popover-open nodes are pinned to their viewport rect and hoisted to the end of cloned <body>.
+  const popLayout = captureLayout(createViewportNodeFilter(390, 844));
+  const bodySrc = document.createElement('body');
+  const popSrc = document.createElement('div');
+  popSrc.setAttribute('popover', 'auto');
+  popSrc.matches = (sel: string) => sel === ':popover-open';
+  popSrc.getBoundingClientRect = () =>
+    ({ top: 320, bottom: 844, left: 0, right: 390, width: 390, height: 524, x: 0, y: 320, toJSON: () => ({}) }) as DOMRect;
+  const origGetComputedStyle = window.getComputedStyle;
+  window.getComputedStyle = ((el: Element, pseudo?: string | null) => {
+    if (el === popSrc && pseudo === '::backdrop') {
+      return { backgroundColor: 'rgba(0, 0, 0, 0.35)' } as CSSStyleDeclaration;
+    }
+    return origGetComputedStyle.call(window, el, pseudo);
+  }) as typeof window.getComputedStyle;
+  try {
+    const bodyClone = document.createElement('body');
+    const mainClone = document.createElement('main');
+    const popClone = document.createElement('div');
+    popClone.setAttribute('popover', 'auto');
+    mainClone.appendChild(popClone);
+    bodyClone.appendChild(mainClone);
+
+    expect(popLayout.filter(bodySrc)).toBe(true);
+    expect(popLayout.filter(popSrc)).toBe(true);
+    popLayout.onCloneEachNode(popClone);
+    popLayout.onCloneEachNode(bodyClone);
+
+    expect(popClone.hasAttribute('popover')).toBe(false);
+    expect(popClone.style.position).toBe('fixed');
+    expect(popClone.style.top).toBe('320px');
+    expect(popClone.style.height).toBe('524px');
+    expect(bodyClone.children[bodyClone.children.length - 1]).toBe(popClone);
+    const scrim = bodyClone.children[bodyClone.children.length - 2] as HTMLElement;
+    expect(scrim.style.cssText).toContain('rgba(0, 0, 0, 0.35)');
+  } finally {
+    window.getComputedStyle = origGetComputedStyle;
+  }
 });

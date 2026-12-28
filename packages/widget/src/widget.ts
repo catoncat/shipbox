@@ -115,9 +115,44 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
   let sheet!: FeedbackSheetController;
   let dock!: DockController;
   let notifier!: FeedbackNotifierController;
+  let topLayerActive = false;
+
+  /**
+   * Promotes the widget host into the browser Top Layer (via manual popover) whenever the
+   * annotation stage or sheet is open, so native `[popover]:popover-open` menus and their
+   * `::backdrop` scrims never cover or intercept touches on the widget.
+   */
+  const syncTopLayer = (needTopLayer: boolean): void => {
+    if (destroyed || typeof host.showPopover !== 'function' || typeof host.hidePopover !== 'function') return;
+    if (needTopLayer) {
+      if (!host.isConnected) return;
+      try {
+        if (!host.hasAttribute('popover')) host.setAttribute('popover', 'manual');
+        if (topLayerActive && host.matches(':popover-open')) {
+          return;
+        }
+        if (host.matches(':popover-open')) host.hidePopover();
+        host.showPopover();
+        topLayerActive = true;
+      } catch {
+        topLayerActive = false;
+      }
+      return;
+    }
+    if (!topLayerActive && !host.hasAttribute('popover')) return;
+    try {
+      if (host.matches(':popover-open')) host.hidePopover();
+    } catch {
+      // Ignore environments where popover state is already closed.
+    }
+    host.removeAttribute('popover');
+    topLayerActive = false;
+  };
 
   const syncUi = (): void => {
-    host.toggleAttribute('data-sheet-open', sheet.isOpen() || stage.isVisible());
+    const overlayOpen = sheet.isOpen() || stage.isVisible();
+    host.toggleAttribute('data-sheet-open', overlayOpen);
+    syncTopLayer(overlayOpen);
     dock.syncDom({
       sheetOpen: sheet.isOpen(),
       cartCount: drafts.getCartCount(),
@@ -463,7 +498,9 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     const modal = Array.from(document.querySelectorAll('dialog[open]')).filter((el) => el.matches(':modal')).at(-1);
     const home = modal ?? document.body ?? document.documentElement;
     if (host.parentNode === home) return;
+    syncTopLayer(false);
     home.appendChild(host);
+    if (sheet.isOpen() || stage.isVisible()) syncTopLayer(true);
     modal?.addEventListener('close', placeHost, { once: true });
   };
   placeHost();

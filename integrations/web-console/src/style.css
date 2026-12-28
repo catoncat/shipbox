@@ -608,3 +608,114 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   *, ::before, ::after, ::backdrop { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 .linked p { display: grid; gap: 2px; padding: 6px 0; line-height: 1.5; } .linked p small { color: var(--label-2); }
+
+/* 桌面 PWA 无边框窗口（Window Controls Overlay）：顶部栏可拖拽并避让系统窗口控制按钮 */
+@media (display-mode: window-controls-overlay) {
+  :root {
+    --wco-x: env(titlebar-area-x, 0px);
+    --wco-y: env(titlebar-area-y, 0px);
+    --wco-w: env(titlebar-area-width, 100vw);
+    --wco-h: env(titlebar-area-height, 0px);
+    --wco-top: calc(var(--wco-y) + var(--wco-h));
+    --wco-right: max(0px, calc(100vw - var(--wco-x) - var(--wco-w)));
+  }
+
+  .sidebar {
+    margin: 0;
+    padding: max(14px, calc(var(--wco-top) + 4px)) 8px 8px;
+    border-radius: 0;
+    border-right: 0.5px solid var(--sep);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .sidebar :is(button, a, input, select, textarea, [popover]) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  .board > header,
+  .list > header,
+  .need > header.bar {
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .board > header :is(button, a, input, select, textarea, [popover]),
+  .list > header :is(button, a, input, select, textarea, [popover]),
+  .need > header.bar :is(button, a, input, select, textarea, [popover]) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  .board > header {
+    padding-top: max(20px, calc(var(--wco-y) + 12px));
+    padding-right: max(32px, calc(var(--wco-right) + 16px));
+  }
+  .list > header {
+    padding-top: max(20px, calc(var(--wco-y) + 12px));
+  }
+  .need > header.bar {
+    padding-top: max(14px, calc(var(--wco-y) + 10px));
+    padding-right: max(24px, calc(var(--wco-right) + 16px));
+  }
+  .need:not(:has(> header))::before {
+    content: '';
+    display: block;
+    flex: none;
+    height: var(--wco-top);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+
+  .detail {
+    top: max(10px, var(--wco-top));
+  }
+  .offline {
+    top: max(14px, calc(var(--wco-top) + 6px));
+  }
+}
+
+@media (display-mode: window-controls-overlay) and (44rem <= width < 74rem) {
+  .app {
+    grid-template-columns: max(62px, calc(var(--wco-x) + 8px)) minmax(0, 1fr);
+  }
+  .board > header {
+    padding-right: max(24px, calc(var(--wco-right) + 16px));
+  }
+  .bulk {
+    left: calc(50% + max(31px, calc((var(--wco-x) + 8px) / 2)));
+  }
+}
+
+@media (display-mode: window-controls-overlay) and (width < 44rem) {
+  .app::before {
+    content: '';
+    position: fixed;
+    z-index: 6;
+    top: var(--wco-y);
+    left: var(--wco-x);
+    width: var(--wco-w);
+    height: var(--wco-h);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .board, .needs, .detail, .need, .inspector {
+    padding-top: max(env(safe-area-inset-top), var(--wco-top));
+  }
+  .detail {
+    top: 0;
+  }
+  .board > header,
+  .list > header {
+    padding: 10px 16px 8px 20px;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+  .need > header.bar {
+    padding: 6px 16px;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+  .offline {
+    top: auto;
+  }
+}

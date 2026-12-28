@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { InboxItem, PipelineFault } from '@shipbox/daemon/client';
-import { toDetail, toFault, toNeed, toOrder, type OrderResponse } from '../src/adapt';
+import { formatErrorTitle, toDetail, toFault, toLeads, toNeed, toOrder, type OrderResponse } from '../src/adapt';
 
 const item = (more: Partial<InboxItem>) => ({
   workOrderId: 'wo', title: 't', appId: 'app', status: 'needs_human', stage: 'triage', contributors: [], availableActions: [], metrics: {},
@@ -99,4 +99,32 @@ test('stopped faults show the concrete stop reason instead of claiming auto-reco
     orders: [{ id: 'wo_ub', appId: 'ghost', title: 't', blocked: { code: 'no_repository', message: '这个项目还没有绑定代码仓库。' } }],
   };
   expect(toFault(unboundFault, new Map([['wo_ub', unboundItem]]))).toMatchObject({ state: 'stopped', text: '未绑定代码仓库' });
+});
+
+test('auto-collected error titles are summarized for lists while keeping the raw error for details', () => {
+  expect(formatErrorTitle('GET /api/models failed with HTTP 500')).toBe('接口报错 500 · /api/models');
+  expect(formatErrorTitle('POST /v1beta/models/gemini-2.5-flash:generateContent failed with HTTP 502')).toBe('接口报错 502 · /v1beta/models/gemini-2.5-flash:generateContent');
+  expect(formatErrorTitle('GET /api/v2/studio/mini - apps?tab=all failed with HTTP 503')).toBe('接口报错 503 · /api/v2/studio/mini-apps');
+  expect(formatErrorTitle('GET /api/models failed with HTTP …')).toBe('接口报错 · /api/models');
+  expect(formatErrorTitle('Failed to fetch module: /assets/Cart-….js')).toBe('页面资源加载失败');
+  expect(formatErrorTitle('TypeError: Failed to fetch')).toBe('网络请求失败');
+  expect(formatErrorTitle("TypeError: Cannot read properties of undefined (reading 'id')")).toBe('页面脚本报错 · TypeError');
+  expect(formatErrorTitle('Unhandled promise rejection')).toBe('页面未处理报错');
+  expect(formatErrorTitle('gpt-image-… …: upstream timeout')).toBe('gpt-image · upstream timeout');
+  expect(formatErrorTitle('请稍后重试')).toBe('请稍后重试');
+
+  const raw = 'GET /api/models failed with HTTP 500';
+  const errOrder = toOrder(item({ source: 'error', title: raw }));
+  expect(errOrder).toMatchObject({ source: '报错', title: '接口报错 500 · /api/models', rawTitle: raw });
+
+  // User feedback keeps its original title untouched.
+  const fbOrder = toOrder(item({ source: 'widget', title: raw }));
+  expect(fbOrder).toMatchObject({ source: '反馈', title: raw });
+  expect(fbOrder.rawTitle).toBeUndefined();
+
+  const leads = toLeads([], [{
+    id: 'fam1', fingerprint: 'fp1', appId: 'app', source: 'frontend', title: raw,
+    routes: ['/'], count: 4, firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:01:00Z',
+  }]);
+  expect(leads[0]).toMatchObject({ kind: '报错', title: '接口报错 500 · /api/models', rawTitle: raw });
 });

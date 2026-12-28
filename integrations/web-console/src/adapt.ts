@@ -39,6 +39,36 @@ export const isNeed = (i: InboxItem) => i.status === 'collected';
 /** 自动分诊没有打开时，守护进程用这两句话记下来，不是分诊的结论。 */
 const unjudged = (s: string | null | undefined) => /^(Notify-only mode|Triage disabled)/.test(s ?? '');
 
+const HTTP_ERROR_RE = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(.+?)\s+failed with HTTP\s+(\d+|…)(?=$|\s|[,.)])/i;
+const NETWORK_ERROR_RE = /^(?:TypeError:\s*)?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i;
+const MODULE_ERROR_RE = /^(?:Failed to fetch(?: dynamically imported)? module|Importing a module script failed|Loading (?:CSS )?chunk\b|ChunkLoadError\b)/i;
+const REJECTION_ERROR_RE = /^Unhandled(?:\s+promise)?\s+rejection(?::\s*(.*))?$/i;
+const JS_ERROR_RE = /^(TypeError|ReferenceError|SyntaxError|RangeError|URIError):\s*(.+)$/i;
+const UPSTREAM_JOB_RE = /^([a-z0-9._-]+?)(?:-…)?\s+…:\s*(.+)$/i;
+
+/** 自动收集的报错原文常是 `GET /api/... failed with HTTP 500` 这类技术字符串，列表里换成易读摘要，原文留给详情。 */
+export function formatErrorTitle(raw: string): string {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  if (!s) return raw;
+  const http = HTTP_ERROR_RE.exec(s);
+  if (http) {
+    const path = http[1]!.replace(/\s*-\s*/g, '-').split(/[?#]/)[0]!.trim();
+    const status = http[2]!;
+    return /^\d+$/.test(status) ? tr`接口报错 ${status} · ${path}` : tr`接口报错 · ${path}`;
+  }
+  if (NETWORK_ERROR_RE.test(s)) return tr`网络请求失败`;
+  if (MODULE_ERROR_RE.test(s)) return tr`页面资源加载失败`;
+  if (REJECTION_ERROR_RE.test(s)) return tr`页面未处理报错`;
+  const js = JS_ERROR_RE.exec(s);
+  if (js) return tr`页面脚本报错 · ${js[1]!}`;
+  const job = UPSTREAM_JOB_RE.exec(s);
+  if (job) {
+    const clean = job[2]!.replace(/\s*\(request[\s_-]?id\s*[:=]\s*…\)\s*$/i, '').trim();
+    if (clean) return `${job[1]!} · ${clean}`;
+  }
+  return raw;
+}
+
 function sourceOf(i: InboxItem): Source {
   if (i.parentId) return '拆分';
   if (i.kind === 'requirement') return '需求';
@@ -102,8 +132,10 @@ const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.issue?.code
 export function toOrder(i: InboxItem, fault?: Fault): Order {
   const { state, label, now = '', gate, note } = standing(i, fault);
   const live = !!i.liveProgress && i.liveProgress.phase !== 'queued';
+  const source = sourceOf(i);
+  const title = source === '报错' ? formatErrorTitle(i.title) : i.title;
   return {
-    id: i.workOrderId, title: i.title, app: i.appId, source: sourceOf(i), person: i.author ?? i.contributors[0], stage: stageAt[i.stage],
+    id: i.workOrderId, title, ...(title !== i.title ? { rawTitle: i.title } : {}), app: i.appId, source, person: i.author ?? i.contributors[0], stage: stageAt[i.stage],
     state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, advised: gate === 'owner' && i.nextStep?.kind === 'owner', note: note || undefined, at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', terminal: i.terminal ?? undefined, ended: i.takeover === 'closed', can: [...i.availableActions], stamp: stampOf(i),
   };
@@ -264,5 +296,8 @@ export const toNeedDetail = (r: OrderResponse, title: (id: string) => string | u
 type Observation = Pick<CloudFeedbackDetailLite, 'id' | 'title' | 'appId' | 'createdAt'>;
 export const toLeads = (findings: readonly Observation[], errors: readonly ErrorFamily[]): Lead[] => [
   ...findings.map((f): Lead => ({ id: f.id, kind: '线索', title: f.title, app: f.appId, at: ms(f.createdAt), count: 1 })),
-  ...errors.map((e): Lead => ({ id: e.fingerprint, kind: '报错', title: e.title, app: e.appId, at: ms(e.lastSeenAt), count: e.count })),
+  ...errors.map((e): Lead => {
+    const title = formatErrorTitle(e.title);
+    return { id: e.fingerprint, kind: '报错', title, ...(title !== e.title ? { rawTitle: e.title } : {}), app: e.appId, at: ms(e.lastSeenAt), count: e.count };
+  }),
 ].sort((a, b) => b.at - a.at);

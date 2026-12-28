@@ -4,7 +4,7 @@ import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { Resume, stuck } from './live'
 import { AttachButton, AttachedList, createAttachments } from './attach'
 import { about, clock, menuFor, money, railOf, showRail, span, toneOf, until, useConsole, verbFor } from './state'
-import { accept, stages, verbs } from './words'
+import { accept, sourceIcon, stages, verbs } from './words'
 import { Gallery } from './shots'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Part, Stage } from './types'
@@ -146,6 +146,7 @@ function Facts(props: { order: Order; detail: Detail }) {
   const d = () => props.detail
   const list = (...parts: (string | false | 0 | undefined)[]) => parts.filter(Boolean).join(' · ')
   const rows = (): Detail['facts'] => [
+    ...(props.order.rawTitle ? [{ name: tr`报错原文`, value: props.order.rawTitle, copy: true }] : []),
     ...(props.order.person ? [{ name: tr`提交人`, value: props.order.person }] : []), { name: tr`项目`, value: props.order.app },
     { name: tr`费用`, value: list(props.order.cost === undefined ? d().unknownCosts ? tr`未记录` : '—' : about(props.order.cost), d().triage && tr`分诊 ${money(d().triage)}`, d().unknownCosts && props.order.cost !== undefined && tr`另有 ${d().unknownCosts} 轮未记录`, d().billed !== undefined && tr`Amp 实扣 $${d().billed!.toFixed(2)}`) },
     ...(d().spent.total === undefined ? [] : [{ name: tr`用时`, value: list(span(d().spent.total!), d().spent.work && tr`AI 执行 ${span(d().spent.work!)}`, d().spent.wait && tr`等待提交人 ${span(d().spent.wait!)}`) }]),
@@ -286,7 +287,7 @@ export function DetailPane() {
             <>
               <header class="bar">
                 <button type="button" class="round" aria-label={tr`关闭`} onClick={c.close}><span class="phone-only"><Icon name="back" size={22} /></span><span class="wide-only"><Icon name="x" size={17} /></span></button>
-                <p class="crumb"><Show when={parent()} fallback={`${order().app} · ${tr(order().source)}`}>{(p) => <button type="button" onClick={() => c.open(p().id)}><Icon name="split" size={14} />{p().title}</button>}</Show></p>
+                <p class="crumb"><Show when={parent()} fallback={<span class="crumb-src"><Icon name={sourceIcon[order().source]} size={14} />{order().app} · {tr(order().source)}</span>}>{(p) => <button type="button" onClick={() => c.open(p().id)}><Icon name="split" size={14} />{p().title}</button>}</Show></p>
                 <Menu label={tr`详情`} class="plain" trigger={tr`详情`}>
                   <Loading><Show when={loaded(order().id)} fallback={<p class="menu-note">{tr`加载中`}</p>}>{(d) => <Facts order={order()} detail={d()} />}</Show></Loading>
                 </Menu>
@@ -307,6 +308,7 @@ export function DetailPane() {
               </header>
               <div class="top">
                 <h1>{order().title}</h1>
+                <Show when={order().rawTitle}>{(raw) => <code class="raw-title">{raw()}</code>}</Show>
                 <Loading fallback={<p class="sum">{summary(order())}</p>}><p class="sum">{summary(order(), loaded(order().id))}</p></Loading>
                 <Show when={order().live} fallback={<Now order={order()} />}><RunningNow order={order()} /></Show>
                 <Show when={showRail(order())}><Rail at={railOf(order())} /></Show>

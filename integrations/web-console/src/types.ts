@@ -16,6 +16,8 @@ export type Source = '反馈' | '报错' | '线索' | '拆分' | '需求';
 export interface Order {
   id: string;
   title: string;
+  /** 自动收集的报错在列表里用易读摘要展示，这里保留完整原始请求或报错原文，供详情查看。 */
+  rawTitle?: string;
   app: string;
   source: Source;
   person?: string;
@@ -161,7 +163,7 @@ export interface NeedDetail {
 }
 
 /** 还没有变成工单的线索和报错。 */
-export interface Lead { id: string; kind: '线索' | '报错'; title: string; app: string; at: number; count: number }
+export interface Lead { id: string; kind: '线索' | '报错'; title: string; rawTitle?: string; app: string; at: number; count: number }
 
 export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean; remoteUrl?: string }
 export interface Snapshot { orders: Order[]; faults: Fault[]; needs: Need[]; apps: string[]; configuredApps: string[]; health: Health }

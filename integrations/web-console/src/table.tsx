@@ -1,6 +1,8 @@
 import { For, Show } from 'solid-js'
 import { money, since, span, toneOf, until, useConsole } from './state'
+import { sourceIcon } from './words'
 import type { Order } from './types'
+import { Icon } from './ui'
 import { tr } from './lang'
 
 /** 处理中的显示用时，待重试的显示倒计时，其余显示更新时间。 */
@@ -29,7 +31,13 @@ export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: 
               <Show when={props.onPick}>
                 <td class="tick" onClick={(e) => e.stopPropagation()}><label><input type="checkbox" aria-label={tr`选中 ${o().title}`} checked={props.picks!.includes(o().id)} onChange={() => props.onPick!(o().id)} /></label></td>
               </Show>
-              <td class="what"><button type="button">{o().title}</button><small>{o().app} · {tr(o().source)}</small></td>
+              <td class="what">
+                <span class="what-line">
+                  <span class="src" title={tr(o().source)} aria-label={tr(o().source)}><Icon name={sourceIcon[o().source]} size={15} /></span>
+                  <button type="button">{o().title}</button>
+                  <small>{o().app}</small>
+                </span>
+              </td>
               <td class="state"><em class={toneOf(o())}><i class={o().live ? 'spin' : 'dot'} />{o().label}</em></td>
               <td class="say-now" title={o().now}>{o().now}</td>
               <td class="num"><When order={o()} /></td>

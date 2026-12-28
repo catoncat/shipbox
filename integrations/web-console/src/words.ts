@@ -3,11 +3,19 @@ import type {
   PipelineFault, ResolutionKind, SplitProposalItem, WorkerLivePhase, WorkOrderAction, WorkOrderIssueCode, WorkOrderRecoveryStop, WorkOrderRound, WorkOrderRoundOutcome,
   WorkOrderRoundTrigger, WorkOrderStage,
 } from '@shipbox/daemon/client';
-import type { Gate, State } from './types';
+import type { Gate, Source, State } from './types';
 import { fromDaemon, tr } from './lang';
 
 export const stageAt: Record<WorkOrderStage, number> = { intake: 0, verify: 1, triage: 2, work: 3, check: 4, merge: 5, deploy: 6 };
 export const stages = [tr`接收`, tr`核实`, tr`分诊`, tr`开发`, tr`检查`, tr`合并`, tr`上线`];
+
+export const sourceIcon: Record<Source, string> = {
+  反馈: 'message',
+  报错: 'bug',
+  线索: 'bulb',
+  拆分: 'split',
+  需求: 'layers',
+};
 
 export const views: { id: string; name: string; has: State[] }[] = [
   { id: 'all', name: tr`全部`, has: ['run', 'hand', 'queue', 'heal', 'stuck', 'held', 'reply', 'later', 'done'] },

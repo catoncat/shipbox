@@ -1,1 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect x="40" y="40" width="432" height="432" rx="100" fill="#17181c"/><g transform="translate(130 130) scale(10.5)" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12M3.3 7 12 12l8.7-5"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="sb-bg" x1="8" y1="4" x2="56" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#232836"/>
+      <stop offset="100%" stop-color="#13161e"/>
+    </linearGradient>
+    <radialGradient id="sb-glow" cx="32" cy="10" r="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#60a5fa" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sb-top" x1="15" y1="11" x2="49" y2="27" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93c5fd"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+    <linearGradient id="sb-right" x1="34" y1="28" x2="49" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4f8bf7"/>
+      <stop offset="100%" stop-color="#2558cc"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#sb-bg)"/>
+  <rect width="64" height="64" rx="16" fill="url(#sb-glow)"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+  <path d="M30.9 12.0a2.2 2.2 0 0 1 2.2 0l14.8 8.55a2.2 2.2 0 0 1 0 3.8l-2.6 1.5a2.2 2.2 0 0 1-2.2 0L32 19.45l-11.1 6.4a2.2 2.2 0 0 1-2.2 0l-2.6-1.5a2.2 2.2 0 0 1 0-3.8z" fill="url(#sb-top)"/>
+  <path d="M15 30.2a1.8 1.8 0 0 1 2.7-1.56l11.4 6.58a2.2 2.2 0 0 1 1.1 1.9v13.2a1.8 1.8 0 0 1-2.7 1.56l-11.4-6.58a2.2 2.2 0 0 1-1.1-1.9z" fill="#f3f6fc"/>
+  <path d="M49 30.2a1.8 1.8 0 0 0-2.7-1.56l-11.4 6.58a2.2 2.2 0 0 0-1.1 1.9v13.2a1.8 1.8 0 0 0 2.7 1.56l11.4-6.58a2.2 2.2 0 0 0 1.1-1.9z" fill="url(#sb-right)"/>
+</svg>

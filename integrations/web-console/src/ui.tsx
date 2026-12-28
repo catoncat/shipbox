@@ -56,7 +56,6 @@ const paths: Record<string, string> = {
   redo: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
   ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
-  box: '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12M3.3 7 12 12l8.7-5"/>',
   bug: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
   bulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4"/>',
   chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>',
@@ -75,6 +74,37 @@ const paths: Record<string, string> = {
 export function Icon(props: { name: string; size?: number }) {
   return (
     <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width={props.size ?? 18} height={props.size ?? 18} innerHTML={paths[props.name]} />
+  )
+}
+
+export function BrandMark() {
+  return (
+    <svg class="mark" aria-hidden="true" viewBox="0 0 64 64" width="28" height="28" fill="none">
+      <defs>
+        <linearGradient id="sb-logo-bg" x1="8" y1="4" x2="56" y2="62" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#232836" />
+          <stop offset="100%" stop-color="#13161e" />
+        </linearGradient>
+        <radialGradient id="sb-logo-glow" cx="32" cy="10" r="36" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.22" />
+          <stop offset="100%" stop-color="#60a5fa" stop-opacity="0" />
+        </radialGradient>
+        <linearGradient id="sb-logo-top" x1="15" y1="11" x2="49" y2="27" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#93c5fd" />
+          <stop offset="100%" stop-color="#3b82f6" />
+        </linearGradient>
+        <linearGradient id="sb-logo-right" x1="34" y1="28" x2="49" y2="52" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#4f8bf7" />
+          <stop offset="100%" stop-color="#2558cc" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" rx="16" fill="url(#sb-logo-bg)" />
+      <rect width="64" height="64" rx="16" fill="url(#sb-logo-glow)" />
+      <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5" />
+      <path d="M30.9 12.0a2.2 2.2 0 0 1 2.2 0l14.8 8.55a2.2 2.2 0 0 1 0 3.8l-2.6 1.5a2.2 2.2 0 0 1-2.2 0L32 19.45l-11.1 6.4a2.2 2.2 0 0 1-2.2 0l-2.6-1.5a2.2 2.2 0 0 1 0-3.8z" fill="url(#sb-logo-top)" />
+      <path d="M15 30.2a1.8 1.8 0 0 1 2.7-1.56l11.4 6.58a2.2 2.2 0 0 1 1.1 1.9v13.2a1.8 1.8 0 0 1-2.7 1.56l-11.4-6.58a2.2 2.2 0 0 1-1.1-1.9z" fill="#f3f6fc" />
+      <path d="M49 30.2a1.8 1.8 0 0 0-2.7-1.56l-11.4 6.58a2.2 2.2 0 0 0-1.1 1.9v13.2a1.8 1.8 0 0 0 2.7 1.56l11.4-6.58a2.2 2.2 0 0 0 1.1-1.9z" fill="url(#sb-logo-right)" />
+    </svg>
   )
 }
 

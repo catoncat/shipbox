@@ -54,8 +54,12 @@ export type CliRunnerSpawnFn = (
 ) => CliRunnerProcessLike;
 
 export function spawnAgent(cmd: readonly string[], opts: Parameters<CliRunnerSpawnFn>[1]) {
+  const childEnv: Record<string, string | undefined> = { ...process.env, ...opts.env };
+  for (const key of Object.keys(childEnv)) {
+    if (childEnv[key] === undefined) delete childEnv[key];
+  }
   const proc = Bun.spawn([...cmd], {
-    cwd: opts.cwd, env: { ...process.env, ...opts.env },
+    cwd: opts.cwd, env: childEnv,
     stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: process.platform !== 'win32',
   });
   const { stdin, stdout, stderr, exited } = proc;

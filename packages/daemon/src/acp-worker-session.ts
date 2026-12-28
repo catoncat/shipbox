@@ -49,8 +49,17 @@ export class WorkerSession {
   get canResume() { return this.ctx.opts.runner !== 'agy-acp' || (!!this.sid && !this.client?.closed); }
 
   private get workerEnv() {
-    // An account slot can change HOME, but release writes still need the daemon's ledger.
-    return { ...this.account.env, SHIPBOX_WORK_ORDER_ID: this.ctx.wo.id, SHIPBOX_DAEMON_DB: resolveDaemonDbPath(this.ctx.opts.homeDir) };
+    // An account slot can change HOME, so pass the read-only ledger path without exposing
+    // writable SHIPBOX_DAEMON_DB/config overrides to child tests or older worktrees.
+    return {
+      ...this.account.env,
+      SHIPBOX_DAEMON_DB: undefined,
+      SHIPBOX_DAEMON_CONFIG_PATH: undefined,
+      SHIPBOX_CONFIG_PATH: undefined,
+      SHIPBOX_DAEMON_HTTP_PORT: undefined,
+      SHIPBOX_WORK_ORDER_ID: this.ctx.wo.id,
+      SHIPBOX_LEDGER_DB: resolveDaemonDbPath(this.ctx.opts.homeDir),
+    };
   }
 
   private remember(sessionId: string, review: boolean) {

@@ -79,6 +79,14 @@ export function resolveDaemonDbPath(homeDir?: string): string {
   return override ? path.resolve(override) : path.join(resolveHomeDir(homeDir), '.config', 'shipbox', 'daemon.db');
 }
 
+/** Read-only cost/provenance ledger DB path. Account-slot workers and Rex sessions pass
+ *  SHIPBOX_LEDGER_DB instead of SHIPBOX_DAEMON_DB so child tests or older worktrees never
+ *  inherit a writable override pointing at the live daemon DB. */
+export function resolveDaemonLedgerDbPath(homeDir?: string): string {
+  const override = resolveHomeScopedEnv('SHIPBOX_LEDGER_DB', homeDir);
+  return override ? path.resolve(override) : resolveDaemonDbPath(homeDir);
+}
+
 export class DaemonStore {
   readonly dbPath: string;
   private readonly db: Database;

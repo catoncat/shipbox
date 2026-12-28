@@ -248,7 +248,7 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
       args.push('--session-id', effectiveAcpSessionId);
     }
   } else {
-    args = ['env', `SHIPBOX_DAEMON_DB=${resolveDaemonDbPath(opts.homeDir)}`];
+    args = ['env', '-u', 'SHIPBOX_DAEMON_DB', `SHIPBOX_LEDGER_DB=${resolveDaemonDbPath(opts.homeDir)}`];
     // Fresh AGY sessions choose their own ID after launch. Resumes already have historical billing windows.
     if (!resume) args.push(`SHIPBOX_REX_WORK_ORDER_ID=${wo.id}`);
     args.push(await agyLauncher(opts, { appId: wo.appId, workOrderId: wo.id, model: target.launcherModel ?? wo.workerModel }));

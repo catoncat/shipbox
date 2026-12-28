@@ -144,6 +144,18 @@ export class DaemonStore {
     );
   }
 
+  /** The order that covers this error because both have one cause. */
+  errorCoveredBy(familyId: string): string | null {
+    return this.db.query<{ value: string }, [string]>('SELECT value FROM kv_state WHERE key = ?').get('error_covered_by:' + familyId)?.value ?? null;
+  }
+
+  coverError(familyId: string, workOrderId: string): void {
+    this.db.run(
+      'INSERT INTO kv_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      ['error_covered_by:' + familyId, workOrderId],
+    );
+  }
+
   hasProcessedEvent(eventId: number): boolean {
     return this.db.query<{ ok: number }, [number]>('SELECT 1 AS ok FROM processed_events WHERE event_id = ?').get(eventId) !== null;
   }

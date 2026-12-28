@@ -35,6 +35,14 @@ For pnpm and Bun, Shipbox first copies `node_modules` from the main checkout if 
 
 The agent decides which checks its change needs. Set `dispatch.verifyCommand` to the command that must pass before every merge, and keep it short, because it runs for each order. If your machine cannot run many heavy checks at once, lower `maxConcurrentWorkers` or let the check command take a lock, so small orders keep running.
 
+If the project commits build output, parallel orders conflict in those files although their source does not. Mark the files in `.gitattributes` and set `dispatch.generateCommand` to the command that writes them:
+
+```gitattributes
+dist/** linguist-generated
+```
+
+Shipbox then merges the latest main branch into the order branch before the checks, runs the command and commits its output. The checks see what will be merged, and a conflict in marked files needs no agent. A conflict in source files still goes to the agent. The command may only change marked files. Without this setting Shipbox merges main at publish time and does not rebuild anything.
+
 ## Built-in Agent Runners
 
 Set `triage.engine` (`heuristic | runner | agy-acp`) and `dispatch.runner` (`claude | codex | agy-acp | command | amp-orb | pi`):

@@ -8,6 +8,7 @@ import type { InboxAdminClient } from './inbox-client';
 import { resolveShipCommand, ShipFailure } from './ship-command';
 import { executeShip, pendingCommits } from './ship-execute';
 import { acquireCrossProcessRepoShipLock } from './ship-isolated';
+import { syncBeforeChecks } from './generated-files';
 import { finishShipment, type DeployRecoveryTimingOptions } from './ship-recovery';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderDelivery, WorkOrderRecord } from './types';
 import { changedBranch, prepareCheckout } from './ship-main';
@@ -45,6 +46,7 @@ export interface ShipWorkOrderOptions {
   readonly shipCommand?: string | null;
   readonly deploymentCheckCommand?: string | null;
   readonly verifyCommand?: string | null;
+  readonly generateCommand?: string | null;
   readonly commitDirty?: boolean;
   readonly dryRun?: boolean;
   readonly waitForLock?: boolean;
@@ -176,11 +178,18 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
         if (!sha) throw changedBranch(branch);
         plan.sha = sha;
       }
-      const candidate = plan.sha;
-      if ((current.summaryCommitSha && current.summaryCommitSha !== candidate)
-        || (current.proof && current.proof.commitSha !== candidate)) {
+      if ((current.summaryCommitSha && current.summaryCommitSha !== plan.sha)
+        || (current.proof && current.proof.commitSha !== plan.sha)) {
         updateWorkOrderMetadata(store, id, { proof: null, workerSummary: null }, epoch);
       }
+      const generate = opts.generateCommand?.trim();
+      if (generate && worker && !reconcile) {
+        const synced = await syncBeforeChecks(worker, branch, plan.main, generate);
+        assertOwner();
+        if (synced.error) throw new ShipFailure('deploy_failed', synced.error);
+        plan.sha = await worker.rev() ?? plan.sha;
+      }
+      const candidate = plan.sha;
       const verify = opts.verifyCommand?.trim();
       attempt = new DeliveryAttempt(store, startDelivery(store, assertOwner(), candidate, base, verify ? ['verify'] : []));
       if (verify) {

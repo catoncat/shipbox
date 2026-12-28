@@ -1,5 +1,6 @@
 import { projectScripts } from './package-manager';
 import type { ExecCmdFn } from './exec';
+import { mergeMain } from './generated-files';
 import type { DaemonLogger, WorkOrderRecord } from './types';
 import { legacyFields } from './worker-directives';
 import { WORKER_DELIVER_BLOCK } from './worker-protocol';
@@ -27,6 +28,8 @@ export interface RepairCommitContext {
 export interface RepairContext {
   worktreePath: string;
   branchName: string;
+  /** Set only where a conflict in build output should be settled without the agent. */
+  generateCommand?: string | null;
   execCmd: ExecCmdFn;
   logger?: DaemonLogger;
   isFatalError?: (err: unknown) => boolean;
@@ -53,7 +56,7 @@ type Conflict = {
   targetRef?: string;
 };
 
-export function buildConflictResolvePrompt(opts: Conflict & Merge & { verifyCmd?: string | null }): string {
+export function buildConflictResolvePrompt(opts: Conflict & Merge & { verifyCmd?: string | null; generateCommand?: string | null }): string {
   const { workOrder, branchName, conflictFiles, verifyCmd } = opts;
   const target = opts.targetRef ?? opts.mainBranch;
   return [
@@ -62,6 +65,8 @@ export function buildConflictResolvePrompt(opts: Conflict & Merge & { verifyCmd?
     ...conflictFiles.map(file => '- ' + file),
     conflictFiles.some(file => /(?:^|\/)release-notes\/.+\.json$/i.test(file))
       && 'Release note collision: git checkout --theirs <file> and write your note under a distinct slug.',
+    opts.generateCommand?.trim()
+      && `For files that .gitattributes marks linguist-generated, take either side. After resolving the source, run ${opts.generateCommand.trim()} and add its output.`,
     `Resolve conflicts, run ${verifyCmd ?? 'the fast project checks'}, git add and git commit --no-edit. Do not push or deploy.`,
     'If the product decision is ambiguous, git merge --abort and end with CONFLICT_UNRESOLVED: <reason>.',
     'Otherwise keep the latest userSummary.', WORKER_DELIVER_BLOCK,
@@ -95,14 +100,9 @@ export async function repairInWorktree(
   if (target && !await git.contains(target.sha)) {
     merge.targetRef = target.ref;
     merge.targetSha = target.sha;
-    const synced = await git.run('merge', '--no-edit', '-m', `merge(shipbox): sync ${target.ref} into ${ctx.branchName}`, target.sha);
-    if (synced.exitCode) {
-      merge.conflictFiles = await git.conflicts();
-      if (!merge.conflictFiles.length) {
-        if (await git.rev('MERGE_HEAD')) await git.run('merge', '--abort');
-        return fail(`合并 ${target.ref} 失败：${(synced.stderr || synced.stdout).slice(-200)}`);
-      }
-    }
+    const synced = await mergeMain(git, ctx.branchName, target, ctx.generateCommand);
+    if (synced.error) return fail(synced.error);
+    merge.conflictFiles = synced.conflictFiles;
   }
   if (conflictOnly && !merge.conflictFiles.length) return { ...merge, ok: true, method: 'clean_git_merge', costCny };
 

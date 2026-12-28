@@ -325,6 +325,7 @@ export async function shipWorkOrderAction(opts: ShipWorkOrderActionOptions) {
   return shipWorkOrder({
     workOrder: wo, repoRoot, store: opts.store, homeDir, logger: opts.logger,
     shipCommand: opts.shipCommand ?? policy.dispatch.shipCommand, verifyCommand: policy.dispatch.verifyCommand,
+    generateCommand: policy.dispatch.generateCommand,
     deploymentCheckCommand: policy.dispatch.deploymentCheckCommand,
     commitDirty: opts.commitDirty, dryRun: opts.dryRun, waitForLock: opts.waitForLock, resolutionNote: opts.resolutionNote,
     inbox: opts.inbox ?? null, execCmd: opts.execCmd, trigger: opts.trigger, republish: opts.republish,

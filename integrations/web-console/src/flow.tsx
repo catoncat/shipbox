@@ -40,6 +40,7 @@ const nodes: Node[] = [
     fix: [['额度不足', '等待后重试 1 个工单，成功后恢复其余'], ['模型响应中断', '稍后从中断处继续'], ['依赖安装失败', '网络问题自动重试，其余停止并提示'], ['多次失败', '基于最新主分支重做，使用复杂工单模型']] },
   { id: 'test', name: '检查', icon: 'check', stage: 4, about: '执行项目检查和 AI 复查', line: (r) => (!r.text.verify ? '未设置检查命令' : r.on.review ? '检查和 AI 复查' : '仅检查'),
     fields: [
+      { kind: 'text', key: 'generate', name: '构建命令', note: '检查前同步主分支，再更新构建文件', hint: '例如 bun run build' },
       { kind: 'text', key: 'verify', name: '检查命令', note: '通过后才能合并', hint: '例如 bun run check', must: true },
       { kind: 'flip', key: 'review', name: 'AI 复查', on: '改动涉及权限、数据库或依赖时复查', off: '仅执行检查命令' }, { kind: 'pick', key: 'review', name: '复查模型' }],
     fix: [['复查未通过', '在原会话中修改后重新检查'], ['复查未完成', '自动重试，最多 3 次']] },

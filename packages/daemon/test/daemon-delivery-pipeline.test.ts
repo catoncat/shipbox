@@ -897,3 +897,33 @@ test('reuses passed high-risk review across exempt repairs and re-reviews on pro
   expect(res3.workOrder.status).toBe('shipped');
   expect(reviewCalls3).toBe(2);
 });
+
+test('checks run on the order merged with main, and a build that breaks there goes to the same session', async () => {
+  const f = fixture();
+  f.commit('.gitattributes', '*.gen linguist-generated', f.repoRoot);
+  f.commit('main.src', 'broken', f.repoRoot);
+  const checked: string[] = [];
+  const execCmd: ExecCmdFn = async (cmd, args, options) => {
+    const read = (file: string) => readFileSync(path.join(options!.cwd!, file), 'utf8').trim();
+    if (cmd === 'sh' && args[1] === 'generate') {
+      if (read('main.src') === 'broken') return { exitCode: 1, stdout: '', stderr: 'error TS2322: main.src' };
+      writeFileSync(path.join(options!.cwd!, 'out.gen'), read(ui) + read('main.src') + '\n');
+      return { exitCode: 0, stdout: '', stderr: '' };
+    }
+    if (cmd === 'sh' && args[1] === 'verify') {
+      checked.push(read('main.src'));
+      return { exitCode: 0, stdout: '', stderr: '' };
+    }
+    return f.execCmd(cmd, args, options);
+  };
+  const { workOrder } = await f.run({
+    execCmd, generateCommand: 'generate', verifyCommand: 'verify',
+    repairDeployGate: async ({ promptText }) => {
+      expect(promptText).toContain('error TS2322');
+      f.commit('main.src', 'fixed');
+      return { text: deliver('已调整资料页 v2。'), costCny: 1 };
+    },
+  });
+  expect(checked).toEqual(['fixed']);
+  expect(workOrder).toMatchObject({ status: 'shipped', workerError: null });
+});

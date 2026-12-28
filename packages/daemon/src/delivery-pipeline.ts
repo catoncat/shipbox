@@ -8,6 +8,7 @@ import {
 } from './deploy-repair';
 import type { ExecCmdFn } from './exec';
 import type { InboxAdminClient } from './inbox-client';
+import { syncBeforeChecks } from './generated-files';
 import { formatLiveNotes, type OperatorNote } from './operator-notes';
 import { parseProofTarget, resolveProofConfig } from './proof-gate';
 import { parkForOwner } from './requirement-handoff';
@@ -50,6 +51,7 @@ export interface DeliveryPipelineInput {
   readonly shipCommand: string | null | undefined;
   readonly deploymentCheckCommand?: string | null;
   readonly verifyCommand?: string | null;
+  readonly generateCommand?: string | null;
   readonly canAutoShipNow: boolean;
   readonly primaryThreadId: string | null;
   readonly store: DaemonStoreApi;
@@ -120,9 +122,9 @@ async function repair(
       onPhaseChange?.('resolving_conflict', `原会话解冲突（第 ${round} 轮）`);
       const result = await runWorktreeConflictResolution({
         ...shared, workOrder: wo, mainBranch: ship.mainBranch, targetRef: ship.conflictTargetRef,
-        verifyCommand: input.verifyCommand, runPrompt: resolveConflict,
+        verifyCommand: input.verifyCommand, generateCommand: input.generateCommand, runPrompt: resolveConflict,
       });
-      return { ...result, note: '[原会话已解决合并冲突并重试部署]' };
+      return { ...result, note: result.method === 'clean_git_merge' ? '[已同步最新主干并重新检查]' : '[原会话已解决合并冲突并重试部署]' };
     }
     // Transport and lock retries have already run inside shipWorkOrder.
     if (recovery !== 'repair_deploy_gate') return null;
@@ -161,7 +163,8 @@ async function repair(
 export async function runDeliveryPipeline(
   input: DeliveryPipelineInput, protocol = parseWorkerProtocol(input.modelText),
 ): Promise<DeliveryPipelineResult> {
-  const { wo, store, expectedEpoch, repoRoot, worktreePath, homeDir, baseMainHead, acpSessionId } = input;
+  const { wo, store, expectedEpoch, repoRoot, worktreePath, homeDir, acpSessionId } = input;
+  let { baseMainHead } = input;
   const owner = () => {
     const current = assertExecutionOwner(store, wo.id, expectedEpoch);
     if (input.isAborted?.()) throw new WorkOrderCancelledError();
@@ -171,7 +174,7 @@ export async function runDeliveryPipeline(
   function guarded<A extends unknown[], R>(fn: (...args: A) => R) {
     return (...args: A) => { owner(); return fn(...args); };
   }
-  const checkedInput: DeliveryPipelineInput = {
+  let checkedInput: DeliveryPipelineInput = {
     ...input, execCmd: guarded(input.execCmd),
     reviewHighRisk: input.reviewHighRisk && guarded(input.reviewHighRisk),
     resolveConflict: input.resolveConflict && guarded(input.resolveConflict),
@@ -227,6 +230,19 @@ export async function runDeliveryPipeline(
   const target = parseProofTarget(input.modelText, input.feedbackRoute ?? config.defaultRoute, config.defaultRole, protocol);
   const limit = input.maxShipRecoveryRounds ?? DEFAULT_MAX_SHIP_RECOVERY_ROUNDS;
   const maxRounds = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : DEFAULT_MAX_SHIP_RECOVERY_ROUNDS;
+  const generate = input.generateCommand?.trim();
+  let unsynced: DeliveryFailure | undefined;
+  if (generate) {
+    input.onPhaseChange?.('shipping', '正在同步主分支并重新生成文件');
+    const repo = new Git(repoRoot, execCmd);
+    const main = await repo.main(await repo.branch() ?? '');
+    const synced = await syncBeforeChecks(worker, input.branchName, main, generate);
+    if (synced.base) checkedInput = { ...checkedInput, baseMainHead: baseMainHead = synced.base };
+    if (synced.error) {
+      const gate = { mainBranch: main, merged: false, deployCommand: generate, message: synced.error, outputTail: null };
+      unsynced = { source: 'preflight', message: synced.error, gate };
+    }
+  }
   candidate = await cleanHead();
   if (!candidate) return park('工作区有未提交改动或无法读取候选提交');
   let originalBranchFiles = await readBranchChangedFiles(worker, baseMainHead, candidate);
@@ -343,7 +359,8 @@ export async function runDeliveryPipeline(
       checks = {};
       const plan = await planChecks(checkedInput, config, target, candidate, reviewRisk);
       checking = startDelivery(store, persist(), candidate, baseMainHead, plan.requiredChecks);
-      checks = await checkCandidate(checkedInput, checking, plan, previousProof, previousReview, charge);
+      checks = unsynced ? { failure: unsynced } : await checkCandidate(checkedInput, checking, plan, previousProof, previousReview, charge);
+      unsynced = undefined;
       if (await cleanHead() !== candidate) {
         checks = { failure: { source: 'check', message: '检查期间工作区或候选提交已变更，暂停自动交付' } };
       }

@@ -227,7 +227,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       wo: check(), repoRoot, homeDir, worktreePath, branchName, baseMainHead, installError, costsPosted,
       acpSessionId: session.sid, activeAccountSlot: session.account.slot, activeModel: session.model, modelText, costCny: runCostCny,
       allowAutoShip, autoRecover: opts.autoRecover, autoReplyNeedsInfo: opts.autoReplyNeedsInfo ?? false, hasOwnerInstructions, replyOnShip: opts.replyOnShip,
-      shipCommand: opts.shipCommand, deploymentCheckCommand: opts.deploymentCheckCommand, verifyCommand: opts.verifyCommand, canAutoShipNow: !signal.aborted,
+      shipCommand: opts.shipCommand, deploymentCheckCommand: opts.deploymentCheckCommand, verifyCommand: opts.verifyCommand, generateCommand: opts.generateCommand, canAutoShipNow: !signal.aborted,
       primaryThreadId, store, inbox, execCmd, logger, feedbackRoute, isAborted: () => signal.aborted,
       ...deliveryTurns(session),
       onPhaseChange: (phase, lastActivity) => progress.update({ phase, lastActivity }),

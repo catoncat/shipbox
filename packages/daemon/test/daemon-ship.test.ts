@@ -112,6 +112,35 @@ test('changing a frozen ref just as merge starts cannot sneak a later commit int
   expect(existsSync(path.join(f.worktreePath, 'unchecked.ts'))).toBe(true);
 });
 
+test.each(['conflict', 'stale'])('committed build output is rebuilt from both sources before the checks: %s', async kind => {
+  const f = fixture('origin');
+  const peer = f.peer();
+  f.commit(peer, '.gitattributes', '*.gen linguist-generated\n');
+  for (const name of ['a.src', 'b.src', 'out.gen']) f.commit(peer, name, 'old\n');
+  f.git(peer, 'push', 'origin', 'main');
+  f.git(f.worktreePath, 'pull', '--no-rebase', 'origin', 'main');
+  f.commit(peer, 'b.src', 'main\n');
+  f.commit(peer, 'out.gen', 'main build\n');
+  f.git(peer, 'push', 'origin', 'main');
+  f.commit(f.worktreePath, 'a.src', 'order\n');
+  if (kind === 'conflict') f.commit(f.worktreePath, 'out.gen', 'order build\n');
+
+  const opts = { ...f.options, verifyCommand: 'cat a.src b.src | cmp - out.gen' };
+  if (kind === 'conflict') expect((await shipWorkOrder(f.options)).code).toBe('merge_conflict');
+  const retry = { ...opts, workOrder: f.store.getWorkOrder(order.id)! };
+  const before = f.git(f.worktreePath, 'rev-parse', 'HEAD');
+  const stray = await shipWorkOrder({ ...retry, generateCommand: 'echo changed > a.src' });
+  expect(stray).toMatchObject({ ok: false, message: expect.stringContaining('a.src') });
+  expect(f.git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(before);
+  expect(f.git(f.worktreePath, 'status', '--porcelain')).toBe('');
+
+  const shipped = await shipWorkOrder({
+    ...retry, workOrder: f.store.getWorkOrder(order.id)!, generateCommand: 'cat a.src b.src > out.gen',
+  });
+  expect(shipped.code).toBe('shipped');
+  expect(f.git(f.origin, 'show', 'main:out.gen')).toBe('order\nmain');
+});
+
 for (const mode of ['origin', 'isolated'] as const) {
   test(`${mode}: cancellation during a deployment records the actual push and receipt without closing`, async () => {
     const f = fixture(mode);

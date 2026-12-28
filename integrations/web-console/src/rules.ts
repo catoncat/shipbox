@@ -14,7 +14,7 @@ type Fields = NonNullable<AppPolicyOverride['triage']> & NonNullable<AppPolicyOv
 const triageFlips = { append: 'autoAppendRex', autoCheck: 'autoCheck', answer: 'autoReplyNeedsInfo', noise: 'autoCloseNoise', shots: 'includeScreenshot', fixBugs: 'autoRunBugfix', improve: 'autonomousDefault' } as const satisfies Partial<Record<Flip, keyof Fields>>;
 const dispatchFlips = { review: 'highRiskReview', autoShip: 'allowAutoShip', recover: 'autoRecover' } as const satisfies Partial<Record<Flip, keyof Fields>>;
 const healFlips = { heal: 'enabled', repair: 'autoRepair' } as const satisfies Partial<Record<Flip, string>>;
-const commands = { setup: 'bootstrapCommand', verify: 'verifyCommand', ship: 'shipCommand', live: 'deploymentCheckCommand' } as const satisfies Partial<Record<Text, keyof Fields>>;
+const commands = { setup: 'bootstrapCommand', generate: 'generateCommand', verify: 'verifyCommand', ship: 'shipCommand', live: 'deploymentCheckCommand' } as const satisfies Partial<Record<Text, keyof Fields>>;
 const keys = <T extends object>(o: T) => Object.keys(o) as (keyof T)[];
 
 export function readRules({ config, resolved, availableModels, modelLabels, modelsByRunner }: PolicyResponse, app: string): Rules {
@@ -44,7 +44,7 @@ export function readRules({ config, resolved, availableModels, modelLabels, mode
     checking: resolved.mode === 'acp-triage' && t.enabled && t.autoCheck,
     pick, own, runner: d.runner, profile: d.runnerProfiles[d.runner]!, split: !!(mine ?? config.dispatch?.runnerProfiles?.[d.runner]),
     num: { workers: d.maxConcurrentWorkers, timeout: Math.round(d.workerTimeoutMs / 60_000), budget: d.recoverBudgetCny, launches: h.maxLaunchesPerHour },
-    text: { extra: t.promptAppend, setup: d.bootstrapCommand ?? '', verify: d.verifyCommand ?? '', ship: d.shipCommand ?? '', live: d.deploymentCheckCommand ?? '' },
+    text: { extra: t.promptAppend, setup: d.bootstrapCommand ?? '', generate: d.generateCommand ?? '', verify: d.verifyCommand ?? '', ship: d.shipCommand ?? '', live: d.deploymentCheckCommand ?? '' },
     models: [...new Set([...models, ...keys(pick).filter(k => k !== 'runner').map(k => pick[k])])].filter(Boolean).map(id => ({ id, name: modelLabels?.[id] ?? id })),
   };
 }

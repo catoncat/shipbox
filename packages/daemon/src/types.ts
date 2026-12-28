@@ -515,6 +515,8 @@ export interface DispatchPolicyConfig {
   readonly deploymentCheckCommand: string | null;
   readonly verifyCommand: string | null;
   readonly bootstrapCommand: string | null;
+  /** Writes the files Git marks `linguist-generated` again after Shipbox merges main into an order branch. */
+  readonly generateCommand: string | null;
   /** Conditional pre-ship semantic review of high-risk diffs (deps / SQL / auth / heavy runtime paths). */
   readonly highRiskReview: boolean;
   readonly highRiskReviewModel: string;

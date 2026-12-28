@@ -19,12 +19,12 @@ export interface WebConsoleOptions {
   readonly widget?: () => Promise<ConsoleWidget | null>;
 }
 
-/** The widget is served by the inbox; only that origin may be loaded and called from the console. */
+/** The widget is served by the console itself; only the inbox origin may be called for its API and images. */
 function consoleCsp(widget: ConsoleWidget | null): string {
   if (!widget) return BASE_CSP;
   const origin = widget.origin;
   return [
-    "default-src 'self'", `script-src 'self' ${origin}`, `connect-src 'self' ${origin}`,
+    "default-src 'self'", `connect-src 'self' ${origin}`,
     'media-src blob:', "style-src 'self' 'unsafe-inline'", `img-src 'self' blob: data: ${origin}`,
     "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'",
   ].join('; ');

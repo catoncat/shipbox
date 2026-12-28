@@ -87,6 +87,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const inbox = createInboxAdminClient(baseUrl, adminToken, fetchImpl);
   const consoleWidget = createConsoleFeedback({
     baseUrl, inbox, logger, remoteUrl: () => readRemoteUrl(port),
+    enabled: () => readConfig().consoleFeedback === true,
   });
   const store = new DaemonStore(dbPath);
   const local = { store, homeDir, logger, execCmd, handoffHost };

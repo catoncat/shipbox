@@ -20,6 +20,7 @@ export interface CreateConsoleFeedbackOptions {
   readonly inbox: Pick<InboxAdminClient, 'listApps' | 'upsertApp'>;
   readonly logger?: DaemonLogger;
   readonly remoteUrl?: () => string | null;
+  readonly enabled?: () => boolean;
   readonly timeoutMs?: number;
   readonly retryMs?: number;
   readonly now?: () => number;
@@ -38,7 +39,7 @@ const escapeAttr = (value: string) => value
   .replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 export function consoleWidgetScript(widget: ConsoleWidget): string {
-  return `<script defer id="shipbox-console-widget" src="${escapeAttr(`${widget.baseUrl}/widget.js`)}" data-app="${escapeAttr(widget.appId)}" data-key="${escapeAttr(widget.ingestKey)}" data-endpoint="${escapeAttr(widget.baseUrl)}" data-mode="menu" data-locale="auto" data-error-reporting="false"></script>`;
+  return `<script defer id="shipbox-console-widget" src="/console/widget.js" data-app="${escapeAttr(widget.appId)}" data-key="${escapeAttr(widget.ingestKey)}" data-endpoint="${escapeAttr(widget.baseUrl)}" data-mode="menu" data-locale="auto" data-error-reporting="false"></script>`;
 }
 
 /**
@@ -99,6 +100,7 @@ export function createConsoleFeedback(options: CreateConsoleFeedbackOptions): ()
   };
 
   return async () => {
+    if (options.enabled && !options.enabled()) return null;
     const currentRemote = remoteOrigin();
     if (cached && (!currentRemote || cached.remoteOrigin === currentRemote)) return cached.widget;
     if (now() < retryAt) return null;

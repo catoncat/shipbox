@@ -66,7 +66,25 @@ test('a new console app is created with a generated key and loopback origins', a
   }
 });
 
-test('the served console page loads the inbox widget and allows only its origin', async () => {
+test('console feedback stays off until the daemon config opts in', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'console-feedback-'));
+  const cloud = createInboxApp({ dataDir, adminToken });
+  try {
+    const inbox = createInboxAdminClient('https://inbox.example', adminToken, ((url: string, init?: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
+    let enabled = false;
+    const widget = createConsoleFeedback({ baseUrl: 'https://inbox.example', inbox, enabled: () => enabled });
+    expect(await widget()).toBeNull();
+    expect(cloud.store.getApp(CONSOLE_APP_ID)).toBeNull();
+    enabled = true;
+    expect((await widget())?.appId).toBe(CONSOLE_APP_ID);
+    expect(cloud.store.getApp(CONSOLE_APP_ID)?.ingestKey).toMatch(/^sbk_/);
+  } finally {
+    cloud.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('the served console page loads the local widget and allows only its origin for API and images', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'web-console-widget-'));
   const dir = path.join(root, 'web');
   const widget: ConsoleWidget = {
@@ -80,10 +98,14 @@ test('the served console page loads the inbox widget and allows only its origin'
     const page = await app.request('/console/');
     const html = await page.text();
     expect(html).toBe(`<html><body><p>console</p>${consoleWidgetScript(widget)}</body></html>`);
+    expect(consoleWidgetScript(widget)).toContain('src="/console/widget.js"');
+    expect(consoleWidgetScript(widget)).toContain('data-endpoint="https://inbox.example/shipbox"');
     expect(consoleWidgetScript(widget)).toContain('data-mode="menu"');
     expect(consoleWidgetScript(widget)).toContain('data-error-reporting="false"');
     const csp = page.headers.get('content-security-policy') ?? '';
-    expect(csp).toContain("script-src 'self' https://inbox.example");
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).not.toContain("script-src 'self' https://inbox.example");
+    expect(csp).not.toContain('https://inbox.example/widget.js');
     expect(csp).toContain("connect-src 'self' https://inbox.example");
     expect(csp).toContain("img-src 'self' blob: data: https://inbox.example");
     expect(csp).toContain("frame-ancestors 'none'");

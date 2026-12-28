@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { bootstrapWorktreeDependencies } from '../src/worktree';
+import { defaultExecCmd } from '../src/exec';
+import { bootstrapWorktreeDependencies, ensureWorktree } from '../src/worktree';
 
 const tmpDirs: string[] = [];
 function makeTmp(prefix: string): string {
@@ -79,5 +80,29 @@ describe('multi-project daemon generalization', () => {
     expect(await bootstrap(0)).toBeNull();
     expect(await bootstrap(1)).toBeNull();
     expect(installs).toBe(3);
+  });
+
+  test('a new worktree of a Bun project has its own dependencies before the agent starts', async () => {
+    const repo = realpathSync(makeTmp('shipbox-wt-bun-repo-'));
+    const wt = path.join(realpathSync(makeTmp('shipbox-wt-bun-branch-')), 'order');
+    const run = (cmd: string, ...args: string[]) => execFileSync(cmd, args, { cwd: repo, stdio: 'pipe' });
+    mkdirSync(path.join(repo, 'packages/lib'), { recursive: true });
+    writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'demo', workspaces: ['packages/*'], dependencies: { '@demo/lib': 'workspace:*' } }));
+    writeFileSync(path.join(repo, 'packages/lib/package.json'), JSON.stringify({ name: '@demo/lib', version: '1.0.0' }));
+    // The trailing slash ignores a folder but not a link, so nothing could be linked here.
+    writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n');
+    run(process.execPath, 'install');
+    run('git', 'init', '-b', 'main');
+    run('git', 'add', '-A');
+    run('git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-m', 'init');
+
+    const { installError } = await ensureWorktree(repo, wt, 'shipbox/order', defaultExecCmd);
+
+    expect(installError).toBeNull();
+    expect(lstatSync(path.join(wt, 'node_modules')).isSymbolicLink()).toBe(false);
+    expect(realpathSync(path.join(wt, 'node_modules/@demo/lib'))).toBe(path.join(wt, 'packages/lib'));
+    writeFileSync(path.join(wt, 'node_modules/added-by-agent'), '');
+    expect(existsSync(path.join(repo, 'node_modules/added-by-agent'))).toBe(false);
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: wt, encoding: 'utf8' })).toBe('');
   });
 });

@@ -24,7 +24,8 @@ test('console registers itself in the configured inbox and keeps its existing ap
       remoteUrl: () => 'https://mac.example.ts.net:8447/console/',
     })();
     expect(widget).toEqual({
-      appId: CONSOLE_APP_ID, ingestKey: 'sbk_existing', baseUrl: 'https://inbox.example/shipbox', origin: 'https://inbox.example',
+      appId: CONSOLE_APP_ID, ingestKey: 'sbk_existing', reporterSecret: cloud.store.getApp(CONSOLE_APP_ID)!.reporterSecret,
+      baseUrl: 'https://inbox.example/shipbox', origin: 'https://inbox.example',
     });
     const saved = cloud.store.getApp(CONSOLE_APP_ID)!;
     expect(saved.name).toBe('Console');
@@ -42,6 +43,37 @@ test('console registers itself in the configured inbox and keeps its existing ap
       }),
     });
     expect(submitted.status).toBe(201);
+  } finally {
+    cloud.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('every console browser shares one feedback history, including feedback sent before it was shared', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'console-feedback-'));
+  const cloud = createInboxApp({ dataDir, adminToken });
+  try {
+    const inbox = createInboxAdminClient('https://inbox.example', adminToken, ((url: string, init?: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
+    const widget = (await createConsoleFeedback({ baseUrl: 'https://inbox.example', inbox })())!;
+    const browser = () => ({
+      Origin: 'http://127.0.0.1:4195', 'X-Shipbox-Key': widget.ingestKey, 'Content-Type': 'application/json',
+      'X-Shipbox-Assertion': /data-assertion="([^"]+)"/.exec(consoleWidgetScript(widget))![1]!,
+    });
+    const send = async (message: string, { 'X-Shipbox-Assertion': assertion, ...headers }: ReturnType<typeof browser>, signed = true) => {
+      const res = await cloud.app.request('https://inbox.example/v1/feedback', {
+        method: 'POST', headers: signed ? { ...headers, 'X-Shipbox-Assertion': assertion } : headers,
+        body: JSON.stringify({ appId: CONSOLE_APP_ID, message, route: '/console/', viewport: { width: 390, height: 844, dpr: 1 } }),
+      });
+      expect(res.status).toBe(201);
+    };
+    const list = async (scope: string) => {
+      const res = await cloud.app.request(`https://inbox.example/v1/me/feedback?appId=${CONSOLE_APP_ID}&scope=${scope}`, { headers: browser() });
+      return (await res.json() as { items: { excerpt: string }[] }).items.map(item => item.excerpt).sort();
+    };
+    await send('before', browser(), false);
+    await send('from the computer', browser());
+    expect(await list('self')).toEqual(['from the computer']);
+    expect(await list('team')).toEqual(['before', 'from the computer']);
   } finally {
     cloud.close();
     rmSync(dataDir, { recursive: true, force: true });
@@ -88,7 +120,7 @@ test('the served console page loads the local widget and allows only its origin 
   const root = mkdtempSync(path.join(tmpdir(), 'web-console-widget-'));
   const dir = path.join(root, 'web');
   const widget: ConsoleWidget = {
-    appId: CONSOLE_APP_ID, ingestKey: 'sbk_console_key', baseUrl: 'https://inbox.example/shipbox', origin: 'https://inbox.example',
+    appId: CONSOLE_APP_ID, ingestKey: 'sbk_console_key', reporterSecret: 'sbs_test', baseUrl: 'https://inbox.example/shipbox', origin: 'https://inbox.example',
   };
   try {
     await Bun.write(path.join(dir, 'index.html'), '<html><body><p>console</p></body></html>');
@@ -97,7 +129,7 @@ test('the served console page loads the local widget and allows only its origin 
     registerWebConsole(app, dir, { widget: async () => widget });
     const page = await app.request('/console/');
     const html = await page.text();
-    expect(html).toBe(`<html><body><p>console</p>${consoleWidgetScript(widget)}</body></html>`);
+    expect(html).toMatch(/^<html><body><p>console<\/p><script [^>]*data-assertion="sba1\.[^"]+"[^>]*><\/script><\/body><\/html>$/);
     expect(consoleWidgetScript(widget)).toContain('src="/console/widget.js"');
     expect(consoleWidgetScript(widget)).toContain('data-endpoint="https://inbox.example/shipbox"');
     expect(consoleWidgetScript(widget)).toContain('data-mode="menu"');

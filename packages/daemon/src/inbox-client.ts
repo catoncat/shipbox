@@ -49,7 +49,7 @@ export type InboxStatusUpdateInput = {
   readonly digestUpdatedAt?: string | null;
 };
 export interface InboxApp {
-  readonly appId: string; readonly name: string; readonly ingestKey: string;
+  readonly appId: string; readonly name: string; readonly ingestKey: string; readonly reporterSecret: string;
   readonly allowedOrigins: readonly string[]; readonly requireAssertion: boolean;
 }
 export interface InboxAppUpsertInput {

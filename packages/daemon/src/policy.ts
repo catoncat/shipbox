@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseAppId } from '@shipbox/core';
-import { DaemonUsageError, errMsg, isPlainObject, resolveHomeDir } from './env';
+import { DaemonUsageError, errMsg, isPlainObject, resolveHomeDir, resolveHomeScopedEnv } from './env';
 import type { ExecutionResolveContext } from './execution';
 import { loadDaemonHooks } from './hooks';
 import { DEFAULT_SKILLS_BY_ROUTE } from './skills';
@@ -418,9 +418,9 @@ export function resolveRexTakeoverTarget(
   return { rexRunner, resumeSessionId, model, launcherModel };
 }
 
-export function resolveDaemonConfigPath(homeDir = resolveHomeDir()): string {
-  const override = process.env.SHIPBOX_DAEMON_CONFIG_PATH?.trim();
-  return override ? path.resolve(override) : path.join(homeDir, '.config', 'shipbox', 'daemon.json');
+export function resolveDaemonConfigPath(homeDir?: string): string {
+  const override = resolveHomeScopedEnv('SHIPBOX_DAEMON_CONFIG_PATH', homeDir);
+  return override ? path.resolve(override) : path.join(resolveHomeDir(homeDir), '.config', 'shipbox', 'daemon.json');
 }
 
 export function loadDaemonLocalConfig(configPath = resolveDaemonConfigPath()): DaemonLocalConfig {
@@ -449,9 +449,10 @@ export function bindDaemonRepo(rawAppId: string, rawRepoPath: string, configPath
   return { appId, repoPath, configPath };
 }
 
-export function resolveDaemonHttpPort(homeDir = resolveHomeDir(), explicitPort?: number, appId?: string): number {
+export function resolveDaemonHttpPort(homeDir?: string, explicitPort?: number, appId?: string): number {
   const validPort = (n: number): number | null => (Number.isInteger(n) && n >= 0 && n <= 65535 ? n : null);
   if (explicitPort !== undefined && validPort(explicitPort) !== null) return explicitPort;
-  const envPort = process.env.SHIPBOX_DAEMON_HTTP_PORT?.trim() ? validPort(Number(process.env.SHIPBOX_DAEMON_HTTP_PORT.trim())) : null;
+  const rawEnvPort = resolveHomeScopedEnv('SHIPBOX_DAEMON_HTTP_PORT', homeDir);
+  const envPort = rawEnvPort ? validPort(Number(rawEnvPort)) : null;
   return envPort ?? resolvePolicyForApp(loadDaemonLocalConfig(resolveDaemonConfigPath(homeDir)), appId).httpPort;
 }

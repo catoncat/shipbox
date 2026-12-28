@@ -151,15 +151,34 @@ test('an order the owner writes reaches triage once and stays private to admins'
     const first = await (await create(draft, 'draft-1')).json() as { threadId: string; workOrderId: string };
     expect(await (await create(draft, 'draft-1')).json()).toEqual(first as never);
     expect(first.workOrderId).toBe('wo_' + first.threadId);
-    expect(events).toMatchObject([{ eventType: 'feedback.created', threadId: first.threadId, payload: { kind: 'requirement', author: '负责人' } }]);
+    expect(store.getWorkOrder(first.workOrderId)).toMatchObject({ status: 'collected', kind: 'requirement' });
+    const feedbackRes = await (await create({ appId, kind: 'feedback', body: 'Manual ship button is missing' }, 'draft-fb-1')).json() as { threadId: string; workOrderId: string };
+    expect(store.getWorkOrder(feedbackRes.workOrderId)).toMatchObject({ status: 'triaging', kind: 'feedback', title: 'Manual ship button is missing' });
+    let triaged = 0;
+    const bus = new PluginBus({
+      store, inbox, logger: { info() {}, warn() {}, error() {} },
+      plugins: [{
+        name: 'probe-triage',
+        async triage(ev) {
+          if (ev.threadId === feedbackRes.threadId) triaged++;
+          return { action: 'ignore', workOrderId: feedbackRes.workOrderId, title: 'Manual ship button is missing', track: 'B', status: 'needs_human', repoRoot: null, reason: 'ok' };
+        },
+      }],
+    });
+    await bus.enqueue({ id: 99, eventType: 'feedback.created', appId, threadId: feedbackRes.threadId, createdAt: new Date().toISOString(), payload: { kind: 'feedback' } });
+    expect(triaged).toBe(1);
+    expect(events).toMatchObject([
+      { eventType: 'feedback.created', threadId: first.threadId, payload: { kind: 'requirement', author: '负责人' } },
+      { eventType: 'feedback.created', threadId: feedbackRes.threadId, payload: { kind: 'feedback', author: '负责人' } },
+    ]);
     expect(await inbox.getFeedback(first.threadId)).toMatchObject({ source: 'user', message: draft.body, messages: [{ role: 'reporter', author: '负责人', evidences: [{ kind: 'file', asset: { id: assetId, originalName: '现状 1.csv' } }] }] });
     const visible = (viewScope: 'group' | 'all') => cloud.store.listReporterThreads(appId, 'sub:demo:staff', 50, { scope: 'team', viewScope, allowedShops: ['north'] }).items;
     expect(visible('group')).toHaveLength(0);
-    expect(visible('all')).toHaveLength(1);
+    expect(visible('all')).toHaveLength(2);
     const unknown = await create({ ...draft, appId: 'other' }, 'draft-2');
     expect([unknown.status, await unknown.json()]).toMatchObject([502, { code: 'unknown_app' }]);
     expect((await create({ ...draft, kind: 'task' }, 'draft-3')).status).toBe(400);
-    expect(events).toHaveLength(1);
+    expect(events).toHaveLength(2);
   } finally {
     store.close();
     cloud.store.close();

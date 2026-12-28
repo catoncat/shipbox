@@ -24,7 +24,7 @@ const needMenu: WorkOrderAction[] = ['digest', 'follow_up', 'drop']
 /** 能做什么由守护进程说了算，这里只排顺序。说话另有输入框。 */
 export const menuFor = (o: Order) => orderMenu.filter((name) => o.can.includes(name) && !idle(o, name))
 /** 守护进程允许、但在这一步点了没有意义的操作：有问题待答时不回答就继续，开发过再分诊，还没有改动就上线。 */
-const idle = (o: Order, name: WorkOrderAction) => name === 'run' ? o.advised : name === 'triage' ? o.round > 0 : name === 'ship' && o.stage < stages.indexOf(tr`检查`)
+const idle = (o: Order, name: WorkOrderAction) => name === 'run' ? o.advised : name === 'triage' ? o.round > 0 : name === 'ship' && o.resolution !== 'merged_only' && o.stage < stages.indexOf(tr`检查`)
 export const menuForNeed = (n: Need) => needMenu.filter((name) => n.can.includes(name))
 export const verbFor = (o: Order, name: WorkOrderAction) =>
   name !== 'run' ? verbs[name].name : o.state === 'done' ? tr`返工` : o.fault ? tr`重试此工单` : o.state === 'reply' ? tr`跳过补充，开始处理` : o.round ? verbs.run.name : tr`开始处理`
@@ -232,15 +232,17 @@ function createConsole() {
   }, { text: tr`${ids.length} 个工单${verbs[name].said}` })
   const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: tr`已开始恢复` })
   const start = (n: Need) => { const { id } = n; setNeedOpen(false); return attempt(() => api.act(id, 'develop'), { text: verbs.develop.said, follow: id }) }
-  /** 提交后还没出现在列表里的工单，出现时提示一次。 */
-  const awaited = new Set<string>()
-  const create = (where: string, kind: 'feedback' | 'requirement', text: string, files: File[]) =>
-    attempt(async () => { awaited.add(await api.create(where, kind, text, files)) }, { text: kind === 'requirement' ? tr`已提交，等待整理` : tr`已提交，等待分诊` }, tr`提交中`)
-  const announce = () => {
-    const id = [...awaited].find(nameOf)
-    if (!id || untrack(notice)) return
-    awaited.delete(id)
-    say({ text: last.needs.some((n) => n.id === id) ? tr`需求已创建` : tr`工单已创建`, follow: id })
+  const create = async (where: string, kind: 'feedback' | 'requirement', text: string, files: File[]) => {
+    say({ text: tr`提交中`, busy: true })
+    try {
+      const id = await api.create(where, kind, text, files)
+      await refresh(board)
+      say({ text: kind === 'requirement' ? tr`需求已创建` : tr`工单已创建`, follow: id })
+      return true
+    } catch (error) {
+      say({ text: messageOf(error), fail: true })
+      return false
+    }
   }
   const review = async (lead: Lead, decision: 'confirm' | 'dismiss') => {
     const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? tr`已创建工单` : tr`已关闭` })
@@ -289,7 +291,6 @@ function createConsole() {
         await wait(3000)
         if (document.hidden || !alive) continue
         await refresh(board).catch(() => {})
-        announce()
         if (untrack(working)) await refresh(watching).catch(() => {})
         if (untrack(() => opening.item?.pendingDiscussion)) await refresh(opening).catch(() => {})
         if (untrack(() => needing.item?.pendingDiscussion)) await refresh(needing).catch(() => {})

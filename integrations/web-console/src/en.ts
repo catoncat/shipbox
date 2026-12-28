@@ -77,7 +77,7 @@ export const en = {
   '{0} 秒后': 'in {0} s', '{0} 分钟后': 'in {0} min', '{0} 小时后': 'in {0} h', '{0} 月 {1} 日 {2}': '{0}/{1} {2}',
 
   '操作失败，请重试': 'That did not work. Try again', 处理中: 'Working', 'AI 处理中': 'AI is working', '{0} 个工单操作失败：{1}': '{0} {0|order|orders} failed: {1}', '{0} 个工单{1}': '{0} {0|order|orders}: {1}', 已开始恢复: 'Recovery started',
-  '已提交，等待整理': 'Submitted. Waiting for a summary', '已提交，等待分诊': 'Submitted. Waiting for triage', 需求已创建: 'Requirement created', 工单已创建: 'Order created', 已创建工单: 'Order created', 已保存: 'Saved',
+  需求已创建: 'Requirement created', 工单已创建: 'Order created', 已创建工单: 'Order created', 已保存: 'Saved',
 
   // 处理记录
   '第 {0} 轮': 'Run {0}', 'Amp 实扣 ${0}': 'Amp charged ${0}', 费用未记录: 'Cost not recorded', '{0} 开始': 'Started {0}', 验收标准: 'Acceptance criteria', '新建内容 · 仅负责人可见': 'Original request · only the owner sees this', 自动回复提交人: 'Automatic reply to the reporter',

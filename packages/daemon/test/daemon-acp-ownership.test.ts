@@ -420,3 +420,55 @@ test('plain user feedback without owner notes still delivers needs_info and logs
     await manager.dispose();
   }
 });
+
+test('lingering publishing sidecar is protected from replacement runs and Rex handoff', async () => {
+  const { wo, store, opts, dbPath } = fixture();
+  const old = claimWorkOrderExecution(store, wo.id, { ownerKind: 'sidecar', trigger: 'initial', expectedEpoch: wo.executionEpoch });
+  const parked = transitionWorkOrder(store, {
+    id: wo.id, appId: wo.appId, title: wo.title, track: wo.track, status: 'needs_human', workerError: 'cancelled',
+  }, { expectedEpoch: old.executionEpoch, cancelled: true });
+  const sleeper = Bun.spawn(['sleep', '15'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+  const now = new Date().toISOString();
+  writeSidecarWorkerRecord(opts.homeDir, {
+    workOrderId: wo.id, executionEpoch: old.executionEpoch, runId: old.activeRunId!, pid: sleeper.pid,
+    startedAt: now, updatedAt: now, phase: 'shipping', accountSlot: null, model: 'sandbox', lastActivity: 'deploying',
+  });
+  const manager = new AcpWorkerManager({ ...opts, detachedWorkers: { dbPath, noRex: true } });
+  try {
+    await expect(manager.handoffWorkOrderToRex(wo.id)).rejects.toThrow(/正在发布/);
+    expect(isPidAlive(sleeper.pid)).toBe(true);
+
+    const res = await manager.runWorkOrder(parked, { ...opts, trigger: 'retry', runnerCommand: 'exit 0' });
+    expect(res.outcome).toBe('failed');
+    expect(res.error).toContain('合入或部署中');
+    expect(isPidAlive(sleeper.pid)).toBe(true);
+  } finally {
+    sleeper.kill('SIGKILL');
+    await manager.dispose();
+  }
+});
+
+test('a detached sidecar aborts promptly when it loses execution ownership in the store', async () => {
+  const { wo, store, opts, dbPath } = fixture();
+  const config = { ...opts, detachedWorkers: { dbPath, noRex: true } };
+  const manager = new AcpWorkerManager(config);
+  const pidFile = path.join(resolveWorktreePath(opts.homeDir, wo.appId, wo.id), 'worker.pid');
+  const done = manager.runWorkOrder(wo, { ...opts, runnerCommand: 'echo $$ > worker.tmp && mv worker.tmp worker.pid && exec sleep 15' });
+  try {
+    for (let i = 0; i < 200 && !existsSync(pidFile); i++) await Bun.sleep(10);
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    expect(isPidAlive(pid)).toBe(true);
+
+    // Revoke ownership in DB without sending any OS signal to the sidecar.
+    const active = store.getWorkOrder(wo.id)!;
+    transitionWorkOrder(store, {
+      id: wo.id, appId: wo.appId, title: wo.title, track: wo.track, status: 'needs_human', workerError: 'revoked',
+    }, { expectedEpoch: active.executionEpoch, cancelled: true });
+
+    for (let i = 0; i < 80 && isPidAlive(pid); i++) await Bun.sleep(50);
+    expect(isPidAlive(pid)).toBe(false);
+    await done;
+  } finally {
+    await manager.dispose();
+  }
+});

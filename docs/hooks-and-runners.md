@@ -21,6 +21,20 @@ Use `--triage-model` and `--worker-model` with model IDs available to the select
 
 `--auto-recover true` lets stopped orders continue, rebuild and ship again without a person. It starts paid runs on its own, so read [the rules, limits and side effects](auto-recovery.md) first. `--auto-check true` does the same for the stage before a worker runs: an agent checks findings, captured errors and parked orders against the code, then starts, closes or turns them into requirements. See [automatic checks](auto-check.md). `dispatch.recoverBudgetCny` in the daemon configuration limits the cost per order. `selfHeal.enabled` with `selfHeal.autoRepair` also lets it repair and restart Shipbox itself. All of them are off by default.
 
+## What a worker finds in its worktree
+
+Shipbox prepares dependencies before the agent starts. The first match applies:
+
+1. `dispatch.bootstrapCommand`, if you set one.
+2. A `pnpm-lock.yaml` in the project root: `pnpm install --frozen-lockfile`.
+3. The project's own `scripts/ensure-worktree.ts`.
+4. A `bun.lock` or `package-lock.json` in the project root: `bun install --frozen-lockfile` or `npm ci`.
+5. Otherwise Git-ignored `node_modules` folders are linked from the main checkout.
+
+For pnpm and Bun, Shipbox first copies `node_modules` from the main checkout if the filesystem can share disk blocks, such as APFS, Btrfs or XFS with reflinks. The installer then only corrects differences. On other filesystems it installs from the package cache. Set `bootstrapCommand` for projects in other languages or with several lockfiles.
+
+The agent decides which checks its change needs. Set `dispatch.verifyCommand` to the command that must pass before every merge, and keep it short, because it runs for each order. If your machine cannot run many heavy checks at once, lower `maxConcurrentWorkers` or let the check command take a lock, so small orders keep running.
+
 ## Built-in Agent Runners
 
 Set `triage.engine` (`heuristic | runner | agy-acp`) and `dispatch.runner` (`claude | codex | agy-acp | command | amp-orb | pi`):

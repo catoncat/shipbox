@@ -1,4 +1,5 @@
-import { existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, globSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cp } from 'node:fs/promises';
 import path from 'node:path';
 import { parseRepoShipboxConfig } from '@shipbox/core';
 import { classifyDeployFailure } from './deploy-classifier';
@@ -134,6 +135,20 @@ async function linkIgnoredPaths(repoRoot: string, git: Git, links: string[]) {
   }
 }
 
+/** `npm ci` deletes node_modules first, so a shared copy would only cost time. */
+const installers = [
+  { manager: 'pnpm', locks: ['pnpm-lock.yaml'], args: ['install', '--frozen-lockfile', '--prefer-offline'], reuses: true },
+  { manager: 'bun', locks: ['bun.lock', 'bun.lockb'], args: ['install', '--frozen-lockfile'], reuses: true },
+  { manager: 'npm', locks: ['package-lock.json'], args: ['ci', '--prefer-offline', '--no-audit', '--no-fund'], reuses: false },
+] as const;
+
+/** The copy shares its disk blocks with the original until one side changes. Filesystems without that start from an empty folder. */
+async function shareInstalled(from: string, to: string) {
+  if (!lstatSync(from, { throwIfNoEntry: false })?.isDirectory()) return;
+  await cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE_FORCE })
+    .catch(() => rmSync(to, { recursive: true, force: true }));
+}
+
 /** Returns what went wrong, or null. The caller decides whether that matters, because a setup script can be optional. */
 export async function bootstrapWorktreeDependencies(
   repoRoot: string, cwd: string, exec: ExecCmdFn, logger?: DaemonLogger, opts?: BootstrapWorktreeOptions,
@@ -142,27 +157,32 @@ export async function bootstrapWorktreeDependencies(
   const configured = opts?.bootstrapCommand?.trim();
   const run = (cmd: string, ...args: string[]) => exec(cmd, args, { cwd })
     .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
+  const hook = 'scripts/ensure-worktree.ts';
+  const hasHook = existsSync(path.join(repoRoot, hook)) && existsSync(path.join(cwd, hook));
+  // A project's own setup script decides for itself, except that pnpm has always gone first.
+  const installer = installers.find(({ manager, locks }) =>
+    (manager === 'pnpm' || !hasHook) && locks.some(lock => existsSync(path.join(cwd, lock))));
   let result;
   let step = 'bootstrapCommand';
   if (configured) {
     result = await run('sh', '-lc', configured);
-  } else if (existsSync(path.join(cwd, 'pnpm-lock.yaml'))) {
-    // pnpm's links belong to the checkout which created them. A failed installation can leave an incomplete folder behind.
+  } else if (installer) {
+    // Every checkout owns its folder. A failed installation can leave an incomplete one behind.
+    const { manager, args, reuses } = installer;
     const modules = path.join(cwd, 'node_modules');
     const incomplete = path.join(modules, '.shipbox-install-failed');
     if (!existsSync(modules) || existsSync(incomplete)) {
-      step = 'pnpm install';
-      const args = ['install', '--frozen-lockfile', '--prefer-offline'];
-      result = await run('pnpm', ...args);
+      step = `${manager} ${args[0]}`;
+      if (reuses && !existsSync(modules)) await shareInstalled(path.join(repoRoot, 'node_modules'), modules);
+      result = await run(manager, ...args);
       if (result.exitCode && /not found|enoent/i.test(result.stderr + result.stdout)) {
-        result = await run('sh', '-lc', 'pnpm ' + args.join(' '));
+        result = await run('sh', '-lc', [manager, ...args].join(' '));
       }
       if (!result.exitCode) rmSync(incomplete, { force: true });
       else if (existsSync(modules)) writeFileSync(incomplete, '');
     }
   } else {
-    const hook = 'scripts/ensure-worktree.ts';
-    if (existsSync(path.join(repoRoot, hook)) && existsSync(path.join(cwd, hook))) {
+    if (hasHook) {
       const bun = /bun/i.test(path.basename(process.execPath)) ? process.execPath : Bun.which('bun') ?? 'bun';
       step = hook;
       result = await run(bun, hook);

@@ -72,7 +72,7 @@ const urgency: State[] = ['run', 'hand', 'queue', 'stuck', 'heal', 'held', 'repl
 const slow = new Set<WorkOrderAction>(['digest', 'triage', 'ship'])
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
 const read = async <T,>(work: Promise<T>): Promise<Read<T>> => { try { return { item: await work } } catch (error) { return { error: messageOf(error) } } }
-const nothing: Snapshot = { orders: [], faults: [], needs: [], apps: [], health: { version: '', connected: false, draining: false, healing: false } }
+const nothing: Snapshot = { orders: [], faults: [], needs: [], apps: [], configuredApps: [], health: { version: '', connected: false, draining: false, healing: false } }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** 浏览器说可以装的时候给的。Safari 没有，用它自己的「添加到程序坞」。 */
@@ -291,7 +291,7 @@ function createConsole() {
   })
 
   return {
-    place, visit, app, setApp: pickApp, apps: () => board.apps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.orders.filter((o) => o.gate === 'owner').length, need, needOpen, start, create, leads, review,
+    place, visit, app, setApp: pickApp, apps: () => board.apps, configuredApps: () => board.configuredApps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.orders.filter((o) => o.gate === 'owner').length, need, needOpen, start, create, leads, review,
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
     open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, offline, reload, now, installer,

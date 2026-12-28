@@ -49,6 +49,7 @@ test('the built page can be installed and never keeps answers of the API', async
   expect(css).toContain('app-region:no-drag');
   // Without a build version the page cannot tell that it is out of date.
   expect(await (await read('index.html')).text()).toMatch(/<meta name="build" content="\w{12}">/);
+  expect((await read('widget.js')).status).toBe(200);
 
   const handlers: Record<string, (event: unknown) => void> = {};
   const scope = 'http://127.0.0.1:4195/console/';

@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseAppId } from '@shipbox/core';
-import { DaemonUsageError, errMsg, isPlainObject, resolveHomeDir } from './env';
+import { assertNotLiveStateInTest, DaemonUsageError, errMsg, isPlainObject, resolveHomeDir, resolveHomeScopedEnv } from './env';
 import type { ExecutionResolveContext } from './execution';
 import { loadDaemonHooks } from './hooks';
 import { DEFAULT_SKILLS_BY_ROUTE } from './skills';
@@ -219,7 +219,7 @@ export function sanitizeDaemonConfigPatch(raw: unknown): DaemonLocalConfig {
     maxSummaryLength: integer(splitRaw.maxSummaryLength, 200, 10000),
   }) : undefined;
   return defined({
-    ...appPatch(raw), httpPort: integer(raw.httpPort, 1024, 65535), remoteUsers: strings(raw.remoteUsers), remoteDevices: strings(raw.remoteDevices), selfHeal: selfHealPatch(raw.selfHeal),
+    ...appPatch(raw), httpPort: integer(raw.httpPort, 1024, 65535), remoteUsers: strings(raw.remoteUsers), remoteDevices: strings(raw.remoteDevices), consoleFeedback: bool(raw.consoleFeedback), selfHeal: selfHealPatch(raw.selfHeal),
     repoPaths: entries(raw.repoPaths, trimmed), perApp: entries(raw.perApp, appPatch),
     ...(splitLimits ? { splitLimits } : {}),
   }) ?? {};
@@ -242,7 +242,7 @@ export function mergeDaemonConfig(base: DaemonLocalConfig, patch: DaemonLocalCon
   const perApp = { ...base.perApp };
   for (const [id, app] of Object.entries(patch.perApp ?? {})) perApp[id] = mergeApp(perApp[id], app);
   return defined({
-    ...mergeApp(base, patch), httpPort: patch.httpPort ?? base.httpPort, remoteUsers: patch.remoteUsers ?? base.remoteUsers, remoteDevices: patch.remoteDevices ?? base.remoteDevices, perApp: defined(perApp),
+    ...mergeApp(base, patch), httpPort: patch.httpPort ?? base.httpPort, remoteUsers: patch.remoteUsers ?? base.remoteUsers, remoteDevices: patch.remoteDevices ?? base.remoteDevices, consoleFeedback: patch.consoleFeedback ?? base.consoleFeedback, perApp: defined(perApp),
     repoPaths: defined({ ...base.repoPaths, ...patch.repoPaths }), selfHeal: defined({ ...base.selfHeal, ...patch.selfHeal }),
   }) ?? {};
 }
@@ -418,9 +418,9 @@ export function resolveRexTakeoverTarget(
   return { rexRunner, resumeSessionId, model, launcherModel };
 }
 
-export function resolveDaemonConfigPath(homeDir = resolveHomeDir()): string {
-  const override = process.env.SHIPBOX_DAEMON_CONFIG_PATH?.trim();
-  return override ? path.resolve(override) : path.join(homeDir, '.config', 'shipbox', 'daemon.json');
+export function resolveDaemonConfigPath(homeDir?: string): string {
+  const override = resolveHomeScopedEnv('SHIPBOX_DAEMON_CONFIG_PATH', homeDir);
+  return override ? path.resolve(override) : path.join(resolveHomeDir(homeDir), '.config', 'shipbox', 'daemon.json');
 }
 
 export function loadDaemonLocalConfig(configPath = resolveDaemonConfigPath()): DaemonLocalConfig {
@@ -429,6 +429,7 @@ export function loadDaemonLocalConfig(configPath = resolveDaemonConfigPath()): D
 }
 
 export function saveDaemonLocalConfig(cfg: DaemonLocalConfig, configPath = resolveDaemonConfigPath()): void {
+  assertNotLiveStateInTest(configPath);
   const dir = path.dirname(configPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try { chmodSync(dir, 0o700); } catch {}
@@ -449,9 +450,10 @@ export function bindDaemonRepo(rawAppId: string, rawRepoPath: string, configPath
   return { appId, repoPath, configPath };
 }
 
-export function resolveDaemonHttpPort(homeDir = resolveHomeDir(), explicitPort?: number, appId?: string): number {
+export function resolveDaemonHttpPort(homeDir?: string, explicitPort?: number, appId?: string): number {
   const validPort = (n: number): number | null => (Number.isInteger(n) && n >= 0 && n <= 65535 ? n : null);
   if (explicitPort !== undefined && validPort(explicitPort) !== null) return explicitPort;
-  const envPort = process.env.SHIPBOX_DAEMON_HTTP_PORT?.trim() ? validPort(Number(process.env.SHIPBOX_DAEMON_HTTP_PORT.trim())) : null;
+  const rawEnvPort = resolveHomeScopedEnv('SHIPBOX_DAEMON_HTTP_PORT', homeDir);
+  const envPort = rawEnvPort ? validPort(Number(rawEnvPort)) : null;
   return envPort ?? resolvePolicyForApp(loadDaemonLocalConfig(resolveDaemonConfigPath(homeDir)), appId).httpPort;
 }

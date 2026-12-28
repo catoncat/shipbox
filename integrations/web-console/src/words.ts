@@ -56,10 +56,10 @@ export const phases: Record<Exclude<WorkerLivePhase, 'queued'>, string> = {
 /** 停在哪个没有打开自动的阶段。 */
 export const gates: Record<Gate, { label: string; note: string }> = {
   owner: { label: '待确认', note: '需要负责人决定' },
-  judge: { label: '待分诊', note: '自动分诊未开启' },
-  check: { label: '待核实', note: '自动核实未开启' },
-  fix: { label: '待开始', note: '自动开发未开启' },
-  merge: { label: '待上线', note: '自动上线未开启' },
+  judge: { label: '待分诊', note: '未自动分诊' },
+  check: { label: '待核实', note: '未自动核实' },
+  fix: { label: '待开始', note: '未自动开发' },
+  merge: { label: '待上线', note: '需手动上线' },
 };
 
 export const causes: Record<WorkOrderIssueCode, [title: string, short: string]> = {

@@ -90,7 +90,7 @@ test('only a listed Tailscale login may use the console from another device, and
       { dispatch: { [name]: 'id' } }, { perApp: { shop: { dispatch: { [name]: null } } } },
     ]),
     { hooksModule: '/tmp/x.ts' }, { policyModule: '/tmp/x.ts' }, { perApp: { shop: { hooksModule: '/tmp/x.ts' } } },
-    { repoPaths: { shop: '/tmp' } }, { selfHeal: { shipboxRepoPath: '/tmp' } }, { httpPort: 5000 }, { remoteUsers: ['other@example.com'] }, { remoteDevices: ['100.64.0.9'] },
+    { repoPaths: { shop: '/tmp' } }, { selfHeal: { shipboxRepoPath: '/tmp' } }, { httpPort: 5000 }, { remoteUsers: ['other@example.com'] }, { remoteDevices: ['100.64.0.9'] }, { consoleFeedback: true },
   ]) {
     expect([body, await patch(body)]).toMatchObject([body, { status: 403, data: { code: 'local_only_setting' } }]);
   }

@@ -11,7 +11,7 @@ import { formatLiveNotes } from './operator-notes';
 import { discoverInstalledSkills } from './skills';
 import type { DaemonLogger, WorkOrderRecord } from './types';
 import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
-import { createSidecarSpec, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
+import { createSidecarSpec, getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
 import { prepareWorkerPromptContext } from './worker-prompt';
 import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
 import {
@@ -161,7 +161,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       store.operatorNotes.list(id).filter(n => n.deliveredAt !== null).map(n => n.id),
     );
     const { primaryThreadId, promptBlocks, feedbackRoute, noteIds } = await prepareWorkerPromptContext({
-      wo: started, worktreePath, repoRoot, branchName, allowAutoShip,
+      wo: started, worktreePath, repoRoot, branchName, allowAutoShip, verifyCommand: opts.verifyCommand,
       operatorPrompt, homeDir, catalog: opts.skillsCatalog ?? discoverInstalledSkills(homeDir), store, inbox, logger,
     });
     const blocks: readonly AcpContentBlock[] = runner === 'amp-orb'
@@ -266,6 +266,20 @@ export async function launchAndWatchDetachedSidecar(input: {
     const waiting = input.acquireSlot();
     if (waiting) await waiting;
     signal.throwIfAborted();
+    assertExecutionOwner(store, wo.id, wo.executionEpoch);
+    const lingering = getLiveSidecarWorker(opts.homeDir, wo.id);
+    if (lingering && lingering.runId !== wo.activeRunId) {
+      if (isSidecarPublishing(store, lingering)) {
+        throw new Error('旧后台 Worker 正在合入或部署中，已阻止并发启动');
+      }
+      logger.warn('Stopping lingering sidecar before spawning replacement', {
+        workOrderId: wo.id, pid: lingering.pid, staleRunId: lingering.runId, runId: wo.activeRunId,
+      });
+      const stopped = await signalSidecarWorker(opts.homeDir, lingering, 'SIGTERM')
+        || await signalSidecarWorker(opts.homeDir, lingering, 'SIGKILL');
+      if (!stopped) throw new Error('旧后台 Worker 尚未退出，已阻止并发启动');
+      signal.throwIfAborted();
+    }
     const { pid, exited, logPath } = store.atomic(() => {
       assertExecutionOwner(store, wo.id, wo.executionEpoch);
       return spawnDetachedWorkerSidecar(spec);

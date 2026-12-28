@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { Database } from 'bun:sqlite';
 import type { AggregateCostsOptions, CostOwner, ReleaseNoteCostDetail } from '@shipbox/core';
-import { resolveDaemonDbPath } from '@shipbox/daemon';
+import { resolveDaemonLedgerDbPath } from '@shipbox/daemon';
 import { readCostLedger } from './cost-ledger';
 
 interface OwnerWindow {
@@ -15,7 +15,7 @@ interface OwnerWindow {
 
 export function releaseClaimOwner(appId?: string, current?: CostOwner): NonNullable<AggregateCostsOptions['claimOwner']> {
   const windows = new Map<string, OwnerWindow[]>();
-  const dbPath = resolveDaemonDbPath();
+  const dbPath = resolveDaemonLedgerDbPath();
   const unknown = { kind: 'unassigned' } as const;
   if (!existsSync(dbPath)) return () => current ?? unknown;
   try {
@@ -100,7 +100,7 @@ function formatDurationSpan(sinceIso?: string, untilIso?: string): string | null
 }
 
 function lookupWorkOrderProvenance(opts: BuildReleaseCostNoteOptions): WorkOrderCostProvenance | null {
-  const dbPath = opts.dbPath ?? resolveDaemonDbPath();
+  const dbPath = opts.dbPath ?? resolveDaemonLedgerDbPath();
   const { workOrderId } = opts;
   if (!workOrderId || !existsSync(dbPath)) return null;
 

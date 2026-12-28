@@ -6,8 +6,8 @@ import { createDefaultGlobalConfig, saveGlobalConfig } from '@shipbox/core';
 import {
   computeBackoffMs, createRexAgyCodexPlugin, createSseClient, DEFAULT_DAEMON_HTTP_PORT,
   getLaunchAgentStatus, installLaunchAgent, LAUNCH_AGENT_LABEL, PluginBus, readDaemonLogs,
-  resolveDaemonConfigPath, resolveDaemonDbPath, resolveDaemonHttpPort, resolveGlobalConfigPath,
-  resolveHomeDir, resolveRepoRootForApp, startLaunchAgent, stopLaunchAgent, uninstallLaunchAgent,
+  resolveDaemonConfigPath, resolveDaemonDbPath, resolveDaemonHttpPort, resolveDaemonLedgerDbPath, resolveGlobalConfigPath,
+  resolveHomeDir, resolveRepoRootForApp, spawnAgent, startLaunchAgent, stopLaunchAgent, uninstallLaunchAgent,
   type DaemonEvent, type ExecCmdFn,
 } from '../src/index';
 import { ADMIN_TOKEN, buildIsolatedEnv, createTestHarness, runBin, SHIPBOX_BIN } from './helpers';
@@ -245,33 +245,56 @@ test('daemon CLI previews one event, persists it once, and installs only with du
   }
 });
 
-test('explicit isolated homeDir ignores ambient SHIPBOX_* path/port overrides and test preload strips them', () => {
+test('explicit isolated homeDir ignores ambient SHIPBOX_* path/port overrides and test preload strips them', async () => {
   expect(process.env.SHIPBOX_DAEMON_DB).toBeUndefined();
   expect(process.env.SHIPBOX_WORK_ORDER_ID).toBeUndefined();
 
   const isolatedHome = harness.makeTempDir('isolated-home');
-  const keys = ['SHIPBOX_DAEMON_DB', 'SHIPBOX_DAEMON_CONFIG_PATH', 'SHIPBOX_CONFIG_PATH', 'SHIPBOX_DAEMON_HTTP_PORT'] as const;
+  const keys = ['SHIPBOX_DAEMON_DB', 'SHIPBOX_LEDGER_DB', 'SHIPBOX_DAEMON_CONFIG_PATH', 'SHIPBOX_CONFIG_PATH', 'SHIPBOX_DAEMON_HTTP_PORT'] as const;
   const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
   process.env.SHIPBOX_DAEMON_DB = '/live/state/daemon.db';
+  process.env.SHIPBOX_LEDGER_DB = '/live/state/ledger.db';
   process.env.SHIPBOX_DAEMON_CONFIG_PATH = '/live/state/daemon.json';
   process.env.SHIPBOX_CONFIG_PATH = '/live/state/config.json';
   process.env.SHIPBOX_DAEMON_HTTP_PORT = '4999';
   try {
     expect(resolveDaemonDbPath(isolatedHome)).toBe(path.join(isolatedHome, '.config', 'shipbox', 'daemon.db'));
+    expect(resolveDaemonLedgerDbPath(isolatedHome)).toBe(path.join(isolatedHome, '.config', 'shipbox', 'daemon.db'));
     expect(resolveDaemonConfigPath(isolatedHome)).toBe(path.join(isolatedHome, '.config', 'shipbox', 'daemon.json'));
     expect(resolveGlobalConfigPath(isolatedHome)).toBe(path.join(isolatedHome, '.config', 'shipbox', 'config.json'));
     expect(resolveDaemonHttpPort(isolatedHome)).toBe(DEFAULT_DAEMON_HTTP_PORT);
 
-    // Default/ambient homeDir still honors explicit SHIPBOX_* overrides (e.g. worker release writes).
+    // Default/ambient homeDir still honors explicit SHIPBOX_* overrides; ledger reads SHIPBOX_LEDGER_DB without affecting DaemonStore.
     expect(resolveDaemonDbPath()).toBe('/live/state/daemon.db');
     expect(resolveDaemonDbPath(resolveHomeDir())).toBe('/live/state/daemon.db');
+    expect(resolveDaemonLedgerDbPath()).toBe('/live/state/ledger.db');
+    delete process.env.SHIPBOX_DAEMON_DB;
+    expect(resolveDaemonDbPath()).toBe(path.join(resolveHomeDir(), '.config', 'shipbox', 'daemon.db'));
+    expect(resolveDaemonLedgerDbPath()).toBe('/live/state/ledger.db');
     expect(resolveDaemonConfigPath()).toBe('/live/state/daemon.json');
     expect(resolveGlobalConfigPath()).toBe('/live/state/config.json');
     expect(resolveDaemonHttpPort()).toBe(4999);
 
+    // spawnAgent strips ambient daemon-scoped path/port overrides unless explicitly provided in opts.env.
+    process.env.SHIPBOX_DAEMON_DB = '/live/state/daemon.db';
+    const proc = spawnAgent([process.execPath, '-e', 'console.log(JSON.stringify({ db: process.env.SHIPBOX_DAEMON_DB ?? null, cfg: process.env.SHIPBOX_DAEMON_CONFIG_PATH ?? null, gcfg: process.env.SHIPBOX_CONFIG_PATH ?? null, port: process.env.SHIPBOX_DAEMON_HTTP_PORT ?? null, ledger: process.env.SHIPBOX_LEDGER_DB ?? null }))'], {
+      cwd: isolatedHome,
+      env: { SHIPBOX_LEDGER_DB: '/live/state/readonly-ledger.db' },
+    });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    expect(JSON.parse(out.trim())).toEqual({
+      db: null,
+      cfg: null,
+      gcfg: null,
+      port: null,
+      ledger: '/live/state/readonly-ledger.db',
+    });
+
     const env = buildIsolatedEnv(isolatedHome, { SHIPBOX_DAEMON_HTTP_PORT: '5123' });
     expect(env.HOME).toBe(isolatedHome);
     expect(env.SHIPBOX_DAEMON_DB).toBeUndefined();
+    expect(env.SHIPBOX_LEDGER_DB).toBeUndefined();
     expect(env.SHIPBOX_DAEMON_CONFIG_PATH).toBeUndefined();
     expect(env.SHIPBOX_CONFIG_PATH).toBeUndefined();
     expect(env.SHIPBOX_DAEMON_HTTP_PORT).toBe('5123');

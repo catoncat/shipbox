@@ -11,7 +11,7 @@ import { formatLiveNotes } from './operator-notes';
 import { discoverInstalledSkills } from './skills';
 import type { DaemonLogger, WorkOrderRecord } from './types';
 import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
-import { createSidecarSpec, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
+import { createSidecarSpec, getLiveSidecarWorker, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
 import { prepareWorkerPromptContext } from './worker-prompt';
 import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
 import {
@@ -266,6 +266,16 @@ export async function launchAndWatchDetachedSidecar(input: {
     const waiting = input.acquireSlot();
     if (waiting) await waiting;
     signal.throwIfAborted();
+    const lingering = getLiveSidecarWorker(opts.homeDir, wo.id);
+    if (lingering && lingering.runId !== wo.activeRunId) {
+      logger.warn('Stopping lingering sidecar before spawning replacement', {
+        workOrderId: wo.id, pid: lingering.pid, staleRunId: lingering.runId, runId: wo.activeRunId,
+      });
+      const stopped = await signalSidecarWorker(opts.homeDir, lingering, 'SIGTERM')
+        || await signalSidecarWorker(opts.homeDir, lingering, 'SIGKILL');
+      if (!stopped) throw new Error('旧后台 Worker 尚未退出，已阻止并发启动');
+      signal.throwIfAborted();
+    }
     const { pid, exited, logPath } = store.atomic(() => {
       assertExecutionOwner(store, wo.id, wo.executionEpoch);
       return spawnDetachedWorkerSidecar(spec);

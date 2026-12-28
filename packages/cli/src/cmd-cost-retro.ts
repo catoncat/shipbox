@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonDbPath, resolveHomeDir, resolvePolicyForApp } from '@shipbox/daemon';
+import { loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonLedgerDbPath, resolveHomeDir, resolvePolicyForApp } from '@shipbox/daemon';
 import { readCostLedger } from './cost-ledger';
 import { CliUsageError, fmtCny, parsePositiveInt, writeJson } from './shared';
 
@@ -168,7 +168,7 @@ export function buildCostRetroSnapshot(opts: {
   const untilIso = new Date(nowMs).toISOString();
   const { label, sinceIso } = parseRetroSince(opts.since, nowMs);
   const homeDir = opts.homeDir ?? resolveHomeDir();
-  const dbPath = opts.dbPath ?? resolveDaemonDbPath(homeDir);
+  const dbPath = opts.dbPath ?? resolveDaemonLedgerDbPath(opts.homeDir);
   const daemonCfg = loadDaemonLocalConfig(resolveDaemonConfigPath(homeDir));
   const resolved = resolvePolicyForApp(daemonCfg, opts.appId);
   const limit = Math.max(1, Math.min(100, opts.limit ?? 25));

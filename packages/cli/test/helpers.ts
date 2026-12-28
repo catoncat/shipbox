@@ -1,3 +1,4 @@
+import '../../../scripts/test-preload';
 import { expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { execFileSync } from 'node:child_process';
@@ -21,14 +22,9 @@ export function buildIsolatedEnv(homeDir: string, extraEnv?: Record<string, stri
     ...(process.env as Record<string, string>),
     HOME: homeDir,
   };
-  delete env.SHIPBOX_CONFIG_PATH;
-  delete env.SHIPBOX_CACHE_DIR;
-  delete env.SHIPBOX_INBOX_URL;
-  delete env.SHIPBOX_ADMIN_TOKEN;
-  delete env.SHIPBOX_CONV_ID;
-  delete env.SHIPBOX_WORK_ORDER_ID;
-  delete env.SHIPBOX_REX_WORK_ORDER_ID;
-  delete env.SHIPBOX_DAEMON_DB;
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('SHIPBOX_')) delete env[key];
+  }
   delete env.ANTIGRAVITY_CONVERSATION_ID;
   delete env.AGY_CONVERSATION_ID;
   delete env.AMP_CURRENT_THREAD_ID;

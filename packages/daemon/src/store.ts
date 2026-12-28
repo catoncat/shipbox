@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DeliveryRepo } from './delivery-repo';
-import { resolveHomeDir } from './env';
+import { resolveHomeDir, resolveHomeScopedEnv } from './env';
 import { PromptLedger } from './prompt-cost';
 import { RunRepo } from './run-repo';
 import { initStoreSchema, upsertRow } from './store-schema';
@@ -74,9 +74,17 @@ const money = (value: number | null | undefined): number | null =>
 const slot = (value: number | null | undefined): number | null =>
   value != null && Number.isInteger(value) && value > 0 ? value : null;
 
-export function resolveDaemonDbPath(homeDir = resolveHomeDir()): string {
-  const override = process.env.SHIPBOX_DAEMON_DB?.trim();
-  return override ? path.resolve(override) : path.join(homeDir, '.config', 'shipbox', 'daemon.db');
+export function resolveDaemonDbPath(homeDir?: string): string {
+  const override = resolveHomeScopedEnv('SHIPBOX_DAEMON_DB', homeDir);
+  return override ? path.resolve(override) : path.join(resolveHomeDir(homeDir), '.config', 'shipbox', 'daemon.db');
+}
+
+/** Read-only cost/provenance ledger DB path. Account-slot workers and Rex sessions pass
+ *  SHIPBOX_LEDGER_DB instead of SHIPBOX_DAEMON_DB so child tests or older worktrees never
+ *  inherit a writable override pointing at the live daemon DB. */
+export function resolveDaemonLedgerDbPath(homeDir?: string): string {
+  const override = resolveHomeScopedEnv('SHIPBOX_LEDGER_DB', homeDir);
+  return override ? path.resolve(override) : resolveDaemonDbPath(homeDir);
 }
 
 export class DaemonStore {

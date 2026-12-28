@@ -5,6 +5,14 @@ import { type GlobalShipboxConfig, loadGlobalConfig } from '@shipbox/core';
 
 export const DAEMON_VERSION = '0.5.0';
 
+/** Daemon-scoped path/port overrides that must never leak from process.env into child agents. */
+export const DAEMON_SCOPED_ENV_KEYS = [
+  'SHIPBOX_DAEMON_DB',
+  'SHIPBOX_DAEMON_CONFIG_PATH',
+  'SHIPBOX_CONFIG_PATH',
+  'SHIPBOX_DAEMON_HTTP_PORT',
+] as const;
+
 export const errMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export class DaemonUsageError extends Error {
@@ -18,8 +26,15 @@ export function resolveHomeDir(explicitHome?: string): string {
   return path.resolve(explicitHome?.trim() || process.env.HOME?.trim() || os.homedir());
 }
 
+/** Honor process-wide SHIPBOX_* path/port overrides only when targeting the ambient homeDir. */
+export function resolveHomeScopedEnv(envName: string, homeDir?: string): string | undefined {
+  const explicit = homeDir?.trim();
+  if (explicit && path.resolve(explicit) !== resolveHomeDir()) return undefined;
+  return process.env[envName]?.trim() || undefined;
+}
+
 export function resolveGlobalConfigPath(homeDir?: string): string {
-  const override = process.env.SHIPBOX_CONFIG_PATH?.trim();
+  const override = resolveHomeScopedEnv('SHIPBOX_CONFIG_PATH', homeDir);
   return override ? path.resolve(override) : path.join(resolveHomeDir(homeDir), '.config', 'shipbox', 'config.json');
 }
 

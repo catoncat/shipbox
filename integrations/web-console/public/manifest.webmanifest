@@ -1,11 +1,13 @@
 {
   "id": "/console/",
   "name": "Shipbox",
+  "short_name": "Shipbox",
   "description": "查看工单进度，处理异常和需求",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
   "icons": [

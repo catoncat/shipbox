@@ -5,7 +5,7 @@ import { consoleWidgetScript, type ConsoleWidget } from './console-feedback';
 const DEFAULT_DIR = path.resolve(import.meta.dir, '../../../dashboards/web');
 const TYPES: Readonly<Record<string, string>> = {
   html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
-  webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png',
+  webmanifest: 'application/manifest+json; charset=utf-8', svg: 'image/svg+xml', png: 'image/png',
 };
 const BASE_CSP = "default-src 'self'; media-src blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const HEADERS = {

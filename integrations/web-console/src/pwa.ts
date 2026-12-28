@@ -73,5 +73,5 @@ export function startPwa() {
     if (update() === 'ready' && pendingBuild) tryAutoReload(pendingBuild)
   }, 3_000)
 }
-// 手机和电脑的底色不同，窗口变窄时也要跟着换。
-for (const query of ['(prefers-color-scheme: dark)', '(width < 44rem)']) matchMedia(query).addEventListener('change', tintBar)
+// 手机、电脑和无边框窗口的底色或标题栏可能变化，都要同步更新。
+for (const query of ['(prefers-color-scheme: dark)', '(width < 44rem)', '(display-mode: window-controls-overlay)']) matchMedia(query).addEventListener('change', tintBar)

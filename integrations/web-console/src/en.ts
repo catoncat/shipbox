@@ -72,7 +72,8 @@ export const en = {
   概览: 'Overview', 需求池: 'Backlog', 流程: 'Flow', 重试此工单: 'Retry this order', '跳过补充，开始处理': 'Start without an answer', 开始处理: 'Start',
 
   // 时间和金额
-  '约 {0}': '~{0}', '{0} 秒': '{0} s', '{0} 分 {1} 秒': '{0} min {1} s', '{0} 小时 {1} 分': '{0} h {1} min', '{0} 天 {1} 小时': '{0} d {1} h', 刚刚: 'just now', '{0} 分钟前': '{0} min ago', '{0} 小时前': '{0} h ago', '{0} 天前': '{0} d ago', 即将: 'soon',
+  '约 {0}': '~{0}', '{0} 秒': '{0} s', '{0} 分钟': '{0} min', '{0} 小时': '{0} h', '{0} 天': '{0} d', '{0} 分 {1} 秒': '{0} min {1} s', '{0} 小时 {1} 分': '{0} h {1} min', '{0} 天 {1} 小时': '{0} d {1} h', 刚刚: 'just now', '{0} 分钟前': '{0} min ago', '{0} 小时前': '{0} h ago', '{0} 天前': '{0} d ago', 即将: 'soon',
+  刚刚更新: 'Updated just now', '更新 {0}': 'Updated {0}', '已处理 {0}': 'Worked {0}', '已等待 {0}': 'Waiting {0}', '用时 {0}': 'Took {0}',
   '{0} 秒后': 'in {0} s', '{0} 分钟后': 'in {0} min', '{0} 小时后': 'in {0} h', '{0} 月 {1} 日 {2}': '{0}/{1} {2}',
 
   '操作失败，请重试': 'That did not work. Try again', 处理中: 'Working', 'AI 处理中': 'AI is working', '{0} 个工单操作失败：{1}': '{0} {0|order|orders} failed: {1}', '{0} 个工单{1}': '{0} {0|order|orders}: {1}', 已开始恢复: 'Recovery started',
@@ -110,7 +111,7 @@ export const en = {
 
   // 列表
   '接口报错 {0} · {1}': 'API error {0} · {1}', '接口报错 · {0}': 'API error · {0}', 网络请求失败: 'Network request failed', 页面资源加载失败: 'Page resource failed to load', 页面未处理报错: 'Unhandled runtime error', '页面脚本报错 · {0}': 'Script error · {0}',
-  按进度: 'By progress', 最近更新: 'Recently updated', 费用最高: 'Highest cost', 轮次最多: 'Most runs', '搜索标题、提交人、编号': 'Search title, reporter or ID', 搜索工单: 'Search orders', 来源: 'Source', 全部来源: 'All sources', 排序: 'Sort', 无搜索结果: 'No results', 暂无工单: 'No orders',
+  按状态: 'By status', 进行中在前: 'Open first', 最近更新: 'Recently updated', 按更新时间: 'By last update', 费用最高: 'Highest cost', 轮次最多: 'Most runs', 搜索标题或提交人: 'Search title or reporter', 清空搜索: 'Clear search', 搜索建议: 'Search suggestions', 搜索工单: 'Search orders', 来源: 'Source', 全部来源: 'All sources', 全部提交人: 'All reporters', 排序: 'Sort', 无搜索结果: 'No results', 暂无工单: 'No orders',
   批量操作: 'Bulk actions', '已选 {0} 个': '{0} selected', 取消选择: 'Clear selection', 近一日上线: 'Live in 24 h', '{0} 条报错': '{0} {0|error|errors}', '{0} 条线索': '{0} {0|finding|findings}', 未开单: 'Not yet orders', '，': ', ',
   重试中: 'Retrying', 立即重试: 'Retry now', 全部恢复: 'Resume all', 恢复: 'Resume', '{0} 个需单独处理：{1}': '{0} {0|needs|need} separate handling: {1}', '{0}自动重试': 'Retries {0}', '{0}设置': '{0} settings', 显示全部: 'Show all', '处理中 {0} · 排队中 {1}': '{0} active, {1} queued',
   已切换到自检窗口: 'Switched to the self-check window', 'Shipbox 自检中': 'Shipbox self-check running',

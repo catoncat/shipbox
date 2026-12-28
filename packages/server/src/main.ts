@@ -1,9 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { createInboxApp } from './app';
 import type { UpsertAppInput } from './db';
-import { backUpBeforeUpgrade } from './upgrade-backup';
+import { serveInbox } from './serve';
 import { version } from '../package.json';
 
 function parsePort(raw: string | undefined): number {
@@ -22,20 +20,6 @@ function parseOptionalPositiveInt(raw: string | undefined, name: string): number
     throw new Error(`Invalid ${name} value: ${raw}`);
   }
   return value;
-}
-
-function resolveWidgetBundlePath(envPath: string | undefined): string {
-  if (envPath?.trim()) {
-    return path.resolve(envPath.trim());
-  }
-  const candidates = [
-    path.resolve(import.meta.dir, '../../widget/dist/widget.js'),
-    path.resolve(import.meta.dir, '../../widget/dist/widget.iife.js'),
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return candidates[0]!;
 }
 
 function parseBootstrapApps(raw: string | undefined): UpsertAppInput[] | undefined {
@@ -84,7 +68,7 @@ function start(): void {
   const host = process.env.HOST?.trim() || '127.0.0.1';
   const port = parsePort(process.env.PORT);
   const dataDir = path.resolve(process.env.SHIPBOX_DATA_DIR?.trim() || path.resolve(process.cwd(), 'data'));
-  const widgetBundlePath = resolveWidgetBundlePath(process.env.SHIPBOX_WIDGET_BUNDLE);
+  const widgetBundlePath = process.env.SHIPBOX_WIDGET_BUNDLE?.trim();
   const initialApps = parseBootstrapApps(process.env.SHIPBOX_BOOTSTRAP_APPS_JSON);
   const rateLimitMax = parseOptionalPositiveInt(process.env.SHIPBOX_RATE_LIMIT_MAX, 'SHIPBOX_RATE_LIMIT_MAX');
   const rateLimitWindowMs = parseOptionalPositiveInt(
@@ -93,37 +77,29 @@ function start(): void {
   );
   const { token: adminToken, ephemeral } = resolveAdminToken();
 
-  const backup = backUpBeforeUpgrade(dataDir, version);
-  if (backup) console.log(`[shipbox-inbox] first start of ${version}, saved the database to ${backup}`);
-
-  const instance = createInboxApp({
+  const { url, backup, close } = serveInbox({
+    host,
+    port,
     dataDir,
     adminToken,
-    widgetBundlePath,
+    ...(widgetBundlePath ? { widgetBundlePath: path.resolve(widgetBundlePath) } : {}),
     ...(rateLimitMax !== undefined ? { rateLimitMax } : {}),
     ...(rateLimitWindowMs !== undefined ? { rateLimitWindowMs } : {}),
     ...(initialApps ? { initialApps } : {}),
   });
 
-  const server = Bun.serve({
-    hostname: host,
-    port,
-    idleTimeout: 0,
-    fetch: instance.app.fetch,
-  });
-
+  if (backup) console.log(`[shipbox-inbox] first start of ${version}, saved the database to ${backup}`);
   if (ephemeral) {
     console.warn(`[shipbox-inbox] SHIPBOX_ADMIN_TOKEN not set; using an ephemeral token. Set SHIPBOX_ADMIN_TOKEN for admin access.`);
   }
-  console.log(`[shipbox-inbox] listening on http://${server.hostname}:${server.port} (dataDir=${dataDir})`);
+  console.log(`[shipbox-inbox] listening on ${url} (dataDir=${dataDir})`);
 
   let shuttingDown = false;
   const shutdown = (signal: string): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[shipbox-inbox] received ${signal}, shutting down`);
-    server.stop(true);
-    instance.close();
+    close();
     process.exit(0);
   };
 

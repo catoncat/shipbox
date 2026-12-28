@@ -1,5 +1,5 @@
 import { action, createContext, createEffect, createMemo, createOptimisticStore, createSignal, flush, onSettled, refresh, untrack, useContext, type ParentProps } from 'solid-js'
-import type { WorkOrderAction } from '@shipbox/daemon/client'
+import type { SetupState, WorkOrderAction } from '@shipbox/daemon/client'
 import * as api from './api'
 import { setAutoReloadGuard } from './pwa'
 import { play } from './sound'
@@ -103,11 +103,16 @@ function createConsole() {
   const [offline, setOffline] = createSignal('')
   const [loaded, setLoaded] = createSignal(false)
   let last = nothing
+  let arrived = false
   const [board, setBoard] = createOptimisticStore<Snapshot>(async () => {
     try {
       last = await api.snapshot()
       setLoaded(true)
       setOffline('')
+      const { orders, needs, configuredApps, health } = last
+      const unfinished = localStorage.getItem('setup') !== null || !(orders.length || needs.length || configuredApps.length)
+      if (health.needsInbox || (!arrived && unfinished)) { setPlace('setup'); setReading('setup') }
+      arrived = true
     } catch (error) {
       setOffline(messageOf(error))
     }
@@ -159,6 +164,23 @@ function createConsole() {
   const [ruling, setRuling] = createOptimisticStore<Read<Rules>>(async () => { const where = app(); return reading() === 'flow' ? read(api.rules(where)) : {} }, {})
   const [waiting] = createOptimisticStore<{ list: Lead[] }>(async () => ({ list: await api.leads() }), { list: [] })
   const leads = createMemo(() => mine(waiting.list))
+  /** 正在接入的项目，刷新页面后接着做。 */
+  const [setupApp, setSetupApp] = createSignal(localStorage.getItem('setup') ?? '')
+  const followSetup = (id: string) => { localStorage.setItem('setup', id); setSetupApp(id) }
+  let fresh = false
+  /** 打开页面时已有的项目。之后多出来的，是 Agent 或命令刚接入的，接着显示它的进度。 */
+  let known: Set<string> | undefined
+  const preparing = createMemo(async (): Promise<Read<SetupState>> => {
+    const id = setupApp(), again = fresh
+    fresh = false
+    if (reading() !== 'setup') return {}
+    const answer = await read(api.setup(id, again))
+    if (id || !answer.item) return answer
+    const added = known && answer.item.projects.find((p) => !known!.has(p.appId))
+    known ??= new Set(answer.item.projects.map((p) => p.appId))
+    if (added) queueMicrotask(() => followSetup(added.appId))
+    return answer
+  })
 
   /** 子单紧跟在母单后面，其余按「在动的在前，做完的在后」。 */
   const sorted = (list: Order[]) => {
@@ -262,6 +284,8 @@ function createConsole() {
 
   const pickApp = (name: string) => { chosen = undefined; setApp(name); setNeedId('') }
   function visit(to: Place) {
+    if (last.health.needsInbox) to = 'setup'
+    if (to !== 'setup') localStorage.removeItem('setup')
     if (to !== 'flow' && chosen !== undefined) pickApp(chosen)
     setPlace(to)
     flush()
@@ -291,6 +315,7 @@ function createConsole() {
         await wait(3000)
         if (document.hidden || !alive) continue
         await refresh(board).catch(() => {})
+        if (untrack(place) === 'setup' && !document.hidden) await refresh(preparing).catch(() => {})
         if (untrack(working)) await refresh(watching).catch(() => {})
         if (untrack(() => opening.item?.pendingDiscussion)) await refresh(opening).catch(() => {})
         if (untrack(() => needing.item?.pendingDiscussion)) await refresh(needing).catch(() => {})
@@ -311,6 +336,8 @@ function createConsole() {
   return {
     place, visit, app, setApp: pickApp, apps: () => board.apps, configuredApps: () => board.configuredApps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.orders.filter((o) => o.gate === 'owner').length, need, needOpen, start, create, leads, review,
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
+    setup: () => preparing().item, setupError: () => preparing().error, setupApp, setSetupApp: followSetup,
+    recheck: (again = false) => { fresh = again; void refresh(preparing) }, prepare: () => { known = undefined; setSetupApp(''); visit('setup') },
     open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }

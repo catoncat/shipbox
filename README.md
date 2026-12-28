@@ -27,13 +27,21 @@ Choose who starts the work. You can use both.
 
 ## Install
 
-On macOS or Linux, run
+**Let your coding agent do it.** Open it in the folder of your web project and send:
+
+```text
+Set up Shipbox in this project. Run `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md` and follow it.
+```
+
+It installs Shipbox, connects the project and checks that a first report arrives. You decide where reports are kept, sign in and enter keys.
+
+**Or do it by hand.** On macOS or Linux, run
 
 ```sh
 curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/install.sh | sh
 ```
 
-It needs no Bun, Node.js or root access. [Set up an inbox and widget](docs/getting-started.md) next. `shipbox upgrade` installs a newer version: it waits for running orders, backs up your orders and settings, and returns to the old version if the new one does not work. See [what changed](CHANGELOG.md), and [how to run the inbox on a server](skills/shipbox-selfhost/SKILL.md) with Docker or systemd.
+It needs no Bun, Node.js or root access. Then it opens a page where you [connect an inbox, your project and your agent](docs/getting-started.md). `shipbox doctor` says what is missing if something does not work. `shipbox upgrade` installs a newer version: it waits for running orders, backs up your orders and settings, and returns to the old version if the new one does not work. See [what changed](CHANGELOG.md), and [how to run the inbox on a server](skills/shipbox-selfhost/SKILL.md) with Docker or systemd.
 
 ## Try a report from source
 

@@ -24,6 +24,7 @@ export {
   type UpdateFeedbackPatch,
   type UpsertAppInput,
 } from './db';
+export { serveInbox, type RunningInbox, type ServeInboxOptions } from './serve';
 export { ErrorRepo } from './db-errors';
 export { EventRepo } from './db-events';
 export {

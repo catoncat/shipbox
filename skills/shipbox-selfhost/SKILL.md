@@ -39,6 +39,22 @@ HOST=user@your-server.example.com ./scripts/deploy-server.sh
 
 `deploy-server.sh` builds `widget.iife.js`, uploads a release tarball to `/opt/shipbox-inbox/releases/<id>`, switches `/opt/shipbox-inbox/current` atomically, restarts `shipbox-inbox`, probes `/health`, and rolls back automatically if the health check fails.
 
+## Move an inbox to the server
+
+An inbox that ran on someone's computer keeps its reports, project keys and numbering when its data directory moves along. Stop it first with `shipbox daemon stop`, then copy `~/.local/state/shipbox/inbox` to the server as `inbox`. Do this before the server receives its first report, because it replaces the data there. The server must run the same Shipbox version or a newer one.
+
+- Docker, next to `compose.yaml`: `docker compose down`, then
+
+```bash
+docker compose run --rm --no-deps --user root -v "$PWD/inbox:/from:ro" inbox \
+  sh -c 'rm -rf /data/* && cp -R /from/. /data/ && chown -R bun:bun /data'
+docker compose up -d --wait
+```
+
+- systemd: stop `shipbox-inbox`, replace the contents of `/var/lib/shipbox-inbox` with the copy, run `chown -R shipbox:shipbox /var/lib/shipbox-inbox` and start it again.
+
+Then point the computer at the server as described in [getting started](../../docs/getting-started.md#move-the-inbox-to-a-server).
+
 ## Reverse Proxy Configuration (CRITICAL for SSE & Uploads)
 
 Whether using Nginx, Caddy, or Cloudflare Tunnel:

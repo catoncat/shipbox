@@ -5,7 +5,8 @@ import type { DaemonLogger } from './types';
 
 export const CONSOLE_APP_ID = 'shipbox-console';
 const CONSOLE_APP_NAME = 'Shipbox 控制台';
-const LOCAL_ORIGINS = ['http://127.0.0.1:*', 'http://localhost:*', 'http://[::1]:*'] as const;
+/** Pages opened on this computer, on any port. */
+export const LOCAL_ORIGINS = ['http://127.0.0.1:*', 'http://localhost:*', 'http://[::1]:*'] as const;
 const REGISTER_TIMEOUT_MS = 2_000;
 const RETRY_MS = 30_000;
 const ASSERTION_TTL_SECONDS = 7 * 86_400;

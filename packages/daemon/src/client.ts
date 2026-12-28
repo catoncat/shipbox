@@ -7,6 +7,7 @@ export { extractConciseResolution } from './work-order-overview';
 export type { ErrorFamily } from './error-families';
 export type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite } from './http-api';
 export type { InboxItem } from './http-helpers';
+export type { SetupAgent, SetupInbox, SetupProject, SetupState } from './setup';
 export type { OperatorNote } from './operator-notes';
 export type { SelfHealSessionState, SelfHealStatusSnapshot } from './self-heal-status';
 export type { WorkOrderActivityTimeline } from './worker-timeline';

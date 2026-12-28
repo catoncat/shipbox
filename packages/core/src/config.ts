@@ -15,6 +15,8 @@ import { BoundaryValidationError, parseAppId } from './validation';
 export interface InboxConfig {
   readonly url: string;
   readonly adminToken: string;
+  /** The daemon on this computer runs this inbox itself, at `url`. */
+  readonly local?: boolean;
 }
 
 export interface ProjectPreset {
@@ -183,7 +185,7 @@ function parseInboxConfig(raw: unknown): InboxConfig | undefined {
   if (!isRecord(raw)) return undefined;
   const url = readStr(raw.url);
   const adminToken = readStr(raw.adminToken ?? raw.admin_token);
-  return url && adminToken ? { url, adminToken } : undefined;
+  return url && adminToken ? { url, adminToken, ...(raw.local === true ? { local: true } : {}) } : undefined;
 }
 
 export function createDefaultGlobalConfig(): GlobalShipboxConfig {

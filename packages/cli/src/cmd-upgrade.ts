@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { daemonService, listLiveSidecarWorkers, readDaemonLogs, releaseInstall, switchRelease } from '@shipbox/daemon';
+import { daemonService, listLiveSidecarWorkers, readDaemonLogs, releaseInstall, resolveDaemonHttpPort, switchRelease } from '@shipbox/daemon';
 import { probeDaemonHealth, requestDaemonRestart } from './cmd-daemon-service';
 import { CliUsageError, resolveHomeDir } from './shared';
 
@@ -71,5 +71,23 @@ export async function runActivateCommand(): Promise<number> {
   if (!(process.env.PATH ?? '').split(':').includes(path.join(homeDir, '.local/bin'))) {
     log('Add the command to your PATH: export PATH="$HOME/.local/bin:$PATH"');
   }
+  if (result.outcome === 'installed') await startSetup(homeDir, log);
   return 0;
+}
+
+/** After a first installation by a person: start the service and open the page that does the rest. */
+async function startSetup(homeDir: string, log: (line: string) => void) {
+  const service = daemonService(homeDir);
+  if (service.installed()) return;
+  const url = `http://127.0.0.1:${resolveDaemonHttpPort(homeDir)}/`;
+  const byHand = `Next: run \`shipbox setup --help\` in the folder of your project, or \`shipbox daemon install\` and open ${url}`;
+  if (!process.stdout.isTTY || process.env.SHIPBOX_NO_SERVICE) return log(byHand);
+  try { await service.install(service.define()); } catch (error) {
+    return log(`The background service did not start: ${error instanceof Error ? error.message : String(error)}\n${byHand}`);
+  }
+  for (let i = 0; i < 40 && !await probeDaemonHealth(homeDir); i++) await Bun.sleep(250);
+  log(`Shipbox now runs in the background and at login. To remove the service: shipbox daemon uninstall\nFinish the setup at ${url}`);
+  const opener = process.platform === 'darwin' ? 'open' : process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? 'xdg-open' : null;
+  // Detached, because the terminal may close as soon as this command ends.
+  if (opener && Bun.which(opener)) Bun.spawn([opener, url], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true }).unref();
 }

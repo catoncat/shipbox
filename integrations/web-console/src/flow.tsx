@@ -5,6 +5,7 @@ import { Board } from './shell'
 import { Beads, Table } from './table'
 import type { Flip, Num, Pick, Rules, Text } from './types'
 import { Icon, Menu, Switch } from './ui'
+import { agents } from './words'
 import { tr, currency, money, perUnit } from './lang'
 
 type Field =
@@ -14,7 +15,6 @@ type Field =
   | { kind: 'text'; key: Text; name: string; note: string; hint: string; must?: boolean }
 interface Node { id: string; name: string; icon: string; stage?: number; small?: boolean; about: string; line: (r: Rules) => string; off?: (r: Rules) => boolean; fields: Field[]; fix: [string, string][] }
 
-const agents: Record<Rules['runner'], string> = { claude: 'Claude Code', codex: 'Codex', 'agy-acp': 'agy', command: tr`自定义命令`, 'amp-orb': 'Amp', pi: 'pi' }
 const nameOf = (r: Rules, model: string) => r.models.find((m) => m.id === model)?.name ?? model
 const languages = { auto: tr`跟随提交人`, zh: '中文', en: 'English' }
 const nodes: Node[] = [

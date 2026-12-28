@@ -12,7 +12,7 @@ interface OrderResponse {
 }
 
 /** Only the running daemon knows what an order can do right now, so there is no offline fallback. */
-async function api<T>(route: string, body?: object, options: { method?: 'PATCH'; key?: string; timeoutMs?: number } = {}): Promise<T> {
+export async function api<T>(route: string, body?: object, options: { method?: 'PATCH'; key?: string; timeoutMs?: number } = {}): Promise<T> {
   const homeDir = resolveHomeDir();
   if (process.env[TEST_LIVE_STATE_GUARD_ENV] && !process.env.SHIPBOX_DAEMON_HTTP_PORT?.trim() && !existsSync(resolveDaemonConfigPath(homeDir))) {
     throw new CliUsageError('Refusing to connect to default live daemon port during tests; configure httpPort in an isolated daemon.json or SHIPBOX_DAEMON_HTTP_PORT.');

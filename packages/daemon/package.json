@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@shipbox/core": "workspace:*",
+    "@shipbox/server": "workspace:*",
     "hono": "^4.7.10"
   }
 }

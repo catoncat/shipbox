@@ -4,6 +4,8 @@ A browser console for a running `shipboxd`. It shows where every order is in the
 
 Open <http://127.0.0.1:4195/console/> while the daemon runs. There is nothing to install: the built page is in `dashboards/web/` and the daemon serves it.
 
+Without an inbox or a project it opens the setup instead. See [getting started](../../docs/getting-started.md#2-finish-the-setup-on-the-page). The setup changes folders and keys, so it works only on the computer that runs Shipbox.
+
 The page has no rights of its own. It calls the same [daemon control API](../../docs/api-reference.md) as every other console, and the daemon only listens on `127.0.0.1`.
 
 ## Language and currency

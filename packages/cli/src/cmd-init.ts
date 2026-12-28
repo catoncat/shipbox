@@ -8,6 +8,7 @@ import {
   type ProjectPreset,
   type RepoShipboxConfig,
 } from '@shipbox/core';
+import { appIdForFolder } from '@shipbox/daemon';
 import {
   CliUsageError,
   getGitRoot,
@@ -16,17 +17,6 @@ import {
   saveCliGlobalConfig,
   writeJson,
 } from './shared';
-
-function deriveAppIdFromDir(repoRoot: string): string {
-  const base = path.basename(repoRoot)
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^[^a-z0-9]+/, '')
-    .replace(/-+$/, '')
-    .slice(0, 48);
-  const candidate = base.length >= 2 ? base : `app-${base || 'project'}`;
-  return parseAppId(candidate);
-}
 
 function validateInboxUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -70,7 +60,7 @@ export function runInitCommand(argv: readonly string[]): number {
 
   const appId = parsed.values.app
     ? parseAppId(parsed.values.app)
-    : existingRepoCfg?.appId ?? deriveAppIdFromDir(repoRoot);
+    : existingRepoCfg?.appId ?? appIdForFolder(repoRoot);
 
   const inboxUrl = parsed.values.inbox
     ? validateInboxUrl(parsed.values.inbox)

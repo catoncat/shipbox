@@ -1,6 +1,6 @@
 import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction } from '@shipbox/daemon/client';
 
-export type Place = 'live' | 'orders' | 'needs' | 'stats' | 'flow';
+export type Place = 'live' | 'orders' | 'needs' | 'stats' | 'flow' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
 export type Stage = 'done' | 'now' | 'fail' | 'todo' | 'skip';
 /**
@@ -175,7 +175,7 @@ export interface NeedDetail {
 /** 还没有变成工单的线索和报错。 */
 export interface Lead { id: string; kind: '线索' | '报错'; title: string; rawTitle?: string; app: string; at: number; count: number }
 
-export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean; remoteUrl?: string }
+export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean; remoteUrl?: string; /** 还没有收件箱，只能打开接入页。 */ needsInbox?: boolean }
 export interface Snapshot { orders: Order[]; faults: Fault[]; needs: Need[]; apps: string[]; configuredApps: string[]; health: Health }
 export type Stats = InboxOverviewStats;
 

@@ -5,8 +5,8 @@ import { doCommand, faultsCommand, resumeCommand, settingsCommand } from './cmd-
 import { adoptRepairCommand } from './cmd-daemon-repair';
 import { probeDaemonHealth, SERVICE_COMMANDS } from './cmd-daemon-service';
 import {
-  AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, bindDaemonRepo, createDaemonLogger,
-  createInboxAdminClient, DaemonStore, DaemonUsageError, getLiveSidecarWorker,
+  AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, awaitInbox, bindDaemonRepo, createDaemonLogger,
+  createInboxAdminClient, DaemonStore, DaemonUsageError, getLiveSidecarWorker, hostLocalInbox,
   loadDaemonLocalConfig, MAX_CONCURRENT_WORKERS_LIMIT, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveDaemonHttpPort, resolvePolicyForApp, runShipboxDaemon, runWorkerSidecarFromSpec, sanitizeDaemonConfigPatch, saveDaemonLocalConfig,
   shipWorkOrderAction, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
@@ -105,12 +105,24 @@ async function runDaemonRunSubcommand(argv: readonly string[]): Promise<number> 
       cwd: { type: 'string' }, json: { type: 'boolean', default: false },
     },
   });
-  const conn = requireInboxConnection(parsed.values.cwd);
+  const homeDir = resolveHomeDir();
   const appId = parsed.values.app ? parseAppId(parsed.values.app) : undefined;
-  const summary = await runShipboxDaemon({
-    baseUrl: conn.baseUrl, adminToken: conn.adminToken, appId,
-    once: parsed.values.once, dryRun: parsed.values['dry-run'], noRex: parsed.values['no-rex'],
-  });
+  const cwd = path.resolve(parsed.values.cwd || process.cwd());
+  const oneShot = parsed.values.once || parsed.values['dry-run'];
+  if (!oneShot && !resolveInboxConnection(cwd, loadCliGlobalConfig(false)) && resolveDaemonHttpPort(homeDir) > 0) {
+    if (!await awaitInbox({ homeDir, logger: createDaemonLogger() })) return 0;
+  }
+  const conn = requireInboxConnection(cwd);
+  const saved = loadCliGlobalConfig(false).inbox;
+  const localInbox = saved?.local && saved.url === conn.baseUrl;
+  const hosted = localInbox && !oneShot ? hostLocalInbox(homeDir, saved, createDaemonLogger()) : null;
+  let summary: Awaited<ReturnType<typeof runShipboxDaemon>>;
+  try {
+    summary = await runShipboxDaemon({
+      baseUrl: conn.baseUrl, adminToken: conn.adminToken, localInbox, appId,
+      once: parsed.values.once, dryRun: parsed.values['dry-run'], noRex: parsed.values['no-rex'],
+    });
+  } finally { hosted?.close(); }
   if (parsed.values.json) writeJson({ ok: true, ...summary, once: Boolean(parsed.values.once), dryRun: Boolean(parsed.values['dry-run']) });
   else if (parsed.values.once) process.stdout.write(`shipboxd sync complete: ${summary.eventsSeen} event(s), cursor=${summary.cursor}\n`);
   return 0;

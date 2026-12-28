@@ -4,6 +4,7 @@ Choose a playbook by the task you want an agent to perform. Give it the linked `
 
 | Task | Playbook | Done when |
 | --- | --- | --- |
+| 安装并接入项目 · Set up a project | [shipbox-setup](shipbox-setup/SKILL.md) | A report from the real page has arrived |
 | 部署收件箱 · Host an inbox | [shipbox-selfhost](shipbox-selfhost/SKILL.md) | Health, widget, authenticated event delivery and persistence work |
 | 接入网页 · Connect an app | [shipbox-integrate](shipbox-integrate/SKILL.md) | A test user can submit and read a reply in the right account |
 | 配置自动化 · Configure workers | [shipbox-customize](shipbox-customize/SKILL.md) | The intended app receives events under the agreed policy |

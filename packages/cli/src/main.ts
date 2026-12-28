@@ -2,12 +2,14 @@
 import { BoundaryValidationError } from '@shipbox/core';
 import { runCostCommand } from './cmd-cost';
 import { runDaemonCommand } from './cmd-daemon';
+import { runDoctorCommand } from './cmd-doctor';
 import { runErrorsCommand } from './cmd-errors';
 import { runFeedbackCommand, runHookHintCommand } from './cmd-feedback';
 import { runInitCommand, runServeCommand } from './cmd-init';
 import { runReleaseCommand } from './cmd-release';
 import { runSplitCommand } from './cmd-split';
 import { runRequirementsCommand } from './cmd-requirements';
+import { runSetupCommand } from './cmd-setup';
 import { runActivateCommand, runUpgradeCommand } from './cmd-upgrade';
 import { InboxClientError } from './inbox-client';
 import { runMcpServer } from './mcp';
@@ -32,6 +34,8 @@ function printMainHelp(): void {
       '  init        Write .shipbox.json (no secrets) and register repo in global config',
       '  serve       Start the self-hosted Shipbox feedback inbox HTTP server',
       '  daemon      Run local shipboxd SSE consumer, background service, and WorkOrder store',
+      '  setup       Connect the project in this folder without questions, for a person or a coding agent',
+      '  doctor      Check what Shipbox needs on this computer and how to fix what is missing',
       '  upgrade     Install the latest version, and go back if it does not work',
       '',
       'Options:',
@@ -65,6 +69,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     if (cmd === 'init') return runInitCommand(rest);
     if (cmd === 'serve') return await runServeCommand(rest);
     if (cmd === 'daemon') return await runDaemonCommand(rest);
+    if (cmd === 'setup') return await runSetupCommand(rest);
+    if (cmd === 'doctor') return await runDoctorCommand(rest);
     if (cmd === 'upgrade') return await runUpgradeCommand(rest);
     if (cmd === 'activate') return await runActivateCommand();
     throw new CliUsageError(`Unknown command '${cmd}'. Run 'shipbox --help'.`);

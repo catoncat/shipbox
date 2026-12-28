@@ -46,4 +46,7 @@ export * from './ship-isolated';
 export * from './ship-recovery';
 export * from './ship';
 export * from './http-api';
+export * from './http-setup';
+export * from './local-inbox';
+export * from './setup';
 export * from './runner';

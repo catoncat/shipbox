@@ -61,4 +61,4 @@ jobs:
       - name: Publish the package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Shipbox ${GITHUB_REF_NAME#v}" --notes-file notes.md dist/install.sh dist/shipbox-*.tar.gz deploy/docker/compose.yaml deploy/docker/env.example deploy/docker/upgrade.sh
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Shipbox ${GITHUB_REF_NAME#v}" --notes-file notes.md dist/install.sh dist/setup.md dist/shipbox-*.tar.gz deploy/docker/compose.yaml deploy/docker/env.example deploy/docker/upgrade.sh

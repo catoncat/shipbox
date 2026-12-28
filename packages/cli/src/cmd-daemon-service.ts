@@ -11,7 +11,7 @@ export interface DaemonHealth {
   readonly counts?: { readonly needsHuman?: number; readonly readyReview?: number };
 }
 
-const daemonUrl = (homeDir: string) => `http://127.0.0.1:${resolveDaemonHttpPort(homeDir)}/api`;
+export const daemonUrl = (homeDir: string) => `http://127.0.0.1:${resolveDaemonHttpPort(homeDir)}/api`;
 
 export async function probeDaemonHealth(homeDir: string): Promise<DaemonHealth | null> {
   const res = await fetch(`${daemonUrl(homeDir)}/health`, { signal: AbortSignal.timeout(4000) }).catch(() => null);
@@ -38,15 +38,30 @@ async function install(argv: readonly string[]): Promise<number> {
     print(values.json, { name: service.name, file: service.file, definition, dryRun: true }, definition.trimEnd());
     return 0;
   }
-  const inbox = loadCliGlobalConfig(false).inbox;
-  if (!inbox?.url?.trim() || !inbox?.adminToken?.trim()) {
-    throw new CliUsageError(
-      'The background service does not see your shell environment. Save inbox.url and inbox.adminToken in ~/.config/shipbox/config.json before running `shipbox daemon install`.',
-    );
-  }
-  const note = await service.install(definition);
+  assertInboxSaved();
+  const next = loadCliGlobalConfig(false).inbox ? null : `Open http://127.0.0.1:${resolveDaemonHttpPort(resolveHomeDir())}/ to finish the setup`;
+  const note = [await service.install(definition), next].filter(Boolean).join('\n') || null;
   print(values.json, { name: service.name, file: service.file, note, dryRun: false }, `Installed and started ${service.name} (${service.file})${note ? `\n${note}` : ''}`);
   return 0;
+}
+
+/** Starts the service, and installs it first if needed. */
+export async function ensureService(homeDir: string) {
+  const service = daemonService(homeDir);
+  // A running daemon that is slow to answer must not be restarted.
+  if (service.installed()) return (await service.status()).running ? undefined : service.start();
+  if (process.env.SHIPBOX_NO_SERVICE) throw new CliUsageError('Shipbox is not running and SHIPBOX_NO_SERVICE is set. Start it with: shipbox daemon run');
+  assertInboxSaved();
+  const note = await service.install(service.define());
+  if (note) process.stderr.write(`${note}\n`);
+}
+
+function assertInboxSaved() {
+  if (!loadCliGlobalConfig(false).inbox && (process.env.SHIPBOX_INBOX_URL?.trim() || process.env.SHIPBOX_ADMIN_TOKEN?.trim())) {
+    throw new CliUsageError(
+      'The background service does not see your shell environment. Save inbox.url and inbox.adminToken in ~/.config/shipbox/config.json, or unset the variables and connect the inbox in the console.',
+    );
+  }
 }
 
 async function uninstall(argv: readonly string[]): Promise<number> {

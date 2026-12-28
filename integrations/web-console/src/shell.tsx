@@ -108,6 +108,7 @@ export function AppMenu() {
           </button>
         )}
       </For>
+      <button type="button" class="item apart" data-close onClick={c.prepare}><Icon name="plus" size={16} /><span>{tr`接入项目`}</span></button>
     </Menu>
   )
 }

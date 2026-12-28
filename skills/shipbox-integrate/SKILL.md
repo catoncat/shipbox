@@ -7,7 +7,7 @@ description: Connect a web application to Shipbox, embed the widget, sign report
 
 ## Bind a test project
 
-Inspect existing bindings, the host login flow, allowed origins and the deployment prefix. Verify that the configured inbox belongs to the intended operator before sending credentials. For a new deployment use [shipbox-selfhost](../shipbox-selfhost/SKILL.md). Keep admin access in a trusted local process.
+Inspect existing bindings, the host login flow, allowed origins and the deployment prefix. Verify that the configured inbox belongs to the intended operator before sending credentials. For a new deployment use [shipbox-selfhost](../shipbox-selfhost/SKILL.md). Keep admin access in a trusted local process. A person can do this section and the next on the [setup page](../../docs/getting-started.md#2-finish-the-setup-on-the-page). `shipbox doctor --json` lists what is still missing.
 
 From the target repository, substitute the approved app ID, inbox and complete list of allowed origins. Registration updates existing records. Preserve other origins when updating one.
 

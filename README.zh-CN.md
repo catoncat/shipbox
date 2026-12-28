@@ -27,13 +27,21 @@
 
 ## 安装
 
-在 Mac 或 Linux 上运行
+**交给编码 Agent。** 在网页项目的文件夹里打开它，发送：
+
+```text
+把当前项目接入 Shipbox。运行 `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md`，按说明完成。
+```
+
+它会安装 Shipbox、接入项目，并确认收到第一条反馈。你只需要决定反馈存在哪里、登录和填写密钥。
+
+**自己动手。** 在 Mac 或 Linux 上运行
 
 ```sh
 curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/install.sh | sh
 ```
 
-不需要先装 Bun、Node.js，也不需要管理员权限。装好后[接入收件箱和网页组件](docs/getting-started.zh-CN.md)。以后用 `shipbox upgrade` 升级：它会等进行中的工单结束，备份工单和设置，新版不能正常工作就退回旧版。每个版本改了什么见[更新记录](CHANGELOG.md)，在服务器上用 Docker 或 systemd 运行收件箱见[部署指南](skills/shipbox-selfhost/SKILL.md)。
+不需要先装 Bun、Node.js，也不需要管理员权限。装好后会打开一个页面，在上面[接入收件箱、项目和 Agent](docs/getting-started.zh-CN.md)。哪里不正常，运行 `shipbox doctor` 看缺什么。以后用 `shipbox upgrade` 升级：它会等进行中的工单结束，备份工单和设置，新版不能正常工作就退回旧版。每个版本改了什么见[更新记录](CHANGELOG.md)，在服务器上用 Docker 或 systemd 运行收件箱见[部署指南](skills/shipbox-selfhost/SKILL.md)。
 
 ## 从源码试一条反馈
 

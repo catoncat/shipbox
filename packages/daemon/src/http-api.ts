@@ -35,6 +35,8 @@ import { releaseInstall } from './release-install';
 import { discoverInstalledSkills } from './skills';
 import { createRemoteUrlReader } from './remote-url';
 import type { AvailableModelsSnapshot } from './model-discovery';
+import { registerSetup } from './http-setup';
+import type { Setup } from './setup';
 import { registerWebConsole } from './web-console';
 import type { ConsoleWidget } from './console-feedback';
 import { computeInboxOverviewStats } from './work-order-history';
@@ -122,6 +124,7 @@ export interface DaemonHttpServerDeps {
   readonly isDiscussionActive?: (workOrderId: string) => boolean;
   readonly getPendingDiscussion?: (workOrderId: string) => PendingWorkOrderDiscussion | null;
   readonly getRemoteUrl?: () => string | null;
+  readonly setup?: Setup;
   readonly getConsoleWidget?: () => Promise<ConsoleWidget | null>;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
   readonly listFaults?: (appId?: string) => PipelineFault[];
@@ -279,6 +282,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   const compressed = compress();
   app.use('*', (c, next) => isRemoteRequest(c) ? compressed(c, next) : next());
   registerWebConsole(app, undefined, { widget: deps.getConsoleWidget });
+  if (deps.setup) registerSetup(app, deps.setup);
 
   app.get('/api/health', async c => {
     const rt = deps.getRuntimeState();

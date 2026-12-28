@@ -29,6 +29,7 @@ import { resolveRepoRootForApp } from './repo';
 import { transitionWorkOrder } from './work-order-transitions';
 import { evaluateSplitSchedule } from './work-order-split-schedule';
 import { serviceKeepsWorkers } from './service';
+import { createSetup } from './setup';
 import { ShipboxSelfHealer } from './self-heal';
 import { repairedAt } from './self-repair';
 import {
@@ -55,7 +56,7 @@ export * from './work-order-actions';
 export { createDaemonLogger };
 
 export interface RunShipboxDaemonOptions {
-  readonly baseUrl: string; readonly adminToken: string; readonly dbPath?: string; readonly homeDir?: string;
+  readonly baseUrl: string; readonly adminToken: string; readonly localInbox?: boolean; readonly dbPath?: string; readonly homeDir?: string;
   readonly appId?: string; readonly once?: boolean; readonly dryRun?: boolean; readonly noRex?: boolean;
   readonly httpPort?: number; readonly triageEngine?: TriageEngine; readonly fetchImpl?: typeof fetch;
   readonly execCmd?: ExecCmdFn; readonly extraPlugins?: readonly DaemonPlugin[];
@@ -289,6 +290,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       ...local, port, appId, resolveRepoRoot, resolveDeploymentCheck,
       getRemoteUrl: () => readRemoteUrl(port),
       getConsoleWidget: consoleWidget,
+      setup: createSetup({ homeDir, fetchImpl, inbox: { url: baseUrl, adminToken, local: options.localInbox } }),
       getRuntimeState: () => ({
         sseConnected, startedAtMs, lastEventAt, draining: !!restart, drainRequestedAt: restart?.at,
         activeWorkers: workerManager.getActiveWorkOrderIds(),

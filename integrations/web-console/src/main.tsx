@@ -10,6 +10,7 @@ import { OrdersPage } from './orders'
 import { checkUpdate, startPwa, tintBar } from './pwa'
 import { Offline, Sidebar, Tabs, Toast, Update } from './shell'
 import { ConsoleProvider, useConsole } from './state'
+import { SetupPage } from './setup'
 import { StatsPage } from './stats'
 import { Guard, useKey } from './ui'
 
@@ -48,6 +49,7 @@ function App() {
         <Match when={c.place() === 'needs'}><NeedsPage /></Match>
         <Match when={c.place() === 'stats'}><StatsPage /></Match>
         <Match when={c.place() === 'flow'}><FlowPage /></Match>
+        <Match when={c.place() === 'setup'}><SetupPage /></Match>
       </Switch></Guard>
       <DetailPane />
       <Tabs />

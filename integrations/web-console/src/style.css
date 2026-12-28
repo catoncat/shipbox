@@ -460,6 +460,23 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .ask .composer { padding: 0 6px 0 14px; background: light-dark(#fff, #34343a); box-shadow: 0 0 0 0.5px var(--sep); backdrop-filter: none; } .ask .composer .primary { height: 32px; }
 .lines { white-space: pre-wrap; overflow-wrap: anywhere; } .fit { justify-self: start; }
 
+/* 接入项目 */
+.setup { display: grid; gap: 16px; max-width: 46rem; }
+.steps { display: grid; gap: 10px; }
+.handover { display: grid; gap: 1px; padding: 13px 16px 15px; border-radius: 16px; background: var(--card); } .handover .command { justify-self: start; margin-top: 9px; background: light-dark(#fff, #2a2a2f); }
+.setup h2 { margin: 4px 0 -6px; color: var(--label-2); font-size: var(--note); font-weight: 500; }
+.steps > li { border-radius: 16px; background: var(--card); }
+.steps > li > header { display: flex; align-items: center; gap: 12px; padding: 13px 16px; }
+.steps header > span:last-child { display: grid; gap: 1px; } .steps header small { overflow-wrap: anywhere; }
+.steps .todo { background: none; box-shadow: inset 0 0 0 1px var(--sep); } .steps .todo strong { color: var(--label-2); font-weight: 500; }
+.steps .now, .steps .done { color: var(--label); } .steps .now .no { background: var(--tint-fill); color: #fff; }
+.steps .done .no { background: var(--label); color: var(--ground); } .steps .done .no .icon { stroke-width: 3; }
+.steps .body, .steps form { display: grid; gap: 12px; } .steps .body { padding: 0 16px 16px 48px; }
+.steps :is(.primary, .plain, .segments) { justify-self: start; } .steps .segments { grid-template-columns: repeat(var(--n), minmax(6.5rem, 1fr)); }
+.steps .group { background: light-dark(#fff, #2a2a2f); } .steps .group .icon { color: var(--tint); } .steps .group .command .icon { color: var(--label-2); }
+.steps .acts { margin: 0; }
+.item.apart { margin-top: 6px; box-shadow: 0 -3.5px 0 -3px var(--sep); }
+
 /* 流程图 */
 .flow-page { display: grid; gap: 30px; max-width: 84rem; }
 .chart-flow { position: relative; }
@@ -675,6 +692,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .tabs { position: absolute; z-index: 3; bottom: var(--bottom); left: 50%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: min(23rem, 100% - 24px); padding: 4px; border-radius: 33px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); translate: -50%; transition: translate 0.5s var(--spring); }
   [data-open] > .tabs { translate: -50% 160%; }
   .tabs::before { content: ''; position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / 5); border-radius: 29px; background: var(--press); translate: calc(var(--i) * 100%); transition: translate 0.5s var(--spring); }
+  .tabs:not(:has([aria-current]))::before { display: none; }
   .tabs > button { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; height: 52px; font-size: 11px; font-weight: 500; }
   .tabs [aria-current] { color: var(--tint); }
   .tabs small { position: absolute; top: 4px; left: calc(50% + 7px); min-width: 17px; padding: 0 4px; border-radius: 9px; background: var(--tint-fill); color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
@@ -739,6 +757,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 
   .paper { padding: 8px 16px 40px; } .ask .composer { background: var(--fill); box-shadow: none; } .need footer { padding: 6px 16px var(--bottom); } .need footer .composer { background: var(--card); }
 
+  .handover { border-radius: 20px; } .handover .command { background: var(--ground); }
+  .steps > li { border-radius: 20px; } .steps .body { padding: 0 16px 16px; } .steps .group { background: var(--ground); } .steps .segments { width: 100%; }
   .flow-page { gap: 0; } .node:not(.small) { background: var(--card); } .node.small { background: var(--fill); }
   .inspector { position: fixed; display: flex; flex-direction: column; } .flow-page[data-open] .inspector { translate: 0; visibility: visible; }
   .inspector > header { display: flex; align-items: center; gap: 12px; padding: 6px 16px; } .inspector .scroll { align-content: start; padding: 10px 16px 40px; overflow: hidden auto; }

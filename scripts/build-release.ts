@@ -34,12 +34,12 @@ export function stageRelease(dir: string, version = releaseVersion) {
     symlinkSync(`../../packages/${name}`, path.join(dir, 'node_modules/@shipbox', name));
   }
   cpSync(realpathSync(path.join(ROOT, 'packages/daemon/node_modules/hono')), path.join(dir, 'node_modules/hono'), { recursive: true });
-  for (const name of ['dashboards', 'LICENSE', 'LICENSING.md', 'CHANGELOG.md']) copy(name);
+  for (const name of ['dashboards', 'LICENSE', 'LICENSING.md', 'CHANGELOG.md', 'skills/shipbox-setup']) copy(name);
   for (const name of globSync('packages/*/LICENSE', { cwd: ROOT })) copy(name);
   writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ version, bun: json('package.json').devDependencies!.bun }));
 }
 
-/** Write the archive and its installer. Both are all a download location needs. */
+/** Write the archive, its installer and the guide for agents. They are all a download location needs. */
 export async function packRelease(dir: string, out: string) {
   const { version, bun } = JSON.parse(readFileSync(path.join(dir, 'release.json'), 'utf8')) as { version: string; bun: string };
   mkdirSync(out, { recursive: true });
@@ -49,6 +49,7 @@ export async function packRelease(dir: string, out: string) {
   const sha256 = new Bun.CryptoHasher('sha256').update(await Bun.file(archive).bytes()).digest('hex');
   const installer = read('scripts/install.sh').replace('@VERSION@', version).replace('@SHA256@', sha256).replace('@BUN_VERSION@', bun);
   writeFileSync(path.join(out, 'install.sh'), installer, { mode: 0o755 });
+  cpSync(path.join(dir, 'skills/shipbox-setup/SKILL.md'), path.join(out, 'setup.md'));
   return archive;
 }
 

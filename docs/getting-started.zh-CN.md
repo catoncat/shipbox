@@ -2,46 +2,54 @@
 
 [English](getting-started.md) · [简体中文](getting-started.zh-CN.md)
 
-准备一个运行在 `http://localhost:5173` 的测试应用。下面使用本地收件箱。需要长期运行和 HTTPS 时，参考[自托管指南](../skills/shipbox-selfhost/SKILL.md)。
+需要 Git、一个代码放在本机 Git 仓库里的网页，以及一个编码 Agent，例如 Claude Code、Codex、agy、pi 或 Amp。
 
-## 1. 启动收件箱
+## 交给编码 Agent
 
-用 Bash 或 Zsh 运行。程序装在 `~/.local/share/shipbox`，命令装在 `~/.local/bin`。想从源码运行，把第一行换成 `bun install --frozen-lockfile && bun run build:widget && bun run install:local`，并保留源码目录。
+在网页项目的文件夹里打开 Agent，发送：
+
+```text
+把当前项目接入 Shipbox。运行 `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md`，按说明完成。
+```
+
+它按[给 Agent 的说明](../skills/shipbox-setup/SKILL.md)安装 Shipbox、接入项目、在网页里加一行代码，并确认收到反馈。它会问你反馈存在哪里，需要登录时也会叫你。管理密钥填在接入页面里，不要发到聊天里。已经装好 Shipbox 时，接入页面上有一句更短的提示词，还会显示进度。
+
+下面是自己动手的步骤，结果相同。
+
+## 1. 安装
 
 ```sh
 curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/install.sh | sh
-export PATH="$HOME/.local/bin:$PATH"
-export SHIPBOX_INBOX_URL=http://127.0.0.1:4190
-export SHIPBOX_ADMIN_TOKEN="$(openssl rand -hex 32)"
-shipbox serve &
-inbox_pid=$!
-curl --retry 5 --retry-connrefused -fsS "$SHIPBOX_INBOX_URL/health"
 ```
 
-应看到 `ok: true`。继续用同一个终端。令牌只在当前环境生效，`data/` 目录会保留数据。若 4190 已有服务，先核对它的用途。
+程序装在 `~/.local/share/shipbox`，命令装在 `~/.local/bin`。在终端里第一次安装时，还会启动[后台服务](#后台服务)并打开接入页面 <http://127.0.0.1:4195/>。给 `sh` 设置 `SHIPBOX_NO_SERVICE=1` 可以跳过这两步，需要时再运行 `shipbox daemon install`。
 
-## 2. 注册测试应用
+电脑没有屏幕时，从自己的电脑打开页面：`ssh -L 4195:127.0.0.1:4195 you@server`。
 
-先进入测试应用的 Git 仓库。如果已有 `.shipbox.json`，先检查内容。注册同一 ID 会更新应用并替换来源列表。示例用 jq 过滤响应，只显示浏览器可用的接入标识。
+想从源码运行，改用 `bun install --frozen-lockfile && bun run build:widget && bun run install:local && shipbox daemon install`，并保留源码目录。
+
+## 2. 在页面上完成接入
+
+1. **收件箱**，用来保存反馈。选「本机」会立刻启动一个，只接收在这台电脑上打开的网页。网站要给别人用时，先[在服务器上运行收件箱](../skills/shipbox-selfhost/SKILL.md)，再填它的地址和管理密钥。
+2. **项目**。选代码所在的文件夹。网页已经上线的话要填线上网址，否则收件箱会拒收那里的反馈。
+3. **Agent**。选修改代码的程序。收到反馈后默认只通知你，自动处理以后在「流程」里打开。
+4. **网页代码**。把这行代码粘贴到网页的 `</body>` 前，打开网页，圈选一个按钮，提交“保存按钮一直是灰色”。收到后页面会显示出来。
+
+以后再加项目，在页面的项目菜单里选「接入项目」。
+
+这行代码关闭了自动错误上报。主动提交的截图仍可能含有隐私。需要登录用户历史和团队可见范围时，按[身份签名说明](../skills/shipbox-integrate/SKILL.md)接入。
+
+## 不正常时
 
 ```sh
-shipbox init --app demo-web --inbox "$SHIPBOX_INBOX_URL"
-shipbox feedback register-app demo-web --name 'Demo Web' \
-  --origin http://localhost:5173 --json | jq -er '.app.ingestKey'
+shipbox doctor
 ```
 
-用输出替换下方的 `INGEST_KEY`。网页的协议、主机名和端口必须和注册来源一致。管理令牌和签名密钥都不能放进 HTML。
-
-```html
-<script defer src="http://127.0.0.1:4190/widget.js"
-  data-app="demo-web" data-key="INGEST_KEY" data-error-reporting="false"></script>
-```
-
-这里关闭了自动错误上报。主动提交的截图和诊断仍可能含有隐私。需要登录用户历史和团队可见范围时，按[身份签名说明](../skills/shipbox-integrate/SKILL.md)接入。
+它会检查守护进程、Git、收件箱、Agent 和每个项目，并说明缺什么、怎么补。
 
 ## 查看反馈
 
-刷新测试应用，圈选按钮，提交“保存按钮一直是灰色”。在第一条命令的结果中核对应用和标题。后两条分别查看待审核的助手发现和需求摘要。
+页面上每条反馈是一张工单。Agent 或脚本用下面的命令读同样的内容，后两条分别查看待审核的助手发现和需求摘要。
 
 ```sh
 shipbox feedback list --app demo-web
@@ -49,36 +57,44 @@ shipbox feedback list --app demo-web --source observations
 shipbox requirements digest --app demo-web
 ```
 
-使用 MCP 时，让客户端在测试仓库启动以下 stdio 服务，并通过客户端的密钥管理功能提供收件箱环境变量。单独启动的图形客户端可能无法继承终端变量。
+使用 MCP 时，在项目里配置以下 stdio 服务。它使用 `~/.config/shipbox/config.json` 里保存的收件箱。
 
 ```json
 { "mcpServers": { "shipbox": { "command": "shipbox", "args": ["mcp"] } } }
 ```
 
-先调用 `feedback_list` 和 `feedback_get`。`feedback_reply` 会发出用户可见的消息。项目绑定用于选择默认应用，持有管理令牌的客户端还能访问同一收件箱的其他应用。参见[接口参考](api-reference.md)。
+先调用 `feedback_list` 和 `feedback_get`。`feedback_reply` 会发出用户可见的消息。在项目里运行 `shipbox init --app demo-web` 可以指定默认应用，管理密钥还能访问同一收件箱的其他应用。参见[接口参考](api-reference.md)。启用模型前阅读[执行权限](hooks-and-runners.md)。
 
-## 可选的本地守护进程
+## 用命令接入
 
-首次使用先检查实际策略，再前台运行。已有配置可能开启了自动处理。
+`shipbox setup` 和页面做的事一样，中途不提问。在项目文件夹里运行
 
 ```sh
-shipbox daemon bind-repo demo-web "$PWD"
-shipbox daemon policy --app demo-web --json
-shipbox daemon run --app demo-web
+shipbox setup --local-inbox --agent claude
 ```
 
-从另一个终端检查 `http://127.0.0.1:4195/api/health` 的 `sseConnected`。连通后再提交一条测试反馈，在 [Metrix.Bar](../dashboards/README.md) 或 `shipbox daemon work-orders --app demo-web` 查看。启用模型前阅读[执行权限](hooks-and-runners.md)。
+它会输出要加进网页的那行代码，以及还缺什么。`--site https://example.com` 加上线上网址。收件箱在服务器上时，去掉 `--local-inbox`，在页面上连接它，或者写进 `~/.config/shipbox/config.json` 的 `"inbox": { "url": "...", "adminToken": "..." }`，并让这个文件只有你能读。管理密钥和签名密钥都不能放进 HTML。
 
-## 让守护进程一直运行
+只运行收件箱、不要守护进程：`SHIPBOX_ADMIN_TOKEN=... shipbox serve`。
 
-后台服务在登录后和崩溃后自动启动。它读不到终端里的环境变量，所以先把收件箱地址和令牌写进 `~/.config/shipbox/config.json` 的 `"inbox": { "url": "...", "adminToken": "..." }`，并让这个文件只有你能读。
+## 把收件箱搬到服务器
+
+要连数据一起搬。守护进程记着上次读到第几条，空的收件箱会从 1 重新编号，最初的几条反馈就会被跳过。
+
+1. 运行 `shipbox daemon stop`，把 `~/.local/state/shipbox/inbox` 复制到服务器，作为它的[数据目录](../skills/shipbox-selfhost/SKILL.md#move-an-inbox-to-the-server)。
+2. 在 `~/.config/shipbox/config.json` 里把 `inbox.url` 和 `inbox.adminToken` 改成服务器的，并删掉 `"local": true`。
+3. 运行 `shipbox daemon start`，再运行 `shipbox doctor`。
+4. 换掉网页代码里的地址，并在接入页面给项目补上线上网址。
+
+## 后台服务
+
+它在登录后和崩溃后自动启动。Mac 上是 LaunchAgent，Linux 上是 systemd 用户服务。
 
 ```sh
-shipbox daemon install
 shipbox daemon status
 ```
 
-Mac 上是 LaunchAgent，Linux 上是 systemd 用户服务。请在能启动编码助手的终端里安装，服务会沿用那个终端的 `PATH`。在 Linux 上还会让服务在你退出登录后继续运行。用 `shipbox daemon stop`、`start`、`restart` 和 `uninstall` 控制它。
+服务沿用安装时那个终端的 `PATH`。它找不到 Agent 时，在能启动 Agent 的终端里重新运行 `shipbox daemon install`。在 Linux 上，安装时还会让服务在你退出登录后继续运行。用 `shipbox daemon stop`、`start`、`restart` 和 `uninstall` 控制它。
 
 ## 升级
 
@@ -88,8 +104,4 @@ shipbox upgrade
 
 升级时不接新工单，等进行中的工单结束，再把 `daemon.db`、`daemon.json` 和 `config.json` 备份到 `~/.local/state/shipbox/backups`。新版启动后连续检查五秒，确认能响应、能连上收件箱，否则重新启动旧版。只有旧版用不了现有数据时才恢复备份。还在等工单时按 Ctrl+C 可以放弃。备份保留最近五份。`shipbox upgrade 0.6.0` 安装指定版本。
 
-卸载时运行 `shipbox daemon uninstall`，再删除 `~/.local/share/shipbox`、`~/.local/bin/shipbox` 和 `~/.local/bin/dev-cost`。工单和设置在 `~/.config/shipbox` 和 `~/.local/state/shipbox`。
-
-## 结束测试
-
-按 Ctrl+C 停止前台守护进程。在原终端执行 `kill "$inbox_pid"` 停止测试收件箱，再执行 `unset SHIPBOX_ADMIN_TOKEN SHIPBOX_INBOX_URL` 清除环境变量。
+卸载时运行 `shipbox daemon uninstall`，再删除 `~/.local/share/shipbox`、`~/.local/bin/shipbox` 和 `~/.local/bin/dev-cost`。工单、设置和本机收件箱在 `~/.config/shipbox` 和 `~/.local/state/shipbox`。

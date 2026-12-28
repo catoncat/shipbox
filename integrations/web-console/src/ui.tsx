@@ -29,13 +29,17 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** 在终端运行的命令，点击复制。已经运行时不再显示。 */
-export function TerminalCommand(props: { of?: TerminalTakeover; say: (notice: { text: string; fail?: boolean }) => void }) {
-  return <Show when={props.of && !props.of.started && props.of.command}>{(command) => (
-    <button type="button" class="command" title={tr`复制命令`} onClick={async () => props.say(await copyText(command()) ? { text: tr`已复制命令` } : { text: tr`复制失败，请重试`, fail: true })}>
-      <code>{command()}</code><Icon name="copy" size={15} />
-    </button>
-  )}</Show>
+type Say = (notice: { text: string; fail?: boolean }) => void
+/** 一段要拿到别处用的文字，点击复制。 */
+export const CopyLine = (props: { text: string; label: string; said: string; say: Say }) => (
+  <button type="button" class="command" title={props.label} onClick={async () => props.say(await copyText(props.text) ? { text: props.said } : { text: tr`复制失败，请重试`, fail: true })}>
+    <code>{props.text}</code><Icon name="copy" size={15} />
+  </button>
+)
+
+/** 在终端运行的命令。已经运行时不再显示。 */
+export function TerminalCommand(props: { of?: TerminalTakeover; say: Say }) {
+  return <Show when={props.of && !props.of.started && props.of.command}>{(command) => <CopyLine text={command()} label={tr`复制命令`} said={tr`已复制命令`} say={props.say} />}</Show>
 }
 
 export function agentLocator(item: { id: string; app: string; title: string; route?: string }): string {

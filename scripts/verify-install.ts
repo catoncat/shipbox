@@ -1,5 +1,5 @@
 /**
- * Installs a real package as a real background service, upgrades it, and forces two failed upgrades.
+ * Installs a real package in a terminal, which starts a real background service. Then upgrades it and forces two failed upgrades.
  * macOS uses a temporary home. Linux needs a user without Shipbox data, because systemd reads that user's own home.
  */
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,6 +28,16 @@ async function run(cmd: string[], version = '') {
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { code, text: out + err };
 }
+/** Runs a command the way a person does. Without a terminal the installer starts no service and opens no page. */
+async function inTerminal(cmd: string[], version: string) {
+  let text = '';
+  const proc = Bun.spawn(cmd, {
+    cwd: work, env: { ...env, DISPLAY: ':0', SHIPBOX_DOWNLOAD_URL: `${downloads.url}${version}` },
+    terminal: { cols: 200, rows: 50, data: (_, bytes) => { text += new TextDecoder().decode(bytes); } },
+  });
+  if (await proc.exited) throw new Error(`${cmd.join(' ')} failed:\n${text}`);
+  return text;
+}
 async function ok(cmd: string[], version?: string) {
   const { code, text } = await run(cmd, version);
   if (code) throw new Error(`${cmd.join(' ')} exited ${code}:\n${text}`);
@@ -45,7 +55,8 @@ async function until<T>(name: string, read: () => Promise<T | null | false>): Pr
   }
   throw new Error(`Timed out: ${name}`);
 }
-const health = () => fetch(`http://127.0.0.1:${daemonPort}/api/health`).then(r => r.json()) as Promise<{ version: string; sseConnected: boolean }>;
+const health = () => fetch(`http://127.0.0.1:${daemonPort}/api/health`).then(r => r.json()) as Promise<{ version: string; sseConnected: boolean; needsInbox?: boolean }>;
+const waitsForInbox = (version: string) => until(`setup ${version}`, async () => { const h = await health(); return h.version === version && h.needsInbox; });
 const connected = (version: string) => until(`daemon ${version}`, async () => { const h = await health(); return h.version === version && h.sseConnected && h; });
 const orders = async () => (JSON.parse(await ok(['shipbox', 'daemon', 'work-orders', '--json'])) as { items: { title: string }[] }).items.map(o => o.title).sort();
 const report = async (message: string) => {
@@ -85,25 +96,35 @@ async function startInbox() {
 
 try {
   const isDaemon = `process.argv.slice(2, 4).join(' ') === 'daemon run'`;
+  await build('0.0.0');
   await build('0.0.1');
   await build('0.0.2');
   await build('0.0.3', `if (${isDaemon}) { console.error('broken on purpose'); process.exit(1); }`);
   await build('0.0.4', `if (${isDaemon}) { await Bun.write(${JSON.stringify(path.join(config, 'daemon.db'))}, 'not a database'); process.exit(1); }`);
 
-  mkdirSync(home, { recursive: true });
+  const opened = path.join(work, 'opened');
+  mkdirSync(path.join(home, '.local/bin'), { recursive: true });
+  for (const name of ['open', 'xdg-open']) writeFileSync(path.join(home, '.local/bin', name), `#!/bin/sh\necho "$1" > '${opened}'\n`, { mode: 0o755 });
+  mkdirSync(config, { recursive: true });
+  writeFileSync(path.join(config, 'daemon.json'), JSON.stringify({ httpPort: daemonPort }));
   const installer = path.join(work, 'install.sh');
-  await Bun.write(installer, await fetch(`${downloads.url}0.0.1/install.sh`));
+  await Bun.write(installer, await fetch(`${downloads.url}0.0.0/install.sh`));
   chmodSync(installer, 0o755);
-  await ok(['sh', installer], '0.0.1');
-  check('install without Bun', (await ok(['shipbox', '--version'])).trim() === '0.0.1');
+  console.log((await inTerminal(['sh', installer], '0.0.0')).trim());
+  check('install without Bun', (await ok(['shipbox', '--version'])).trim() === '0.0.0');
+  await waitsForInbox('0.0.0');
+  const page = `http://127.0.0.1:${daemonPort}/`;
+  await until('page', async () => readFileSync(opened, 'utf8').trim() === page);
+  check('the first install starts the service and opens the setup', (await (await fetch(page)).text()).includes('<html'));
+  await ok(['shipbox', 'upgrade'], '0.0.1');
+  await waitsForInbox('0.0.1');
+  check('an upgrade works before the setup is finished', true);
 
   await startInbox();
-  await ok(['shipbox', 'init', '--app', 'demo', '--inbox', `http://127.0.0.1:${inboxPort}`]);
-  const settings = JSON.parse(readFileSync(path.join(config, 'config.json'), 'utf8'));
-  settings.inbox = { url: `http://127.0.0.1:${inboxPort}`, adminToken: token };
-  writeFileSync(path.join(config, 'config.json'), JSON.stringify(settings));
-  writeFileSync(path.join(config, 'daemon.json'), JSON.stringify({ httpPort: daemonPort }));
-  console.log((await ok(['shipbox', 'daemon', 'install'])).trim());
+  const res = await fetch(`${page}api/setup/inbox`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://127.0.0.1:${inboxPort}`, adminToken: token }),
+  });
+  check('the setup connects the inbox', res.ok, await res.text());
   await connected('0.0.1');
   await report('first');
   await arrives('first');

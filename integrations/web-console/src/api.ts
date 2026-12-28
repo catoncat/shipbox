@@ -1,5 +1,5 @@
 import type {
-  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorFamily, InboxItem, InboxOverviewStats, PipelineFault, PipelineFaultResumed, ResolutionKind, WorkOrderAction, WorkOrderActivityTimeline,
+  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorFamily, InboxItem, InboxOverviewStats, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, WorkOrderAction, WorkOrderActivityTimeline,
 } from '@shipbox/daemon/client';
 import { compressImageFileForUpload } from '../../../packages/widget/src/image-compress';
 import { MAX_UPLOAD_BYTES } from '../../../packages/widget/src/types-local';
@@ -42,14 +42,17 @@ const order = (id: string) => `/api/work-orders/${encodeURIComponent(id)}`;
 const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURIComponent(app)}` : path;
 
 interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: string[]; overview: InboxOverviewStats }
-interface HealthResponse { version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; selfHeal?: { activeSession: { alive: boolean } | null } }
+interface HealthResponse { needsInbox?: boolean; version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; selfHeal?: { activeSession: { alive: boolean } | null } }
 
 let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
 
 export async function snapshot(): Promise<Snapshot> {
-  const [inbox, faults, health] = await Promise.all([
-    conditional<InboxResponse>('/api/inbox'), conditional<{ items: PipelineFault[] }>('/api/faults'), call<HealthResponse>('/api/health'),
-  ]);
+  const reading = Promise.all([conditional<InboxResponse>('/api/inbox'), conditional<{ items: PipelineFault[] }>('/api/faults')]);
+  reading.catch(() => {});
+  const health = await call<HealthResponse>('/api/health');
+  // 没有收件箱时没有工单可读，只有接入页能用。
+  if (health.needsInbox) return { orders: [], needs: [], faults: [], apps: [], configuredApps: [], health: { version: health.version, connected: false, draining: false, healing: false, needsInbox: true } };
+  const [inbox, faults] = await reading;
   setRate(health.usdToCny);
   if (!lastBoard || lastBoard.inbox !== inbox || lastBoard.faults !== faults.items) {
     const items = new Map(inbox.items.map(i => [i.workOrderId, i]));
@@ -157,3 +160,18 @@ export const rules = async (app: string): Promise<Rules> => readRules(await call
 export const save = (app: string, patch: Patch, now: Rules) => call<{ config: DaemonLocalConfig }>(inApp('/api/policy', app), { method: 'PATCH', body: writeRules(patch, now, app) });
 export const restart = async () => { await post('/api/daemon/restart', { drain: true }); };
 export const watchHealing = () => post('/api/self-heal/focus');
+
+export const setup = (app: string, fresh = false) => call<SetupState>(`/api/setup?${new URLSearchParams({ ...(app ? { app } : {}), ...(fresh ? { fresh: '1' } : {}) })}`);
+export const folders = async (path: string) => (await call<{ folders: string[] }>(`/api/setup/folders?${new URLSearchParams({ path })}`)).folders;
+export const addProject = async (input: { path: string; appId: string; site: string }) => (await post<{ project: { appId: string } }>('/api/setup/projects', input)).project.appId;
+export const chooseAgent = async (runner: SetupAgent['runner']) => { await call('/api/policy', { method: 'PATCH', body: { dispatch: { runner } } }); };
+/** 保存后 Shipbox 换成正常服务，要等它重新应答。 */
+export async function connectInbox(input: { local: true } | { url: string; adminToken: string }) {
+  await post('/api/setup/inbox', input);
+  for (let turn = 0; turn < 60; turn++) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const health = await call<HealthResponse>('/api/health').catch(() => undefined);
+    if (health && !health.needsInbox) return;
+  }
+  throw new Unreachable(tr`Shipbox 无响应`);
+}

@@ -5,6 +5,14 @@ import { type GlobalShipboxConfig, loadGlobalConfig } from '@shipbox/core';
 
 export const DAEMON_VERSION = '0.5.0';
 
+/** Daemon-scoped path/port overrides that must never leak from process.env into child agents. */
+export const DAEMON_SCOPED_ENV_KEYS = [
+  'SHIPBOX_DAEMON_DB',
+  'SHIPBOX_DAEMON_CONFIG_PATH',
+  'SHIPBOX_CONFIG_PATH',
+  'SHIPBOX_DAEMON_HTTP_PORT',
+] as const;
+
 export const errMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export class DaemonUsageError extends Error {

@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AcpContentBlock } from './acp-client';
 import type { AgentRunnerKind, DaemonLogger } from './types';
 import { computeTurnUsd, resolvePrice, type GlobalShipboxConfig } from '@shipbox/core';
-import { resolveHomeDir } from './env';
+import { DAEMON_SCOPED_ENV_KEYS, resolveHomeDir } from './env';
 import { killProcessTree } from './exec';
 import { pricePrompts } from './prompt-cost';
 import { createPromptIdleWatchdog, type ActivityProbe } from './worker-activity';
@@ -54,9 +54,13 @@ export type CliRunnerSpawnFn = (
 ) => CliRunnerProcessLike;
 
 export function spawnAgent(cmd: readonly string[], opts: Parameters<CliRunnerSpawnFn>[1]) {
-  const childEnv: Record<string, string | undefined> = { ...process.env, ...opts.env };
-  for (const key of Object.keys(childEnv)) {
-    if (childEnv[key] === undefined) delete childEnv[key];
+  const childEnv: Record<string, string | undefined> = { ...process.env };
+  for (const key of DAEMON_SCOPED_ENV_KEYS) delete childEnv[key];
+  if (opts.env) {
+    for (const [key, value] of Object.entries(opts.env)) {
+      if (value === undefined) delete childEnv[key];
+      else childEnv[key] = value;
+    }
   }
   const proc = Bun.spawn([...cmd], {
     cwd: opts.cwd, env: childEnv,

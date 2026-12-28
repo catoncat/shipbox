@@ -1,7 +1,7 @@
 import { AcpRpcClient, type AcpContentBlock } from './acp-client';
 import { WorkerProviderError, type WorkerAccounts, type WorkerOptions } from './acp-worker-accounts';
 import { runCliAgentPrompt } from './agent-runner';
-import { loadDaemonGlobalConfig } from './env';
+import { DAEMON_SCOPED_ENV_KEYS, loadDaemonGlobalConfig } from './env';
 import { detectAcpSoftFailure, sumCostCny, terminalAcpError, type ResolvedExecution } from './execution';
 import type { ExecCmdFn } from './exec';
 import { startOperatorNotePump } from './operator-note-pump';
@@ -51,12 +51,10 @@ export class WorkerSession {
   private get workerEnv() {
     // An account slot can change HOME, so pass the read-only ledger path without exposing
     // writable SHIPBOX_DAEMON_DB/config overrides to child tests or older worktrees.
+    const cleared = Object.fromEntries(DAEMON_SCOPED_ENV_KEYS.map(key => [key, undefined]));
     return {
       ...this.account.env,
-      SHIPBOX_DAEMON_DB: undefined,
-      SHIPBOX_DAEMON_CONFIG_PATH: undefined,
-      SHIPBOX_CONFIG_PATH: undefined,
-      SHIPBOX_DAEMON_HTTP_PORT: undefined,
+      ...cleared,
       SHIPBOX_WORK_ORDER_ID: this.ctx.wo.id,
       SHIPBOX_LEDGER_DB: resolveDaemonDbPath(this.ctx.opts.homeDir),
     };

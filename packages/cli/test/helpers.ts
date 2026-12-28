@@ -1,3 +1,4 @@
+import '../../../scripts/test-preload';
 import { expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { execFileSync } from 'node:child_process';

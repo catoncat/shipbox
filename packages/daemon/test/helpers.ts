@@ -14,14 +14,16 @@ export function buildIsolatedEnv(homeDir: string, extraEnv?: Record<string, stri
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     HOME: homeDir,
-    ...extraEnv,
   };
-  delete env.SHIPBOX_CONFIG_PATH;
-  delete env.SHIPBOX_CACHE_DIR;
-  delete env.SHIPBOX_INBOX_URL;
-  delete env.SHIPBOX_ADMIN_TOKEN;
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('SHIPBOX_')) delete env[key];
+  }
   delete env.AGY_COST_EXTRA_DIRS;
-  return env;
+  delete env.ANTIGRAVITY_CONVERSATION_ID;
+  delete env.AGY_CONVERSATION_ID;
+  delete env.AMP_CURRENT_THREAD_ID;
+  delete env.PI_SESSION_ID;
+  return extraEnv ? { ...env, ...extraEnv } : env;
 }
 
 export function createTestHarness() {

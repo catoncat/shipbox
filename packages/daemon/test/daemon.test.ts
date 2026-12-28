@@ -4,12 +4,13 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDefaultGlobalConfig, saveGlobalConfig } from '@shipbox/core';
 import {
-  computeBackoffMs, createRexAgyCodexPlugin, createSseClient,
+  computeBackoffMs, createRexAgyCodexPlugin, createSseClient, DEFAULT_DAEMON_HTTP_PORT,
   getLaunchAgentStatus, installLaunchAgent, LAUNCH_AGENT_LABEL, PluginBus, readDaemonLogs,
-  resolveRepoRootForApp, startLaunchAgent, stopLaunchAgent, uninstallLaunchAgent,
+  resolveDaemonConfigPath, resolveDaemonDbPath, resolveDaemonHttpPort, resolveGlobalConfigPath,
+  resolveHomeDir, resolveRepoRootForApp, startLaunchAgent, stopLaunchAgent, uninstallLaunchAgent,
   type DaemonEvent, type ExecCmdFn,
 } from '../src/index';
-import { ADMIN_TOKEN, createTestHarness, runBin, SHIPBOX_BIN } from './helpers';
+import { ADMIN_TOKEN, buildIsolatedEnv, createTestHarness, runBin, SHIPBOX_BIN } from './helpers';
 import { makeEvent, makeFeedback, silentLogger, TestStore } from './worker-fixture';
 
 const harness = createTestHarness();
@@ -241,5 +242,43 @@ test('daemon CLI previews one event, persists it once, and installs only with du
     expect(badInstall.stderr).toContain('config.json');
   } finally {
     mockSrv.stop(true);
+  }
+});
+
+test('explicit isolated homeDir ignores ambient SHIPBOX_* path/port overrides and test preload strips them', () => {
+  expect(process.env.SHIPBOX_DAEMON_DB).toBeUndefined();
+  expect(process.env.SHIPBOX_WORK_ORDER_ID).toBeUndefined();
+
+  const isolatedHome = harness.makeTempDir('isolated-home');
+  const keys = ['SHIPBOX_DAEMON_DB', 'SHIPBOX_DAEMON_CONFIG_PATH', 'SHIPBOX_CONFIG_PATH', 'SHIPBOX_DAEMON_HTTP_PORT'] as const;
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  process.env.SHIPBOX_DAEMON_DB = '/live/state/daemon.db';
+  process.env.SHIPBOX_DAEMON_CONFIG_PATH = '/live/state/daemon.json';
+  process.env.SHIPBOX_CONFIG_PATH = '/live/state/config.json';
+  process.env.SHIPBOX_DAEMON_HTTP_PORT = '4999';
+  try {
+    expect(resolveDaemonDbPath(isolatedHome)).toBe(path.join(isolatedHome, '.config', 'shipbox', 'daemon.db'));
+    expect(resolveDaemonConfigPath(isolatedHome)).toBe(path.join(isolatedHome, '.config', 'shipbox', 'daemon.json'));
+    expect(resolveGlobalConfigPath(isolatedHome)).toBe(path.join(isolatedHome, '.config', 'shipbox', 'config.json'));
+    expect(resolveDaemonHttpPort(isolatedHome)).toBe(DEFAULT_DAEMON_HTTP_PORT);
+
+    // Default/ambient homeDir still honors explicit SHIPBOX_* overrides (e.g. worker release writes).
+    expect(resolveDaemonDbPath()).toBe('/live/state/daemon.db');
+    expect(resolveDaemonDbPath(resolveHomeDir())).toBe('/live/state/daemon.db');
+    expect(resolveDaemonConfigPath()).toBe('/live/state/daemon.json');
+    expect(resolveGlobalConfigPath()).toBe('/live/state/config.json');
+    expect(resolveDaemonHttpPort()).toBe(4999);
+
+    const env = buildIsolatedEnv(isolatedHome, { SHIPBOX_DAEMON_HTTP_PORT: '5123' });
+    expect(env.HOME).toBe(isolatedHome);
+    expect(env.SHIPBOX_DAEMON_DB).toBeUndefined();
+    expect(env.SHIPBOX_DAEMON_CONFIG_PATH).toBeUndefined();
+    expect(env.SHIPBOX_CONFIG_PATH).toBeUndefined();
+    expect(env.SHIPBOX_DAEMON_HTTP_PORT).toBe('5123');
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
   }
 });

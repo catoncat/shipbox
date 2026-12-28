@@ -59,6 +59,30 @@ html,body{margin:0;padding:0;background:#fff}
 <script src="/widget.iife.js" data-app="chrome-test" data-key="k" data-endpoint="http://127.0.0.1:${port}" data-error-reporting="false"></script>`;
 }
 
+function tablePageHtml(port) {
+  const rows = Array.from({ length: 400 }, (_, i) =>
+    `<tr><td class="title"><span class="bar"></span>Row ${i + 1}</td><td class="status"><span class="dot"></span><i class="spin"></i>Active</td></tr>`,
+  ).join('');
+  return `<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:#161618;color:#f2f2f5;font:14px sans-serif}
+.wrap{display:flex;flex-direction:column;height:100%}
+.tools{display:flex;gap:8px;padding:12px 24px}
+.buckets{display:flex;gap:4px}.buckets button{height:30px;padding:0 10px;border:0;border-radius:8px;background:#26262a;color:#f2f2f5;white-space:nowrap}
+.scroll{flex:1;min-height:0;overflow:auto;padding:0 24px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th:first-child{width:62%} th:last-child{width:38%}
+th{height:32px;text-align:left;color:#a7a9b3}
+td{height:42px;white-space:nowrap;border-top:1px solid #2b2b30}
+.bar{display:inline-block;width:140px;height:16px;background:#2f6df0;vertical-align:middle;margin-right:8px}
+.dot{display:inline-block;width:48px;height:16px;background:#16a34a;vertical-align:middle;margin-right:8px}
+.spin{display:inline-block;width:12px;height:12px;border-radius:50%;background:conic-gradient(#4c8dff 30%,#2a2a30 0);mask:radial-gradient(circle,#0000 52%,#000 56%);animation:spin 1.1s linear infinite;margin-right:6px;vertical-align:middle}
+@keyframes spin{to{rotate:1turn}}
+</style><div class="wrap"><div class="tools"><div class="buckets">
+<button id="pill">进行中 <small>25</small></button><button>待处理 <small>12</small></button>
+</div></div><div class="scroll" id="sc"><table><thead><tr><th>工单</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+<script src="/widget.iife.js" data-app="chrome-test" data-key="k" data-endpoint="http://127.0.0.1:${port}" data-error-reporting="false"></script>`;
+}
+
 function startCdnServer() {
   const server = createServer((req, res) => {
     const url = req.url ?? '/';
@@ -85,6 +109,9 @@ function startServer(cdnPort) {
     } else if (url === '/cors-test') {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end(corsPageHtml(server.address().port, cdnPort));
+    } else if (url === '/table-test') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(tablePageHtml(server.address().port));
     } else if (url === '/redir/cos-green.svg') {
       res.writeHead(302, { location: `http://127.0.0.1:${cdnPort}/cos-green.svg`, 'cache-control': 'private, no-store' });
       res.end();
@@ -218,6 +245,62 @@ const PAGE_MEASURE_CORS = `(() => (async () => {
     width: img.width, height: img.height, cos: sample('cos'), redir: sample('redir'), local: sample('local') };
 })())()`;
 
+const PAGE_MEASURE_TABLE = (scrollTop) => `(() => (async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  while (!document.querySelector('[data-shipbox-root]') || !window.ShipboxFeedback) await sleep(20);
+  const sc = document.getElementById('sc');
+  sc.scrollTop = ${scrollTop};
+  await sleep(30);
+  const stage = document.querySelector('[data-shipbox-root]').shadowRoot.querySelector('.sb-stage');
+  await window.ShipboxFeedback.open('mark');
+  while (!stage.classList.contains('show')) await sleep(5);
+  stage.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 16, clientY: 16 }));
+  window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, button: 0, clientX: 960, clientY: 500 }));
+  window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: 960, clientY: 500 }));
+  const shot = JSON.parse(localStorage.getItem('shipbox_cart_v2:chrome-test:anon') || '[]').at(-1)?.shotDataUrl;
+  if (!shot) throw new Error('Missing table screenshot crop');
+  const img = new Image();
+  img.src = shot;
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = img.width;
+  canvas.height = img.height;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const baseScale = Math.min(1, 1280 / innerWidth, 1280 / innerHeight, Math.sqrt(1048576 / (innerWidth * innerHeight)));
+  const bw = (960 - 16) / innerWidth, bh = (500 - 16) / innerHeight;
+  const pad = Math.min(innerWidth * baseScale, innerHeight * baseScale) * 0.12;
+  const dx = Math.max(pad / (innerWidth * baseScale), bw * 0.15);
+  const dy = Math.max(pad / (innerHeight * baseScale), bh * 0.15);
+  const sx = Math.max(0, 16 / innerWidth - dx), sy = Math.max(0, 16 / innerHeight - dy);
+  const sw = Math.min(1, 960 / innerWidth + dx) - sx, sh = Math.min(1, 500 / innerHeight + dy) - sy;
+  const cropScale = Math.min(1024 / (sw * innerWidth * baseScale), 1024 / (sh * innerHeight * baseScale), 1);
+  const sample = (r) => {
+    const cx = ((r.left + r.width / 2) - sx * innerWidth) * baseScale * cropScale;
+    const cy = ((r.top + r.height / 2) - sy * innerHeight) * baseScale * cropScale;
+    return Array.from(ctx.getImageData(Math.round(cx), Math.round(cy), 1, 1).data);
+  };
+  const visibleBars = Array.from(document.querySelectorAll('tbody tr .bar')).filter((b) => {
+    const r = b.getBoundingClientRect();
+    return r.top > 90 && r.bottom < 480;
+  });
+  const visibleDots = Array.from(document.querySelectorAll('tbody tr .dot')).filter((d) => {
+    const r = d.getBoundingClientRect();
+    return r.top > 90 && r.bottom < 480;
+  });
+  window.ShipboxFeedback.close();
+  const pillRect = document.getElementById('pill').getBoundingClientRect();
+  return {
+    scrollTop: sc.scrollTop,
+    pillHeight: Math.round(pillRect.height),
+    stageVisibleAfterClose: stage.classList.contains('show'),
+    row1: sample(visibleBars[0].getBoundingClientRect()),
+    row5: sample(visibleBars[4].getBoundingClientRect()),
+    col2Row1: sample(visibleDots[0].getBoundingClientRect()),
+    col2Row5: sample(visibleDots[4].getBoundingClientRect()),
+  };
+})())()`;
+
 async function main() {
   if (!existsSync(WIDGET)) {
     console.error(`Missing ${WIDGET}; run \`bun run build:widget\` first.`);
@@ -262,6 +345,19 @@ async function main() {
     if (!(cr.redir[1] > 140 && cr.redir[0] < 80 && cr.redir[2] < 110)) failures.push(`cors-test: 302->COS img blank/wrong rgba=${cr.redir}`);
     if (!(cr.local[2] > 180 && cr.local[0] < 80 && cr.local[1] < 140)) failures.push(`cors-test: post-taint local img blank/wrong rgba=${cr.local}`);
     if (!(cr.latencyMs < LATENCY_BUDGET_MS)) failures.push(`cors-test: latency ${cr.latencyMs}ms >= ${LATENCY_BUDGET_MS}ms`);
+
+    for (const tableScrollTop of [0, 2100]) {
+      await chrome.send('Page.navigate', { url: `${base}/table-test` });
+      await chrome.evaluate(`new Promise((r) => document.readyState === 'complete' ? r() : addEventListener('load', r))`);
+      const tr = await chrome.evaluate(PAGE_MEASURE_TABLE(tableScrollTop));
+      console.log(`[widget-chrome] table-test scrollTop=${tableScrollTop} ${JSON.stringify(tr)}`);
+      if (!(tr.pillHeight === 30)) failures.push(`table-test(${tableScrollTop}): pill height changed ${tr.pillHeight}`);
+      if (tr.stageVisibleAfterClose) failures.push(`table-test(${tableScrollTop}): stage still visible after close`);
+      if (!(tr.row1[2] > 180 && tr.row1[0] < 100)) failures.push(`table-test(${tableScrollTop}): row 1 missing/shifted rgba=${tr.row1}`);
+      if (!(tr.row5[2] > 180 && tr.row5[0] < 100)) failures.push(`table-test(${tableScrollTop}): row 5 missing/shifted rgba=${tr.row5}`);
+      if (!(tr.col2Row1[1] > 120 && tr.col2Row1[0] < 80)) failures.push(`table-test(${tableScrollTop}): col 2 row 1 shifted rgba=${tr.col2Row1}`);
+      if (!(tr.col2Row5[1] > 120 && tr.col2Row5[0] < 80)) failures.push(`table-test(${tableScrollTop}): col 2 row 5 shifted rgba=${tr.col2Row5}`);
+    }
   } finally {
     await chrome.close();
     server.close();

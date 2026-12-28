@@ -10,7 +10,7 @@ The page has no rights of its own. It calls the same [daemon control API](../../
 
 Chrome and Edge offer **安装应用** in the connection menu at the bottom of the sidebar. In Safari on a Mac, choose File › Add to Dock. The app has its own window, and its icon shows how many orders wait for an answer.
 
-The page opens even while Shipbox is stopped and shows how to start it. Only the files of the page are kept in the browser. Orders and feedback are never stored there.
+The page opens even while Shipbox is stopped and shows how to start it. Only the files of the page are kept in the browser. Orders are never stored there. When console feedback is enabled, the cached page contains the inbox address and ingest key, and feedback drafts stay in browser storage.
 
 ## Open it on your phone
 
@@ -23,6 +23,14 @@ The daemon accepts connections from its own computer only. [Tailscale Serve](htt
 A listed login can do everything on the page except change commands and paths, which stay with the computer that runs Shipbox. It can still start AI work and ship, so list only yourself. Devices with a tag have no login and are refused.
 
 To allow only some devices of a login, add `"remoteDevices"` with every Tailscale address of each device, both IPv4 and IPv6. `tailscale status --json` lists them.
+
+## Send feedback from the console
+
+Console feedback is off by default. To enable it, add `"consoleFeedback": true` to `~/.config/shipbox/daemon.json` and restart Shipbox. To turn it off again, remove the setting or set it to `false` and restart; the inbox app and browser drafts remain. The daemon then registers a `shipbox-console` app in your configured inbox, serves the widget from `/console/widget.js`, and injects its settings into the console page. Feedback goes to your own inbox; bind the Shipbox repository to `shipbox-console` if AI should work on it. Without a repository binding, configured model triage can still process the feedback and incur model cost, with screenshots included by default; use the app's policy to turn that off if you do not want it.
+
+The sidebar (or the message button in the phone header) has **反馈**: 标注当前页 annotates the console page, and 反馈记录 shows feedback submitted from this browser and replies. Screenshots can include orders, costs and other console data, so review what you attach. Error beacons stay off. Feedback history is kept per browser and console address.
+
+The inbox URL and admin token stay in your local Shipbox config; the built page has no private host or key. The daemon allows only the configured inbox origin for API calls and images, and if the inbox is unreachable the console keeps working without the widget.
 
 ## Develop
 
@@ -42,6 +50,7 @@ Set `SHIPBOX_DAEMON_URL` to use a daemon on another port. The stack is Solid 2 w
 | `src/rules.ts` | Converts between the flow chart and `daemon.json` |
 | `src/state.tsx` | One shared poll, the open order and the actions |
 | `src/pwa.ts` | Offers a new version, matches the title bar to the page |
+| `src/feedback.ts` | Opens the Shipbox feedback widget mounted by the daemon |
 | `public/sw.js` | Opens the page while the daemon is stopped |
 
 The daemon decides which actions are allowed. The page reads them from `availableActions` and never repeats those rules.

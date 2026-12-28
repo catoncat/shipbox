@@ -84,7 +84,9 @@ export function describeFault(
   const newest = members.reduce((a, b) => b.endedAt > a.endedAt ? b : a);
   const { cause } = newest.stop.facts;
   const orders = members.map(order => ({ order, reason: blocked(order) }));
-  const planned = members.flatMap(({ step }) => step?.action && step.nextAt ? [step.nextAt] : []).sort();
+  const planned = orders.flatMap(({ order: { step }, reason }) =>
+    (!reason || reason === 'checking') && step?.action && step.nextAt ? [step.nextAt] : [],
+  ).sort();
   const resuming = orders.some(({ order, reason }) => order.asked && !reason);
   return {
     id: faultId(newest.key), cause: cause as WorkOrderIssueCode,

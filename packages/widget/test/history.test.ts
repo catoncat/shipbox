@@ -34,9 +34,19 @@ test('polling emits once per change, reading clears the badge and resolution nev
   await flush();
   expect(fx.active('detail')).toBe(true);
   expect(handle.getState().unreadCount).toBe(0);
-  fx.get('.sb-qr-btn').click();
+  const reply = fx.get('.sb-composer-box textarea');
+  const answers = fx.get('.sb-quick-replies').children;
+  reply.value = 'Since Monday';
+  answers[0]!.click();
+  answers[1]!.click();
   await flush();
-  expect(fx.requests('/v1/me/feedback/fb_ask/messages')).toMatchObject([{ payload: { body: 'Monthly export' } }]);
+  expect(reply.value).toBe('Since Monday\nDaily export');
+  expect(fx.requests('/v1/me/feedback/fb_ask/messages')).toEqual([]);
+  reply.value += ', only for May';
+  fx.role('fu-send').click();
+  await flush();
+  expect(fx.requests('/v1/me/feedback/fb_ask/messages')).toMatchObject([{ payload: { body: 'Since Monday\nDaily export, only for May' } }]);
+  expect(reply.value).toBe('');
   handle.close();
 
   const done = row(ask.id, { status: 'resolved', unread: true, messageCount: 3, updatedAt: '2026-12-07T00:00:00Z' });

@@ -72,7 +72,8 @@ export function renderThreadDetailView(
   handlers: {
     onNavigateRoute: (route: string) => void;
     onOpenLightbox: (src: string) => void;
-    onQuickReply: (text: string, actionFor?: string) => void;
+    onAction: (text: string, actionFor: string) => void;
+    onQuickReply: (text: string, options: readonly string[]) => void;
     onViewInRequirements?: () => void;
     onOpenReleaseNote?: (releaseNoteId: string, threadId: string) => void;
     resolveReleaseNote?: (releaseNoteId: string) => ReleaseNoteInfo | null;
@@ -250,7 +251,7 @@ export function renderThreadDetailView(
           btn.type = 'button';
           btn.className = 'sb-qr-btn';
           btn.textContent = opt;
-          btn.addEventListener('click', () => handlers.onQuickReply(opt, action ? m.id : undefined));
+          btn.addEventListener('click', () => action ? handlers.onAction(opt, m.id) : handlers.onQuickReply(opt, options));
           qr.appendChild(btn);
         }
         el.appendChild(qr);

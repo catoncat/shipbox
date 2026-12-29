@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Feedback box**
+
+- Tapping a suggested answer puts it in the reply box, so customers can change it or add to it before they send. Text they already typed stays.
+
 ## 0.8.0 (2026-12-29)
 
 **Set up**

@@ -321,6 +321,19 @@ export class FeedbackSheetController {
     if (this.fuInput.style) this.fuInput.style.height = '';
   }
 
+  /** Puts a tapped answer in the reply box to edit and send. Another tap swaps the answer and keeps typed text. */
+  private fillFollowup(text: string, options: readonly string[]): void {
+    const input = this.fuInput;
+    const lines = input.value.trimEnd() ? input.value.trimEnd().split('\n') : [];
+    const picked = lines.findIndex(line => options.includes(line.trim()));
+    lines.splice(picked < 0 ? lines.length : picked, 1, text);
+    input.value = lines.join('\n');
+    this.syncFollowupHeight();
+    this.cb.drafts.invalidateFollowupIdempotency();
+    input.focus();
+    input.setSelectionRange?.(input.value.length, input.value.length);
+  }
+
   private syncFollowupHeight(): void {
     const vh = Math.max(1, window.innerHeight || 793);
     autoSizeTextarea(this.fuInput, Math.min(240, Math.max(112, Math.floor(vh * 0.34))));
@@ -574,7 +587,8 @@ export class FeedbackSheetController {
       {
         onNavigateRoute: (route) => this.cb.onNavigateRoute(route),
         onOpenLightbox: (src) => this.openLightbox(src),
-        onQuickReply: (text, actionFor) => void this.cb.history.sendFollowupReply(text, actionFor),
+        onAction: (text, actionFor) => void this.cb.history.sendFollowupReply(text, actionFor),
+        onQuickReply: (text, options) => this.fillFollowup(text, options),
         onViewInRequirements: () => this.openRequirementsHistory(),
         onOpenReleaseNote: this.cb.hasReleaseNoteHandler?.()
           ? (noteId, threadId) => this.cb.onOpenReleaseNote?.(noteId, threadId)

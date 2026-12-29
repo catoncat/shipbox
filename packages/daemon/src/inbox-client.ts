@@ -5,6 +5,8 @@ import type { FeedbackDetail } from './triage-prompt';
 export const DAEMON_REPLY_AUTHOR = 'shipboxd';
 /** 负责人从看板回复提交人时写进 thread 的作者名。 */
 export const OWNER_REPLY_AUTHOR = '负责人';
+/** The inbox app that collects feedback about the console itself. Only its owner can open the console. */
+export const CONSOLE_APP_ID = 'shipbox-console';
 
 export class FeedbackChangedError extends Error {}
 /** The inbox answered, but did not accept the submission. */

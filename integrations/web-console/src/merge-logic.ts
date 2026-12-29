@@ -1,72 +1,30 @@
-import { stages } from './words'
 import type { Order } from './types'
 import { tr } from './lang'
 
-export interface BlockedMergeItem {
-  readonly order: Order
-  readonly reason: string
+/** 选中的几条合成一单时，哪一条留下，其余怎么处理。最后能不能合，由守护进程决定。 */
+export interface MergePlan {
+  app: string
+  /** 留下的那一条。选的都是已完成的工单时没有，要新建一条。 */
+  into?: Order
+  from: string[]
+  /** 已完成的只作参考，自己不变。 */
+  quoted: number
+  /** 不能合的原因。 */
+  issue?: string
 }
 
-export interface MergeAnalysis {
-  readonly eligible: Order[]
-  readonly blocked: BlockedMergeItem[]
-  readonly differentApps: boolean
-  readonly liveOrders: Order[]
-  readonly multipleLive: boolean
-  readonly defaultPrimaryId: string
-  readonly issue?: string
-  readonly canConfirm: boolean
-}
+const finished = (o: Order) => o.state === 'done' && !o.idea
 
-const VERIFY_STAGE = stages.indexOf(tr`检查`)
-
-/** 判断单个工单是否允许参与合并（对齐守护进程规则，避免误操作）。 */
-export function mergeBlockReason(order: Order): string | undefined {
-  if (order.state === 'done') return tr`已结束的工单不能合并`
-  if (order.split || order.parent) return tr`已拆分或子工单不支持合并`
-  if (order.state === 'hand') return tr`人工接管中的工单不能合并`
-  if (order.live && order.stage >= VERIFY_STAGE) return tr`处理中的工单不能被合并`
-  return undefined
-}
-
-export function analyzeMergeSelection(orders: readonly Order[]): MergeAnalysis {
-  const eligible: Order[] = []
-  const blocked: BlockedMergeItem[] = []
-  for (const order of orders) {
-    const reason = mergeBlockReason(order)
-    if (reason) blocked.push({ order, reason })
-    else eligible.push(order)
-  }
-
-  const apps = new Set(eligible.map((o) => o.app))
-  const differentApps = apps.size > 1
-  const liveOrders = eligible.filter((o) => o.live)
-  const multipleLive = liveOrders.length > 1
-
-  const defaultPrimary = liveOrders[0]
-    ?? eligible.find((o) => o.round > 0)
-    ?? eligible[0]
-  const defaultPrimaryId = defaultPrimary?.id ?? ''
-
-  let issue: string | undefined
-  if (blocked.length > 0) issue = tr`包含不可合并的工单，请先移除`
-  else if (differentApps) issue = tr`只能合并同一项目的工单`
-  else if (multipleLive) issue = tr`同时只能包含一个处理中的工单`
-  else if (eligible.length < 2) issue = tr`至少保留两个可合并工单`
-
-  return {
-    eligible,
-    blocked,
-    differentApps,
-    liveOrders,
-    multipleLive,
-    defaultPrimaryId,
-    issue,
-    canConfirm: !issue && eligible.length >= 2,
-  }
-}
-
-export function canChooseAsPrimary(order: Order, analysis: MergeAnalysis): boolean {
-  if (analysis.liveOrders.length === 1) return order.id === analysis.liveOrders[0]!.id
-  return analysis.eligible.some((o) => o.id === order.id)
+export function planMerge(picked: readonly Order[], later: boolean): MergePlan {
+  const open = picked.filter((o) => !finished(o))
+  const running = open.filter((o) => o.live)
+  // AI 正在改的那一条要留下，不然做到一半的改动会丢。先记成想法时，已有的想法优先留下。
+  const into = running[0] ?? (later ? open.find((o) => o.idea) : open.filter((o) => !o.idea).sort((a, b) => b.round - a.round)[0]) ?? open[0]
+  const issue = picked.length < 2 ? tr`至少选两条`
+    : new Set(picked.map((o) => o.app)).size > 1 ? tr`不同项目的不能合起来`
+      : open.some((o) => o.split || o.parent) ? tr`拆分过的工单不能合起来`
+        : open.some((o) => o.hand) ? tr`你在处理的工单要先交还 AI`
+          : running.length > 1 || (later && running.length) ? tr`AI 正在处理其中几个，稍后再合`
+            : undefined
+  return { app: picked[0]?.app ?? '', into, from: picked.filter((o) => o !== into).map((o) => o.id), quoted: picked.length - open.length, issue }
 }

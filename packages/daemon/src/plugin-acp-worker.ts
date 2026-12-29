@@ -16,9 +16,10 @@ import type {
 import {
   claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata,
 } from './work-order-transitions';
+import { CANCELLED_ERROR_TEXT } from './resolution';
 import { cleanupWorkOrderWorktreeIfSafe } from './worker-result';
 import {
-  CANCELLED_ERROR_TEXT, liveProgress, workerResult, WorkOrderCancelledError, WorkOrderHandedOffError, WorkerProgressTracker,
+  liveProgress, workerResult, WorkOrderCancelledError, WorkOrderHandedOffError, WorkerProgressTracker,
   type AcpWorkerRunResult, type CancelWorkOrderResult,
 } from './worker-runtime';
 import {

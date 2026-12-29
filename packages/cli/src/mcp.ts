@@ -228,7 +228,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         appId: { type: 'string', description: 'Optional app filter.' },
         bucket: {
-          type: 'string', enum: ['actionable', 'active', 'waiting', 'deferred', 'archived', 'requirements', 'all'],
+          type: 'string', enum: ['actionable', 'active', 'waiting', 'archived', 'requirements', 'all'],
           description: 'Default actionable: stopped or waiting for a decision. active: queued or running. waiting: for the reporter. archived: closed.',
         },
         q: { type: 'string', maxLength: 120, description: 'Optional keyword search.' },
@@ -254,7 +254,7 @@ const TOOL_DEFINITIONS = [
       type: 'object', required: ['id', 'action'],
       properties: {
         id: { type: 'string', description: 'Work order ID.' },
-        action: { type: 'string', description: 'An action listed for this order by orders_list or order_get, such as run, note, defer, ship or close.' },
+        action: { type: 'string', description: 'An action listed for this order by orders_list or order_get, such as run, note, ship or close.' },
         text: { type: 'string', maxLength: 4000, description: 'Required by actions that list an input: note (to the worker) and reply (to the reporter). Optional resolution note for close.' },
         commit: { type: 'string', maxLength: 80, description: 'Optional resolved commit SHA for close so Shipbox can verify mainline/live deployment.' },
         idempotencyKey: { type: 'string', minLength: 1, description: 'For reply. Generate one key per send and reuse it only to retry that send.' },

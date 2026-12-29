@@ -151,7 +151,7 @@ test('the next step follows from recorded checks: old items stay, outages wait, 
   expect(plan([], 1)).toMatchObject({ action: 'check', cause: 'unchecked', attempt: 0 });
   expect(plan([], 1, {}, resolvePolicyForApp({ mode: 'acp-triage', triage: { enabled: true } }, 'app'))).toBeNull();
   expect(plan([], 1, {}, { ...policy, mode: 'notify' })).toBeNull();
-  for (const fields of [{ manualControl: true }, { kind: 'requirement' }, { status: 'deferred' }, { parentId: 'wo_0' }] as const) {
+  for (const fields of [{ manualControl: true }, { kind: 'requirement' }, { parentId: 'wo_0' }] as const) {
     expect(plan([], 1, fields)).toBeNull();
   }
   expect(plan([], 4 * DAY)).toMatchObject({ state: 'stopped', reason: 'stale' });
@@ -337,9 +337,9 @@ test('an answer is dropped if the agent changed files or a person acted meanwhil
   const running = p.step();
   while (!p.store.getWorkOrder(taken)) await Bun.sleep(10);
   expect(p.checks.view(p.store.getWorkOrder(taken)!)).toMatchObject({ state: 'checking' });
-  applyReportedStatus(p.store, p.store.getWorkOrder(taken)!, 'deferred', 'manual_closed', null, '先不做');
+  applyReportedStatus(p.store, p.store.getWorkOrder(taken)!, 'dropped', 'manual_closed');
   await running;
-  expect(p.store.getWorkOrder(taken)).toMatchObject({ status: 'deferred', deferReason: '先不做', triageRoute: 'needs_human' });
+  expect(p.store.getWorkOrder(taken)).toMatchObject({ status: 'dropped', triageRoute: 'needs_human' });
 });
 
 test('old items stay when it is switched on, spending has a daily limit, and one outage holds every check', async () => {

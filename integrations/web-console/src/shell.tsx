@@ -132,15 +132,14 @@ function FeedbackMenu(props: { round?: boolean }) {
   )
 }
 
-/** 新建工单或需求。草稿在提交成功前一直保留。 */
-export function Create(props: { kind: 'feedback' | 'requirement' }) {
+/** 新建工单或想法。草稿在提交成功前一直保留。 */
+function Create() {
   const c = useConsole()
-  const [picked, setPicked] = createSignal<'feedback' | 'requirement'>()
+  const [kind, setKind] = createSignal<'order' | 'idea'>('order')
   const [where, setWhere] = createSignal('')
   const [text, setText] = createSignal('')
   const files = createAttachments()
   const [sending, setSending] = createSignal(false)
-  const kind = () => picked() ?? props.kind
   const creatableApps = () => c.configuredApps()
   const app = () => where() || (creatableApps().includes(c.app()) ? c.app() : '') || (creatableApps().length === 1 ? creatableApps()[0]! : '')
   const ready = () => !!app() && !!text().trim() && !sending() && !c.offline()
@@ -149,7 +148,7 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
     const draft = text(), sent = files.list()
     form.closest<HTMLElement>('[popover]')?.hidePopover()
     setSending(true)
-    if (await c.create(app(), kind(), draft.trim(), sent.map((f) => f.file))) { files.remove(sent); setText((now) => (now === draft ? '' : now)); setPicked(undefined); setWhere('') }
+    if (await c.create(app(), kind() === 'idea', draft.trim(), sent.map((f) => f.file))) { files.remove(sent); setText((now) => (now === draft ? '' : now)); setKind('order'); setWhere('') }
     setSending(false)
   }
   return (
@@ -158,8 +157,8 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
         class="create" onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget) }}
         onDragOver={files.over} onDrop={files.drop} onPaste={files.paste}
       >
-        <Segments label={tr`类型`} value={kind()} options={[['feedback', tr`工单`], ['requirement', tr`需求`]]} onPick={setPicked} />
-        <p>{kind() === 'requirement' ? tr`进入需求池，确认后开始开发` : tr`AI 分诊后按流程设置处理`}</p>
+        <Segments label={tr`类型`} value={kind()} options={[['order', tr`现在做`], ['idea', tr`先记成想法`]]} onPick={setKind} />
+        <p>{kind() === 'idea' ? tr`先记着，你说开始才做` : tr`AI 先看一遍，再按流程设置处理`}</p>
         <label class="pick"><span>{tr`项目`}</span>
           <select aria-label={tr`项目`} value={app()} onChange={(e) => setWhere(e.currentTarget.value)}>
             <option value="" disabled>{tr`选择项目`}</option>
@@ -168,20 +167,20 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
           <Icon name="updown" size={13} />
         </label>
         <textarea
-          rows={6} maxlength={4000} aria-label={tr`内容`} placeholder={kind() === 'requirement' ? tr`要解决的问题和期望结果` : tr`哪个页面、什么问题、期望结果`}
+          rows={6} maxlength={4000} aria-label={tr`内容`} placeholder={kind() === 'idea' ? tr`想解决什么问题，希望变成什么样` : tr`哪个页面、什么问题、希望变成什么样`}
           value={text()} onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }}
         />
         <AttachedList of={files} disabled={sending()} />
         <AttachButton of={files} wide disabled={sending()} />
         <Show when={files.refused()}><p class="danger" role="alert">{files.refused()}</p></Show>
-        <button type="submit" class="primary" disabled={!ready()}>{sending() ? tr`提交中` : kind() === 'requirement' ? tr`新建需求` : tr`新建工单`}</button>
+        <button type="submit" class="primary" disabled={!ready()}>{sending() ? tr`提交中` : kind() === 'idea' ? tr`记下` : tr`提交`}</button>
       </form>
     </Menu>
   )
 }
 
-export const BoardHeader = (props: { name: string; create?: boolean; createKind?: 'feedback' | 'requirement'; title: JSX.Element; meta?: JSX.Element }) => (
+export const BoardHeader = (props: { name: string; create?: boolean; title: JSX.Element; meta?: JSX.Element }) => (
   <header class="board-head">
     <div class="head-top">
       <h1><Loading fallback={props.name}>{props.title}</Loading></h1>
@@ -189,7 +188,7 @@ export const BoardHeader = (props: { name: string; create?: boolean; createKind?
       <div class="head-acts">
         <Loading>
           <span class="wide-only"><AppMenu /></span>
-          <Show when={props.create || props.createKind}><Create kind={props.createKind ?? 'feedback'} /></Show>
+          <Show when={props.create}><Create /></Show>
         </Loading>
         <span class="phone-only"><FeedbackMenu round /></span>
         <SettingsButton />
@@ -209,10 +208,10 @@ export const Board = (props: { name: string; class?: string; create?: boolean; t
   </section>
 )
 
-/** 只有工单显示数字：有几个在等负责人决定。 */
+/** 只有工单显示数字：有几件事等你。 */
 function Badge(props: { place: Place }) {
   const c = useConsole()
-  const count = () => (props.place === 'orders' ? c.asking() : 0)
+  const count = () => (props.place === 'orders' ? c.asks().length : 0)
   return <Loading><Show when={count()}><small class="hot">{count()}</small></Show></Loading>
 }
 
@@ -283,7 +282,7 @@ export function Toast() {
       {(n) => (
         <div class={['toast', { fail: n().fail }]} role={n().fail ? 'alert' : 'status'}>
           <Show when={n().busy} fallback={<Icon name={n().fail ? 'alert' : 'check'} size={16} />}><i class="spin" /></Show>{n().text}
-          <Show when={n().follow}>{(id) => <button type="button" onClick={() => { c.follow(id()); c.hush() }}>{tr`查看`}</button>}</Show>
+          <Show when={n().follow}>{(id) => <button type="button" onClick={() => { c.open(id()); c.hush() }}>{tr`查看`}</button>}</Show>
         </div>
       )}
     </Show>

@@ -18,7 +18,7 @@ export const TRIAGE_ROUTES = [
 export type TriageRoute = typeof TRIAGE_ROUTES[number];
 
 export const WORK_ORDER_STATUSES = [
-  'triaging', 'needs_human', 'needs_info', 'collected', 'deferred', 'queued', 'in_progress',
+  'triaging', 'needs_human', 'needs_info', 'collected', 'queued', 'in_progress',
   'coordinating', 'ready_review', 'verifying', 'shipped', 'dropped',
 ] as const;
 export type WorkOrderStatus = typeof WORK_ORDER_STATUSES[number];
@@ -226,7 +226,6 @@ interface WorkOrderOptionalFields {
   readonly outboundDraft?: string | null;
   readonly coordinationReason?: string | null;
   readonly nextStep?: IntakeStep | null;
-  readonly deferReason?: string | null;
 }
 
 export interface WorkOrderRecord extends WorkOrderCore, WorkOrderOptionalFields {
@@ -334,7 +333,7 @@ export type InsertWorkOrderEventInput = Omit<WorkOrderEventRecord, 'id' | 'creat
 
 export type WorkOrderRoundTrigger = 'initial' | 'rework' | 'followup' | 'retry' | 'rex' | 'manual' | 'research' | 'recover' | 'rebuild' | 'check';
 export type WorkOrderRoundOutcome =
-  | 'running' | 'queued' | 'shipped' | 'needs_info' | 'ready_review' | 'failed' | 'cancelled' | 'dropped' | 'open' | 'researched' | 'deferred';
+  | 'running' | 'queued' | 'shipped' | 'needs_info' | 'ready_review' | 'failed' | 'cancelled' | 'dropped' | 'open' | 'researched';
 
 export type DeliverySnapshot = Pick<WorkOrderDelivery,
   'candidateSha' | 'proofCommitSha' | 'proofOutcome' | 'status' | 'merged' | 'pushed' | 'deployed'>;

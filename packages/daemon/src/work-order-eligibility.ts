@@ -6,7 +6,7 @@ import { isHandoffRef } from './handoff-window';
 import { resolvePrimaryThreadId } from './work-order-state';
 import { SplitError, validateSplitApply, validateSplitRollback } from './work-order-split';
 import {
-  closedParentBlocker, deferBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker, type Blocker,
+  closedParentBlocker, isSplitParent, splitClosureBlocker, splitExecutionBlocker, type Blocker,
 } from './work-order-split-schedule';
 import { isTerminalWorkOrderStatus, type DaemonStoreApi, type WorkOrderRecord } from './types';
 
@@ -56,9 +56,8 @@ function splitBlocker(validate: () => unknown) {
   }
 }
 
-const statusAfter = (wo: WorkOrderRecord, action: 'close' | 'drop' | 'defer' | 'wake') =>
-  ({ close: 'shipped', drop: 'dropped', defer: 'deferred', wake: wo.kind === 'requirement' ? 'collected' : 'needs_human' } as const)[action];
-const repeats = (wo: WorkOrderRecord, action: 'close' | 'drop' | 'defer' | 'wake') => wo.status === statusAfter(wo, action);
+const statusAfter = (action: 'close' | 'drop') => ({ close: 'shipped', drop: 'dropped' } as const)[action];
+const repeats = (wo: WorkOrderRecord, action: 'close' | 'drop') => wo.status === statusAfter(action);
 
 /** Why the daemon would refuse this action now. Request handlers and the published action list share these rules. */
 export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrderAction): Blocker<string> | null {
@@ -84,7 +83,6 @@ export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: W
     case 'close':
     case 'drop':
       return repeats(wo, action) ? null : closedParentBlocker(store, wo) ?? splitClosureBlocker(store, wo);
-    case 'defer': return repeats(wo, action) ? null : closedParentBlocker(store, wo) ?? deferBlocker(store, wo, ctx.workerActive(wo.id));
     case 'to_requirement':
       if (isSplitParent(store, wo)) return block('split_parent', '拆分工单不能转入需求池，请先回滚拆分');
       return closedParentBlocker(store, wo) ?? manualControl(wo) ?? (ctx.workerActive(wo.id)
@@ -98,7 +96,6 @@ export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: W
         return block('worker_active', '工单正在处理中，暂不能同时问 AI。');
       }
       return ctx.discussionActive?.(wo.id) ? block('discussion_active', '当前工单正在问 AI，请稍候。') : null;
-    case 'wake': return repeats(wo, action) ? null : closedParentBlocker(store, wo);
     case 'to_feedback': return closedParentBlocker(store, wo);
     case 'split':
       return drainBlocker(ctx.draining)
@@ -120,8 +117,6 @@ function notApplicable(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrde
     case 'cancel': return wo.manualControl || !ctx.workerActive(wo.id);
     case 'close':
     case 'drop': return repeats(wo, action) || isTerminalWorkOrderStatus(wo.status);
-    case 'defer': return repeats(wo, action) || isTerminalWorkOrderStatus(wo.status);
-    case 'wake': return wo.status !== 'deferred';
     case 'split': return Boolean(wo.splitPlan?.appliedKey);
     case 'to_requirement': return isRequirement(wo) || wo.status === 'shipped';
     case 'takeover': return isTerminalWorkOrderStatus(wo.status);
@@ -148,10 +143,8 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
     case 'reply': return at('reply', {}, ['body']);
     case 'note': return at('notes', {}, ['body']);
     case 'discuss': return at('discuss', {}, ['body']);
-    case 'close': return at('status', { status: statusAfter(wo, action), syncCloudStatus: 'resolved' });
-    case 'drop': return at('status', { status: statusAfter(wo, action), syncCloudStatus: 'wontfix' });
-    case 'defer':
-    case 'wake': return at('status', { status: statusAfter(wo, action) });
+    case 'close': return at('status', { status: statusAfter(action), syncCloudStatus: 'resolved' });
+    case 'drop': return at('status', { status: statusAfter(action), syncCloudStatus: 'wontfix' });
     case 'to_requirement': return at('kind', { kind: 'requirement' });
     case 'to_feedback': return at('kind', { kind: 'feedback', dispatch: false });
     case 'develop': return at('kind', { kind: 'feedback', dispatch: true });
@@ -167,7 +160,7 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
 
 const ACTIONS = Object.keys({
   triage: 1, check: 1, run: 1, handback: 1, cancel: 1, takeover: 1, follow_up: 1, ship: 1, reply: 1, note: 1, discuss: 1, close: 1, drop: 1,
-  defer: 1, wake: 1, to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1, split: 1, unsplit: 1,
+  to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1, split: 1, unsplit: 1,
 } satisfies Record<WorkOrderAction, 1>) as WorkOrderAction[];
 
 export function workOrderActions(ctx: ActionContext, wo: WorkOrderRecord): WorkOrderActionInfo[] {

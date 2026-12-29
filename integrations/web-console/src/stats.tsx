@@ -1,6 +1,7 @@
 import { For, Show } from 'solid-js'
-import { clock, span, useConsole } from './state'
+import { useConsole } from './state'
 import { Board } from './shell'
+import { clock, span } from './time'
 import type { Stats } from './types'
 import { tr, money } from './lang'
 
@@ -22,11 +23,11 @@ function Spans(props: { list: Stats['leadBuckets'] }) {
 }
 
 const tiles = (s: Stats): [name: string, value: string, note: string][] => [
-  [tr`已上线`, `${s.deployedCount}`, tr`全自动 ${s.autoDeployedCount} · 人工/外部 ${s.assistedDeployedCount} · 进行中 ${s.openCount}`],
+  [tr`已上线`, `${s.deployedCount}`, tr`全自动 ${s.autoDeployedCount} · 有人参与 ${s.assistedDeployedCount} · 进行中 ${s.openCount}`],
   [tr`解决用时中位数`, s.medianLeadSec === null ? '—' : span(s.medianLeadSec), s.p90LeadSec === null ? '' : `P90 ${span(s.p90LeadSec)}`],
   [tr`一次通过率`, s.oneShotRate === null ? '—' : `${Math.round(s.oneShotRate * 100)}%`, tr`返工 ${s.reworkOrders} 个工单`],
   [tr`平均费用`, s.avgCostCny === null ? '—' : money(s.avgCostCny), tr`合计 ${money(s.totalOwnCostCny)}`],
-  ...(s.week ? [[tr`近 7 日待确认`, `${s.week.asked}`, tr`按推荐 ${s.week.accepted} · AI 取舍 ${s.week.decided} · 返工 ${s.week.overturned}`] as [string, string, string]] : [])
+  ...(s.week ? [[tr`近 7 天问你`, `${s.week.asked}`, tr`按推荐 ${s.week.accepted} · AI 自己定 ${s.week.decided} · 返工 ${s.week.overturned}`] as [string, string, string]] : [])
 ]
 
 function Report() {

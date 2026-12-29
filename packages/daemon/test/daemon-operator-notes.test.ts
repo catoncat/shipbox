@@ -83,7 +83,6 @@ test('operator notes reopen shipped work once, then reach the owning Rex block w
   store.seed('running', 'in_progress');
   store.seed('idle', 'shipped');
   store.seed('parked', 'needs_human');
-  store.seed('shelved', 'deferred');
   const dispatched: string[] = [];
   using api = controlApi(store, {
     isWorkerActive: id => id === 'running',
@@ -98,7 +97,6 @@ test('operator notes reopen shipped work once, then reach the owning Rex block w
   expect(await note('running', '检查权限')).toMatchObject({ delivery: 'queued', running: true });
   expect(await note('req', '按推荐做')).toMatchObject({ delivery: 'dispatched', workOrder: { status: 'queued' } });
   expect(await note('parked', '按推荐做')).toMatchObject({ delivery: 'dispatched' });
-  expect(await note('shelved', '现在做吧')).toMatchObject({ delivery: 'dispatched' });
   expect(await note('manual', '单个删除')).toMatchObject({ delivery: 'queued', running: false });
 
   expect((await attachWorkOrderRex({ ...opts, workOrderId: 'manual' })).outcome).toBe('resumed_acp');
@@ -116,7 +114,7 @@ test('operator notes reopen shipped work once, then reach the owning Rex block w
   expect(send?.at(-1)).toContain('直接执行');
   expect(store.operatorNotes.pending('manual')).toHaveLength(0);
   expect(reopened).toEqual(['fb', 'fb']);
-  expect(dispatched).toEqual(['idle', 'req', 'parked', 'shelved']);
+  expect(dispatched).toEqual(['idle', 'req', 'parked']);
 });
 
 test('an answer given while the daemon drains starts the order once afterwards, as ordinary work', async () => {
@@ -133,9 +131,9 @@ test('an answer given while the daemon drains starts the order once afterwards, 
   store.operatorNotes.add('old_note', '之前没读到的说明');
   for (const id of ['follow_up', 'closed']) await api.post(`work-orders/${id}/notes`, { body: '还有一处要改' });
   expect((await api.post('work-orders/closed/status', { status: 'dropped' })).data).toMatchObject({ workOrder: { status: 'dropped' } });
-  store.seed('shelved', 'needs_human');
-  await api.post('work-orders/shelved/notes', { body: '先不做了' });
-  expect((await api.post('work-orders/shelved/kind', { kind: 'requirement' })).data).toMatchObject({ workOrder: { status: 'collected' } });
+  store.seed('converted', 'needs_human');
+  await api.post('work-orders/converted/notes', { body: '先不做了' });
+  expect((await api.post('work-orders/converted/kind', { kind: 'requirement' })).data).toMatchObject({ workOrder: { status: 'collected' } });
   expect((await api.post('work-orders/answered/notes', { body: '按推荐处理' })).data).toMatchObject({ dispatched: false, startsAfterRestart: true });
   store.operatorNotes.add('silent', '先记一笔');
   // The owner resumed this fault together with others. Recovery has to check the deployment before anything runs.

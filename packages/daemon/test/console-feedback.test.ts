@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInboxApp } from '../../server/src/app';
-import { createConsoleFeedback, CONSOLE_APP_ID, consoleWidgetScript, type ConsoleWidget } from '../src/console-feedback';
+import { createConsoleFeedback, consoleWidgetScript, type ConsoleWidget } from '../src/console-feedback';
+import { CONSOLE_APP_ID } from '../src/inbox-client';
 import { createInboxAdminClient } from '../src/inbox-client';
 import { registerWebConsole } from '../src/web-console';
 

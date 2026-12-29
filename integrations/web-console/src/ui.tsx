@@ -74,6 +74,7 @@ const paths: Record<string, string> = {
   alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
   bug: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
   bulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4"/>',
+  spark: '<path d="M12 3l1.9 5.1a3 3 0 0 0 1.8 1.8L21 12l-5.3 2.1a3 3 0 0 0-1.8 1.8L12 21l-1.9-5.1a3 3 0 0 0-1.8-1.8L3 12l5.3-2.1a3 3 0 0 0 1.8-1.8Z"/>',
   chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>',
   split: '<path d="M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.17-2.87L3 3M15 9l6-6"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
@@ -176,12 +177,12 @@ export function Long(props: { text: string }) {
 }
 
 /** 菜单。电脑上贴着按钮弹出，手机上是底部面板。层级、点外面关闭和 Esc 都由浏览器的 Popover 负责。 */
-export function Menu(props: { label: string; class?: JSX.HTMLAttributes<HTMLButtonElement>['class']; side?: 'up'; trigger: JSX.Element; children: JSX.Element }) {
+export function Menu(props: { label: string; class?: JSX.HTMLAttributes<HTMLButtonElement>['class']; side?: 'up'; disabled?: boolean; trigger: JSX.Element; children: JSX.Element }) {
   const id = createUniqueId()
   let panel!: HTMLDivElement
   return (
     <>
-      <button type="button" class={props.class} aria-label={props.label} popovertarget={id}>{props.trigger}</button>
+      <button type="button" class={props.class} aria-label={props.label} disabled={props.disabled} popovertarget={id}>{props.trigger}</button>
       <div
         id={id} popover="auto" class={['menu', props.side]} ref={[(el: HTMLDivElement) => { panel = el }, sheet]}
         onClick={(e) => { if ((e.target as Element).closest('[data-close]')) panel.hidePopover() }}

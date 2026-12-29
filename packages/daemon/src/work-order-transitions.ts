@@ -28,7 +28,7 @@ const resolutions: ReadonlySet<ResolutionKind> = new Set([
 const runOutcomes: Record<WorkOrderStatus, WorkOrderRoundOutcome> = {
   queued: 'queued', in_progress: 'running', verifying: 'running', coordinating: 'open',
   needs_info: 'needs_info', ready_review: 'ready_review', shipped: 'shipped', dropped: 'dropped',
-  triaging: 'open', needs_human: 'open', collected: 'open', deferred: 'open',
+  triaging: 'open', needs_human: 'open', collected: 'open',
 };
 const startsWork = (s: WorkOrderStatus) => s === 'queued' || s === 'in_progress';
 
@@ -146,7 +146,8 @@ function recordFact(
     model: run ? run.model : source.workerModel ?? source.triageModel,
     accountSlot: run ? run.accountSlot : source.accountSlot,
     acpSessionId: run ? run.acpSessionId : source.acpSessionId,
-    costCny, summary: clipHistoryText(summary, kind === 'owner_asked' ? 900 : 240),
+    // The console shows an answered question in the conversation, so it keeps its lines and pictures.
+    costCny, summary: kind === 'owner_asked' ? summary?.slice(0, 4000) ?? null : clipHistoryText(summary, 240),
     error: kind === 'run_failed' || kind === 'ship_failed' ? clipHistoryText(saved.workerError, 240) : null,
     createdAt: kind === 'created' ? saved.createdAt : saved.updatedAt,
   });

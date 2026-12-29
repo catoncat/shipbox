@@ -148,7 +148,6 @@ export function mergeWorkOrders(
         status: 'dropped',
         workerSummary: closureNote,
         workerError: null,
-        deferReason: null,
       }, { expectedEpoch: src.executionEpoch, resolutionNote: closureNote });
       mergedSources.push(closed);
     }

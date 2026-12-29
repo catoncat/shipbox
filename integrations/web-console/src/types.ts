@@ -1,18 +1,15 @@
 import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction } from '@shipbox/daemon/client';
 
-export type Place = 'live' | 'orders' | 'needs' | 'stats' | 'flow' | 'setup';
+export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
 export type Stage = 'done' | 'now' | 'fail' | 'todo' | 'skip';
-/**
- * heal：停下了，Shipbox 会自己接着做。stuck：自动恢复也停了。
- * held：没出错，是这一环没打开自动，停在这里。
- */
-export type State = 'run' | 'queue' | 'hand' | 'heal' | 'stuck' | 'held' | 'reply' | 'later' | 'done';
-/** 四个可以停下来等人的地方。 */
+/** 只分四种：没有你就停着，AI 在做或会自己接着做，等客户回复，结束了。具体在做什么写在 `now`。 */
+export type State = 'you' | 'ai' | 'customer' | 'done';
+/** 等你的原因。owner 要你拿主意，其余是那一环没打开自动。 */
 export type Gate = 'owner' | 'judge' | 'check' | 'fix' | 'merge';
-export type Source = '反馈' | '报错' | '线索' | '拆分' | '需求';
+export type Source = '反馈' | '报错' | '线索' | '拆分' | '想法';
 
-/** 列表里的一张工单。 */
+/** 一个工单，或者一条想法。 */
 export interface Order {
   id: string;
   title: string;
@@ -20,50 +17,45 @@ export interface Order {
   rawTitle?: string;
   app: string;
   source: Source;
+  /** 提这件事的客户。你自己提的不填。 */
   person?: string;
-  /** 停在七个环节里的哪一个，从 0 数起。 */
-  stage: number;
-  /** 是否已完成过核实。 */
-  verified?: boolean;
+  /** 先记着，不开工。 */
+  idea: boolean;
   state: State;
+  /** 状态名。做完的写结果。 */
   label: string;
-  resolution?: ResolutionKind | null;
-  commit?: string;
-  /** 为什么是这个状态，一个短语。没有要说的就空着。 */
+  /** 现在怎么样，一句话。 */
   now: string;
-  /** AI 或系统留下的原文，只在详情里显示。 */
-  note?: string;
-  /** 追问附带的快捷回复选项。 */
+  /** 要你回答，或者等客户回答的问题，原文。 */
+  question?: string;
+  /** 可以直接点的答案，推荐的在最前。 */
   quickReplies?: string[];
+  /** AI 自己试过，没解决。 */
+  trouble: boolean;
+  gate?: Gate;
+  /** 停在一个带推荐的问题上，可以直接按推荐处理。 */
+  advised: boolean;
+  /** 你自己接手了。ended：窗口已经关了，还没交还。 */
+  hand?: { terminal?: TerminalTakeover; ended: boolean };
+  /** 停在七个环节里的哪一个，从 0 数起。只有流程图用。 */
+  stage: number;
+  resolution?: ResolutionKind | null;
   /** 最近一次有动静的时刻。在跑的单是这一轮的开始。 */
   at: number;
   /** 最近更新时间。 */
   updatedAt: number;
-  /** 首次提交或创建时间。 */
-  reportedAt: number;
-  /** 累计处理耗时（秒）。 */
-  workSec?: number;
-  /** 结束工单的总耗时（秒）。 */
-  leadSec?: number;
   round: number;
   /** 按用量估算。没有记录时不填，和 0 不同。 */
   cost?: number;
-  /** 有 Agent 正在干活。 */
+  /** 有 Agent 正在干活。doing 是它最近的动作，只在详情里显示。 */
   live: boolean;
+  doing?: string;
   /** 停下的原因，多张单可以共用一个。 */
   fault?: string;
   parent?: string;
   seq: number;
   /** 拆成了子单，自己不占位置。 */
   split: boolean;
-  /** 停在哪个没打开自动的环节，对应流程图上的节点。 */
-  gate?: Gate;
-  /** 停在一个带推荐的问题上，可以直接按推荐处理。 */
-  advised: boolean;
-  /** 没有接管窗口时，负责人在自己终端里运行的命令。 */
-  terminal?: TerminalTakeover;
-  /** 接管已结束，等负责人重新接管或交还。 */
-  ended?: boolean;
   can: WorkOrderAction[];
   /** 内容变了才重新读详情。 */
   stamp: string;
@@ -91,8 +83,9 @@ export interface Fault {
 
 export type Points = [name: string, state: Stage][];
 export interface Delivery { sha: string; label: string; tone: Tone; stages: Points }
-export type SayFrom = 'reporter' | 'owner' | 'shipbox' | 'ai';
-export type SayChannel = 'report' | 'thread' | 'note' | 'discuss' | 'answer' | 'result';
+export type SayFrom = 'reporter' | 'owner' | 'ai';
+/** thread 是和客户的对话，其余只有你看得到。 */
+export type SayChannel = 'thread' | 'private';
 export type Entry = { at: number } & (
   | { kind: 'say'; from: SayFrom; channel: SayChannel; name: string; text: string; files: string[]; /** 补充说明有没有被 AI 读到。 */ seen?: string }
   | { kind: 'discuss'; question: string; files?: string[]; answer: string; model: string; cost?: number; sha?: string }
@@ -100,11 +93,14 @@ export type Entry = { at: number } & (
   | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; billed?: number; unknownCost: boolean; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
   | { kind: 'start'; n: number }
   | { kind: 'gap'; text: string }
+  /** 从别的工单和想法合过来的内容。 */
+  | { kind: 'merged'; text: string; count: number }
 );
 export interface Child { id: string; seq: number; title: string; state: Stage; label: string; paths: string[] }
 /** 拆分方案里的一项。 */
 export interface Part { title: string; kind: string; accept: string; paths: string[]; after: string[] }
-export interface Shot { url: string; label: string; note?: string }
+/** proof 是 AI 改完以后截的。 */
+export interface Shot { url: string; label: string; note?: string; proof: boolean }
 
 /** 打开后才取的内容。 */
 export interface Detail {
@@ -132,6 +128,8 @@ export interface Detail {
   facts: { name: string; value: string; short?: string; copy?: boolean }[];
   logs: string[];
   linked: { name: string; at: number; text: string }[];
+  /** 相关的工单和想法。 */
+  related: string[];
 }
 
 /** 正在执行时才有。 */
@@ -143,43 +141,11 @@ export interface Live {
   said?: string;
 }
 
-/** 一条需求。ask：等你回答；ready：整理好了；raw：还没整理。 */
-export interface Need {
-  id: string;
-  title: string;
-  app: string;
-  state: 'ask' | 'ready' | 'raw';
-  from: string;
-  at: number;
-  /** 按用量估算。没有记录时不填，和 0 不同。 */
-  cost?: number;
-  goal: string;
-  topic?: string;
-  urgent: boolean;
-  question?: string;
-  /** 没有接管窗口时，负责人在自己终端里运行的命令。 */
-  terminal?: TerminalTakeover;
-  can: WorkOrderAction[];
-  stamp: string;
-}
-export interface NeedDetail {
-  id: string;
-  /** 你补充过的，开工时一起交给 AI。 */
-  notes: { id: number; text: string; at: number; files: string[] }[];
-  discussions: { id: number; question: string; files?: string[]; answer: string; model: string; cost?: number; at: number }[];
-  pendingDiscussion?: { question: string; files?: string[]; at: number };
-  quotes: { name: string; at: number; text: string; files: string[] }[];
-  shots: Shot[];
-  related: { id: string; title: string }[];
-  /** 预研写下的方案。 */
-  research?: string;
-}
-
 /** 还没有变成工单的线索和报错。 */
 export interface Lead { id: string; kind: '线索' | '报错'; title: string; rawTitle?: string; app: string; at: number; count: number }
 
 export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean; remoteUrl?: string; /** 还没有收件箱，只能打开接入页。 */ needsInbox?: boolean }
-export interface Snapshot { orders: Order[]; faults: Fault[]; needs: Need[]; apps: string[]; configuredApps: string[]; health: Health }
+export interface Snapshot { orders: Order[]; faults: Fault[]; apps: string[]; configuredApps: string[]; health: Health }
 export type Stats = InboxOverviewStats;
 
 export type Flip = 'append' | 'autoCheck' | 'judge' | 'answer' | 'noise' | 'shots' | 'fixBugs' | 'improve' | 'review' | 'autoShip' | 'recover' | 'heal' | 'repair';

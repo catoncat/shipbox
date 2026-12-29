@@ -8,9 +8,9 @@ Someone marks a problem on your web page. You or a coding agent fix it, and the 
 | --- | --- |
 | ![A person draws a red box around the Amount column of an orders page, types a note and can send it.](docs/images/widget-report.webp) | ![The same page later. The report is marked resolved and the reply sits under the original screenshot.](docs/images/widget-reply.webp) |
 
-If you let Shipbox start the agent, the web console shows what each one is doing, what stopped and what needs your decision. The console is in English and Chinese, and shows costs in US dollars or yuan.
+If you let Shipbox start the agent, the web console puts the questions that need you first, with answers you can tap. The rest shows what each agent is doing. The console is in English and Chinese, and shows costs in US dollars or yuan.
 
-![The web console. A line of stages from received to live, two orders waiting for a model quota that Shipbox will retry, two orders waiting for the owner, and a table with the status and cost of each order.](docs/images/web-console.webp)
+![The web console. Questions from the AI are at the top with buttons to answer them. Below are the orders the AI is working on, the ones waiting for a customer and the finished ones.](docs/images/web-console.webp)
 
 The screenshots show the real interface with sample data.
 
@@ -63,7 +63,7 @@ Open [the demo](http://127.0.0.1:4199), simulate a failed request, then open the
 | Collect feedback and runtime errors | [Set up an inbox and widget](docs/getting-started.md) · [Appearance](docs/widget-theming.md) |
 | Let your coding agent read and answer feedback | [CLI and MCP](docs/getting-started.md#inspect-a-report) · [API reference](docs/api-reference.md) |
 | Run a coding agent in a separate Git worktree | [Workers, hooks and permissions](docs/hooks-and-runners.md) · [Automatic checks](docs/auto-check.md) · [Automatic recovery](docs/auto-recovery.md) · [Split a work order](docs/split-merge-design.md) |
-| Watch the pipeline and resume stopped orders in a browser | [Web console](integrations/web-console/README.md) at `http://127.0.0.1:4195/console/` |
+| Answer questions, follow orders and keep ideas in a browser | [Web console](integrations/web-console/README.md) at `http://127.0.0.1:4195/console/` |
 | Ask an agent to set up Shipbox | [Task-specific skills](skills/README.md) |
 
 The optional daemon starts in notification mode. Automatic bug fixes and shipping are off. An assistant finding waits for review before it enters the normal queue. A closed order can mean an answer, a merge or a deployment. [How delivery receipts work](docs/architecture.md#what-a-result-means).

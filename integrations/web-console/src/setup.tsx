@@ -116,7 +116,7 @@ function Code(props: { project: SetupState['projects'][number]; local: boolean }
   return (
     <>
       <CopyLine text={props.project.code ?? ''} label={tr`复制网页代码`} said={tr`已复制网页代码`} say={c.say} />
-      <Show when={props.project.needsSignature}><p class="wait">{tr`此项目要求提交人签名，还需由网站后端提供签名`}</p></Show>
+      <Show when={props.project.needsSignature}><p class="wait">{tr`此项目要求客户签名，还需由网站后端提供签名`}</p></Show>
       <p class="typing" role="status"><i class="spin" />{props.local ? tr`在本机打开网页并提交一条反馈，等待接收` : tr`打开网页并提交一条反馈，等待接收`}</p>
     </>
   )

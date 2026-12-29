@@ -1,5 +1,8 @@
 import type { DeliverySnapshot, ResolutionKind } from './types';
 
+/** The error of an order whose run a person stopped. */
+export const CANCELLED_ERROR_TEXT = '已手动中止运行';
+
 const labels: Record<ResolutionKind, string> = {
   deployed: '已上线',
   merged_only: '已合入未部署',

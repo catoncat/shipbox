@@ -1,3 +1,4 @@
+import { CANCELLED_ERROR_TEXT } from './resolution';
 import type { WorkerLiveProgress, WorkOrderRecord } from './types';
 
 export interface AcpWorkerRunResult {
@@ -10,8 +11,6 @@ export interface AcpWorkerRunResult {
 export interface CancelWorkOrderResult {
   readonly cancelled: boolean; readonly workOrder: WorkOrderRecord | null; readonly message: string;
 }
-
-export const CANCELLED_ERROR_TEXT = '已手动中止运行';
 
 export class WorkOrderCancelledError extends Error {
   constructor() { super(CANCELLED_ERROR_TEXT); this.name = 'WorkOrderCancelledError'; }

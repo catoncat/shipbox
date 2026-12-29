@@ -424,7 +424,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const liveProgress = deps.getWorkerProgress ? deps.getWorkerProgress(wo.id) : deps.listWorkerProgress?.()[wo.id] ?? null;
     const { metrics, rounds } = computeSingleWorkOrderHistory(deps.store, wo, matchedCloud);
     const available = workOrderActions(actionContext(), wo);
-    const baseUrl = localBaseUrl();
+    const baseUrl = localBaseUrl(), events = deps.store.listWorkOrderEvents(wo.id);
     const feedbackShots = buildDetailShots(baseUrl, primaryThread, threads[0] ?? null);
     const proofShots = buildProofShots(baseUrl, wo);
     const withState = (o: WorkOrderRecord) => ({ ...o, issue: workOrderIssue(o), takeover: workOrderTakeover(o), recovery: recoveryOf(o) });
@@ -432,10 +432,11 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({
       ok: true, workOrder: serializeWorkOrder(
         wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deps.store.deliveries.list(wo.id), available, recoveryOf(wo), deps.homeDir,
-        deps.store.listWorkOrderEvents(wo.id).some(e => e.kind === 'check_completed'),
+        events.some(e => e.kind === 'check_completed'),
       ),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),
+      questions: events.flatMap(e => e.kind === 'owner_asked' && e.summary ? [{ body: e.summary, createdAt: e.createdAt }] : []),
       discussions: deps.store.discussions.list(wo.id),
       pendingDiscussion: deps.getPendingDiscussion?.(wo.id) ?? null,
       primaryThread, linkedThreads,

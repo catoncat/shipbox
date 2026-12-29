@@ -30,15 +30,6 @@ export function isSplitParent(store: DaemonStoreApi, wo: WorkOrderRecord, childr
   return wo.status === 'coordinating' || !!wo.splitPlan?.appliedKey || (children ?? store.listChildWorkOrders(wo.id)).length > 0;
 }
 
-export function deferBlocker(store: DaemonStoreApi, wo: WorkOrderRecord, workerActive: boolean): Blocker<'worker_active' | 'split_parent'> | null {
-  if (workerActive) return { code: 'worker_active', message: '该工单正在后台执行，请先中止后再搁置' };
-  // A routing-only plan creates no children and can still be deferred.
-  if (wo.status === 'coordinating' || store.listChildWorkOrders(wo.id).length > 0) {
-    return { code: 'split_parent', message: '拆分工单不能直接搁置，请先等待子单完成或回滚拆分' };
-  }
-  return null;
-}
-
 export function openSplitChildren(store: DaemonStoreApi, wo: WorkOrderRecord) {
   return store.listChildWorkOrders(wo.id).filter(child => !isTerminalWorkOrderStatus(child.status));
 }

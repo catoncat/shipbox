@@ -61,7 +61,7 @@ Each row is something recovery could make worse, and the rule that prevents it.
 | **Arguing a real finding away** | The worker may dispute a finding once per commit. The reviewer decides again from the code. An unfinished review never counts as a pass |
 | **Repeating work outside the repository** | Every automatic run is told to check what earlier runs already did. A rebuild also lists how they ended |
 | **Disturbing the reporter** | Automatic runs do not touch the feedback status or post messages when they start. Results are sent as before |
-| **Fighting the operator** | Cancel, defer, close, take over and move to requirements all end the chain. Nothing starts while the daemon drains or stops |
+| **Fighting the operator** | Cancel, close, take over and move to requirements all end the chain. Nothing starts while the daemon drains or stops |
 | **Hiding a weak pipeline behind retries** | Automatic runs appear in the order history with their cause and cost |
 
 Self-heal changes the program that runs everything else, so it has its own switch, `selfHeal.autoRepair`, off by default. It works only when the daemon runs from a source checkout, because an installed release has no source to change. Without it, self-heal keeps investigating without changing anything.

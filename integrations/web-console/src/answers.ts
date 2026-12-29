@@ -1,0 +1,62 @@
+// 工单等你时，可以直接点的答案。首页、详情和右键菜单用同一份，能不能做由守护进程决定。
+import type { WorkOrderAction } from '@shipbox/daemon/client'
+import { tr } from './lang'
+import type { Fault, Order } from './types'
+import { accept, verbs, type Verb } from './words'
+
+export type Answer = { name: string; main?: boolean } & (
+  | { act: Verb; text?: string }
+  /** 同一个原因停下的一起恢复。 */
+  | { resume: Fault }
+  /** 到流程页改这一环的设置。 */
+  | { node: string; apps: string[] }
+)
+
+/** 恢复只对一部分工单有用时，剩下的要单独处理。 */
+export const resumable = (f: Fault) => f.orders.length - f.apart.length
+
+export function faultAnswers(f: Fault): Answer[] {
+  if (f.state === 'trying' || f.state === 'resuming') return []
+  const n = resumable(f)
+  return [
+    ...(n ? [{ name: f.state === 'waiting' ? tr`现在重试` : tr`重试`, main: f.state === 'stopped', resume: f }] : []),
+    ...(f.fix ? [{ name: f.fix.name, main: !n, node: f.fix.node, apps: f.apps }] : []),
+  ]
+}
+
+export function answersOf(o: Order, fault?: Fault): Answer[] {
+  const can = (act: Verb) => o.can.includes(act)
+  const pick = (act: Verb, name: string = verbs[act].name, more: { main?: boolean; text?: string } = {}): Answer[] => can(act) ? [{ name, act, ...more }] : []
+  if (o.idea) return []
+  if (fault && !fault.apart.some((a) => a.id === o.id)) return faultAnswers(fault)
+  if (o.state === 'done') return o.resolution === 'merged_only' ? pick('ship', undefined, { main: true }) : []
+  if (o.state === 'customer') return pick('run', tr`不等了，直接做`)
+  if (o.state !== 'you') return []
+  if (o.hand) return [...pick('handback', undefined, { main: true }), ...(o.hand.terminal ? [] : pick('takeover', o.hand.ended ? tr`重新打开窗口` : tr`切换到窗口`))]
+  if (o.trouble) return [...pick('run', tr`重试`, { main: true }), ...(fault?.fix ? [{ name: fault.fix.name, node: fault.fix.node, apps: fault.apps }] : [])]
+  if (o.gate === 'merge') return [...pick('ship', undefined, { main: true }), ...setting(o)]
+  if (o.gate && o.gate !== 'owner') return [...pick('run', undefined, { main: true }), ...setting(o)]
+  if (o.quickReplies?.length && can('note')) return o.quickReplies.map((text, i) => ({ name: text, act: 'note', text, main: i === 0 }))
+  if (o.advised) return pick('note', accept, { main: true, text: accept })
+  return [...pick('split', undefined, { main: true }), ...(can('split') ? [] : pick('run', undefined, { main: true }))]
+}
+const setting = (o: Order): Answer[] => [{ name: tr`改成自动`, node: o.gate!, apps: [o.app] }]
+
+/** 按钮上写什么。想法还没开工，关掉就是不要了。 */
+export const nameOf = (o: Order, name: Verb) => (o.idea && name === 'drop' ? tr`不要了` : verbs[name].name)
+
+/** 不常用的操作。返工、重试、继续都是发一句话，不在这里。 */
+export type Item = Verb | 'end'
+export function menuOf(o: Order): Item[] {
+  const can = (act: WorkOrderAction) => o.can.includes(act)
+  if (o.idea) return can('drop') ? ['drop'] : []
+  if (o.state === 'done') return []
+  return [
+    ...(can('cancel') ? ['cancel' as const] : []),
+    ...(can('takeover') && !o.hand ? ['takeover' as const] : []),
+    ...(can('unsplit') ? ['unsplit' as const] : []),
+    // 正在处理的要先停下，按下去时一起做。
+    ...(can('to_requirement') || (can('cancel') && !o.parent && !o.split) ? ['to_requirement' as const] : []),
+    ...(can('close') || can('drop') ? ['end' as const] : []),
+  ]
+}

@@ -26,7 +26,7 @@ const SELECT_WORK_ORDERS = `SELECT id, app_id AS appId, title, status, track, ki
   resolution_kind AS resolutionKind, execution_epoch AS executionEpoch, active_run_id AS activeRunId,
   parent_id AS parentId, child_seq AS childSeq, split_mode AS splitMode, split_plan_json AS splitPlan,
   split_dedupe_key AS splitDedupeKey, scope_paths_json AS scopePaths,
-  pending_question_json AS pendingQuestion, outbound_draft AS outboundDraft, coordination_reason AS coordinationReason, defer_reason AS deferReason, next_step_json AS nextStep,
+  pending_question_json AS pendingQuestion, outbound_draft AS outboundDraft, coordination_reason AS coordinationReason, next_step_json AS nextStep,
   injected_skills_json AS skills, proof_json AS proof, created_at AS createdAt, updated_at AS updatedAt,
   (SELECT json_group_array(thread_id) FROM (
     SELECT thread_id FROM work_order_threads WHERE work_order_id = wo.id ORDER BY rowid
@@ -257,7 +257,7 @@ export class DaemonStore {
         scope_paths_json: order.scopePaths === undefined ? undefined : order.scopePaths == null ? null : JSON.stringify(order.scopePaths),
         next_step_json: order.nextStep === undefined ? undefined : order.nextStep && JSON.stringify(order.nextStep),
         pending_question_json: order.pendingQuestion === undefined ? undefined : order.pendingQuestion == null ? null : JSON.stringify(order.pendingQuestion),
-        outbound_draft: order.outboundDraft, coordination_reason: order.coordinationReason, defer_reason: order.deferReason,
+        outbound_draft: order.outboundDraft, coordination_reason: order.coordinationReason,
         updated_at: order.updatedAt ?? now,
       });
       for (const tid of order.threadIds ?? []) {
@@ -392,7 +392,7 @@ export class DaemonStore {
   listOpenWorkOrders(appId?: string): WorkOrderRecord[] {
     const trimmed = appId?.trim();
     const sql = `${SELECT_WORK_ORDERS} WHERE ${trimmed ? 'app_id = ? AND' : ''}
-      status NOT IN ('shipped', 'dropped', 'collected', 'deferred') ORDER BY updated_at DESC, id ASC`;
+      status NOT IN ('shipped', 'dropped', 'collected') ORDER BY updated_at DESC, id ASC`;
     return this.db.query<WorkOrderRow, string[]>(sql).all(...(trimmed ? [trimmed] : [])).map(readOrder);
   }
 

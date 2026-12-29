@@ -199,10 +199,10 @@ export class DaemonReconciler {
             : null;
           const verified = closed === 'shipped' ? await verify(wo, commit, true) : undefined;
           if (!sameExecution(wo, store.getWorkOrder(wo.id))) continue;
-          applyReportedStatus(store, wo, closed, 'cloud_resolved', undefined, undefined, verified);
+          applyReportedStatus(store, wo, closed, 'cloud_resolved', undefined, verified);
         } else {
           if (this.opts.isWorkerActive?.(wo.id)) continue;
-          if (wo.manualControl || wo.activeRunId || wo.status === 'deferred') continue;
+          if (wo.manualControl || wo.activeRunId) continue;
           if (primary?.kind === 'requirement' && !isClosedFeedbackStatus(primary.status)) {
             if (isSplitParent(store, wo, children) || (wo.kind === 'requirement' && wo.status === 'collected')) continue;
             transitionWorkOrder(store, {
@@ -303,7 +303,7 @@ export class DaemonReconciler {
         const current = store.getWorkOrder(wo.id);
         if (!sameExecution(wo, current) || !canUpgradeResolution(current.resolutionKind, verified.resolutionKind)) continue;
         applyReportedStatus(store, current, 'shipped', current.resolutionKind === 'manual_closed' ? 'manual_closed' : 'cloud_resolved',
-          undefined, undefined, { resolutionKind: verified.resolutionKind, commitSha: verified.commitSha, verifyClosure: true });
+          undefined, { resolutionKind: verified.resolutionKind, commitSha: verified.commitSha, verifyClosure: true });
         upgraded++;
       } catch (error) {
         logger?.warn('Skipped one closure verification upgrade', { workOrderId: wo.id, error: errMsg(error) });

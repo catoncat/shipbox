@@ -28,7 +28,7 @@ export function intakeEnabled(p: ResolvedDaemonPolicy, timeout = false) {
 export function eligibleIntake(feedback: FeedbackDetail | null | undefined, existing: WorkOrderRecord | null, asked = false) {
   if (!feedback || !['user','delegated'].includes(feedback.source ?? '') || isClosedFeedbackStatus(feedback.status)
     || existing?.activeRunId || existing?.manualControl || existing?.parentId || existing?.splitPlan
-    || (existing && existing.threadIds.length > 1) || existing?.status === 'deferred') return false;
+    || (existing && existing.threadIds.length > 1)) return false;
   return asked || feedback.messages?.findLast(m => m.role !== 'system')?.role === 'reporter';
 }
 

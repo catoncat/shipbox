@@ -15,7 +15,7 @@ import { reopenForAnswer } from './requirement-handoff';
 import { parseSplitProposal, SplitError } from './work-order-split';
 import { actionBlocker, drainBlocker, type ActionContext } from './work-order-eligibility';
 import type { WorkOrderAction } from './client';
-import { isSplitParent } from './work-order-split-schedule';
+import { closedParentBlocker, isSplitParent } from './work-order-split-schedule';
 import { isHandoffRef } from './handoff-window';
 import { enqueueCloudSync, flushCloudOutbox } from './cloud-outbox';
 import { mergeWorkOrders } from './work-order-merge';
@@ -75,7 +75,7 @@ export function registerWorkOrderActions(
 
   const changeKind = (wo: WorkOrderRecord, kind: 'feedback' | 'requirement', status: WorkOrderStatus) => changeAndSync(
     () => transitionWorkOrder(store, {
-      id: wo.id, appId: wo.appId, title: wo.title, kind, status, workerError: null, deferReason: null,
+      id: wo.id, appId: wo.appId, title: wo.title, kind, status, workerError: null,
       track: kind === 'requirement' ? 'C' : wo.track === 'C' ? 'B' : wo.track,
     }, { expectedEpoch: wo.executionEpoch, reopen: isTerminalWorkOrderStatus(wo.status) }),
     kind === 'requirement' ? { kind, status: 'open' } : { kind },
@@ -400,11 +400,11 @@ export function registerWorkOrderActions(
       throw new HttpApiError(400, 'invalid_cloud_status', '本地和云端的处理结果不一致。');
     }
     if (status !== wo.status) {
-      assertAllowed(wo, status === 'shipped' ? 'close' : status === 'dropped' ? 'drop' : status === 'deferred' ? 'defer' : 'wake');
+      if (status === 'shipped' || status === 'dropped') assertAllowed(wo, status === 'shipped' ? 'close' : 'drop');
+      else assertUnblocked(closedParentBlocker(store, wo));
     }
     const resolutionNote = optString(payload.resolutionNote, 'resolutionNote');
     const resolvedCommit = optString(payload.resolvedCommit, 'resolvedCommit') ?? optString(payload.commit, 'commit');
-    const deferReason = optString(payload.reason, 'reason') ?? optString(payload.deferReason, 'deferReason');
     const verified = status === 'shipped' && resolvedCommit
       ? await verifyExternalCommitResolution({
           repoRoot: deps.resolveRepoRoot?.(wo.appId) ?? null,
@@ -420,11 +420,9 @@ export function registerWorkOrderActions(
           ...(resolvedCommit ? { resolvedCommit: verified?.commitSha ?? resolvedCommit } : {}),
           ...(isTerminalWorkOrderStatus(wo.status) && status !== wo.status ? { reopen: true } : {}),
         }
-      : status === 'deferred' && deferReason
-        ? { progressNote: reporterNote('shelved', { reason: deferReason }) }
-        : undefined;
+      : undefined;
     const workOrder = await changeAndSync(
-      () => applyReportedStatus(store, wo, status, 'manual_closed', resolutionNote, deferReason, verified
+      () => applyReportedStatus(store, wo, status, 'manual_closed', resolutionNote, verified
         ? { resolutionKind: verified.resolutionKind, commitSha: verified.commitSha, verifyClosure: wo.status === 'shipped' }
         : undefined),
       cloudPatch,

@@ -2,7 +2,8 @@
 // Keep this module and its imports free of Node APIs so a browser bundle can use it.
 export { isAgentRunnerKind, isModelCompatibleWithRunner, isPiModel } from './runner-models';
 export { readRequirementBrief } from './requirement-brief';
-export { resolutionLabel } from './resolution';
+export { CONSOLE_APP_ID, OWNER_REPLY_AUTHOR } from './inbox-client';
+export { CANCELLED_ERROR_TEXT, resolutionLabel } from './resolution';
 export { extractConciseResolution } from './work-order-overview';
 export type { ErrorFamily } from './error-families';
 export type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite } from './http-api';
@@ -19,7 +20,7 @@ export type {
 
 export type WorkOrderAction =
   | 'triage' | 'check' | 'run' | 'handback' | 'cancel' | 'takeover' | 'follow_up' | 'ship' | 'reply' | 'note' | 'discuss' | 'close' | 'drop'
-  | 'defer' | 'wake' | 'to_requirement' | 'to_feedback' | 'develop' | 'digest' | 'research'
+  | 'to_requirement' | 'to_feedback' | 'develop' | 'digest' | 'research'
   /** Create the orders of the plan in `splitPlan`, or remove them again while none has started. */
   | 'split' | 'unsplit';
 

@@ -20,7 +20,7 @@ test('merges multiple eligible work orders into primary, transfers threads and n
     triageSummary: '补充摘要 1',
     acceptance: '验收 1',
   });
-  const src2 = store.seed('wo_src2', 'deferred', {
+  const src2 = store.seed('wo_src2', 'needs_info', {
     appId: 'app-a',
     title: '筛选后记住排序',
     primaryThreadId: 'fb_s2',

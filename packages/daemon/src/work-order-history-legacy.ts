@@ -65,7 +65,6 @@ function currentOutcome({ status, workerError }: WorkOrderRecord): WorkOrderRoun
     if (workerError) return failure(workerError);
     return status === 'needs_human' ? 'open' : 'ready_review';
   }
-  if (status === 'deferred') return 'deferred';
   if (status === 'collected') return 'open';
   if (status === 'in_progress' || status === 'coordinating' || status === 'verifying' || status === 'triaging') return 'running';
   return status;
@@ -86,7 +85,7 @@ export function legacyRounds(input: BuildWorkOrderHistoryInput, reportedAt: stri
   const history = signals(input, firstRun);
   if (firstRun && !history.some(s => ['failed', 'shipped', 'needs_info', 'ready_review', 'dropped'].includes(s.kind))) return [];
   const hasResearch = (input.events ?? []).some(e => e.kind === 'research_completed');
-  if (!firstRun && hasResearch && wo.status !== 'deferred' && !wo.workerError
+  if (!firstRun && hasResearch && !wo.workerError
     && !history.some(s => ['start', 'rex', 'failed', 'shipped', 'needs_info', 'ready_review', 'dropped'].includes(s.kind))) {
     return [];
   }
@@ -198,7 +197,6 @@ export function legacyRounds(input: BuildWorkOrderHistoryInput, reportedAt: stri
     r.resultNote ??= clipHistoryText(input.cloudResolutionNote?.replace(/^已上线[:：]\s*/, ''), 240)
       ?? extractConciseResolution(wo.workerSummary);
   } else if (outcome === 'needs_info' || outcome === 'dropped') r.resultNote ??= clipHistoryText(wo.triageReason);
-  else if (outcome === 'deferred') r.resultNote ??= clipHistoryText(wo.deferReason, 240);
   else if (outcome === 'ready_review') r.resultNote ??= extractConciseResolution(wo.workerSummary);
   else if (wo.workerError) r.error ??= clipHistoryText(wo.workerError);
   r.model ??= wo.workerModel ?? wo.triageModel;

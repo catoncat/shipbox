@@ -206,7 +206,7 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
   const add = (id: string, status: 'needs_human' | 'ready_review' | 'in_progress' | 'collected') => store.upsertWorkOrder({
     id, appId: 'demo', title: id, status, track: 'B', worktreePath: '/tmp/' + id, ...(status === 'collected' && { kind: 'requirement' as const }),
   });
-  for (const id of ['wo_defer', 'wo_close', 'wo_note']) add(id, 'needs_human');
+  for (const id of ['wo_kind', 'wo_close', 'wo_note']) add(id, 'needs_human');
   add('wo_ship', 'ready_review');
   add('wo_busy', 'in_progress');
   add('wo_digest', 'collected');
@@ -253,7 +253,7 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
       ['order_act', { id: 'wo_busy', action: 'ship' }],
       ['order_act', { id: 'wo_digest', action: 'digest' }],
       ['order_act', { id: 'wo_note', action: 'shipp' }],
-      ['order_act', { id: 'wo_note', action: 'defer', text: '下周再说' }],
+      ['order_act', { id: 'wo_note', action: 'drop', text: '下周再说' }],
     );
     expect(list).toMatchObject({ total: 1, items: [{ id: 'wo_ship', availableActions: expect.arrayContaining(['ship', 'close']) }] });
     expect(ship).toMatchObject({ ok: true, message: 'Shipped' });
@@ -266,7 +266,7 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
     expect(typo.error).toContain('Expected one of');
     // Text that an action cannot carry is refused, not dropped.
     expect(stray.error).toContain('takes no text');
-    expect(store.getWorkOrder('wo_note')!.status).not.toBe('deferred');
+    expect(store.getWorkOrder('wo_note')!.status).toBe('needs_human');
 
     const part = (key: string, more = {}) => ({
       localKey: key, action: 'spawn_ticket', title: 'Part ' + key, acceptance: key + ' works', scopePaths: ['src/' + key], mergeRejectionReason: 'ships alone', ...more,
@@ -292,8 +292,8 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
     expect(global).toMatchObject({ resolved: { dispatch: { autoRecover: false } }, stored: { httpPort: srv.port } });
     expect(reviewed).toEqual(['fb_1 confirm']);
 
-    expect(await ctx.json(['daemon', 'do', 'wo_defer', 'defer'])).toMatchObject({ ok: true, order: { status: 'deferred' } });
-    expect((await ctx.run(['daemon', 'do', 'wo_defer'])).stdout).toContain('+ wake');
+    expect(await ctx.json(['daemon', 'do', 'wo_kind', 'to_requirement'])).toMatchObject({ ok: true, order: { status: 'collected' } });
+    expect((await ctx.run(['daemon', 'do', 'wo_kind'])).stdout).toContain('+ develop');
     expect((await ctx.run(['daemon', 'do', 'wo_busy', 'ship'], { code: 1 })).stderr).toContain('work_order_active');
   } finally {
     srv.close();

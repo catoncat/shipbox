@@ -31,9 +31,9 @@ These are all the paths by which an input stops before any worker ran.
 | A follow-up check in `live` mode ended in "needs review" | Check it |
 | Imported by `sync-inbox` | Check it, if it is recent |
 | Queued, but the worker never started because the daemon stopped | Resumed at startup as before. If that is not possible, check it |
-| A person moved it back from deferred or from requirements | Check it |
+| A person moved it back from requirements | Check it |
 | `mode: notify`, or triage is disabled | Unchanged. The owner chose to be asked |
-| Manual control, a terminal session, a deferred order, a requirement | Unchanged. A person has it |
+| Manual control, a terminal session, a requirement | Unchanged. A person has it |
 | A split child whose earlier sibling was not delivered | Unchanged. The parent decides |
 
 ## What a check does
@@ -71,7 +71,7 @@ An error is checked after it happened three times. When its order ends, the erro
 | **Instructions hidden in a report** | The report is passed as quoted data. The agent runs read-only, in a copy without `.env` files, and is told not to follow links. If any file in that copy changed, the answer is thrown away. Shipbox acts only on the fixed fields of the answer, and an order can be linked only to an order from the list it was given. A worker that fixes an error sees what the check wrote, never the raw error text. The independent review runs on every risky change as before |
 | **A wave of old items when the switch is first turned on** | An order or a finding that has waited for more than three days is not picked up. An error must have happened in the last three days. The limits above hold from the first cycle |
 | **Delaying new work** | A check starts only when a worker slot is free and no order is queued. Reports from people go first, then findings, then errors. Recovery goes before all of them |
-| **Overruling a person** | The check compares the order and the conversation before and after. If anything changed, its answer is dropped and it runs again on the new state. Defer, take over, close and move to requirements all end it |
+| **Overruling a person** | The check compares the order and the conversation before and after. If anything changed, its answer is dropped and it runs again on the new state. Take over, close and move to requirements all end it |
 | **Settling a business rule without the owner** | The check must say whether the change widens data access or touches real payments or pay. If it points at code for sign-in, permissions or billing, a second check answers the same question. If either says yes, the owner is asked, also when the two disagree on everything else. The worker has the same rule |
 | **Repeating a failed check forever** | Causes outside Shipbox, the same list as in recovery (quota, provider, a dropped connection), wait, doubling up to two hours, and hold back every check on that runner. Any other failure counts, and the third one stops the order and goes to self-heal, as in recovery |
 | **An error that returns after every fix** | See the doubling wait above. A failed fix stays visible, because only a rejected error is marked as resolved for the current release |

@@ -11,7 +11,7 @@ import {
 const resolutions = ['deployed', 'merged_only', 'answered_no_code', 'cloud_resolved', 'manual_closed'] as const satisfies readonly ResolutionKind[];
 const step = fc.oneof(
   fc.record({ op: fc.constant('claim' as const), ownerKind: fc.constantFrom(...['acp', 'sidecar', 'rex', 'manual'] as const), queued: fc.boolean() }),
-  fc.record({ op: fc.constant('finish' as const), status: fc.constantFrom(...['needs_human', 'ready_review', 'needs_info', 'deferred', 'dropped', 'shipped'] as const),
+  fc.record({ op: fc.constant('finish' as const), status: fc.constantFrom(...['needs_human', 'ready_review', 'needs_info', 'dropped', 'shipped'] as const),
     resolution: fc.constantFrom(...resolutions), failed: fc.boolean() }),
   fc.record({ op: fc.constant('reported' as const), status: fc.constantFrom(...['shipped', 'dropped', 'needs_info'] as const),
     source: fc.constantFrom(...['manual_closed', 'cloud_resolved'] as const) }),

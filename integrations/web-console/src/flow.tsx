@@ -1,10 +1,8 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
-import { leadContextMenu } from './context-actions'
-import { bindContextMenu } from './context-menu'
-import { going, since, useConsole } from './state'
-import { sourceIcon } from './words'
+import { Leads } from './leads'
+import { Beads, Rows } from './rows'
 import { Board } from './shell'
-import { Beads, Table } from './table'
+import { useConsole } from './state'
 import type { Flip, Num, Pick, Rules, Text } from './types'
 import { Icon, Menu, Switch } from './ui'
 import { agents } from './words'
@@ -18,18 +16,18 @@ type Field =
 interface Node { id: string; name: string; icon: string; stage?: number; small?: boolean; about: string; line: (r: Rules) => string; off?: (r: Rules) => boolean; fields: Field[]; fix: [string, string][] }
 
 const nameOf = (r: Rules, model: string) => r.models.find((m) => m.id === model)?.name ?? model
-const languages = { auto: tr`跟随提交人`, zh: '中文', en: 'English' }
+const languages = { auto: tr`跟随客户`, zh: '中文', en: 'English' }
 const nodes: Node[] = [
   { id: 'in', name: tr`接收`, icon: 'inbox', stage: 0, about: tr`接收反馈，合并重复内容`, line: () => tr`自动合并重复反馈`,
     fields: [{ kind: 'flip', key: 'append', name: tr`沿用已有会话`, on: tr`相同问题的新反馈发送到已打开的会话`, off: tr`每条反馈单独分诊` }], fix: [[tr`收件箱断开`, tr`重新连接后继续接收`]] },
   { id: 'check', name: tr`核实`, icon: 'search', stage: 1, about: tr`对照代码核实报错和线索`, line: (r) => (r.checking ? tr`自动核实#流程图` : r.on.autoCheck ? tr`需开启自动分诊` : tr`手动核实`), off: (r) => !r.checking,
-    fields: [{ kind: 'flip', key: 'autoCheck', name: tr`自动核实`, on: tr`属实则开发，不属实则关闭，涉及权限或金额则由负责人决定`, off: tr`手动核实` }],
-    fix: [[tr`核实失败 3 次`, tr`停止，等待处理`], [tr`额度不足或网络异常`, tr`稍后重试，不计次数`], [tr`不属实但缺少代码依据`, tr`由 AI 复现后处理`]] },
+    fields: [{ kind: 'flip', key: 'autoCheck', name: tr`自动核实`, on: tr`属实则开发，不属实则关闭，涉及权限或金额时问你`, off: tr`手动核实` }],
+    fix: [[tr`核实失败 3 次`, tr`停下等你`], [tr`额度不足或网络异常`, tr`稍后重试，不计次数`], [tr`不属实但缺少代码依据`, tr`由 AI 复现后处理`]] },
   { id: 'judge', name: tr`分诊`, icon: 'bulb', stage: 2, about: tr`确定处理方式和验收标准`, line: (r) => (r.on.judge ? nameOf(r, r.pick.triage) : tr`手动分诊`), off: (r) => !r.on.judge,
     fields: [
       { kind: 'flip', key: 'judge', name: tr`自动分诊`, on: tr`收到反馈后自动分诊`, off: tr`仅通知，不调用模型` },
       { kind: 'pick', key: 'triage', name: tr`分诊模型` },
-      { kind: 'pick', key: 'language', name: tr`AI 说明的语言`, note: tr`标题、原因和问题，回复提交人时始终用对方的语言` },
+      { kind: 'pick', key: 'language', name: tr`AI 说明的语言`, note: tr`标题、原因和问题，回复客户时始终用对方的语言` },
       { kind: 'flip', key: 'answer', name: tr`自动回复`, on: tr`自动解答用法、追问缺失信息`, off: tr`手动回复` },
       { kind: 'flip', key: 'noise', name: tr`自动关闭无效反馈`, on: tr`自动关闭误触和测试反馈`, off: tr`手动关闭` },
       { kind: 'flip', key: 'shots', name: tr`识别截图`, on: tr`分诊时识别截图`, off: tr`仅使用文字` },
@@ -43,33 +41,33 @@ const nodes: Node[] = [
       { kind: 'pick', key: 'light', name: tr`简单工单模型`, none: tr`默认` }, { kind: 'pick', key: 'heavy', name: tr`复杂工单模型`, none: tr`默认` },
       { kind: 'num', key: 'workers', name: tr`并行工单数`, unit: tr`个`, min: 1, max: 10 }, { kind: 'num', key: 'timeout', name: tr`单轮时限`, unit: tr`分钟`, min: 5, max: 120, step: 5 },
       { kind: 'text', key: 'setup', name: tr`依赖安装命令`, note: tr`开发前执行`, hint: tr`例如 bun install` }],
-    fix: [[tr`额度不足`, tr`等待后重试 1 个工单，成功后恢复其余`], [tr`模型响应中断`, tr`稍后从中断处继续`], [tr`依赖安装失败`, tr`网络问题自动重试，其余停止并提示`], [tr`多次失败`, tr`基于最新主分支重做，使用复杂工单模型`]] },
+    fix: [[tr`模型额度不足`, tr`等待后重试 1 个工单，成功后恢复其余`], [tr`模型响应中断`, tr`稍后从中断处继续`], [tr`依赖安装失败`, tr`网络问题自动重试，其余停下等你`], [tr`多次失败`, tr`基于最新主分支重做，使用复杂工单模型`]] },
   { id: 'test', name: tr`检查`, icon: 'check', stage: 4, about: tr`执行项目检查和 AI 复查`, line: (r) => (!r.text.verify ? tr`未设置检查命令` : r.on.review ? tr`检查和 AI 复查` : tr`仅检查`),
     fields: [
       { kind: 'text', key: 'generate', name: tr`构建命令`, note: tr`检查前同步主分支，再更新构建文件`, hint: tr`例如 bun run build` },
       { kind: 'text', key: 'verify', name: tr`检查命令`, note: tr`通过后才能合并`, hint: tr`例如 bun run check`, must: true },
       { kind: 'flip', key: 'review', name: tr`AI 复查`, on: tr`改动涉及权限、数据库或依赖时复查`, off: tr`仅执行检查命令` }, { kind: 'pick', key: 'review', name: tr`复查模型` }],
-    fix: [[tr`复查未通过`, tr`在原会话中修改后重新检查`], [tr`复查未完成`, tr`自动重试，最多 3 次`]] },
+    fix: [[tr`AI 复查没通过`, tr`在原会话中修改后重新检查`], [tr`AI 复查没完成`, tr`自动重试，最多 3 次`]] },
   { id: 'merge', name: tr`合并`, icon: 'merge', stage: 5, about: tr`合并到主分支`, line: (r) => (r.on.autoShip ? tr`自动合并` : tr`手动上线`), off: (r) => !r.on.autoShip,
-    fields: [{ kind: 'flip', key: 'autoShip', name: tr`自动合并和上线`, on: tr`检查通过后自动合并和上线`, off: tr`手动上线` }], fix: [[tr`代码合并冲突`, tr`在原会话中解决，失败则基于最新主分支重做`], [tr`主分支检查未通过`, tr`主分支恢复后自动重试`]] },
+    fields: [{ kind: 'flip', key: 'autoShip', name: tr`自动合并和上线`, on: tr`检查通过后自动合并和上线`, off: tr`手动上线` }], fix: [[tr`代码合并冲突`, tr`在原会话中解决，失败则基于最新主分支重做`], [tr`主分支检查没通过`, tr`主分支恢复后自动重试`]] },
   { id: 'ship', name: tr`上线`, icon: 'up', stage: 6, about: tr`部署并确认线上版本`, line: (r) => (r.text.live ? tr`部署后确认版本` : tr`未设置版本查询`),
     fields: [
       { kind: 'text', key: 'ship', name: tr`部署命令`, note: tr`合并后执行，留空则使用项目的 deploy 脚本`, hint: tr`例如 bun run deploy` },
       { kind: 'text', key: 'live', name: tr`版本查询命令`, note: tr`用于确认部署结果`, hint: tr`例如 curl -s https://example.com/version`, must: true }],
-    fix: [[tr`部署失败`, tr`自动重试，仍失败则由 AI 分析日志`], [tr`部署中断`, tr`确认未上线后重新部署，无法确认则停止`]] },
-  { id: 'need', name: tr`需求池`, icon: 'layers', small: true, about: tr`负责人暂不开发的需求`, line: () => tr`由负责人开始`, fields: [], fix: [] },
+    fix: [[tr`部署失败`, tr`自动重试，仍失败则由 AI 分析日志`], [tr`部署中断`, tr`确认未上线后重新部署，无法确认则停下等你`]] },
+  { id: 'need', name: tr`想法#页面`, icon: 'spark', small: true, about: tr`先记着，你说开始才做`, line: () => tr`等你开始`, fields: [], fix: [] },
   { id: 'split', name: tr`拆分`, icon: 'split', small: true, about: tr`将可独立验收的内容拆为子工单，按顺序处理`, line: (r) => (r.on.recover ? tr`自动拆分` : tr`确认后拆分`), off: (r) => !r.on.recover, fields: [], fix: [[tr`前置子工单未完成`, tr`后续子工单等待`]] },
   { id: 'reply', name: tr`回复`, icon: 'message', small: true, about: tr`解答用法，追问缺失信息`, line: (r) => (r.on.answer ? tr`自动回复#流程图` : tr`手动回复`), off: (r) => !r.on.answer, fields: [], fix: [] },
   { id: 'close', name: tr`关闭`, icon: 'ban', small: true, about: tr`关闭误触和测试反馈`, line: (r) => (r.on.noise ? tr`自动关闭` : tr`手动关闭`), off: (r) => !r.on.noise, fields: [], fix: [] },
-  { id: 'tell', name: tr`通知`, icon: 'bell', small: true, about: tr`上线后通知提交人，提交人可重新打开工单`, line: () => tr`通知提交人`, fields: [], fix: [] },
+  { id: 'tell', name: tr`通知`, icon: 'bell', small: true, about: tr`上线后通知客户，客户可重新打开工单`, line: () => tr`通知客户`, fields: [], fix: [] },
   { id: 'heal', name: tr`自动恢复`, icon: 'redo', small: true, about: tr`在次数和费用上限内自动恢复异常工单`, line: (r) => (r.on.recover ? tr`单个工单上限 ${money(r.num.budget)}` : tr`手动恢复`), off: (r) => !r.on.recover,
     fields: [
       { kind: 'flip', key: 'recover', name: tr`自动恢复`, on: tr`自动重试或重做`, off: tr`手动恢复` },
       { kind: 'num', key: 'budget', name: tr`单个工单费用上限`, note: tr`每日总上限为该值的 5 倍`, unit: currency === 'usd' ? 'USD' : tr`元`, min: 5, max: 100, step: currency === 'usd' ? 1 : 5 },
       { kind: 'flip', key: 'heal', name: tr`Shipbox 自检`, on: tr`无法恢复时检查 Shipbox 自身问题`, off: tr`仅显示异常` },
-      { kind: 'flip', key: 'repair', name: tr`自动修复 Shipbox`, on: tr`检查通过后更新并重启，失败则回退`, off: tr`仅分析原因` },
+      { kind: 'flip', key: 'repair', name: tr`自动修复 Shipbox`, on: tr`检查通过后更新并重启，失败则恢复原版本`, off: tr`仅分析原因` },
       { kind: 'num', key: 'launches', name: tr`每小时自检上限`, unit: tr`次`, min: 1, max: 10 }],
-    fix: [[tr`改动已回退或代码被修改`, tr`停止，等待处理`], [tr`上线结果未确认`, tr`不重复部署`]] }
+    fix: [[tr`改动已被撤回或代码被修改`, tr`停下等你`], [tr`不确定有没有上线`, tr`不重复部署`]] }
 ]
 /** 这几项写给所有项目，不能只改一个项目。 */
 const shared: string[] = ['heal', 'repair', 'launches']
@@ -151,8 +149,8 @@ function Chart(props: { rules: Rules }) {
   })
   const map = createMemo(() => plan(width() || 1000, props.rules))
   const place = ([left, top, w, h]: Box) => ({ left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` })
-  const here = (n: Node) => (n.stage === undefined ? [] : c.sorted(c.inApp().filter((o) => going(o) && !o.split && o.stage === n.stage)))
-  const count = (n: Node) => (n.id === 'check' ? c.leads().length : n.id === 'need' ? c.needs().length : n.id === 'reply' ? c.inApp().filter((o) => o.state === 'reply').length : 0)
+  const here = (n: Node) => (n.stage === undefined ? [] : c.sorted(c.orders().filter((o) => o.state !== 'done' && !o.split && o.stage === n.stage)))
+  const count = (n: Node) => (n.id === 'check' ? c.leads().length : n.id === 'need' ? c.ideas().length : n.id === 'reply' ? c.orders().filter((o) => o.state === 'customer').length : 0)
   /** 已停止的异常排在前面。 */
   const fault = (n: Node) => c.faults().filter((f) => n.stage !== undefined && f.stage === n.stage).sort((a, b) => Number(b.state === 'stopped') - Number(a.state === 'stopped'))[0]
   const tone = (n: Node) => { const f = fault(n); return f ? (f.state === 'stopped' ? 'fail' : 'wait') : '' }
@@ -225,34 +223,9 @@ function Row(props: { field: Field; rules: Rules }) {
   )
 }
 
-/** 待核实的线索和报错。可手动创建工单，或关闭不再处理（报错再次出现后会重新显示）。 */
-function Leads() {
-  const c = useConsole()
-  return (
-    <section><h2>{tr`待核实`}<span>{tr`${c.leads().length} 条`}</span></h2>
-      <div class="group"><For each={c.leads()} keyed={(l) => l.kind + l.id}>
-        {(l) => (
-          <div class="line-row lead" ref={(el) => bindContextMenu(el, () => leadContextMenu(c, l()))}>
-            <span class="lead-main">
-              <span class="src" title={tr(l().kind)}><Icon name={sourceIcon[l().kind]} size={15} /></span>
-              <span>
-                <strong>{l().title}</strong>
-                <Show when={l().rawTitle}>{(raw) => <code class="lead-raw">{raw()}</code>}</Show>
-                <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small>
-              </span>
-            </span>
-            <button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button>
-            <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{tr`关闭`}</button>
-          </div>
-        )}
-      </For></div>
-    </section>
-  )
-}
-
 function Inspector(props: { rules: Rules }) {
   const c = useConsole()
-  const list = createMemo(() => c.sorted(c.inApp().filter((o) => { const n = byId(c.node()); return n.id === 'reply' ? o.state === 'reply' : going(o) && !o.split && n.stage === o.stage })))
+  const list = createMemo(() => c.sorted(c.orders().filter((o) => { const n = byId(c.node()); return n.id === 'reply' ? o.state === 'customer' : o.state !== 'done' && !o.split && n.stage === o.stage })))
   return (
     <section class="inspector">
       <Show when={byId(c.node())} keyed>
@@ -264,13 +237,13 @@ function Inspector(props: { rules: Rules }) {
             </header>
             <div class="scroll">
               <p class="prose">{n.about}</p>
-              <Show when={n.id === 'check' && c.leads().length}><Leads /></Show>
-              <Show when={n.id === 'need'}><button type="button" class="primary" onClick={() => c.visit('needs')}>{tr`打开需求池`}</button></Show>
+              <Show when={n.id === 'check' && c.leads().length}><section><h2>{tr`未开单`}<span>{tr`${c.leads().length} 条`}</span></h2><Leads /></section></Show>
+              <Show when={n.id === 'need'}><button type="button" class="primary" onClick={() => c.visit('ideas')}>{tr`打开想法`}</button></Show>
               <div class="halves">
                 <Show when={n.fields.length}><section><h2>{tr`设置`}</h2><div class="group"><For each={n.fields}>{(f) => <Show when={(f.kind !== 'pick' || f.key === 'runner' || props.rules.models.length) && (f.key !== 'repair' || props.rules.selfRepairable)}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
                 <Show when={n.fix.length}><section><h2>{tr`异常处理`}<Show when={!props.rules.on.recover && !['in', 'judge', 'split'].includes(n.id)}><span>{tr`自动恢复未开启`}</span></Show></h2><dl class="group fixes"><For each={n.fix}>{([when, then]) => <div><dt>{when}</dt><dd>{then}</dd></div>}</For></dl></section></Show>
               </div>
-              <Show when={list().length}><section><h2>{tr`当前工单`}<span>{tr`${list().length} 个`}</span></h2><Table orders={list()} /></section></Show>
+              <Show when={list().length}><section><h2>{tr`当前工单`}<span>{tr`${list().length} 个`}</span></h2><Rows orders={list()} named /></section></Show>
             </div>
           </>
         )}

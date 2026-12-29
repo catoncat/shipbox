@@ -3,10 +3,11 @@ import type {
 } from '@shipbox/daemon/client';
 import { compressImageFileForUpload } from '../../../packages/widget/src/image-compress';
 import { MAX_UPLOAD_BYTES } from '../../../packages/widget/src/types-local';
-import { isNeed, toDetail, toFault, toLeads, toLive, toNeed, toNeedDetail, toOrder, type OrderResponse } from './adapt';
+import { toDetail, toFault, toLeads, toLive, toOrder, type OrderResponse } from './adapt';
+import type { MergePlan } from './merge-logic';
 import { readRules, writeRules, type PolicyResponse } from './rules';
-import { refusalOf, resolutionOf, verbs } from './words';
-import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Rules, Snapshot, Stats } from './types';
+import { refusalOf, resolutionOf, states, verbs } from './words';
+import type { Detail, Fault, Lead, Live, Order, Patch, Rules, Snapshot, Stats } from './types';
 import { tr, setRate } from './lang';
 
 /** 连不上 Shipbox，和它拒绝了某个操作是两回事。 */
@@ -44,7 +45,7 @@ const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURICompo
 interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: string[]; overview: InboxOverviewStats }
 interface HealthResponse { needsInbox?: boolean; version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; selfHeal?: { activeSession: { alive: boolean } | null } }
 
-let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
+let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; stopped: Fault[] } | undefined;
 const statsCache = new Map<string, Stats>();
 const rulesCache = new Map<string, Rules>();
 export const cachedStats = (app: string): Stats | undefined => statsCache.get(app);
@@ -55,7 +56,7 @@ export async function snapshot(): Promise<Snapshot> {
   reading.catch(() => {});
   const health = await call<HealthResponse>('/api/health');
   // 没有收件箱时没有工单可读，只有接入页能用。
-  if (health.needsInbox) return { orders: [], needs: [], faults: [], apps: [], configuredApps: [], health: { version: health.version, connected: false, draining: false, healing: false, needsInbox: true } };
+  if (health.needsInbox) return { orders: [], faults: [], apps: [], configuredApps: [], health: { version: health.version, connected: false, draining: false, healing: false, needsInbox: true } };
   const [inbox, faults] = await reading;
   setRate(health.usdToCny);
   statsCache.set('', inbox.overview);
@@ -65,12 +66,11 @@ export async function snapshot(): Promise<Snapshot> {
     const faultOf = new Map(stopped.flatMap(f => f.orders.map(id => [id, f] as const)));
     lastBoard = {
       inbox, faults: faults.items, stopped,
-      orders: inbox.items.filter(i => !isNeed(i)).map(i => toOrder(i, faultOf.get(i.workOrderId))),
-      needs: inbox.items.filter(isNeed).map(toNeed),
+      orders: inbox.items.map(i => toOrder(i, faultOf.get(i.workOrderId))),
     };
   }
   return {
-    orders: lastBoard.orders, needs: lastBoard.needs, faults: lastBoard.stopped, apps: inbox.apps, configuredApps: inbox.configuredApps ?? inbox.apps,
+    orders: lastBoard.orders, faults: lastBoard.stopped, apps: inbox.apps, configuredApps: inbox.configuredApps ?? inbox.apps,
     health: { version: health.version, connected: health.sseConnected, draining: health.draining, healing: !!health.selfHeal?.activeSession?.alive, remoteUrl: health.remoteUrl },
   };
 }
@@ -81,7 +81,6 @@ export const stats = async (app: string): Promise<Stats> => {
   return overview;
 };
 export const detail = async (id: string): Promise<Detail> => toDetail(await call<OrderResponse>(order(id)));
-export const need = async (id: string, title: (id: string) => string | undefined): Promise<NeedDetail> => toNeedDetail(await call<OrderResponse>(order(id)), title);
 export const live = async (id: string): Promise<Live> => toLive(await call<WorkOrderActivityTimeline>(`${order(id)}/activity`));
 
 /** 收件箱没连上时，线索和报错都读不到，当作没有。 */
@@ -97,17 +96,19 @@ export const review = (lead: Lead, decision: 'confirm' | 'dismiss'): Promise<{ w
 
 /** 操作之后工单会变成什么样。界面先按它显示，再用守护进程的结果对齐。 */
 export function effect(name: WorkOrderAction): Partial<Order> | undefined {
-  const at = Date.now(), idle = { fault: undefined, live: false };
+  const at = Date.now(), idle = { fault: undefined, live: false, trouble: false, gate: undefined, hand: undefined, question: undefined, quickReplies: undefined, advised: false };
+  const ai = (now: string) => ({ ...idle, idea: false, state: 'ai' as const, label: states.ai.name, now, at });
+  const done = (label: string) => ({ ...idle, state: 'done' as const, label, now: '', at });
   switch (name) {
     case 'run':
     case 'handback':
-    case 'develop': return { ...idle, state: 'queue', label: tr`排队中`, now: '', at };
-    case 'ship': return { ...idle, state: 'run', label: tr`上线中`, now: '', at };
-    case 'split': return { ...idle, state: 'run', label: tr`子工单处理中`, now: '', at };
-    case 'takeover': return { ...idle, state: 'hand', label: tr`人工处理中`, now: '', at };
-    case 'defer': return { ...idle, state: 'later', label: tr`已搁置`, now: '', at };
-    case 'close': return { ...idle, state: 'done', label: tr`已结单`, now: '', at };
-    case 'drop': return { ...idle, state: 'done', label: tr`已关闭`, now: '', at };
+    case 'develop': return ai(tr`排队中`);
+    case 'ship': return ai(tr`正在上线`);
+    case 'split': return ai(tr`正在拆分`);
+    case 'takeover': return { ...idle, state: 'you', label: states.you.name, now: tr`你正在处理`, hand: { ended: false }, at };
+    case 'to_requirement': return { ...done(tr`想法`), idea: true };
+    case 'close': return done(tr`已解决`);
+    case 'drop': return done(tr`不处理`);
   }
 }
 
@@ -166,8 +167,11 @@ export async function resume(fault: string): Promise<string> {
   return tr`${resumed.length} 个工单已开始恢复${left}`;
 }
 
-export async function mergeOrders(primaryId: string, sourceIds: readonly string[], dispatch = false): Promise<{ mergedIds: string[]; dispatched: boolean }> {
-  return post<{ mergedIds: string[]; dispatched: boolean }>(`${order(primaryId)}/merge`, { sourceIds, dispatch });
+/** 返回合成以后的那一条。选的都是已完成的工单时，先新建一条想法接住它们，你写的话就是它的内容。 */
+export async function combine(plan: MergePlan, text: string, later: boolean): Promise<string> {
+  const id = plan.into?.id ?? await create(plan.app, 'requirement', text || tr`把这几个工单一起改`, []);
+  await post(`${order(id)}/merge`, { sourceIds: plan.from, ...(plan.into && text ? { body: text } : {}), ...(later ? { later } : { dispatch: true }) });
+  return id;
 }
 
 export const rules = async (app: string): Promise<Rules> => {

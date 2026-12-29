@@ -31,7 +31,6 @@ const NOTES = {
   sessionLinked: ['已关联进行中的开发会话跟进处理…', 'Linked to development work already in progress…'],
   orderLinked: ['已关联至进行中的修复工单，正在处理中…', 'Linked to a fix already in progress…'],
   takenOver: ['负责人已接管继续处理…', 'A maintainer has taken over…'],
-  shelved: ['已搁置：{reason}', 'On hold: {reason}'],
   mergedUnconfirmed: ['已合入主分支，尚未确认上线：{title}', 'Merged, release not confirmed yet: {title}'],
   merged: ['修改已合入主分支，尚未部署。', 'The change is merged but not deployed yet.'],
   shippedTitle: ['「{title}」的修改已上线。', 'The change for "{title}" is live.'],

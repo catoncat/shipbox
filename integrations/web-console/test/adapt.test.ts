@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import type { InboxItem, PipelineFault } from '@shipbox/daemon/client';
-import { formatErrorTitle, toDetail, toFault, toLeads, toNeed, toOrder, type OrderResponse } from '../src/adapt';
+import { CANCELLED_ERROR_TEXT, type InboxItem, type PipelineFault } from '@shipbox/daemon/client';
+import { formatErrorTitle, toDetail, toFault, toLeads, toOrder, type OrderResponse } from '../src/adapt';
 
 const item = (more: Partial<InboxItem>) => ({
-  workOrderId: 'wo', title: 't', appId: 'app', status: 'needs_human', stage: 'triage', contributors: [], availableActions: [], metrics: {},
+  workOrderId: 'wo', title: 't', appId: 'app', status: 'needs_human', stage: 'triage', contributors: [], relatedIds: [], availableActions: [], metrics: {},
   updatedAt: '2026-01-01T00:00:00.000Z', triageReason: null, triageRoute: null, ...more,
 }) as unknown as InboxItem;
 
@@ -19,36 +19,54 @@ test('an order that Shipbox checks by itself does not wait for a person', () => 
   const waiting = { triageRoute: 'needs_human', triageReason: 'two rules disagree' } as const;
   const next = (state: 'scheduled' | 'checking' | 'stopped', action: 'check' | 'start' | null, cause: 'unchecked' | 'provider' = 'unchecked') =>
     toOrder(item({ ...waiting, recovery: { state, action, cause, attempt: 0, nextAt: null } }));
-  expect(next('scheduled', 'check')).toMatchObject({ state: 'queue', label: '等待核实', now: '', gate: undefined });
-  expect(next('scheduled', 'check', 'provider')).toMatchObject({ state: 'queue', label: '等待核实', now: '服务异常，将重试核实', gate: undefined });
-  expect(next('checking', 'check')).toMatchObject({ state: 'run', label: '核实中', gate: undefined });
-  expect(next('scheduled', 'start')).toMatchObject({ state: 'queue', label: '排队中', now: '核实通过', gate: undefined });
-  expect(next('stopped', null)).toMatchObject({ state: 'held', gate: 'owner' });
+  for (const [state, action] of [['scheduled', 'check'], ['checking', 'check'], ['scheduled', 'start']] as const) {
+    const order = next(state, action);
+    expect([order.state, order.gate, order.trouble]).toEqual(['ai', undefined, false]);
+  }
+  expect(next('scheduled', 'check', 'provider')).toMatchObject({ state: 'ai', now: '模型服务异常，稍后重新核实' });
+  // A message that the last run did not read starts the next one within seconds.
+  expect(toOrder(item({ triageRoute: 'auto_acp', recovery: { state: 'scheduled', action: 'resume', cause: 'new_note', attempt: 1, nextAt: null } })).state).toBe('ai');
+  expect(next('stopped', null)).toMatchObject({ state: 'you', gate: 'owner', question: 'two rules disagree' });
 });
 
 test('a proposed split waits for a person unless Shipbox applies it by itself', () => {
   const splitPlan: InboxItem['splitPlan'] = { version: 1, items: [{ localKey: 'a', action: 'spawn_ticket', title: 'A' }] };
   const parked = { triageRoute: 'auto_acp', splitPlan } as const;
-  expect(toOrder(item(parked))).toMatchObject({ state: 'held', gate: 'owner', label: '待拆分' });
-  expect(toOrder(item({ ...parked, recovery: { state: 'scheduled', action: 'split', cause: 'split_plan', attempt: 0, nextAt: null } }))).toMatchObject({ state: 'queue' });
-  expect(toOrder(item({ ...parked, splitPlan: { ...splitPlan, appliedKey: 'k' } }))).toMatchObject({ gate: 'fix' });
+  expect(toOrder(item(parked))).toMatchObject({ state: 'you', gate: 'owner' });
+  const applying = toOrder(item({ ...parked, recovery: { state: 'scheduled', action: 'split', cause: 'split_plan', attempt: 0, nextAt: null } }));
+  expect([applying.state, applying.gate]).toEqual(['ai', undefined]);
+  expect(toOrder(item({ ...parked, splitPlan: { ...splitPlan, appliedKey: 'k' } }))).toMatchObject({ state: 'you', gate: 'fix' });
 });
 
-test('a requirement that nobody has read yet is not ready to start', () => {
-  const need = (triageReason: string) => toNeed(item({ status: 'collected', triageReason }));
-  expect(need('Triage disabled; parked for human review')).toMatchObject({ state: 'raw', goal: '' });
-  expect(need('Export several months at once')).toMatchObject({ state: 'ready', goal: 'Export several months at once' });
-  // Both a worker and an automatic check hand over a question this way.
-  for (const lead of ['需要先确认：', '需要决定：']) expect(need(lead + 'Which number?')).toMatchObject({ state: 'ask', question: 'Which number?', goal: '' });
-  const brief = 'Export by month.\n待决策点：\n1. Which months?\n2. Who may export?';
-  expect(need(brief)).toMatchObject({ state: 'ask', question: '1. Which months?\n2. Who may export?', goal: 'Export by month.' });
-  expect(need('Export by month。待决策点：1. Which months?')).toMatchObject({ state: 'ask', question: '1. Which months?', goal: 'Export by month。' });
-  expect(need('Export by month.\n待决策点：无')).toMatchObject({ state: 'ready' });
-  // An answer that waits for the start keeps the questions it refers to on the page.
-  expect(toNeed(item({ status: 'collected', triageReason: brief, pendingNotes: 1 }))).toMatchObject({ state: 'ready', goal: brief });
+test('an idea waits for nobody, and says what the AI still wants to know', () => {
+  const idea = (triageReason: string | null) => toOrder(item({ status: 'collected', kind: 'requirement', triageReason }));
+  expect(idea('Triage disabled; parked for human review')).toMatchObject({ idea: true, state: 'done', now: '还没聊过' });
+  expect(idea('Export several months at once')).toMatchObject({ idea: true, state: 'done', now: 'Export several months at once' });
+  expect(idea('Export by month.\n待决策点：\n1. Which months?').now).toBe('1. Which months?');
+  // Starting it makes it an order again, and it keeps saying where it came from.
+  expect(toOrder(item({ status: 'queued', kind: 'requirement' }))).toMatchObject({ idea: false, state: 'ai', source: '想法' });
 });
 
-test('the story keeps the reporter, the owner, Shipbox and private notes apart', () => {
+test('the same question waits for the customer who asked, or for you when the order is yours', () => {
+  const question = '请确认以下两点：\n- 是否包含停用账号\n- 是否导出历史数据';
+  const asked = { status: 'needs_info', pendingQuestion: { body: question, quickReplies: ['包含', '不包含'] } } as const;
+  expect(toOrder(item({ ...asked, contributors: ['林敏'] }))).toMatchObject({ state: 'customer', person: '林敏', question, quickReplies: ['包含', '不包含'] });
+  expect(toOrder(item({ ...asked, contributors: ['负责人'] }))).toMatchObject({ state: 'you', person: undefined, question });
+  expect(toOrder(item({ ...asked, appId: 'shipbox-console', contributors: ['money'] }))).toMatchObject({ state: 'you', person: undefined });
+});
+
+test('a failure needs you only when Shipbox stopped trying, and an order you stopped did not fail', () => {
+  const failed = item({ workOrderId: 'wo_f', stage: 'work', issue: { code: 'quota', message: 'limit' } } as Partial<InboxItem>);
+  const fault = (state: PipelineFault['state']) => toFault({
+    id: 'f', cause: 'quota', message: 'limit', appId: 'app', state, nextAt: null, since: '2026-01-01T00:00:00.000Z', orders: [{ id: 'wo_f', appId: 'app', title: 't', blocked: null }],
+  }, new Map([['wo_f', failed]]));
+  expect(toOrder(failed, fault('waiting'))).toMatchObject({ state: 'ai', trouble: false, fault: 'f' });
+  expect(toOrder(failed, fault('stopped'))).toMatchObject({ state: 'you', trouble: true, fault: 'f' });
+  const cancelled = item({ workOrderId: 'wo_f', issue: { code: 'interrupted', message: CANCELLED_ERROR_TEXT } } as Partial<InboxItem>);
+  expect(toOrder(cancelled, fault('stopped'))).toMatchObject({ state: 'you', trouble: false, fault: undefined });
+});
+
+test('the story keeps the customer, you, the AI and private notes apart', () => {
   const thread = {
     createdAt: '2026-01-01T00:00:00Z', message: '', author: '提交人',
     messages: [
@@ -63,7 +81,7 @@ test('the story keeps the reporter, the owner, Shipbox and private notes apart',
     notes: [{ id: 1, workOrderId: 'wo', body: '补充说明', createdAt: '2026-01-01T00:03:00Z', deliveredAt: null, delivery: null }],
   } as unknown as OrderResponse);
   expect(detail.story.map((e) => e.kind === 'say' ? [e.from, e.channel, e.name] : [e.kind])).toEqual([
-    ['owner', 'report', '负责人'], ['reporter', 'thread', 'money（Agent 代记）'], ['owner', 'thread', '负责人'], ['shipbox', 'thread', 'Shipbox'], ['owner', 'note', '负责人'],
+    ['owner', 'thread', '你'], ['reporter', 'thread', 'money（Agent 代记）'], ['owner', 'thread', '你'], ['ai', 'thread', 'AI'], ['owner', 'private', '你'],
   ]);
 });
 
@@ -92,14 +110,14 @@ test('stopped faults show the concrete stop reason instead of claiming auto-reco
     appId: 'shipbox-console', state: 'stopped', nextAt: null, since: '2026-01-01T00:00:00.000Z',
     orders: [{ id: 'wo_ed', appId: 'shipbox-console', title: 't', blocked: { code: 'edited', message: '停下以后有人改过这张单的代码，请单独处理。' } }],
   };
-  expect(toFault(editedFault, new Map([['wo_ed', editedItem]]))).toMatchObject({ state: 'stopped', text: '停止后代码有改动，未自动恢复' });
+  expect(toFault(editedFault, new Map([['wo_ed', editedItem]]))).toMatchObject({ state: 'stopped', text: '停下后代码有改动，没有自动恢复' });
 
   const unboundItem = item({ workOrderId: 'wo_ub', appId: 'ghost', stage: 'work', issue: { code: 'failed', message: 'boom' } });
   const unboundFault: PipelineFault = {
     id: 'f_ub', cause: 'failed', message: 'boom', appId: 'ghost', state: 'stopped', nextAt: null, since: '2026-01-01T00:00:00.000Z',
     orders: [{ id: 'wo_ub', appId: 'ghost', title: 't', blocked: { code: 'no_repository', message: '这个项目还没有绑定代码仓库。' } }],
   };
-  expect(toFault(unboundFault, new Map([['wo_ub', unboundItem]]))).toMatchObject({ state: 'stopped', text: '未绑定代码仓库' });
+  expect(toFault(unboundFault, new Map([['wo_ub', unboundItem]]))).toMatchObject({ state: 'stopped', text: '没有绑定代码仓库' });
 });
 
 test('auto-collected error titles are summarized for lists while keeping the raw error for details', () => {
@@ -130,39 +148,17 @@ test('auto-collected error titles are summarized for lists while keeping the raw
   expect(leads[0]).toMatchObject({ kind: '报错', title: '接口报错 500 · /api/models', rawTitle: raw });
 });
 
-test('orders preserve update time, report time, and processing duration separately', () => {
-  const running = toOrder(item({
-    status: 'in_progress', stage: 'work',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:10:00.000Z',
-    liveProgress: { phase: 'running', startedAt: '2026-01-01T00:05:00.000Z', lastActivity: 'working' },
-    metrics: { reportedAt: '2026-01-01T00:00:00.000Z', firstDispatchedAt: '2026-01-01T00:05:00.000Z', activeWorkSec: 300, totalLeadSec: null, roundCount: 1 },
-  } as unknown as Partial<InboxItem>));
-  expect(running.at).toBe(Date.parse('2026-01-01T00:05:00.000Z'));
-  expect(running.updatedAt).toBe(Date.parse('2026-01-01T00:10:00.000Z'));
-  expect(running.reportedAt).toBe(Date.parse('2026-01-01T00:00:00.000Z'));
-  expect(running.workSec).toBe(300);
-  expect(running.leadSec).toBeUndefined();
-
-  const waiting = toOrder(item({
-    status: 'needs_human', stage: 'verify',
-    createdAt: '2026-01-01T00:02:00.000Z',
-    updatedAt: '2026-01-01T00:08:00.000Z',
-    metrics: { reportedAt: '2026-01-01T00:02:00.000Z', firstDispatchedAt: null, activeWorkSec: null, totalLeadSec: null, roundCount: 0 },
-  } as unknown as Partial<InboxItem>));
-  expect(waiting.updatedAt).toBe(Date.parse('2026-01-01T00:08:00.000Z'));
-  expect(waiting.reportedAt).toBe(Date.parse('2026-01-01T00:02:00.000Z'));
-  expect(waiting.workSec).toBeUndefined();
+test('a running order counts from the start of this run, any other from its last change', () => {
+  const times = { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:10:00.000Z' };
+  const running = toOrder(item({ ...times, status: 'in_progress', stage: 'work', liveProgress: { phase: 'running', startedAt: '2026-01-01T00:05:00.000Z', lastActivity: 'working' } } as unknown as Partial<InboxItem>));
+  expect(running).toMatchObject({ state: 'ai', live: true, at: Date.parse('2026-01-01T00:05:00.000Z'), updatedAt: Date.parse(times.updatedAt) });
+  expect(toOrder(item({ ...times, stage: 'verify' }))).toMatchObject({ live: false, at: Date.parse(times.updatedAt) });
 });
 
-test('a closed order shows queued only when Shipbox will start it after the restart, and needs_info preserves markdown and quick replies', () => {
+test('a closed order shows as working only when Shipbox will start it after the restart', () => {
   const replied = item({ status: 'shipped', resolutionKind: 'answered_no_code', pendingNotes: 1 });
   expect(toOrder(replied)).toMatchObject({ state: 'done', label: '已回复' });
-  expect(toOrder({ ...replied, startsAfterRestart: true })).toMatchObject({ state: 'queue', label: '排队中', now: '等待 Shipbox 重启后开始' });
-
-  const question = '请确认以下两点：\n- 是否包含停用账号\n- 是否导出历史数据';
-  const asked = toOrder(item({ status: 'needs_info', pendingQuestion: { body: question, quickReplies: ['包含', '不包含'] } }));
-  expect(asked).toMatchObject({ state: 'reply', label: '待补充', note: question, quickReplies: ['包含', '不包含'] });
+  expect(toOrder({ ...replied, startsAfterRestart: true })).toMatchObject({ state: 'ai', now: '等 Shipbox 重启后开始' });
 });
 
 test('a note written during a run sits between its start and its result, and says which run read it', () => {

@@ -2,7 +2,7 @@
   "id": "/console/",
   "name": "Shipbox",
   "short_name": "Shipbox",
-  "description": "查看工单进度，处理异常和需求",
+  "description": "看 AI 在做什么，回答它的问题，记下想法",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",

@@ -59,7 +59,7 @@ function highlight({ workOrder, metrics }: Entry) {
 }
 
 export function computeInboxOverviewStats(entries: readonly Entry[]) {
-  const rows = entries.filter(e => e.workOrder.status !== 'collected' && e.workOrder.status !== 'deferred');
+  const rows = entries.filter(e => e.workOrder.status !== 'collected');
   // The historical "shipped" status also covers answers and manual closure.
   const closed = rows.filter(r => r.workOrder.status === 'shipped');
   const deployed = closed.filter(r => r.workOrder.resolutionKind === 'deployed');

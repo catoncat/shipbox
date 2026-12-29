@@ -5,7 +5,6 @@ import { createDefaultGlobalConfig, type RequirementsDigestResponse } from '@shi
 import { createAcpTriagePlugin, type InboxStatusUpdateInput } from '../src/plugin-acp-triage';
 import { PluginBus } from '../src/plugin-bus';
 import { flushCloudOutbox } from '../src/cloud-outbox';
-import { canCloudStatusOverwriteLocal } from '../src/work-order-state';
 import { runRequirementResearch } from '../src/requirement-research';
 import { createTrackedIncidentHandler } from '../src/worker-sidecar-runner';
 import { defaultExecCmd, type ExecCmdFn } from '../src/plugin-rex';
@@ -411,16 +410,14 @@ test('single requirement Rex follow-up dedupes live panes, serializes spawns, gu
   expect(store.getWorkOrder('req_ext')?.sessionRef).toBe('block:req_3');
 });
 
-test('deferred status hides blocked items from open counts/reconcile and read-only research saves brief without mutating status', async () => {
+test('read-only research saves a brief for a collected requirement without changing its status', async () => {
   using store = new TestStore();
-  const homeDir = harness.makeTempDir('deferred-research-');
-  store.seed('req_defer', 'collected', { kind: 'requirement', track: 'C', threadIds: ['fb_defer'], primaryThreadId: 'fb_defer', title: '小程序认证中' });
-  const cloudUpdates: Array<Record<string, unknown>> = [];
+  const homeDir = harness.makeTempDir('research-brief-');
+  store.seed('req_research', 'collected', { kind: 'requirement', track: 'C', threadIds: ['fb_research'], primaryThreadId: 'fb_research', title: '小程序认证中' });
   using api = controlApi(store, {
-    updateCloudFeedbackStatus: async (_id, patch) => { cloudUpdates.push(patch as Record<string, unknown>); return true; },
     onResearchWorkOrder: async (id, opts) => runRequirementResearch({
       workOrder: store.getWorkOrder(id)!,
-      threadId: 'fb_defer',
+      threadId: 'fb_research',
       feedback: null,
       store,
       runner: 'agy-acp',
@@ -432,44 +429,22 @@ test('deferred status hides blocked items from open counts/reconcile and read-on
     }),
   });
 
-  // 1. Deferring stores deferReason, excludes from totalOpen & listOpenWorkOrders, and protects against non-terminal cloud overwrite.
-  const deferRes = await api.post('work-orders/req_defer/status', { status: 'deferred', reason: '等待小程序主体认证' });
-  expect(deferRes.status).toBe(200);
-  expect(store.getWorkOrder('req_defer')).toMatchObject({ status: 'deferred', deferReason: '等待小程序主体认证' });
-  expect(store.listOpenWorkOrders('shop-web').some(w => w.id === 'req_defer')).toBe(false);
-  expect(canCloudStatusOverwriteLocal('deferred', 'collected', 'requirement')).toBe(false);
-  expect(canCloudStatusOverwriteLocal('deferred', 'shipped', 'requirement')).toBe(true);
-  expect(cloudUpdates.some(u => u.progressNote === '已搁置：等待小程序主体认证')).toBe(true);
-
-  const health = await api.get('health');
-  expect(health.data.counts).toMatchObject({ deferred: 1, totalOpen: 0 });
-  const reqBucket = await api.get('work-orders?bucket=requirements');
-  expect(reqBucket.data.items).toEqual([]);
-  const deferredBucket = await api.get('work-orders?bucket=deferred');
-  expect(deferredBucket.data.items).toMatchObject([{ id: 'req_defer', status: 'deferred', deferReason: '等待小程序主体认证' }]);
-  const deferredDetail = await api.get('work-orders/req_defer');
-  expect(deferredDetail.data.rounds).toMatchObject([{ outcome: 'deferred', outcomeLabel: '已搁置', resultNote: '等待小程序主体认证' }]);
-
-  // 2. Wake back to collected clears deferReason, then read-only research saves artifact & event without changing status.
-  const wakeRes = await api.post('work-orders/req_defer/status', { status: 'collected' });
-  expect(wakeRes.status).toBe(200);
-  expect(store.getWorkOrder('req_defer')).toMatchObject({ status: 'collected', deferReason: null });
-
-  const res = await api.post('work-orders/req_defer/research', { prompt: '核查认证前可预做项' });
+  // Read-only research saves an artifact and an event without changing the collected status.
+  const res = await api.post('work-orders/req_research/research', { prompt: '核查认证前可预做项' });
   expect(res.status).toBe(200);
   expect(res.data.ok).toBe(true);
   const researchPath = String(res.data.researchPath);
   expect(existsSync(researchPath)).toBe(true);
   expect(readFileSync(researchPath, 'utf8')).toContain('## 现状与核实');
-  expect(store.getWorkOrder('req_defer')).toMatchObject({ status: 'collected', workerCostCny: 0.42 });
-  expect(store.listWorkOrderEvents('req_defer').some(e => e.kind === 'research_completed' && e.costCny === 0.42)).toBe(true);
-  const researchedDetail = await api.get('work-orders/req_defer');
+  expect(store.getWorkOrder('req_research')).toMatchObject({ status: 'collected', workerCostCny: 0.42 });
+  expect(store.listWorkOrderEvents('req_research').some(e => e.kind === 'research_completed' && e.costCny === 0.42)).toBe(true);
+  const researchedDetail = await api.get('work-orders/req_research');
   expect(researchedDetail.data.rounds).toMatchObject([
     { round: 1, trigger: 'research', triggerLabel: '需求预研', outcome: 'researched', outcomeLabel: '预研完成', costCny: 0.42 },
   ]);
 
   // 3. Downstream ACP worker and requirement Rex brief automatically inherit the research brief & file path (even without operatorPrompt).
-  const researchedWo = store.getWorkOrder('req_defer')!;
+  const researchedWo = store.getWorkOrder('req_research')!;
   const workerPrompt = buildWorkerPrompt({
     workOrder: researchedWo,
     feedback: null,

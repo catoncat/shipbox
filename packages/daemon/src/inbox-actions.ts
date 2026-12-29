@@ -307,7 +307,7 @@ async function analyzeSingleRequirementInRex(
     focusTid && opts.inbox ? opts.inbox.getFeedback(focusTid).catch(() => null) : null,
   ]);
   if (!opts.forceNew && !isHandoffRef(focusWorkOrder.sessionRef) && focusFeedback?.status === 'in_progress') {
-    throw new HttpApiError(409, 'requirement_in_progress', '该需求已在推进中（未绑定当前 Rex 窗口），请回到原会话继续；如需另开新窗口，请在「更多」菜单选择「在 Rex 新开跟进」。');
+    throw new HttpApiError(409, 'requirement_in_progress', '该需求已在推进中（未绑定当前 Rex 窗口），请回到原会话继续。');
   }
   const res = await openRequirementsAnalysisInRex({ ...target, localRequirements, digest, focusWorkOrder, focusFeedback });
   const nextSessionRef = res.blockId ?? handoffWindowRef(res.windowId);

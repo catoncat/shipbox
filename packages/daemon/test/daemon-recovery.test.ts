@@ -309,7 +309,7 @@ test('a joint resume sends one order first and holds the others back while the c
   p.configure({ runnerCommand: finish });
   p.recovery.resumeFault(fault!.id);
   const { appId, title, track } = p.store.getWorkOrder('wo_c')!;
-  for (const status of ['deferred', 'needs_human'] as const) transitionWorkOrder(p.store, { id: 'wo_c', appId, title, track, status });
+  for (const status of ['needs_info', 'needs_human'] as const) transitionWorkOrder(p.store, { id: 'wo_c', appId, title, track, status });
   const started = [await p.recovery.runOnce()];
   expect(await p.recovery.runOnce()).toBeNull();
   expect(p.recovery.faults()).toMatchObject([{ state: 'trying' }]);

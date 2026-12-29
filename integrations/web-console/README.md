@@ -1,6 +1,10 @@
 # Web console
 
-A browser console for a running `shipboxd`. It shows where every order is in the pipeline, what stopped and why, and resumes stopped orders together. When an order needs your decision, it shows one question, and your answer starts the work. The flow chart shows each step with its settings.
+A browser console for a running `shipboxd`. The first page starts with what needs you: one card per question, with answers you can tap. Orders that stopped for the same reason share a card. Below it are the orders the AI is working on, the ones waiting for a customer and the finished ones.
+
+An order is one conversation from the report to the result. Whatever you write in it reaches the AI: a correction, more details, or that a finished change is wrong. **Ideas** are kept apart. You can talk one through with the AI, which only reads the code, and nothing starts until you press **Start**. Select several orders and ideas to combine them into one order.
+
+The flow chart shows each step with its settings.
 
 Open <http://127.0.0.1:4195/console/> while the daemon runs. There is nothing to install: the built page is in `dashboards/web/` and the daemon serves it.
 
@@ -54,6 +58,8 @@ Set `SHIPBOX_DAEMON_URL` to use a daemon on another port. The stack is Solid 2 w
 | `src/api.ts` | HTTP requests |
 | `src/adapt.ts` | Turns daemon facts into the states on the page |
 | `src/words.ts` | Names every daemon code on the page |
+| `src/answers.ts` | The answers you can tap when an order needs you |
+| `src/merge-logic.ts` | Which order stays when you combine several |
 | `src/lang.ts` | Picks language and currency, translates and formats |
 | `src/en.ts`, `src/en-system.ts` | English for the page and for stored daemon texts, checked by `bun run lint` |
 | `GLOSSARY.md` | One term per concept, checked by `bun run lint` |

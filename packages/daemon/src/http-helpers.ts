@@ -25,19 +25,18 @@ const BUCKET_STATUSES = {
   actionable: new Set<WorkOrderStatus>(['needs_human', 'ready_review', 'triaging']),
   active: new Set<WorkOrderStatus>(['queued', 'in_progress', 'coordinating', 'verifying']),
   waiting: new Set<WorkOrderStatus>(['needs_info']),
-  deferred: new Set<WorkOrderStatus>(['deferred']),
   archived: new Set<WorkOrderStatus>(['shipped', 'dropped']),
 };
 
 const COUNT_KEY = {
   triaging: 'triaging', needs_human: 'needsHuman', ready_review: 'readyReview',
   in_progress: 'inProgress', coordinating: 'inProgress', verifying: 'inProgress',
-  needs_info: 'needsInfo', collected: 'collected', deferred: 'deferred', queued: 'queued', dropped: 'dropped', shipped: 'shipped',
+  needs_info: 'needsInfo', collected: 'collected', queued: 'queued', dropped: 'dropped', shipped: 'shipped',
 } as const;
 
 const STATUS_TIE_RANK: Readonly<Record<WorkOrderStatus, number>> = {
   ready_review: 0, needs_human: 1, triaging: 2, in_progress: 3, coordinating: 4, verifying: 5,
-  queued: 6, needs_info: 7, collected: 8, deferred: 9, shipped: 10, dropped: 11,
+  queued: 6, needs_info: 7, collected: 8, shipped: 9, dropped: 10,
 };
 
 export class HttpApiError extends Error {
@@ -223,7 +222,7 @@ export function parseBucket(raw = '') {
 
 export function filterAndSortByBucket(orders: ListEntry[], key: string) {
   const requirements = key === 'requirements';
-  if (requirements) orders = orders.filter(({ workOrder: wo }) => wo.kind === 'requirement' && wo.status !== 'deferred' && !BUCKET_STATUSES.archived.has(wo.status));
+  if (requirements) orders = orders.filter(({ workOrder: wo }) => wo.kind === 'requirement' && !BUCKET_STATUSES.archived.has(wo.status));
   else if (Object.hasOwn(BUCKET_STATUSES, key)) {
     const statuses = BUCKET_STATUSES[key as keyof typeof BUCKET_STATUSES];
     orders = orders.filter(({ workOrder }) => statuses.has(workOrder.status)
@@ -299,7 +298,7 @@ function needsDecisionFromPool(wo: Pick<WorkOrderRecord, 'status' | 'nextStep'>)
 }
 
 function emptyCounts() {
-  return { decisions: 0, checking: 0, technical: 0, triaging: 0, needsHuman: 0, readyReview: 0, inProgress: 0, needsInfo: 0, collected: 0, deferred: 0, queued: 0, dropped: 0, shipped: 0, totalOpen: 0 };
+  return { decisions: 0, checking: 0, technical: 0, triaging: 0, needsHuman: 0, readyReview: 0, inProgress: 0, needsInfo: 0, collected: 0, queued: 0, dropped: 0, shipped: 0, totalOpen: 0 };
 }
 
 export function countOrders(
@@ -320,7 +319,7 @@ export function countOrders(
         else if (wo.nextStep?.kind === 'verify') counts.checking++;
         else if (wo.nextStep?.kind === 'retry' || wo.workerError) counts.technical++;
       }
-      if (!BUCKET_STATUSES.archived.has(wo.status) && wo.status !== 'collected' && wo.status !== 'deferred') counts.totalOpen++;
+      if (!BUCKET_STATUSES.archived.has(wo.status) && wo.status !== 'collected') counts.totalOpen++;
     }
   }
   const counts = appId ? byApp.get(appId) ?? emptyCounts() : total;

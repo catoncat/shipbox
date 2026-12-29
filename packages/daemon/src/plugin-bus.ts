@@ -137,8 +137,8 @@ export class PluginBus {
       || (payload.kind === 'feedback' && payload.previousKind === 'requirement'))) {
       const requirement = payload.kind === 'requirement';
       const status = requirement
-        ? (wo.status === 'in_progress' || wo.status === 'deferred' ? wo.status : 'collected')
-        : mapped ?? (wo.status === 'collected' || wo.status === 'deferred' ? 'needs_human' : wo.status);
+        ? (wo.status === 'in_progress' ? wo.status : 'collected')
+        : mapped ?? (wo.status === 'collected' ? 'needs_human' : wo.status);
       transitionWorkOrder(store, {
         id: wo.id, appId: wo.appId, title: wo.title, status,
         kind: requirement ? 'requirement' : 'feedback', track: requirement ? 'C' : wo.track === 'C' ? 'B' : wo.track,
@@ -163,7 +163,7 @@ export class PluginBus {
       if (!sameExecution(wo, store.getWorkOrder(wo.id))) return 'ignored:still_open';
       verified = res;
     }
-    const updated = applyReportedStatus(store, wo, target, 'cloud_resolved', undefined, undefined, verified);
+    const updated = applyReportedStatus(store, wo, target, 'cloud_resolved', undefined, verified);
     if (target === 'shipped') await this.notifyShipped(updated);
     return target === 'shipped' ? 'shipped' : `synced:${target}`;
   }

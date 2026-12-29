@@ -53,6 +53,8 @@ test('opens an old SQLite schema twice without rewriting history or inventing de
       VALUES (?, ?, ?, 'shipped', ?, ?, ?, ?, ?)`, [
       order.id, order.appId, order.title, order.track, JSON.stringify(oldProof), 'old-merge', earlier, startedAt,
     ]);
+    legacy.run(`INSERT INTO work_orders (id, app_id, title, status, track, created_at, updated_at)
+      VALUES ('wo_deferred', 'demo', 'Set aside item', 'deferred', 'B', ?, ?)`, [earlier, earlier]);
     legacy.run('INSERT INTO work_order_threads VALUES (?, ?)', [order.id, 'historical-thread']);
     legacy.run(`INSERT INTO work_order_events (id, work_order_id, kind, to_status, summary, created_at)
       VALUES (42, ?, 'shipped', 'shipped', 'Historical summary', ?)`, [order.id, startedAt]);
@@ -65,6 +67,7 @@ test('opens an old SQLite schema twice without rewriting history or inventing de
       proof: { ...oldProof, commitSha: null }, threadIds: ['historical-thread'], createdAt: earlier, updatedAt: startedAt,
     });
     expect(store.getDeliveryGit(order.appId, order.id)).toBe('old-merge');
+    expect(store.getWorkOrder('wo_deferred')).toMatchObject({ status: 'collected', kind: 'requirement', track: 'C' });
     expect(store.runs.list()).toEqual([]);
     expect(store.deliveries.list()).toEqual([]);
     store.atomic(() => {

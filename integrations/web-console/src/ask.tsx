@@ -1,0 +1,60 @@
+import { For, Show } from 'solid-js'
+import { focusOf } from './adapt'
+import { answersOf } from './answers'
+import { orderContextMenu } from './context-actions'
+import { bindContextMenu } from './context-menu'
+import { Markdown } from './markdown'
+import { toneOf, useConsole } from './state'
+import type { Order } from './types'
+import { Icon, TerminalCommand } from './ui'
+import { accept } from './words'
+import { tr } from './lang'
+
+/** 可以直接点的答案。AI 给的答案可能很长，一行一个，别的按钮排在一行里。 */
+export function Answers(props: { order: Order }) {
+  const c = useConsole()
+  const o = () => props.order
+  const list = () => answersOf(o(), c.faultOf(o()))
+  const long = () => list().some((a) => 'text' in a && a.text !== accept)
+  return (
+    <Show when={list().length}>
+      <div class={long() ? 'choices' : 'acts'}>
+        <For each={list()} keyed={(a) => a.name}>
+          {(a) => (
+            <button type="button" class={a().main ? 'primary' : 'plain'} disabled={!!c.busy()[o().id]} onClick={() => c.answer(o(), a())}>
+              <span>{a().name}</span><Show when={long() && a().main}><small>{tr`推荐`}</small></Show>
+            </button>
+          )}
+        </For>
+      </div>
+    </Show>
+  )
+}
+
+const LONG = 420
+
+/** 首页上等你的一件事：是什么、要你定什么，在这里就能回答。 */
+export function AskCard(props: { order: Order }) {
+  const c = useConsole()
+  const o = () => props.order
+  const more = () => (c.together(o())?.orders.length ?? 1) - 1
+  const question = () => focusOf(o().question ?? '')
+  return (
+    <article class={['ask', toneOf(o())]} ref={(el) => bindContextMenu(el, () => orderContextMenu(c, o()))}>
+      <button type="button" class="ask-from" onClick={() => c.open(o().id)}>
+        <span>{o().title}</span><Show when={!c.app()}><small>{o().app}</small></Show><Icon name="right" size={14} />
+      </button>
+      <Show when={question()} fallback={<p class="ask-text">{o().now}</p>}>
+        {(text) => (
+          <>
+            <div class={['ask-text', { clip: text().length > LONG }]}><Markdown text={text()} /></div>
+            <Show when={text().length > LONG}><button type="button" class="more" onClick={() => c.open(o().id)}>{tr`看完整内容`}</button></Show>
+          </>
+        )}
+      </Show>
+      <Show when={more()}>{(n) => <p class="ask-more">{tr`另有 ${n()} 个工单因为同样的原因停下`}</p>}</Show>
+      <TerminalCommand of={o().hand?.terminal} say={c.say} />
+      <Answers order={o()} />
+    </article>
+  )
+}

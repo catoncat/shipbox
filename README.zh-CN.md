@@ -8,9 +8,9 @@
 | --- | --- |
 | ![用户在订单页上用红框圈出金额一列，写了一句说明，可以直接发送。](docs/images/widget-report.zh-CN.webp) | ![同一个页面，反馈已标为解决，处理结果就在原来的截图下面。](docs/images/widget-reply.zh-CN.webp) |
 
-让 Shipbox 自己派 AI 干活时，可以在网页控制台里看到每个 AI 在做什么、哪里停了、什么事要你拍板。
+让 Shipbox 自己派 AI 干活时，网页控制台把要你拍板的事放在最前面，点一下就能回答，下面是每个 AI 在做什么。
 
-![网页控制台。上方是从收到到上线的各个环节，中间是两张等模型额度、到点会自己重试的工单，以及两张等负责人处理的工单，下方列出每张工单的状态和花费。](docs/images/web-console.webp)
+![网页控制台。最上面是 AI 问你的问题和能直接点的答案，下面依次是 AI 正在处理的、在等客户回复的和已经完成的工单。](docs/images/web-console.webp)
 
 截图是真实界面，内容是示例数据。
 
@@ -63,7 +63,7 @@ bun run demo
 | 在网页里收集反馈和运行错误 | [接入指南](docs/getting-started.zh-CN.md) · [外观和语言](docs/widget-theming.md) |
 | 让编码助手读取和回复反馈 | [CLI 和 MCP](docs/getting-started.zh-CN.md#查看反馈) · [接口参考](docs/api-reference.md) |
 | 让编码助手在独立 Git 工作区处理工单 | [执行器、钩子和权限](docs/hooks-and-runners.md) · [自动核查](docs/auto-check.md) · [自动恢复](docs/auto-recovery.md) · [拆分工单](docs/split-merge-design.md) |
-| 在浏览器里看进度、恢复停下的工单 | [网页控制台](integrations/web-console/README.md)，地址是 `http://127.0.0.1:4195/console/` |
+| 在浏览器里回答问题、看进度、记想法 | [网页控制台](integrations/web-console/README.md)，地址是 `http://127.0.0.1:4195/console/` |
 | 让助手协助接入、部署或配置 | [按任务选择 Skill](skills/README.md) |
 
 守护进程默认只通知，自动修复和自动发布均关闭。助手主动发现的问题要经审核才进入常规队列。工单关闭可能表示已答复、已合并或已部署，具体看[交付记录](docs/architecture.md#what-a-result-means)。

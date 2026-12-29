@@ -145,7 +145,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   );
   const targetWo = transitionWorkOrder(opts.store, {
     id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track === 'C' ? 'B' : wo.track,
-    ...(requirement ? { kind: 'feedback' as const } : {}), deferReason: null,
+    ...(requirement ? { kind: 'feedback' as const } : {}),
     injectedSkills: resolvedSkillIds, workerError: null,
     ...(requestedTier ? { workerTier: requestedTier } : {}),
     ...(opts.handback || isHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),

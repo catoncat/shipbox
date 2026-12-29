@@ -46,7 +46,7 @@ const triggers: Record<WorkOrderRoundTrigger, string> = {
 const outcomes: Record<Exclude<WorkOrderRoundOutcome, 'shipped'>, string> = {
   running: '处理中', queued: '排队中', needs_info: '等用户补充', ready_review: '待审核',
   failed: '执行失败', cancelled: '已中止', dropped: '已忽略', open: '待处理',
-  researched: '预研完成', deferred: '已搁置',
+  researched: '预研完成',
 };
 
 function researchPreview(summary?: string | null): string | null {

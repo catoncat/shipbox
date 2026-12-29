@@ -1,24 +1,21 @@
 import type { Place } from './types'
 
-export type LiveSheet = '' | 'leads'
-
 export interface Route {
   place: Place
   app: string
-  orderView: string
-  liveSheet: LiveSheet
+  /** 还没开单的线索和报错，盖在工单页上。 */
+  leads: boolean
+  /** 打开的工单或想法。 */
   orderId: string
-  needId: string
-  needOpen: boolean
   node: string
   nodeOpen: boolean
   setupApp: string
 }
 
-const VALID_PLACES = new Set<Place>(['live', 'orders', 'needs', 'stats', 'flow', 'setup'])
-const VALID_VIEWS = new Set(['all', 'going', 'broken', 'held', 'reply', 'later', 'done'])
-const VALID_SHEETS = new Set<LiveSheet>(['leads'])
-const VALID_NODES = new Set(['in', 'check', 'judge', 'fix', 'test', 'merge', 'ship', 'need', 'split', 'reply', 'close', 'tell', 'heal'])
+const PLACES = new Set<string>(['orders', 'ideas', 'stats', 'flow', 'setup'] satisfies Place[])
+/** 以前的页面，收藏和通知里的链接还会用到。 */
+const MOVED: Readonly<Record<string, Place>> = { live: 'orders', needs: 'ideas' }
+const NODES = new Set(['in', 'check', 'judge', 'fix', 'test', 'merge', 'ship', 'need', 'split', 'reply', 'close', 'tell', 'heal'])
 
 const safeDecode = (segment: string): string => {
   try {
@@ -28,121 +25,52 @@ const safeDecode = (segment: string): string => {
   }
 }
 
-export const defaultRoute = (): Route => ({
-  place: 'live',
-  app: '',
-  orderView: 'all',
-  liveSheet: '',
-  orderId: '',
-  needId: '',
-  needOpen: false,
-  node: 'fix',
-  nodeOpen: false,
-  setupApp: '',
-})
+export const defaultRoute = (): Route => ({ place: 'orders', app: '', leads: false, orderId: '', node: 'fix', nodeOpen: false, setupApp: '' })
 
 /** 解析 `#/...` 路由哈希。非法或缺失片段回退到安全默认值。 */
 export function parseHash(rawHash: string): Route {
   const route = defaultRoute()
-  const trimmed = rawHash.replace(/^#/, '')
-  const qIndex = trimmed.indexOf('?')
-  const rawPath = (qIndex >= 0 ? trimmed.slice(0, qIndex) : trimmed).replace(/^\/+|\/+$/g, '')
-  const query = new URLSearchParams(qIndex >= 0 ? trimmed.slice(qIndex + 1) : '')
+  const [rawPath = '', query = ''] = rawHash.replace(/^#/, '').split('?')
+  const [head = '', ...rest] = rawPath.split('/').map(safeDecode).filter(Boolean)
+  const place = MOVED[head] ?? (PLACES.has(head) ? head as Place : undefined)
+  if (place) route.place = place
+  if (route.place !== 'setup') route.app = new URLSearchParams(query).get('app')?.trim() ?? ''
+  if (!place) return route
 
-  const app = query.get('app')?.trim() ?? ''
-  const view = query.get('view')?.trim() ?? ''
-  if (view && VALID_VIEWS.has(view)) route.orderView = view
-
-  if (!rawPath) {
-    route.app = app
+  if (place === 'setup') {
+    route.setupApp = rest[0] ?? ''
     return route
   }
-
-  const parts = rawPath.split('/').map(safeDecode).filter(Boolean)
-  const head = parts[0] as Place | undefined
-  if (!head || !VALID_PLACES.has(head)) {
-    route.app = app
-    return route
+  if (place === 'orders' && rest[0] === 'leads') {
+    route.leads = true
+    rest.shift()
+  } else if (place === 'orders' && rest[0] === 'shipped') rest.shift()
+  else if (place === 'flow' && rest[0] && NODES.has(rest[0])) {
+    route.node = rest.shift()!
+    route.nodeOpen = true
   }
-  route.place = head
-  if (head !== 'setup') route.app = app
-
-  if (head === 'live') {
-    const second = parts[1]
-    if (second === 'order' && parts[2]) {
-      route.orderId = parts[2]
-    } else if (second === 'shipped') {
-      route.place = 'orders'
-      route.orderView = 'done'
-      if (parts[2] === 'order' && parts[3]) route.orderId = parts[3]
-    } else if (second && VALID_SHEETS.has(second as LiveSheet)) {
-      route.liveSheet = second as LiveSheet
-      if (parts[2] === 'order' && parts[3]) route.orderId = parts[3]
-    }
-  } else if (head === 'orders') {
-    if (parts[1] === 'order' && parts[2]) route.orderId = parts[2]
-    else if (parts[1]) route.orderId = parts[1]
-  } else if (head === 'needs') {
-    if (parts[1] === 'order' && parts[2]) {
-      route.orderId = parts[2]
-    } else if (parts[1]) {
-      route.needId = parts[1]
-      route.needOpen = true
-      if (parts[2] === 'order' && parts[3]) route.orderId = parts[3]
-    }
-  } else if (head === 'stats') {
-    if (parts[1] === 'order' && parts[2]) route.orderId = parts[2]
-    else if (parts[1]) route.orderId = parts[1]
-  } else if (head === 'flow') {
-    if (parts[1] === 'order' && parts[2]) {
-      route.orderId = parts[2]
-    } else if (parts[1] && VALID_NODES.has(parts[1])) {
-      route.node = parts[1]
-      route.nodeOpen = true
-      if (parts[2] === 'order' && parts[3]) route.orderId = parts[3]
-    }
-  } else if (head === 'setup') {
-    if (parts[1]) route.setupApp = parts[1]
-  }
-
+  const at = rest.indexOf('order')
+  if (at >= 0) route.orderId = rest[at + 1] ?? ''
+  else if (place === 'orders' || place === 'ideas') route.orderId = rest[0] ?? ''
   return route
 }
 
 /** 序列化为规范的 `#/...` 路由哈希。 */
 export function formatHash(route: Route): string {
   const segs: string[] = [route.place]
-  const params = new URLSearchParams()
-
-  if (route.place === 'live') {
-    if (route.liveSheet) segs.push(route.liveSheet)
-    if (route.orderId) segs.push('order', encodeURIComponent(route.orderId))
-  } else if (route.place === 'orders') {
-    if (route.orderId) segs.push(encodeURIComponent(route.orderId))
-    if (route.orderView && route.orderView !== 'all' && VALID_VIEWS.has(route.orderView)) {
-      params.set('view', route.orderView)
-    }
-  } else if (route.place === 'needs') {
-    if (route.needOpen && route.needId) segs.push(encodeURIComponent(route.needId))
-    if (route.orderId) segs.push('order', encodeURIComponent(route.orderId))
-  } else if (route.place === 'stats') {
-    if (route.orderId) segs.push('order', encodeURIComponent(route.orderId))
-  } else if (route.place === 'flow') {
-    if (route.nodeOpen && route.node && VALID_NODES.has(route.node)) segs.push(route.node)
-    if (route.orderId) segs.push('order', encodeURIComponent(route.orderId))
-  } else if (route.place === 'setup') {
-    if (route.setupApp) segs.push(encodeURIComponent(route.setupApp))
-  }
-
-  if (route.place !== 'setup' && route.app) params.set('app', route.app)
-  const qs = params.toString()
-  return `#/${segs.join('/')}${qs ? `?${qs}` : ''}`
+  const id = route.orderId && encodeURIComponent(route.orderId)
+  if (route.place === 'orders' && route.leads) segs.push('leads')
+  if (route.place === 'flow' && route.nodeOpen && NODES.has(route.node)) segs.push(route.node)
+  if (route.place === 'setup') { if (route.setupApp) segs.push(encodeURIComponent(route.setupApp)) }
+  else if (id) segs.push(...(route.place === 'orders' || route.place === 'ideas' ? [id] : ['order', id]))
+  const qs = route.place !== 'setup' && route.app ? `?${new URLSearchParams({ app: route.app })}` : ''
+  return `#/${segs.join('/')}${qs}`
 }
 
 /** 计算当前内页或详情的上一级路由；已在顶层页面时返回 null。 */
 export function parentRoute(route: Route): Route | null {
   if (route.orderId) return { ...route, orderId: '' }
-  if (route.place === 'live' && route.liveSheet) return { ...route, liveSheet: '' }
-  if (route.place === 'needs' && route.needOpen) return { ...route, needOpen: false }
+  if (route.place === 'orders' && route.leads) return { ...route, leads: false }
   if (route.place === 'flow' && route.nodeOpen) return { ...route, nodeOpen: false }
   return null
 }

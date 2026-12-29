@@ -2,7 +2,23 @@
 
 ## Unreleased
 
+**Console**
+
+- The first page starts with what needs you. Each question has answers to tap, and orders that stopped for the same reason share one card.
+- An order has one of four states: it needs you, the AI is working on it, it waits for a customer, or it is done.
+- An order is one conversation. Write in it to correct, add to or reopen the work. It shows whether the AI read your message.
+- Ideas replace requirements. Talk an idea through with the AI and press Start when you want it done. The AI gets the whole conversation.
+- Select several orders and ideas, finished ones too, and combine them into one order.
+- Setting an order aside is gone. Turn it into an idea or close it. A message reopens a closed order. Orders that were set aside become ideas.
+
+**Working on orders**
+
+- When the AI wants to ask you something, it first checks whether the question is really yours to decide. If it is not, it goes on with the work.
+- New feedback about a page that an order is already changing goes to that order.
+
 **Removed**
+
+- The `defer` action and the `deferred` status of work orders in the API, CLI and MCP server.
 
 - The Metrix.Bar dashboard for the macOS menu bar. Use the web console at `http://127.0.0.1:4195/console/`. To change model prices, edit the file that `dev-cost pricing --path` prints.
 

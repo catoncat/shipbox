@@ -1,67 +1,39 @@
 import { expect, test } from 'bun:test'
-import { analyzeMergeSelection, canChooseAsPrimary, mergeBlockReason } from '../src/merge-logic'
+import { planMerge } from '../src/merge-logic'
 import type { Order } from '../src/types'
 
-function makeOrder(overrides: Partial<Order> = {}): Order {
-  return {
-    id: 'wo_1',
-    title: '工单 1',
-    app: 'app-a',
-    source: '反馈',
-    stage: 2,
-    state: 'held',
-    label: '待处理',
-    now: '',
-    at: 1000,
-    updatedAt: 1000,
-    reportedAt: 1000,
-    round: 0,
-    live: false,
-    seq: 0,
-    split: false,
-    advised: false,
-    can: ['run', 'drop'],
-    stamp: '1',
-    ...overrides,
-  }
-}
+const order = (id: string, more: Partial<Order> = {}): Order => ({
+  id, title: id, app: 'app-a', source: '反馈', idea: false, stage: 2, state: 'you', label: '等你', now: '', trouble: false, advised: false,
+  at: 1000, updatedAt: 1000, round: 0, live: false, seq: 0, split: false, can: ['run', 'drop'], stamp: '1', ...more,
+})
+const idea = (id: string, more: Partial<Order> = {}) => order(id, { idea: true, state: 'done', source: '想法', ...more })
+const done = (id: string) => order(id, { state: 'done', resolution: 'deployed' })
 
-test('identifies eligible orders and picks default primary', () => {
-  const o1 = makeOrder({ id: 'wo_1', round: 0 })
-  const o2 = makeOrder({ id: 'wo_2', round: 2 })
-  const a = analyzeMergeSelection([o1, o2])
-  expect(a.canConfirm).toBe(true)
-  expect(a.blocked).toEqual([])
-  expect(a.defaultPrimaryId).toBe('wo_2')
-  expect(canChooseAsPrimary(o1, a)).toBe(true)
-  expect(canChooseAsPrimary(o2, a)).toBe(true)
+test('keeps the order that would lose the most work, and takes in the rest', () => {
+  const running = order('running', { state: 'ai', live: true })
+  const tried = order('tried', { round: 2 })
+  expect(planMerge([order('new'), tried, idea('idea')], false)).toMatchObject({ into: tried, from: ['new', 'idea'], quoted: 0, issue: undefined })
+  expect(planMerge([tried, running], false)).toMatchObject({ into: running, from: ['tried'] })
 })
 
-test('locks primary to the single running order when one live order is selected', () => {
-  const live = makeOrder({ id: 'wo_live', state: 'run', live: true, stage: 3 })
-  const idle = makeOrder({ id: 'wo_idle', state: 'held', live: false })
-  const a = analyzeMergeSelection([idle, live])
-  expect(a.canConfirm).toBe(true)
-  expect(a.defaultPrimaryId).toBe('wo_live')
-  expect(canChooseAsPrimary(live, a)).toBe(true)
-  expect(canChooseAsPrimary(idle, a)).toBe(false)
+test('saving for later keeps an idea, and cannot take in an order the AI is changing', () => {
+  const kept = idea('idea')
+  expect(planMerge([order('new', { round: 3 }), kept], true)).toMatchObject({ into: kept, from: ['new'], issue: undefined })
+  expect(planMerge([order('running', { live: true }), kept], true).issue).toBeDefined()
 })
 
-test('blocks multiple live orders, different apps, terminal, split, manual, and verifying orders', () => {
-  expect(mergeBlockReason(makeOrder({ state: 'done' }))).toBeDefined()
-  expect(mergeBlockReason(makeOrder({ split: true }))).toBeDefined()
-  expect(mergeBlockReason(makeOrder({ parent: 'wo_p' }))).toBeDefined()
-  expect(mergeBlockReason(makeOrder({ state: 'hand' }))).toBeDefined()
-  expect(mergeBlockReason(makeOrder({ state: 'run', live: true, stage: 4 }))).toBeDefined()
+test('finished orders are quoted, and a new one is needed when nothing else is picked', () => {
+  const kept = order('open')
+  expect(planMerge([done('a'), kept], false)).toMatchObject({ into: kept, from: ['a'], quoted: 1, issue: undefined })
+  expect(planMerge([done('a'), done('b')], false)).toMatchObject({ into: undefined, from: ['a', 'b'], quoted: 2, issue: undefined })
+})
 
-  const diffApps = analyzeMergeSelection([makeOrder({ id: 'a', app: 'app-a' }), makeOrder({ id: 'b', app: 'app-b' })])
-  expect(diffApps.canConfirm).toBe(false)
-  expect(diffApps.differentApps).toBe(true)
-
-  const twoLive = analyzeMergeSelection([
-    makeOrder({ id: 'l1', state: 'run', live: true, stage: 3 }),
-    makeOrder({ id: 'l2', state: 'run', live: true, stage: 3 }),
-  ])
-  expect(twoLive.canConfirm).toBe(false)
-  expect(twoLive.multipleLive).toBe(true)
+test('says why some picks cannot become one order', () => {
+  const issue = (...picked: Order[]) => planMerge(picked, false).issue
+  expect(issue(order('a'))).toBeDefined()
+  expect(issue(order('a'), order('b', { app: 'app-b' }))).toBeDefined()
+  expect(issue(order('a'), order('b', { split: true }))).toBeDefined()
+  expect(issue(order('a'), order('b', { parent: 'p' }))).toBeDefined()
+  expect(issue(order('a'), order('b', { hand: { ended: false } }))).toBeDefined()
+  expect(issue(order('a', { live: true }), order('b', { live: true }))).toBeDefined()
 })

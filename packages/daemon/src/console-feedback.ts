@@ -1,9 +1,8 @@
 import { signReporterAssertion } from '@shipbox/core';
 import { errMsg } from './env';
-import type { InboxAdminClient } from './inbox-client';
+import { CONSOLE_APP_ID, type InboxAdminClient } from './inbox-client';
 import type { DaemonLogger } from './types';
 
-export const CONSOLE_APP_ID = 'shipbox-console';
 const CONSOLE_APP_NAME = 'Shipbox 控制台';
 /** Pages opened on this computer, on any port. */
 export const LOCAL_ORIGINS = ['http://127.0.0.1:*', 'http://localhost:*', 'http://[::1]:*'] as const;

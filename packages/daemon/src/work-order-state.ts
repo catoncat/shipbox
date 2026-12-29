@@ -56,7 +56,6 @@ export function canCloudStatusOverwriteLocal(
 ): boolean {
   if (isTerminalWorkOrderStatus(current)) return false;
   if (isTerminalWorkOrderStatus(target)) return true;
-  if (current === 'deferred') return false;
   if (kind === 'requirement' && current === 'collected' && target === 'needs_info') return false;
   // A run sets this itself. Its echo can arrive after the run already stopped with a question.
   if (target === 'in_progress') return false;
@@ -143,17 +142,16 @@ export async function syncUntrackedFeedback(
 // Status echoes must never replace an existing delivery receipt or start another run.
 export function applyReportedStatus(
   store: DaemonStoreApi, wo: WorkOrderRecord, status: WorkOrderStatus, source: 'manual_closed' | 'cloud_resolved',
-  resolutionNote?: string | null, deferReason?: string | null,
+  resolutionNote?: string | null,
   opts?: { readonly resolutionKind?: ResolutionKind; readonly commitSha?: string | null; readonly verifyClosure?: boolean },
 ): WorkOrderRecord {
   const nextKind = status === 'shipped' ? (opts?.resolutionKind ?? source) : undefined;
   const upgrading = Boolean(opts?.verifyClosure && wo.status === 'shipped' && status === 'shipped'
     && canUpgradeResolution(wo.resolutionKind, nextKind));
-  if (wo.status === status && !upgrading && (status !== 'deferred' || deferReason === undefined)) return wo;
+  if (wo.status === status && !upgrading) return wo;
   const closed = isTerminalWorkOrderStatus(wo.status);
   return transitionWorkOrder(store, {
     id: wo.id, appId: wo.appId, title: wo.title, track: wo.track, status,
-    deferReason: status === 'deferred' ? (deferReason ?? wo.deferReason ?? null) : null,
     ...(status === 'shipped' ? {
       resolutionKind: nextKind,
       workerError: null,
@@ -168,12 +166,12 @@ export function applyReportedStatus(
   });
 }
 
-/** A person wrote to this order while the daemon drained, and nothing has run, closed or shelved it since. */
+/** A person wrote to this order while the daemon drained, and nothing has run or closed it since. */
 export function awaitsRestart(store: DaemonStoreApi, wo: WorkOrderRecord): boolean {
   if (wo.activeRunId || wo.manualControl) return false;
   for (const { kind, summary, fromStatus, toStatus } of store.listWorkOrderEvents(wo.id).toReversed()) {
     if (kind === 'resume_requested' && summary === 'note') return true;
-    if (kind === 'run_started' || (fromStatus !== toStatus && ['shipped', 'dropped', 'deferred', 'collected'].includes(toStatus!))) return false;
+    if (kind === 'run_started' || (fromStatus !== toStatus && ['shipped', 'dropped', 'collected'].includes(toStatus!))) return false;
   }
   return false;
 }

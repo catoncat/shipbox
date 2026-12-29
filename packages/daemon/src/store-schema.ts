@@ -21,7 +21,6 @@ const WORK_ORDER_MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ['pending_question_json', 'TEXT'],
   ['outbound_draft', 'TEXT'],
   ['coordination_reason', 'TEXT'],
-  ['defer_reason', 'TEXT'],
   ['next_step_json', 'TEXT'],
 ];
 
@@ -109,6 +108,8 @@ export function initStoreSchema(db: Database): void {
       if (!existing.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${sqlType}`);
     }
   }
+  // Shelving was removed, so what the owner had put aside waits as a requirement.
+  db.exec("UPDATE work_orders SET status = 'collected', kind = 'requirement', track = 'C' WHERE status = 'deferred'");
   db.exec('CREATE INDEX IF NOT EXISTS idx_work_orders_primary_thread ON work_orders (primary_thread_id)');
   // Older split plans used parent-local keys such as "a" on multiple parents. Prefix only
   // colliding active legacy keys before enforcing global active-key uniqueness.

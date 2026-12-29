@@ -14,9 +14,9 @@ describe('web-console router', () => {
       '#/live',
       '#/live?app=shipbox-console',
       '#/live/leads',
-      '#/live/shipped?app=demo',
+      '#/live/leads?app=demo',
       '#/live/order/wo_123',
-      '#/live/shipped/order/wo_456?app=demo',
+      '#/live/leads/order/wo_456?app=demo',
       '#/orders',
       '#/orders?view=going',
       '#/orders?view=done&app=demo',
@@ -38,10 +38,15 @@ describe('web-console router', () => {
     }
   })
 
+  test('maps legacy #/live/shipped hashes to the done orders view', () => {
+    expect(formatHash(parseHash('#/live/shipped?app=demo'))).toBe('#/orders?view=done&app=demo')
+    expect(formatHash(parseHash('#/live/shipped/order/wo_456?app=demo'))).toBe('#/orders/wo_456?view=done&app=demo')
+  })
+
   test('computes parentRoute cleanly for nested overlays and subpages', () => {
-    const stacked = parseHash('#/live/shipped/order/wo_1?app=demo')
+    const stacked = parseHash('#/live/leads/order/wo_1?app=demo')
     const step1 = parentRoute(stacked)!
-    expect(formatHash(step1)).toBe('#/live/shipped?app=demo')
+    expect(formatHash(step1)).toBe('#/live/leads?app=demo')
     const step2 = parentRoute(step1)!
     expect(formatHash(step2)).toBe('#/live?app=demo')
     expect(parentRoute(step2)).toBeNull()

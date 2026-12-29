@@ -114,7 +114,7 @@ export const en = {
   按状态: 'By status', 进行中在前: 'Open first', 最近更新: 'Recently updated', 按更新时间: 'By last update', 费用最高: 'Highest cost', 轮次最多: 'Most runs', 搜索标题或提交人: 'Search title or reporter', 清空搜索: 'Clear search', 搜索建议: 'Search suggestions', 搜索工单: 'Search orders', 来源: 'Source', 全部来源: 'All sources', 全部提交人: 'All reporters', 排序: 'Sort', 筛选: 'Filter', 重置: 'Reset', '移除筛选 {0}': 'Remove filter {0}', 无搜索结果: 'No results', 暂无工单: 'No orders',
   批量操作: 'Bulk actions', '已选 {0} 个': '{0} selected', 取消选择: 'Clear selection', 选中: 'Select', 打开详情: 'Open details', 复制标题: 'Copy title', 已复制标题: 'Title copied', 复制报错原文: 'Copy error message', 已复制报错原文: 'Error message copied', 查看受影响工单: 'Show affected orders', 取消筛选: 'Clear filter', 快捷操作: 'Quick actions', 近一日上线: 'Live in 24 h', '{0} 条报错': '{0} {0|error|errors}', '{0} 条线索': '{0} {0|finding|findings}', 未开单: 'Not yet orders', '，': ', ',
   重试中: 'Retrying', 立即重试: 'Retry now', 全部恢复: 'Resume all', 恢复: 'Resume', '{0} 个需单独处理：{1}': '{0} {0|needs|need} separate handling: {1}', '{0}自动重试': 'Retries {0}', '{0}设置': '{0} settings', '处理中#概览': 'Active',
-  阶段分布: 'By stage', 查看全部进行中: 'All in progress', 查看全部工单: 'All orders', 全部已完成: 'All completed', 当前无进行中工单: 'No orders in progress', 暂无未开单: 'Nothing pending',
+  阶段分布: 'By stage', 查看全部进行中: 'All in progress', 查看全部工单: 'All orders', 当前无进行中工单: 'No orders in progress', 暂无未开单: 'Nothing pending',
   已切换到自检窗口: 'Switched to the self-check window', 'Shipbox 自检中': 'Shipbox self-check running',
 
   // 详情

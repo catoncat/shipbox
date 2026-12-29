@@ -5,7 +5,6 @@ import { briefSpan, going, shipped, since, span, until, useConsole } from './sta
 import { accept, gates, sourceIcon, stages } from './words'
 import * as api from './api'
 import { Board } from './shell'
-import { Table } from './table'
 import type { Fault, Gate, Lead, Order } from './types'
 import { Icon } from './ui'
 import { tr } from './lang'
@@ -151,51 +150,39 @@ function StageDistribution() {
   )
 }
 
-/** 近一日上线战果卡：点击查看 24h 已上线清单，底部一键直达全部已完成工单。 */
-function ShippedCard(props: { orders: Order[]; doneCount: number }) {
+/** 近一日上线战果卡：点击直接进入工单页的「已完成」视图，不另建重复列表。 */
+function ShippedCard(props: { orders: Order[] }) {
   const c = useConsole()
   const preview = () => props.orders.slice(0, 2)
-  const open = () => {
-    if (props.orders.length) c.setLiveSheet('shipped')
-    else c.openOrders('done')
-  }
   return (
     <section class="cmd-shipped">
       <h2>{tr`近一日上线`}</h2>
-      <div class="shipped-group">
-        <button type="button" class="shipped-card" onClick={open}>
-          <span class="shipped-top">
-            <span class={['cmd-nav-icon', props.orders.length ? 'ok' : 'muted']}><Icon name="check" size={16} /></span>
-            <span class="shipped-label">{tr`近一日上线`}</span>
-            <b class={props.orders.length ? 'done' : 'quiet'}>{c.loaded() ? props.orders.length : '—'}</b>
-            <Icon name="right" size={15} />
-          </span>
-          <Show when={preview().length}>
-            <ul class="shipped-preview">
-              <For each={preview()}>
-                {(o) => (
-                  <li>
-                    <span>{o.title}</span>
-                    <small>{since(o.at, c.minute())}</small>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-        </button>
-        <Show when={props.doneCount > 0}>
-          <button type="button" class="cmd-more" onClick={() => c.openOrders('done')}>
-            <span>{tr`全部已完成`}</span>
-            <span class="cmd-nav-end"><b>{tr`${props.doneCount} 个工单`}</b><Icon name="right" size={15} /></span>
-          </button>
+      <button type="button" class="shipped-card" onClick={() => c.openOrders('done')}>
+        <span class="shipped-top">
+          <span class={['cmd-nav-icon', props.orders.length ? 'ok' : 'muted']}><Icon name="check" size={16} /></span>
+          <span class="shipped-label">{tr`近一日上线`}</span>
+          <b class={props.orders.length ? 'done' : 'quiet'}>{c.loaded() ? props.orders.length : '—'}</b>
+          <Icon name="right" size={15} />
+        </span>
+        <Show when={preview().length}>
+          <ul class="shipped-preview">
+            <For each={preview()}>
+              {(o) => (
+                <li>
+                  <span>{o.title}</span>
+                  <small>{since(o.at, c.minute())}</small>
+                </li>
+              )}
+            </For>
+          </ul>
         </Show>
-      </div>
+      </button>
     </section>
   )
 }
 
-/** 独立二级页：未开单（直接核实/关闭）与近一日上线清单。 */
-function LiveSheets(props: { shipped: Order[] }) {
+/** 独立二级页：未开单（直接核实/关闭）。 */
+function LiveSheets() {
   const c = useConsole()
   const sheet = () => c.liveSheet()
   const close = () => c.close()
@@ -233,21 +220,6 @@ function LiveSheets(props: { shipped: Order[] }) {
           </Show>
         </div>
       </Show>
-      <Show when={sheet() === 'shipped'}>
-        <header>
-          <button type="button" class="round phone-only" aria-label={tr`返回`} onClick={close}><Icon name="back" size={22} /></button>
-          <h1>{tr`近一日上线`}</h1>
-          <Show when={props.shipped.length}><span class="subpage-count">{tr`${props.shipped.length} 个工单`}</span></Show>
-          <span class="grow" />
-          <button type="button" class="plain" onClick={() => c.openOrders('done')}>{tr`全部已完成`}</button>
-          <button type="button" class="round wide-only" aria-label={tr`关闭`} onClick={close}><Icon name="x" size={18} /></button>
-        </header>
-        <div class="scroll">
-          <Show when={props.shipped.length} fallback={<div class="empty"><Icon name="check" size={30} /><b>{tr`暂无工单`}</b></div>}>
-            <Table orders={props.shipped} />
-          </Show>
-        </div>
-      </Show>
     </aside>
   )
 }
@@ -257,7 +229,6 @@ function Now(props: { shipped: Order[] }) {
   const asks = createMemo(() => c.sorted(c.inApp().filter((o) => o.gate === 'owner')))
   const held = createMemo(() => (Object.keys(gates) as Gate[]).filter((id) => id !== 'owner').map((id) => ({ id, apps: c.inApp().filter((o) => o.gate === id).map((o) => o.app) })).filter((g) => g.apps.length))
   const goingList = createMemo(() => c.sorted(c.inApp().filter((o) => going(o) && !o.split)))
-  const doneCount = createMemo(() => c.inApp().filter((o) => o.state === 'done' && !o.split).length)
   const activeOrders = createMemo(() => goingList().filter((o) => o.state === 'run' || o.state === 'hand' || o.state === 'queue'))
   const runningCount = () => activeOrders().filter((o) => o.state === 'run' || o.state === 'hand').length
   const queuedCount = () => activeOrders().filter((o) => o.state === 'queue').length
@@ -371,7 +342,7 @@ function Now(props: { shipped: Order[] }) {
       <div class="cmd-rail">
         <StageDistribution />
         <Loading><UnopenedCard /></Loading>
-        <ShippedCard orders={props.shipped} doneCount={doneCount()} />
+        <ShippedCard orders={props.shipped} />
       </div>
     </div>
   )
@@ -396,7 +367,7 @@ export function LivePage() {
       <Board name={tr`概览`} create title={tr`概览`} meta={<SummaryMeta />}>
         <Now shipped={shipped24h()} />
       </Board>
-      <LiveSheets shipped={shipped24h()} />
+      <LiveSheets />
     </>
   )
 }

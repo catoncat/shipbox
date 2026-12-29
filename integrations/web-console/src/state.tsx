@@ -416,9 +416,17 @@ function createConsole() {
     }
   }
   const review = async (lead: Lead, decision: 'confirm' | 'dismiss') => {
-    const ok = await attempt(() => api.review(lead, decision).then(() => undefined), { text: decision === 'confirm' ? tr`已创建工单` : tr`已关闭` })
-    void refresh(waiting)
-    return ok
+    say({ text: tr`处理中`, busy: true })
+    try {
+      const res = await api.review(lead, decision)
+      await refresh(board)
+      void refresh(waiting)
+      say({ text: decision === 'confirm' ? tr`已创建工单` : tr`已关闭`, follow: decision === 'confirm' ? res?.workOrderId : undefined })
+      return true
+    } catch (error) {
+      say({ text: messageOf(error), fail: true })
+      return false
+    }
   }
 
   const change = (patch: Patch, said = tr`已保存`) => {

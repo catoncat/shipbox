@@ -23,8 +23,8 @@ export const WORKER_PROTOCOL_PROMPT = [
   '{"version":1,"action":"deliver","userSummary":"<1–2 plain sentences for the reporter>"}',
   '```',
   'Pick one action. deliver and no_code require userSummary (1–2 plain sentences for the reporter, without internal details). no_code requires zero commits. deliver takes an optional "decided": one plain sentence for the owner with what the request left open and what you chose. Omit it when nothing was open or the owner already answered it.',
-  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"],"standard":"<only for UNSTATED STANDARD: its name>"}. "reporter" is sent to the external submitter: plain words, zero internal discussion. "owner" is shown only to the owner: use it to answer or clarify operatorInstructions. A decision for the owner uses defer. Leave the change unshipped.',
-  'defer requires userSummary and deferReason. The owner answers deferReason in one line: state the request, then start a line with the marker 待决策点： (keep it in every language) and give one question, the option you recommend and why, and what the other option changes for the people who use the product. Put file names, field names, commit ids and how you investigated before the block instead.',
+  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"],"standard":"<only for UNSTATED STANDARD: its name>"}. "reporter" is sent to the external submitter (plain words, zero internal discussion, max 4000 chars). "owner" is shown only to the owner: use it to answer or clarify operatorInstructions (up to 16000 chars, supports Markdown). A decision for the owner uses defer. Leave the change unshipped.',
+  'defer requires userSummary and deferReason (up to 16000 chars, supports Markdown). The owner answers deferReason in one line: state the request, then start a line with the marker 待决策点： (keep it in every language) and give one question, the option you recommend and why, and what the other option changes for the people who use the product. Put file names, field names, commit ids and how you investigated before the block instead.',
   'For deliver, if the actual changes introduce a material risk (e.g. relaxing a lookup limit), include reviewRisk with one sentence naming the changed behavior and its consequence for independent review. Otherwise omit it.',
   'Default: keep all related work in this single work order and implement it here; do not split small UI/style items or checklist entries into separate orders.',
   'Decide whether to split before editing. With existing commits or local edits, keep the work and never split or reset. For independent delivery units in an untouched worktree, immediately return action split_proposal with userSummary and splitItems: [{localKey, action, title, acceptance, scopePaths, mergeRejectionReason, dependsOn?, dedupeKey?, acceptanceSource?, targetWorkOrderId?, brief?}].',
@@ -85,8 +85,10 @@ function readObject(value: unknown, field: string, keys: readonly string[]): Rec
 }
 
 function readText(value: unknown, field: string, maxLength = Infinity): string {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text || text.length > maxLength) throw new Error(`Invalid ${field}`);
+  if (typeof value !== 'string') throw new Error(`Invalid ${field}: expected a string`);
+  const text = value.trim();
+  if (!text) throw new Error(`Invalid ${field}: cannot be empty`);
+  if (text.length > maxLength) throw new Error(`Invalid ${field}: ${text.length} chars exceeds limit of ${maxLength}`);
   return text;
 }
 
@@ -129,7 +131,7 @@ function readNeedsInfo(value: unknown): WorkerNeedsInfo {
   return {
     ...(audience ? { audience } : {}),
     ...(info.standard != null && audience === 'reporter' ? { standard: readMeaningfulText(info.standard, 'needsInfo.standard', 80) } : {}),
-    body: readMeaningfulText(info.body, 'needsInfo.body', 1000),
+    body: readMeaningfulText(info.body, 'needsInfo.body', audience === 'reporter' ? 4000 : 16000),
     quickReplies: Object.hasOwn(info, 'quickReplies') ? readTextList(info.quickReplies, 'needsInfo.quickReplies', 60, 4) : [],
   };
 }
@@ -242,7 +244,7 @@ function readWorkerResult(value: unknown): WorkerProtocolResult {
     const plan = parseSplitProposal({ version: 1, items: record.splitItems });
     return { ...base, action, userSummary, splitItems: plan.items };
   }
-  if (action === 'defer') return { ...base, action, userSummary, deferReason: readMeaningfulText(record.deferReason, 'deferReason', 1600) };
+  if (action === 'defer') return { ...base, action, userSummary, deferReason: readMeaningfulText(record.deferReason, 'deferReason', 16000) };
   if (action === 'no_code') return { ...base, action, userSummary };
   const optional = (name: 'reviewRisk' | 'decided') => {
     const line = cleanOneLine(record[name], 400);

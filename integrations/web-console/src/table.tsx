@@ -93,7 +93,7 @@ export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: 
                 <td class="what">
                   <span class="what-line">
                     <span class="src" title={tr(o().source)} aria-label={tr(o().source)}><Icon name={sourceIcon[o().source]} size={15} /></span>
-                    <span class="order-title" data-selectable-text>{o().title}</span>
+                    <span class="order-title">{o().title}</span>
                     <small>{o().app}</small>
                   </span>
                   <Show when={!c.app() || o().person}>

@@ -17,11 +17,12 @@ test('an order that waits says whether a switch or a person holds it', () => {
 
 test('an order that Shipbox checks by itself does not wait for a person', () => {
   const waiting = { triageRoute: 'needs_human', triageReason: 'two rules disagree' } as const;
-  const next = (state: 'scheduled' | 'checking' | 'stopped', action: 'check' | 'start' | null) =>
-    toOrder(item({ ...waiting, recovery: { state, action, cause: 'unchecked', attempt: 0, nextAt: null } }));
-  expect(next('scheduled', 'check')).toMatchObject({ state: 'queue', gate: undefined });
-  expect(next('checking', 'check')).toMatchObject({ state: 'run', gate: undefined });
-  expect(next('scheduled', 'start')).toMatchObject({ state: 'queue', gate: undefined });
+  const next = (state: 'scheduled' | 'checking' | 'stopped', action: 'check' | 'start' | null, cause: 'unchecked' | 'provider' = 'unchecked') =>
+    toOrder(item({ ...waiting, recovery: { state, action, cause, attempt: 0, nextAt: null } }));
+  expect(next('scheduled', 'check')).toMatchObject({ state: 'queue', label: '等待核实', now: '', gate: undefined });
+  expect(next('scheduled', 'check', 'provider')).toMatchObject({ state: 'queue', label: '等待核实', now: '服务异常，将重试核实', gate: undefined });
+  expect(next('checking', 'check')).toMatchObject({ state: 'run', label: '核实中', gate: undefined });
+  expect(next('scheduled', 'start')).toMatchObject({ state: 'queue', label: '排队中', now: '核实通过', gate: undefined });
   expect(next('stopped', null)).toMatchObject({ state: 'held', gate: 'owner' });
 });
 
@@ -152,4 +153,14 @@ test('orders preserve update time, report time, and processing duration separate
   expect(waiting.updatedAt).toBe(Date.parse('2026-01-01T00:08:00.000Z'));
   expect(waiting.reportedAt).toBe(Date.parse('2026-01-01T00:02:00.000Z'));
   expect(waiting.workSec).toBeUndefined();
+});
+
+test('a closed order with pending notes shows queued while Shipbox is draining, and needs_info preserves markdown and quick replies', () => {
+  const replied = item({ status: 'shipped', resolutionKind: 'answered_no_code', pendingNotes: 1 });
+  expect(toOrder(replied, undefined, false)).toMatchObject({ state: 'done', label: '已回复' });
+  expect(toOrder(replied, undefined, true)).toMatchObject({ state: 'queue', label: '排队中', now: '等待 Shipbox 重启后开始' });
+
+  const question = '请确认以下两点：\n- 是否包含停用账号\n- 是否导出历史数据';
+  const asked = toOrder(item({ status: 'needs_info', pendingQuestion: { body: question, quickReplies: ['包含', '不包含'] } }));
+  expect(asked).toMatchObject({ state: 'reply', label: '待补充', note: question, quickReplies: ['包含', '不包含'] });
 });

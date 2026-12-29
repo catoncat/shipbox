@@ -44,7 +44,7 @@ const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURICompo
 interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: string[]; overview: InboxOverviewStats }
 interface HealthResponse { needsInbox?: boolean; version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; selfHeal?: { activeSession: { alive: boolean } | null } }
 
-let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
+let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; draining: boolean; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
 const statsCache = new Map<string, Stats>();
 const rulesCache = new Map<string, Rules>();
 export const cachedStats = (app: string): Stats | undefined => statsCache.get(app);
@@ -59,13 +59,13 @@ export async function snapshot(): Promise<Snapshot> {
   const [inbox, faults] = await reading;
   setRate(health.usdToCny);
   statsCache.set('', inbox.overview);
-  if (!lastBoard || lastBoard.inbox !== inbox || lastBoard.faults !== faults.items) {
+  if (!lastBoard || lastBoard.inbox !== inbox || lastBoard.faults !== faults.items || lastBoard.draining !== health.draining) {
     const items = new Map(inbox.items.map(i => [i.workOrderId, i]));
     const stopped = faults.items.map(f => toFault(f, items));
     const faultOf = new Map(stopped.flatMap(f => f.orders.map(id => [id, f] as const)));
     lastBoard = {
-      inbox, faults: faults.items, stopped,
-      orders: inbox.items.filter(i => !isNeed(i)).map(i => toOrder(i, faultOf.get(i.workOrderId))),
+      inbox, faults: faults.items, draining: health.draining, stopped,
+      orders: inbox.items.filter(i => !isNeed(i)).map(i => toOrder(i, faultOf.get(i.workOrderId), health.draining)),
       needs: inbox.items.filter(isNeed).map(toNeed),
     };
   }
@@ -91,8 +91,9 @@ export async function leads(): Promise<Lead[]> {
   ]);
   return toLeads(findings.items, errors.items);
 }
-export const review = (lead: Lead, decision: 'confirm' | 'dismiss') => lead.kind === '线索'
-  ? post(`/api/observations/${encodeURIComponent(lead.id)}/review`, { decision }) : post(`/api/errors/${encodeURIComponent(lead.id)}/resolve`);
+export const review = (lead: Lead, decision: 'confirm' | 'dismiss'): Promise<{ workOrderId?: string }> => lead.kind === '线索'
+  ? post(`/api/observations/${encodeURIComponent(lead.id)}/review`, { decision })
+  : post(decision === 'confirm' ? `/api/errors/${encodeURIComponent(lead.id)}/promote` : `/api/errors/${encodeURIComponent(lead.id)}/resolve`);
 
 /** 操作之后工单会变成什么样。界面先按它显示，再用守护进程的结果对齐。 */
 export function effect(name: WorkOrderAction): Partial<Order> | undefined {

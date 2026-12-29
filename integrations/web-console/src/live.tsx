@@ -50,7 +50,7 @@ function Trouble(props: { fault: Fault }) {
       >
         <Show when={f().state === 'stopped'} fallback={<i class={f().state === 'waiting' ? 'rest' : 'spin'} />}><Icon name="alert" size={18} /></Show>
         <span>
-          <strong><span data-selectable-text>{f().title}</span><Count n={f().orders.length} /></strong>
+          <strong>{f().title}<Count n={f().orders.length} /></strong>
           <small>{f().state === 'waiting' && f().due ? tr`${until(f().due!, c.now())}自动重试` : f().text}</small>
           <Show when={apart()}><small>{apart()}</small></Show>
         </span>
@@ -104,7 +104,7 @@ function LiveCard(props: { order: Order }) {
     >
       <span class="live-card-top">
         <i class={o().live ? 'spin' : 'dot quiet'} aria-hidden="true" />
-        <strong class="live-card-title" title={o().title} data-selectable-text>{o().title}</strong>
+        <strong class="live-card-title" title={o().title}>{o().title}</strong>
         <Icon name="right" size={15} />
       </span>
       <span class="live-card-meta">
@@ -219,13 +219,13 @@ function LiveSheets(props: { shipped: Order[] }) {
                     <span class="lead-main">
                       <span class="src" title={tr(l().kind)}><Icon name={sourceIcon[l().kind]} size={15} /></span>
                       <span>
-                        <strong data-selectable-text>{l().title}</strong>
-                        <Show when={l().rawTitle}>{(raw) => <code class="lead-raw" data-selectable-text>{raw()}</code>}</Show>
+                        <strong>{l().title}</strong>
+                        <Show when={l().rawTitle}>{(raw) => <code class="lead-raw">{raw()}</code>}</Show>
                         <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.minute())].filter(Boolean).join(' · ')}</small>
                       </span>
                     </span>
-                    <Show when={l().kind === '线索'}><button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button></Show>
-                    <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{l().kind === '线索' ? tr`关闭` : tr`标为已处理`}</button>
+                    <button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button>
+                    <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{tr`关闭`}</button>
                   </div>
                 )}
               </For>
@@ -289,7 +289,7 @@ function Now(props: { shipped: Order[] }) {
                         onKeyDown={(e) => onRowKeyDown(e, () => c.open(o().id))}
                       >
                         <Icon name="message" size={18} />
-                        <span><strong><span data-selectable-text>{o().title}</span><Show when={!c.app()}><span class="count">{o().app}</span></Show></strong><small class="question">{o().note ?? o().now}</small></span>
+                        <span><strong>{o().title}<Show when={!c.app()}><span class="count">{o().app}</span></Show></strong><small class="question">{o().note ?? o().now}</small></span>
                       </div>
                       <Show when={o().advised && o().can.includes('note')}>
                         <span class="acts"><button type="button" class="primary" disabled={!!c.busy()[o().id]} onClick={() => c.run(o().id, 'note', accept)}>{accept}</button></span>

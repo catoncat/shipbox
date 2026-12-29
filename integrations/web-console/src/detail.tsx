@@ -3,6 +3,7 @@ import { OWNER_AUTHOR } from './adapt'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { orderContextMenu } from './context-actions'
 import { bindContextMenu, onRowKeyDown, shouldIgnoreRowClick } from './context-menu'
+import { DecisionCard, hasDecisionCard } from './decision-card'
 import { Resume, stuck } from './live'
 import { AttachButton, AttachedList, createAttachments } from './attach'
 import { Markdown } from './markdown'
@@ -36,9 +37,10 @@ const Note = (props: { order: Order }) => (
 )
 
 /** 没有异常但需要处理的工单，主要操作是什么。 */
-function primaryActionOf(order: Order): WorkOrderAction | undefined {
+export function primaryActionOf(order: Order): WorkOrderAction | undefined {
   const asks = order.gate === 'owner'
   const name = ({
+    queue: (['split', 'run'] as const).find((n) => order.can.includes(n)),
     held: (order.advised ? ['note'] as const : asks ? ['split', 'run'] as const : ['ship', 'run', order.gate === 'merge' ? 'close' : 'triage'] as const).find((n) => order.can.includes(n)),
     later: 'run' as const,
     hand: 'handback' as const,
@@ -54,18 +56,25 @@ function Now(props: { order: Order }) {
   const others = () => (fault()?.orders.length ?? 1) - 1
   const why = () => fault()?.apart.find((a) => a.id === props.order.id)?.why
   const next = createMemo(() => primaryActionOf(props.order))
+  const inBody = () => hasDecisionCard(props.order)
   return (
     <section class={['now', toneOf(props.order)]}>
-      <Show when={fault()} fallback={<>
-        <div><strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show><TerminalCommand of={props.order.terminal} say={c.say} /><Note order={props.order} /></div>
-        <Show when={next()} keyed>
-          {(name) => <div class="acts">
-            <button type="button" class="primary" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name, name === 'note' ? accept : undefined)}>{name === 'note' ? accept : verbFor(props.order, name)}</button>
-            <Show when={props.order.state === 'hand' && !props.order.terminal && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>{props.order.ended ? tr`重新接管` : tr`切换到窗口`}</button></Show>
-            <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>{tr`自动化设置`}</button>}</Show>
-          </div>}
+      <Show when={fault()} fallback={
+        <Show when={!inBody()} fallback={
+          <div><strong>{props.order.label}</strong><p>{props.order.gate === 'owner' ? tr`需要负责人决定` : tr`等待提交人回复`}</p></div>
+        }>
+          <>
+            <div><strong>{props.order.label}</strong><Show when={props.order.now}><p>{props.order.now}</p></Show><TerminalCommand of={props.order.terminal} say={c.say} /><Note order={props.order} /></div>
+            <Show when={next()} keyed>
+              {(name) => <div class="acts">
+                <button type="button" class="primary" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name, name === 'note' ? accept : undefined)}>{name === 'note' ? accept : verbFor(props.order, name)}</button>
+                <Show when={props.order.state === 'hand' && !props.order.terminal && props.order.can.includes('takeover')}><button type="button" class="plain" onClick={() => c.run(props.order.id, 'takeover')}>{props.order.ended ? tr`重新接管` : tr`切换到窗口`}</button></Show>
+                <Show when={props.order.gate !== 'owner' && props.order.gate}>{(gate) => <button type="button" class="plain" onClick={() => c.inspect(gate(), [props.order.app])}>{tr`自动化设置`}</button>}</Show>
+              </div>}
+            </Show>
+          </>
         </Show>
-      </>}>
+      }>
         {(f) => (
           <>
             <div><strong>{f().title}</strong>
@@ -155,7 +164,7 @@ function Children(props: { kids: Child[]; parallel: boolean }) {
                 onKeyDown={(e) => onRowKeyDown(e, () => c.open(kid().id))}
               >
                 <i class="no"><Show when={kid().state === 'done'} fallback={kid().seq}><Icon name="check" size={12} /></Show></i>
-                <span><strong data-selectable-text>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
+                <span><strong>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
                 <em>{c.orders().find((o) => o.id === kid().id)?.label ?? kid().label}</em>
               </div>
             </li>
@@ -196,7 +205,7 @@ const summary = (order: Order, d?: Detail) => [
   order.person && tr`${order.person} 提交`, order.cost === undefined ? '' : about(order.cost), d?.spent.total !== undefined && span(d.spent.total), order.round && tr`${order.round} 轮`,
 ].filter(Boolean).join(' · ')
 
-function Body(props: { order: Order }) {
+function Body(props: { order: Order; onFocusInput?: () => void }) {
   const c = useConsole()
   const pending = () => c.askingFor(props.order.id) ?? (c.detail()?.id === props.order.id ? c.detail()?.pendingDiscussion : undefined)
   return (
@@ -214,6 +223,7 @@ function Body(props: { order: Order }) {
           <Show when={d().story.length || pending()}><Story entries={d().story} pending={pending()} /></Show>
           <Show when={d().decided}><section><h2>{tr`AI 的取舍`}</h2><Markdown text={d().decided!} /></section></Show>
           <Show when={d().plan.length}><Plan parts={d().plan} /></Show>
+          <Show when={hasDecisionCard(props.order)}><DecisionCard order={props.order} onFocusInput={props.onFocusInput} /></Show>
           <Show when={props.order.live}><Running order={props.order} /></Show>
         </div>
       )}
@@ -241,12 +251,12 @@ function MobileStatusBar(props: { order: Order; detail?: Detail; open: boolean; 
         aria-label={props.open ? tr`收起状态和进度` : tr`展开状态和进度`}
         onClick={props.onToggle}
       >
-        <Show when={props.order.live} fallback={<i class={['dot', toneOf(props.order)]} />}><i class="spin" /></Show>
+        <Show when={props.order.live || props.order.state === 'run'} fallback={<i class={['dot', toneOf(props.order)]} />}><i class="spin" /></Show>
         <strong>{fault()?.title ?? props.order.label}</strong>
         <Show when={meta()}>{(m) => <small>{m()}</small>}</Show>
         <Icon name="down" size={14} />
       </button>
-      <Show when={!props.open}>
+      <Show when={!props.open && !hasDecisionCard(props.order)}>
         <Show when={fault()} fallback={
           <Show when={props.order.live && props.order.can.includes('cancel')} fallback={
             <Show when={next()} keyed>
@@ -298,7 +308,7 @@ function Composer(props: { order: Order; onAsk?: () => void; onFocus?: () => voi
     t === 'discuss' ? tr`问 AI` : t === 'note' ? tr`交给 AI 处理` : props.order.person!
   const targetNote = (t: 'discuss' | 'note' | 'reply') =>
     t === 'discuss' ? tr`只读代码，仅负责人可见`
-      : t === 'note' ? (props.order.live ? tr`补充给进行中的 AI` : tr`发送后开始处理`)
+      : t === 'note' ? (props.order.live ? tr`补充给进行中的 AI` : c.health().draining ? tr`等待 Shipbox 重启后开始` : tr`发送后开始处理`)
         : tr`发送给提交人`
   const waitingAsk = () => activeTo() === 'discuss' && isAsking()
   const files = createAttachments()
@@ -381,9 +391,16 @@ export function DetailPane() {
   })
   onSettled(() => () => { if (settleFrame) cancelAnimationFrame(settleFrame); sizes.disconnect() })
   onSwitch(() => c.currentId(), scrollBottom)
-  createEffect(() => c.currentId(), (id) => {
-    setTopOpen(Boolean(id && c.current()?.gate === 'owner'))
+  createEffect(() => c.currentId(), () => {
+    setTopOpen(false)
   })
+  const focusComposer = () => {
+    const el = document.getElementById('reply')
+    if (el instanceof HTMLTextAreaElement) {
+      el.focus()
+      el.scrollIntoView({ block: 'nearest' })
+    }
+  }
   const loaded = (id: string) => { const d = c.detail(); return d?.id === id ? d : undefined }
   const parent = createMemo(() => c.orders().find((o) => o.id === c.current()?.parent))
   const copyLocator = async (order: Order) => {
@@ -408,6 +425,9 @@ export function DetailPane() {
                   <Loading><Show when={loaded(order().id)} fallback={<p class="menu-note">{tr`加载中`}</p>}>{(d) => <Facts order={order()} detail={d()} />}</Show></Loading>
                 </Menu>
                 <Menu label={tr`更多操作`} class="round" trigger={<Icon name="more" size={20} />}>
+                  <Show when={order().advised && order().can.includes('note')}>
+                    <button type="button" class="item" data-close onClick={() => c.run(order().id, 'note', accept)}><Icon name="check" size={17} /><span>{accept}</span></button>
+                  </Show>
                   <button type="button" class="item" data-close onClick={() => void copyLocator(order())}><Icon name="copy" size={17} /><span>{tr`复制给本地 Agent`}</span></button>
                   <For each={menuFor(order())}>
                     {(name) => <>
@@ -427,13 +447,13 @@ export function DetailPane() {
                 <h1>{order().title}</h1>
                 <Show when={order().rawTitle}>{(raw) => <code class="raw-title">{raw()}</code>}</Show>
                 <Loading fallback={<p class="sum">{summary(order())}</p>}><p class="sum">{summary(order(), loaded(order().id))}</p></Loading>
-                <Show when={order().live} fallback={<Now order={order()} />}><RunningNow order={order()} /></Show>
+                <Show when={order().live} fallback={<Show when={!hasDecisionCard(order())}><Now order={order()} /></Show>}><RunningNow order={order()} /></Show>
                 <Show when={showRail(order())}><Rail at={railOf(order())} /></Show>
                 <Loading><Show when={loaded(order().id)?.children.length ? loaded(order().id) : undefined}>{(d) => <Children kids={d().children} parallel={d().parallel} />}</Show></Loading>
               </div>
               <div class="scroll" ref={(el) => { sizes.disconnect(); scroller = el; sizes.observe(el) }} onScroll={(e) => { follow = atEnd(e.currentTarget); setAway(!follow) }}
                 onClick={(e) => { if ((e.target as Element).closest('summary, .more')) follow = false }}>
-                <div ref={(el) => sizes.observe(el)}><Loading on={c.currentId()} fallback={<div class="empty slow">{tr`加载中`}</div>}><Body order={order()} /></Loading></div>
+                <div ref={(el) => sizes.observe(el)}><Loading on={c.currentId()} fallback={<div class="empty slow">{tr`加载中`}</div>}><Body order={order()} onFocusInput={focusComposer} /></Loading></div>
               </div>
               <footer><Show when={away()}><button type="button" class="latest" onClick={scrollBottom}>{tr`回到最新`}</button></Show><Composer order={order()} onAsk={scrollBottom} onFocus={() => { if (isPhoneLayout()) setTopOpen(false) }} /></footer>
             </>

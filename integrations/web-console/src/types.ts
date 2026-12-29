@@ -33,6 +33,8 @@ export interface Order {
   now: string;
   /** AI 或系统留下的原文，只在详情里显示。 */
   note?: string;
+  /** 追问附带的快捷回复选项。 */
+  quickReplies?: string[];
   /** 最近一次有动静的时刻。在跑的单是这一轮的开始。 */
   at: number;
   /** 最近更新时间。 */

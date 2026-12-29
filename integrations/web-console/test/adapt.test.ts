@@ -165,7 +165,7 @@ test('a closed order with pending notes shows queued while Shipbox is draining, 
   expect(asked).toMatchObject({ state: 'reply', label: '待补充', note: question, quickReplies: ['包含', '不包含'] });
 });
 
-test('story places live mid-round notes before the round result and undelivered notes after finished rounds', () => {
+test('story orders messages and rounds strictly chronologically so mid-round notes appear after the round start', () => {
   const detail = toDetail({
     workOrder: item({ createdAt: '2026-12-29T00:44:33.000Z' }),
     actions: [], metrics: {}, primaryThread: null, linkedThreads: [], splitChildren: [], screenshotUrls: [],
@@ -173,6 +173,7 @@ test('story places live mid-round notes before the round result and undelivered 
       { id: 1, workOrderId: 'wo', body: '按推荐处理', createdAt: '2026-12-29T00:50:53.000Z', deliveredAt: '2026-12-29T00:57:26.000Z', delivery: 'next_round' },
       { id: 2, workOrderId: 'wo', body: '进行中追加的说明', createdAt: '2026-12-29T00:59:01.000Z', deliveredAt: '2026-12-29T01:00:37.000Z', delivery: 'live' },
       { id: 3, workOrderId: 'wo', body: '结单尾声发送但未投递', createdAt: '2026-12-29T01:00:50.000Z', deliveredAt: null, delivery: null },
+      { id: 4, workOrderId: 'wo', body: '第二轮进行中补发', createdAt: '2026-12-29T01:06:00.000Z', deliveredAt: null, delivery: null },
     ],
     rounds: [
       {
@@ -189,12 +190,12 @@ test('story places live mid-round notes before the round result and undelivered 
 
   expect(detail.story.map((e) => e.kind === 'say' ? `note:${e.text}` : e.kind === 'round' ? `round:${e.n}` : e.kind)).toEqual([
     'note:按推荐处理',
-    'note:进行中追加的说明',
     'round:1',
+    'note:进行中追加的说明',
     'note:结单尾声发送但未投递',
     'round:2',
+    'note:第二轮进行中补发',
   ]);
-  // The round card still displays its start time.
   const round1 = detail.story.find((e) => e.kind === 'round' && e.n === 1);
   expect(round1?.at).toBe(Date.parse('2026-12-29T00:50:53.500Z'));
 });

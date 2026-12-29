@@ -144,3 +144,30 @@ test('error orders omit feedback triage and error families can be promoted idemp
   expect(actions.find(a => a.action === 'run')?.blocked).toBeNull();
   expect(actions.find(a => a.action === 'triage')?.blocked?.code).toBe('not_applicable');
 });
+
+test('terminal orders omit cross-terminal closure, takeover, and shipped-to-requirement actions', async () => {
+  using store = new TestStore();
+  store.seed('deployed', 'shipped', { resolutionKind: 'deployed', threadIds: ['t1'] });
+  store.seed('merged', 'shipped', { resolutionKind: 'merged_only', threadIds: ['t2'] });
+  store.seed('closed', 'dropped', { threadIds: ['t3'] });
+  using api = controlApi(store);
+  const available = async (id: string) =>
+    ((await api.get(`work-orders/${id}`)).data.actions as WorkOrderActionInfo[])
+      .filter(a => !a.blocked)
+      .map(a => a.action);
+
+  expect(await available('deployed')).toEqual(expect.arrayContaining(['run']));
+  expect(await available('deployed')).not.toContain('drop');
+  expect(await available('deployed')).not.toContain('close');
+  expect(await available('deployed')).not.toContain('to_requirement');
+  expect(await available('deployed')).not.toContain('takeover');
+
+  expect(await available('merged')).toEqual(expect.arrayContaining(['run', 'ship']));
+  expect(await available('merged')).not.toContain('drop');
+  expect(await available('merged')).not.toContain('close');
+
+  expect(await available('closed')).toEqual(expect.arrayContaining(['run', 'to_requirement']));
+  expect(await available('closed')).not.toContain('close');
+  expect(await available('closed')).not.toContain('drop');
+  expect(await available('closed')).not.toContain('takeover');
+});

@@ -29,6 +29,7 @@ export const menuFor = (o: Order) => orderMenu.filter((name) => o.can.includes(n
 /** 守护进程允许、但在这一步点了没有意义的操作：有问题待答时不回答就继续，开发过再分诊，还没有改动就上线。 */
 const idle = (o: Order, name: WorkOrderAction) => name === 'run' ? o.advised : name === 'triage' ? o.round > 0 : name === 'ship' && o.resolution !== 'merged_only' && o.stage < stages.indexOf(tr`检查`)
 export const menuForNeed = (n: Need) => needMenu.filter((name) => n.can.includes(name))
+export const needVerbFor = (name: WorkOrderAction) => name === 'drop' ? tr`关闭需求` : verbs[name].name
 export const verbFor = (o: Order, name: WorkOrderAction) =>
   name !== 'run' ? verbs[name].name : o.state === 'done' ? tr`返工` : o.fault ? tr`重试此工单` : o.state === 'reply' ? tr`跳过补充，开始处理` : o.round ? verbs.run.name : tr`开始处理`
 

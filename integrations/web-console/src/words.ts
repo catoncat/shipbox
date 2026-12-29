@@ -57,7 +57,7 @@ export const verbs: Record<WorkOrderAction, { name: string; icon: string; said: 
   cancel: { name: tr`中止`, icon: 'x', said: tr`已中止` },
   split: { name: tr`按方案拆分`, icon: 'split', said: tr`已拆分` },
   unsplit: { name: tr`撤销拆分`, icon: 'redo', said: tr`已撤销拆分` },
-  drop: { name: tr`关闭`, icon: 'ban', said: tr`已关闭` },
+  drop: { name: tr`关闭工单`, icon: 'ban', said: tr`已关闭` },
 };
 
 /** 按钮名，也是发给 AI 的原话。 */

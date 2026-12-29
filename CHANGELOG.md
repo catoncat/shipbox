@@ -6,6 +6,7 @@
 
 - `shipbox doctor` and `shipbox setup` say when an agent is signed in for the terminal but not for the background service, for example through an exported `ANTHROPIC_API_KEY`, and how to fix that.
 - The sentence for your agent now asks for the installation too. Without that, Claude Code in auto mode sometimes refused to run the installer.
+- `scripts/deploy-widget.sh` puts a new version of the feedback widget on a server that runs the inbox, without a restart.
 
 **Notifications**
 

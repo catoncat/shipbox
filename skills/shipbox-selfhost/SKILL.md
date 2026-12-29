@@ -39,6 +39,8 @@ HOST=user@your-server.example.com ./scripts/deploy-server.sh
 
 `deploy-server.sh` builds `widget.iife.js`, uploads a release tarball to `/opt/shipbox-inbox/releases/<id>`, switches `/opt/shipbox-inbox/current` atomically, restarts `shipbox-inbox`, probes `/health`, and rolls back automatically if the health check fails.
 
+When only the widget changed, `HOST=user@your-server.example.com ./scripts/deploy-widget.sh` replaces that one file without a restart. Pages load it within five minutes. The old file stays next to it as `widget.iife.js.previous`.
+
 ## Move an inbox to the server
 
 An inbox that ran on someone's computer keeps its reports, project keys and numbering when its data directory moves along. Stop it first with `shipbox daemon stop`, then copy `~/.local/state/shipbox/inbox` to the server as `inbox`. Do this before the server receives its first report, because it replaces the data there. The server must run the same Shipbox version or a newer one.

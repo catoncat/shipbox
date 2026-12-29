@@ -663,6 +663,8 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
   .sb-dock.show ~ .sb-toast { top: calc(var(--shipbox-dock-top, max(44px, calc(env(titlebar-area-height, 42px) + 6px))) + 48px); }
 }
 @media (max-width: 720px) {
+  .sb-notif[data-mode="menu"] { bottom: var(--shipbox-notif-bottom, calc(72px + env(safe-area-inset-bottom, 0px))); }
+  .sb-notif-close { width: 40px; height: 40px; margin: -11px -13px -10px 0; font-size: 18px; }
   .sb-pop-key { display: none; }
   .sb-pop-foot button { min-height: 40px; min-width: 56px; justify-content: center; font-size: 14px !important; }
   .sb-dock { padding: 3px; gap: 2px; top: calc(10px + env(safe-area-inset-top, 0px)); }

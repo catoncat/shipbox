@@ -64,6 +64,44 @@ test('polling emits once per change, reading clears the badge and resolution nev
   expect(timers.size).toBe(0);
 });
 
+test('a question or result keeps its card until it is opened, closed or listed', async () => {
+  using fx = browser();
+  const events: string[] = [];
+  const mount = () => fx.mount({ onNotification: n => events.push(n.threadId) });
+  const card = () => fx.get('.sb-notif');
+  const shown = () => card().classList.contains('show');
+  const ask = row('fb_ask', { status: 'needs_info', messageCount: 2, unread: true, excerpt: 'Which export fails?' });
+  const done = row('fb_done', { status: 'resolved', messageCount: 2, unread: true, excerpt: 'Totals are fixed' });
+  fx.state.threads = [done, ask];
+
+  await mount();
+  expect(card().textContent).toContain('Which export fails?');
+  let handle = await mount();
+  expect(shown()).toBe(true);
+  expect(events.sort()).toEqual(['fb_ask', 'fb_done']);
+
+  card().click();
+  await flush();
+  expect(shown()).toBe(false);
+  fx.state.threads = [done, { ...ask, unread: false }];
+  handle.close();
+  expect(card().textContent).toContain('Totals are fixed');
+  expect(shown()).toBe(true);
+
+  fx.get('.sb-notif-close').click();
+  handle = await mount();
+  expect(shown()).toBe(false);
+
+  fx.state.threads = [{ ...done, messageCount: 3, updatedAt: '2026-12-08T00:00:00Z' }];
+  handle = await mount();
+  expect(shown()).toBe(true);
+  await handle.open('history');
+  await flush();
+  handle.close();
+  expect(shown()).toBe(false);
+  expect(handle.getState().unreadCount).toBe(1);
+});
+
 test('built-in thread text follows the widget language and leaves written text alone', async () => {
   using fx = browser();
   const working = row('fb_working', {

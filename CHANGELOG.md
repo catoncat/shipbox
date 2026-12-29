@@ -11,6 +11,10 @@
 
 - Shipbox can write to you on Telegram when an order needs you or goes live, also while the console is closed. Connect your own bot under Notifications in the settings. Each thing is sent once. Messages link to the order when the console has a remote link.
 
+**Feedback box**
+
+- Customers no longer miss a reply. The card with a question or a result stays until they open or close it, also after a reload, and a reply that arrives while the feedback box is open shows once it closes. The card shows the reply itself. On phones it leaves room for a tab bar.
+
 **Console**
 
 - Runtime errors without an order are now organized per project by a lightweight text-only Error Desk agent into four lanes (fix recommended, ongoing upstream waves, linked to open orders, and folded noise), with source-level deduplication, live 15-minute hit/session counts, reversible mute controls (7 days, current release, or forever), and Layer 2 code-check quota protection.

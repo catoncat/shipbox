@@ -161,6 +161,9 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
       canRedo: drafts.canRedo(),
     });
     sheet.syncCounts();
+    // The open list shows the same changes, so they need no card afterwards.
+    if (sheet.isOpen() && sheet.getActivePane() === 'history' && history.state.scope === 'self') notifier.dismiss();
+    else notifier.present();
     stateBus.emit();
   };
 
@@ -186,7 +189,7 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     position: options.position ?? 'bottom-right',
     triggerMode: options.mode ?? 'pill',
     enabled: options.notifications !== false,
-    isSuppressed: () => sheet.isOpen() || stage.isVisible(),
+    isSuppressed: () => sheet.isOpen() || stage.isVisible() || (dock.isOpen() && dock.getMode() === 'mark'),
     onOpenThread: (threadId) => {
       if (destroyed) return;
       dock.prepareForSheet(false, drafts.getCartCount());
@@ -380,7 +383,6 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
 
   const openSheet = (target: 'sheet' | 'history' | 'cart' | 'req' | 'guide', preserveDock = false): void => {
     if (destroyed) return;
-    notifier.hide();
     dock.prepareForSheet(preserveDock, drafts.getCartCount());
     const tab =
       target === 'sheet'
@@ -538,10 +540,7 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     open(target?: FeedbackOpenTarget): Promise<void> {
       placeHost();
       const resolved: FeedbackOpenTarget = target ?? (options.mode === 'menu' ? 'sheet' : 'mark');
-      if (resolved === 'mark') {
-        notifier.hide();
-        return dock.open('mark', null);
-      }
+      if (resolved === 'mark') return dock.open('mark', null);
       openSheet(resolved);
       return Promise.resolve();
     },
@@ -552,7 +551,6 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     openThread(threadId: string): Promise<void> {
       const id = threadId.trim();
       if (destroyed || !id) return Promise.resolve();
-      notifier.hide();
       dock.prepareForSheet(false, drafts.getCartCount());
       sheet.setReturnPane('history');
       return history.openThreadDetail(id);

@@ -86,6 +86,12 @@ Override any `--shipbox-*` variable on `[data-shipbox-root="true"]` (or `:root` 
 
 Use `data-mode="menu"` to open the widget from your app's own controls. Keep viewing feedback and marking the current page as two separate entries: one entry opens `window.ShipboxFeedback.open('history')` (with the `unreadCount` badge) for viewing submitted feedback, and another calls `window.ShipboxFeedback.open('mark')` (with the `cartCount` badge) to annotate the page in view from a top toolbar. The marking toolbar only holds the current multi-spot drafts (`cart`) and a visible cancel button; it is not the entry for viewing past feedback. After the deferred script loads, you can also call `open('history')`, `open('cart')`, `openRequirements()` or `openThread(id)` on the same object. Use `subscribe(listener)` for state updates and call its returned cleanup function when the host component unmounts. `data-audience-label` changes the displayed group label. Visibility comes from server-verified identity.
 
+## Reply cards
+
+A reply appears as a card in the corner of the page, with no code in your app. A question or a result stays until the reporter opens it, closes it or opens the list of their feedback, also across page loads. A progress update leaves after 8 seconds. The widget checks for replies about once a minute while a report is open and whenever the page gets focus again.
+
+On phones the card of `data-mode="menu"` keeps 72px free at the bottom for a tab bar. Set `--shipbox-notif-bottom` on the page to move it. Pass `notifications: false` to `mount()` to turn cards off, and use `unreadCount` from `subscribe(listener)` for your own badge.
+
 ## Diagnostic content
 
 The configured inbox and its agents receive the original error messages and

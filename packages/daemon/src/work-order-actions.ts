@@ -313,7 +313,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       ownerRef: latestWo.manualControl ? latestHandoffOwnerRef(opts.store, latestWo.id) : null,
       resumePrompt: effectivePrompt, autoContinue: opts.autoContinue, handedOffFromWorker,
       allowAutoShip: policy.dispatch.allowAutoShip,
-      discussionBrief: formatDiscussionContext(opts.store.discussions.recent(latestWo.id, 2), 1200) ?? undefined,
+      discussionBrief: formatDiscussionContext(opts.store.discussions.recent(latestWo.id, 20), 8_000) ?? undefined,
       diagnosticLines,
       skillPrompt: buildSkillInjectionPrompt(skills),
       executionResolver: ctx => resolveHooksExecution(cfgPath, latestWo.appId, ctx, opts.logger),

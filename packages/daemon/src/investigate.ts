@@ -263,7 +263,7 @@ function buildDiscussPrompt(
     wo.triageReason ? `已有分诊简报：\n${wo.triageReason.slice(0, 1200)}` : '',
     wo.triageSummary && wo.triageSummary !== wo.triageReason ? `已有摘要：\n${wo.triageSummary.slice(0, 1200)}` : '',
     wo.acceptance ? `验收条件：${wo.acceptance}` : '',
-    formatDiscussionContext(priorDiscussions, 2000) ?? '',
+    formatDiscussionContext(priorDiscussions) ?? '',
   ].filter(Boolean);
   if (feedback) {
     lines.push(
@@ -275,10 +275,12 @@ function buildDiscussPrompt(
   }
   lines.push(
     '',
-    '【负责人本次提问（仅负责人可见，不会发给提交人，不会改代码）】',
+    '【负责人这次说的话（仅负责人可见，不会发给提交人，不会改代码）】',
     question,
     '',
-    '请用负责人提问的语言，直接、简洁地回答：先给结论，再用 `相对路径:行号` 列出你通过 repo_ro 亲眼核实到的依据；如果有需要线上查库或负责人拍板的事，明确单独列出。',
+    '用负责人的语言回答，写给不看代码的人，在手机上一屏能读完。先用一两句话给结论，再说使用的人会看到什么变化。他在补充想法时，用几句话写出现在完整的想法是什么。',
+    '还需要他决定的事，或者要查线上数据才知道的事，单独列出，每件附上你的推荐。',
+    '最后一行写「依据：」，用 `相对路径:行号` 列出你通过 repo_ro 亲眼核实到的代码。',
   );
   return lines.join('\n');
 }
@@ -299,7 +301,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
     const index = await projectIndex(opts.repoRoot);
     const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? null;
     const feedback = threadId && inbox ? await inbox.getFeedback(threadId).catch(() => null) : null;
-    const prior = store.discussions.recent(wo.id, 3);
+    const prior = store.discussions.recent(wo.id, 20);
     const media = opts.includeScreenshot !== false && threadId && feedback && inbox
       ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger, { maxImages: 4, maxSingleBytes: 3_145_728, maxTotalBytes: 6_291_456 }).catch(() => null)
       : null;

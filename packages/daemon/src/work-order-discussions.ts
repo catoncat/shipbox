@@ -68,15 +68,16 @@ export class WorkOrderDiscussionsRepo {
   }
 }
 
-export function formatDiscussionContext(discussions: readonly WorkOrderDiscussion[], maxChars = 1600): string | null {
+/** The conversation an idea grew out of is its specification, so it is passed on whole. Only the oldest answers give way when it is too long. */
+export function formatDiscussionContext(discussions: readonly WorkOrderDiscussion[], maxChars = 24_000): string | null {
   if (!discussions.length) return null;
-  const blocks = discussions.map((d, i) => {
-    const sha = d.headSha ? ` @ ${d.headSha.slice(0, 10)}` : '';
-    const q = noteText({ body: d.question.trim().slice(0, 300), files: d.files });
-    const a = d.answer.trim().slice(0, 700);
-    return `[讨论 ${i + 1}${sha}]\n问：${q}\n答：${a}`;
-  });
-  const body = blocks.join('\n\n');
-  const trimmed = body.length > maxChars ? `${body.slice(0, maxChars)}\n…` : body;
-  return `PRIOR READ-ONLY DISCUSSION (verify current files before editing):\n${trimmed}`;
+  let left = maxChars;
+  const blocks = discussions.toReversed().map(d => {
+    const q = noteText({ body: d.question.trim(), files: d.files });
+    const answer = d.answer.trim();
+    const a = answer.length > left ? `${answer.slice(0, Math.max(0, left))}…` : answer;
+    left -= q.length + a.length;
+    return `问${d.headSha ? ` @ ${d.headSha.slice(0, 10)}` : ''}：${q}\n答：${a}`;
+  }).reverse();
+  return `EARLIER CONVERSATION WITH THE OWNER, oldest first. What the owner says (问) is part of the request, and a later message overrides an earlier one. The answers (答) come from reading the code only, so verify current files before editing:\n${blocks.join('\n\n')}`;
 }

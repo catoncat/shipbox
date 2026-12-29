@@ -138,7 +138,7 @@ export async function prepareWorkerPromptContext(opts: {
     ...opts, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
     operatorPrompt: combinedOperatorPrompt,
     reporterNotes: formatReporterNotes(pendingNotes),
-    discussionBrief: formatDiscussionContext(store.discussions.recent(currentWo.id, 2), 1400) ?? undefined,
+    discussionBrief: formatDiscussionContext(store.discussions.recent(currentWo.id, 20)) ?? undefined,
     workOrderContext: buildWorkOrderContext({
       store, query, appId: currentWo.appId, threadId: primaryThreadId, workOrderId: currentWo.id,
       worker: { linkedThreadIds: linkedThreads, logger },

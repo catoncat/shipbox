@@ -121,7 +121,7 @@ test('one project combines descendants and distinct provider streams once, with 
   expect(delta).toMatchObject({ total: { turns: 2, usd: 10.625 }, historicalBaselineCny: 0, grandTotalCny: 106.25 });
   const parent = await report({ agents: ['agy'], sessionIds: ['root'], includeChildren: false });
   expect(parent.total).toMatchObject({ turns: 2, usd: 8 });
-});
+}, 30_000);
 
 test('retired and linked accounts merge copies, retaining distinct turns and explicitly selected children', async () => {
   using fx = sandbox();

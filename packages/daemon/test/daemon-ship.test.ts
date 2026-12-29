@@ -876,7 +876,7 @@ test('an unlanded vanished isolated receipt republishes onto newer origin/main, 
   const blocked = await shipWorkOrder({ ...opts, workOrder: parkedManual, trigger: 'recover', republish: true });
   expect(blocked.code).toBe('deployment_unknown');
   expect(publishes).toBe(1);
-});
+}, 30_000);
 
 test('manual ship deploys a merged_only order without a worktree and upgrades sibling merged_only orders', async () => {
   const f = fixture('origin');

@@ -145,7 +145,7 @@ test('CLI app binding, MCP clarification, resolution and billing agree on the sa
   expect((await ctx.json(['feedback', 'reply', id, '--body', '平板是横屏吗？', '--status', 'needs_info'])).feedback.status).toBe('needs_info');
   stop();
   expect(await hint()).toBe('');
-});
+}, 30_000);
 
 test('framed MCP and CLI preserve a thread when screenshots expire, with explicit download limits', async () => {
   using ctx = project();

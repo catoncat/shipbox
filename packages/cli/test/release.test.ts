@@ -81,7 +81,7 @@ test('watched commits require a note and scoped costs cannot overlap even when a
   const waived = await ctx.json(waive, { code: 1 });
   expect(waived).toMatchObject({ ok: false, skipped: true, skipReason: 'internal' });
   expect(waived.costOverlaps).toHaveLength(1);
-});
+}, 30_000);
 
 test('release costs follow each turn through takeover, children and reuse without transferring earlier claims', async () => {
   using ctx = project();

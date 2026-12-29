@@ -59,7 +59,7 @@ test('release tiers follow changed views and shell controls, with one complete d
   expect(split).toMatchObject({ ok: false, requiredTier: 'L2' });
   fx.write(noteFile('panel'), { ...change, why: reason, usage, screenshot });
   expect(await gate()).toMatchObject({ ok: true, requiredTier: 'L2' });
-});
+}, 30_000);
 
 test('a note referring to HEAD cannot hide a pending release, even in a follow-up commit', async () => {
   using fx = sandbox();

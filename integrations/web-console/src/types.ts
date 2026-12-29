@@ -174,6 +174,8 @@ export interface Lead {
   familyIds?: string[];
   linkedWorkOrderId?: string;
   linkedWorkOrderTitle?: string;
+  priorWorkOrderId?: string;
+  priorWorkOrderTitle?: string;
   members?: LeadMember[];
 }
 

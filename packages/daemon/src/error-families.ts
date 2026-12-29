@@ -5,7 +5,7 @@ import {
 } from '@shipbox/core';
 
 const PAGE_SIZE = 200;
-export const DEFAULT_BOARD_ERROR_WINDOW_DAYS = 7;
+export const DEFAULT_BOARD_ERROR_WINDOW_DAYS = 3;
 
 export interface ListErrorFamiliesOptions {
   /** Exclude error families with no occurrence within this window. Omit to include every open family. */
@@ -14,7 +14,12 @@ export interface ListErrorFamiliesOptions {
 }
 
 export interface ErrorInbox {
-  listErrors(filter: { readonly appId: string; readonly source: ErrorSource; readonly limit: number }): Promise<readonly ErrorGroupSummary[]>;
+  listErrors(filter: {
+    readonly appId: string;
+    readonly source: ErrorSource;
+    readonly limit: number;
+    readonly sinceIso?: string;
+  }): Promise<readonly ErrorGroupSummary[]>;
   getError(fingerprint: string): Promise<ErrorGroupDetail | null>;
   /** With a release, the same error in that release stays resolved. Without one, any later occurrence reopens it. */
   resolveError(fingerprint: string, resolvedInRelease?: string): Promise<void>;
@@ -53,8 +58,8 @@ function familyKey(group: ErrorGroupSummary): string {
 
 const familyId = (group: ErrorGroupSummary) => createHash('sha256').update(familyKey(group)).digest('hex').slice(0, 16);
 
-function openErrors(inbox: ErrorInbox, appId: string, source: ErrorSource) {
-  return inbox.listErrors({ appId, source, limit: PAGE_SIZE });
+function openErrors(inbox: ErrorInbox, appId: string, source: ErrorSource, sinceIso?: string) {
+  return inbox.listErrors({ appId, source, limit: PAGE_SIZE, ...(sinceIso ? { sinceIso } : {}) });
 }
 
 function formatFamilyTitle(group: ErrorGroupSummary): string {
@@ -92,14 +97,15 @@ export async function listErrorFamilies(
   appIds: readonly string[],
   opts: ListErrorFamiliesOptions = {},
 ): Promise<{ items: ErrorFamily[]; partial: boolean }> {
-  const pages = await Promise.all(appIds.flatMap(appId => ERROR_SOURCES.map(source => openErrors(inbox, appId, source))));
+  const cutoffMs = opts.maxAgeMs && opts.maxAgeMs > 0 ? (opts.nowMs ?? Date.now()) - opts.maxAgeMs : null;
+  const sinceIso = cutoffMs !== null ? new Date(cutoffMs).toISOString() : undefined;
+  const pages = await Promise.all(appIds.flatMap(appId => ERROR_SOURCES.map(source => openErrors(inbox, appId, source, sinceIso))));
   const families = new Map<string, ErrorGroupSummary[]>();
   for (const group of pages.flat()) {
     if (group.kind === 'slow_interaction') continue;
     const key = familyKey(group);
     families.set(key, [...families.get(key) ?? [], group]);
   }
-  const cutoffMs = opts.maxAgeMs && opts.maxAgeMs > 0 ? (opts.nowMs ?? Date.now()) - opts.maxAgeMs : null;
   const items = [...families.values()].map(toFamily).filter(item => {
     if (cutoffMs === null) return true;
     const seen = Date.parse(item.lastSeenAt);

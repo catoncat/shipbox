@@ -111,8 +111,10 @@ const QUOTED_ORDER_ID_RE = /(['"`])[A-Z]{2,5}[-_]?\d{4,}[A-Z0-9_-]*\1/g;
 const ORDER_CODE_INLINE_RE = /\b[A-Z]{2,5}\d{6,}[A-Z0-9_-]*\b/g;
 const LONG_HEX_INLINE_RE = /\b(?:0x)?[0-9a-f]{8,}\b/gi;
 const NUMBER_INLINE_RE = /(?<![a-zA-Z_])\d+(?:\.\d+)?/g;
-// Strip per-request ids ("req_f7<num>cd<num>"), build asset hashes, user job names and upstream request ids at the source.
+// Strip per-request ids ("req_f712cd34e3" or legacy "req_<num>a"), build asset hashes, user job names and upstream request ids at the source.
 const PREFIXED_ID_RE = /(?<![A-Za-z0-9])[a-z]{2,8}_(?=[a-z]*(?:\d|<num>))(?:[0-9a-z]|<num>){4,}/g;
+const SHORT_PREFIXED_NUM_ID_RE = /(?<![A-Za-z0-9])(?:req|job|task|run|trace|sess|msg|evt|call|gen|inv|wo|fb|ast)_[a-z0-9]*<num>[a-z0-9]*/gi;
+const JOB_PREFIX_ID_RE = /(?<![A-Za-z0-9])[a-z]{2,8}_[a-z0-9]*<num>[a-z0-9]*(?=\s+#<num>\b)/g;
 const ASSET_HASH_RE = /-(?:[\w-]|<num>){6,}(?=\.(?:m?js|css)\b)/g;
 const JOB_NAME_RE = /<id> #<num> [^:]*: /g;
 const REQUEST_ID_RE = /(\brequest[\s_-]?id\s*[:=]\s*)(?:[A-Za-z0-9_-]|<num>){6,}/gi;
@@ -188,6 +190,8 @@ export function errorMessageKey(message: string): string {
 export function canonicalizeErrorTemplate(template: string): string {
   return template
     .replace(PREFIXED_ID_RE, '<id>')
+    .replace(SHORT_PREFIXED_NUM_ID_RE, '<id>')
+    .replace(JOB_PREFIX_ID_RE, '<id>')
     .replace(ASSET_HASH_RE, '-<id>')
     .replace(JOB_NAME_RE, '<id>: ')
     .replace(REQUEST_ID_RE, '$1<id>');
@@ -199,6 +203,7 @@ export function normalizeMessageTemplate(raw: string): string {
     .replace(QUOTED_ORDER_ID_RE, '<id>')
     .replace(ORDER_CODE_INLINE_RE, '<id>')
     .replace(LONG_HEX_INLINE_RE, '<id>')
+    .replace(PREFIXED_ID_RE, '<id>')
     .replace(NUMBER_INLINE_RE, '<num>')
     .replace(/\s+/g, ' ')
     .trim();

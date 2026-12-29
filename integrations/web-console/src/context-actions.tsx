@@ -38,8 +38,17 @@ export const leadContextMenu = (c: ConsoleStore, lead: Lead): ContextMenuSpec =>
   title: lead.title,
   meta: [tr(lead.kind), lead.app].join(' · '),
   items: grouped(
-    [{ id: 'confirm', label: tr`创建工单`, icon: 'plus', run: () => { void c.review(lead, 'confirm') } }],
+    [
+      ...(lead.linkedWorkOrderId ? [{ id: 'open-linked', label: tr`查看工单`, icon: 'right', run: () => c.open(lead.linkedWorkOrderId!) }] : []),
+      { id: 'confirm', label: tr`创建工单`, icon: 'plus', run: () => { void c.review(lead, 'confirm') } },
+    ],
     [copying(c, 'copy', tr`复制标题`, lead.title, tr`已复制标题`), ...(lead.rawTitle ? [copying(c, 'raw', tr`复制报错原文`, lead.rawTitle, tr`已复制报错原文`)] : [])],
-    [{ id: 'drop', label: verbs.drop.name, icon: 'ban', danger: true, run: () => { void c.review(lead, 'dismiss') } }],
+    lead.kind === '报错'
+      ? [
+          { id: 'mute-7d', label: tr`静音 7 天`, icon: 'ban', run: () => { void c.review(lead, 'dismiss', '7d') } },
+          { id: 'mute-release', label: tr`本版本静音`, icon: 'ban', run: () => { void c.review(lead, 'dismiss', 'release') } },
+          { id: 'mute-forever', label: tr`永久静音`, icon: 'ban', danger: true, run: () => { void c.review(lead, 'dismiss', 'forever') } },
+        ]
+      : [{ id: 'drop', label: verbs.drop.name, icon: 'ban', danger: true, run: () => { void c.review(lead, 'dismiss') } }],
   ),
 })

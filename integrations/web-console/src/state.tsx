@@ -1,5 +1,6 @@
 import { action, createContext, createEffect, createMemo, createOptimisticStore, createSignal, flush, onSettled, refresh, untrack, useContext, type ParentProps } from 'solid-js'
-import type { SetupState } from '@shipbox/daemon/client'
+import type { ErrorMuteMode, SetupState } from '@shipbox/daemon/client'
+import { isActionableLead } from './adapt'
 import * as api from './api'
 import { closeContextMenu } from './context-menu'
 import { setAutoReloadGuard } from './pwa'
@@ -8,7 +9,7 @@ import type { MergePlan } from './merge-logic'
 import { createRouter, type Route } from './router'
 import { play } from './sound'
 import { states, verbs, type Verb } from './words'
-import type { Detail, Fault, Lead, Live, Order, Patch, Place, Rules, Snapshot, State, Stats, Tone } from './types'
+import type { Detail, Fault, Lead, LeadsState, Live, Order, Patch, Place, Rules, Snapshot, State, Stats, Tone } from './types'
 import { tr } from './lang'
 import { desktopView, isPhoneLayout, narrow, setDesktopView } from './viewport'
 
@@ -197,8 +198,12 @@ function createConsole() {
     })
   }
   createEffect(working, (id) => { loadLive(id) })
-  const [waiting] = createOptimisticStore<{ list: Lead[] }>(async () => ({ list: await api.leads() }), { list: [] })
+  const emptyLeads: LeadsState = { list: [], muted: [], desk: { enabled: false, organizing: false, lastOrganizedAt: null, model: null } }
+  const [waiting] = createOptimisticStore<LeadsState>(() => api.leads(), emptyLeads)
   const leads = createMemo(() => mine(waiting.list))
+  const actionableLeads = createMemo(() => leads().filter(isActionableLead))
+  const mutedErrors = createMemo(() => waiting.muted.filter((m) => !app() || m.appId === app()))
+  const [organizingErrors, setOrganizingErrors] = createSignal(false)
 
   createEffect(() => [place(), app()] as const, ([p, where]) => {
     if (p === 'stats') loadStats(where)
@@ -336,17 +341,59 @@ function createConsole() {
       return false
     }
   }
-  const review = async (lead: Lead, decision: 'confirm' | 'dismiss') => {
+  const review = async (lead: Lead, decision: 'confirm' | 'dismiss', mode?: ErrorMuteMode | 'once') => {
     say({ text: tr`处理中`, busy: true })
     try {
-      const res = await api.review(lead, decision)
+      const res = await api.review(lead, decision, mode)
       await refresh(board)
       void refresh(waiting)
-      say({ text: decision === 'confirm' ? tr`已创建工单` : tr`已关闭`, follow: decision === 'confirm' ? res?.workOrderId : undefined })
+      const label = decision === 'confirm' ? tr`已创建工单` : mode && mode !== 'once' ? tr`已静音` : tr`已关闭`
+      say({ text: label, follow: decision === 'confirm' ? res?.workOrderId : undefined })
       return true
     } catch (error) {
       say({ text: messageOf(error), fail: true })
       return false
+    }
+  }
+  const muteBatch = async (items: readonly Lead[], mode: ErrorMuteMode = '7d') => {
+    if (!items.length) return false
+    say({ text: tr`处理中`, busy: true })
+    try {
+      for (const item of items) await api.review(item, 'dismiss', mode)
+      void refresh(waiting)
+      say({ text: tr`已静音` })
+      return true
+    } catch (error) {
+      say({ text: messageOf(error), fail: true })
+      return false
+    }
+  }
+  const unmuteError = async (familyId: string) => {
+    say({ text: tr`处理中`, busy: true })
+    try {
+      await api.unmuteError(familyId)
+      void refresh(waiting)
+      say({ text: tr`已恢复显示` })
+      return true
+    } catch (error) {
+      say({ text: messageOf(error), fail: true })
+      return false
+    }
+  }
+  const organizeErrors = async () => {
+    if (organizingErrors()) return false
+    setOrganizingErrors(true)
+    say({ text: tr`整理中`, busy: true })
+    try {
+      await api.organizeErrors(untrack(app) || undefined)
+      await refresh(waiting)
+      say({ text: tr`已整理` })
+      return true
+    } catch (error) {
+      say({ text: messageOf(error), fail: true })
+      return false
+    } finally {
+      setOrganizingErrors(false)
     }
   }
 
@@ -464,7 +511,7 @@ function createConsole() {
   return {
     place, visit, app, setApp: pickApp, apps: () => board.apps, configuredApps: () => board.configuredApps, health: () => board.health, loaded,
     all: () => board.orders, orders, ideas, sorted, faults, faultOf, together, asks,
-    leads, leadsOpen, openLeads, review, create, picks, setPicks, flip: (id: string) => setPicks((p) => p?.includes(id) ? p.filter((x) => x !== id) : [...p ?? [], id]), combine,
+    leads, actionableLeads, mutedErrors, errorDesk: () => waiting.desk, organizingErrors, leadsOpen, openLeads, review, muteBatch, unmuteError, organizeErrors, create, picks, setPicks, flip: (id: string) => setPicks((p) => p?.includes(id) ? p.filter((x) => x !== id) : [...p ?? [], id]), combine,
     current, currentId, opened, detail: () => detailState().item, detailError: () => detailState().error, live: () => liveState().item,
     stats: () => statsState().item, statsError: () => statsState().error,
     setup: () => preparing().item, setupError: () => preparing().error, setupApp, setSetupApp: followSetup,

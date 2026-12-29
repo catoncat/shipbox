@@ -1,5 +1,5 @@
 import type {
-  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorFamily, InboxItem, InboxOverviewStats, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, TelegramStatus, WorkOrderAction, WorkOrderActivityTimeline,
+  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorDeskStatus, ErrorFamily, ErrorIncident, ErrorMuteMode, InboxItem, InboxOverviewStats, MutedErrorItem, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, TelegramStatus, WorkOrderAction, WorkOrderActivityTimeline,
 } from '@shipbox/daemon/client';
 import { compressImageFileForUpload } from '../../../packages/widget/src/image-compress';
 import { MAX_UPLOAD_BYTES } from '../../../packages/widget/src/types-local';
@@ -7,7 +7,7 @@ import { toDetail, toFault, toLeads, toLive, toOrder, type OrderResponse } from 
 import type { MergePlan } from './merge-logic';
 import { readRules, writeRules, type PolicyResponse } from './rules';
 import { refusalOf, resolutionOf, states, verbs } from './words';
-import type { Detail, Fault, Lead, Live, Order, Patch, Rules, Snapshot, Stats } from './types';
+import type { Detail, Fault, Lead, LeadsState, Live, Order, Patch, Rules, Snapshot, Stats } from './types';
 import { lang, tr, setRate } from './lang';
 
 /** 连不上 Shipbox，和它拒绝了某个操作是两回事。 */
@@ -83,16 +83,46 @@ export const stats = async (app: string): Promise<Stats> => {
 export const detail = async (id: string): Promise<Detail> => toDetail(await call<OrderResponse>(order(id)));
 export const live = async (id: string): Promise<Live> => toLive(await call<WorkOrderActivityTimeline>(`${order(id)}/activity`));
 
-/** 收件箱没连上时，线索和报错都读不到，当作没有。 */
-export async function leads(): Promise<Lead[]> {
-  const [findings, errors] = await Promise.all([
-    call<{ items: CloudFeedbackDetailLite[] }>('/api/observations').catch(() => ({ items: [] })), conditional<{ items: ErrorFamily[] }>('/api/errors').catch(() => ({ items: [] })),
-  ]);
-  return toLeads(findings.items, errors.items);
+interface ErrorsBoardResponse {
+  items: ErrorFamily[];
+  incidents?: ErrorIncident[];
+  muted?: MutedErrorItem[];
+  deskStatus?: ErrorDeskStatus;
 }
-export const review = (lead: Lead, decision: 'confirm' | 'dismiss'): Promise<{ workOrderId?: string }> => lead.kind === '线索'
+
+const EMPTY_DESK: ErrorDeskStatus = { enabled: false, organizing: false, lastOrganizedAt: null, model: null };
+
+/** 收件箱没连上时，线索和报错都读不到，当作没有。 */
+export async function leads(): Promise<LeadsState> {
+  const [findings, errors] = await Promise.all([
+    call<{ items: CloudFeedbackDetailLite[] }>('/api/observations').catch(() => ({ items: [] })),
+    conditional<ErrorsBoardResponse>('/api/errors').catch(() => ({ items: [] }) as ErrorsBoardResponse),
+  ]);
+  return {
+    list: toLeads(findings.items, errors.items, errors.incidents),
+    muted: errors.muted ?? [],
+    desk: errors.deskStatus ?? EMPTY_DESK,
+  };
+}
+export const review = (
+  lead: Lead,
+  decision: 'confirm' | 'dismiss',
+  mode?: ErrorMuteMode | 'once',
+): Promise<{ workOrderId?: string }> => lead.kind === '线索'
   ? post(`/api/observations/${encodeURIComponent(lead.id)}/review`, { decision })
-  : post(decision === 'confirm' ? `/api/errors/${encodeURIComponent(lead.id)}/promote` : `/api/errors/${encodeURIComponent(lead.id)}/resolve`);
+  : decision === 'confirm'
+    ? post(`/api/errors/${encodeURIComponent(lead.id)}/promote`, {
+        ...(lead.familyIds?.length ? { familyIds: lead.familyIds } : {}),
+        ...(lead.aiOrganized ? { title: lead.title, cause: lead.cause } : {}),
+      })
+    : post(`/api/errors/${encodeURIComponent(lead.id)}/resolve`, {
+        ...(mode ? { mode } : {}),
+        ...(lead.familyIds?.length ? { familyIds: lead.familyIds } : {}),
+        title: lead.title,
+      });
+
+export const unmuteError = (familyId: string) => post<{ unmuted: boolean }>(`/api/errors/${encodeURIComponent(familyId)}/unmute`);
+export const organizeErrors = (app?: string) => post<{ apps: string[] }>('/api/errors/organize', app ? { appId: app } : {});
 
 /** 操作之后工单会变成什么样。界面先按它显示，再用守护进程的结果对齐。 */
 export function effect(name: WorkOrderAction): Partial<Order> | undefined {

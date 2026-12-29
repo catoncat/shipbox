@@ -9,6 +9,9 @@ export { extractConciseResolution } from './work-order-overview';
 export { issueLabels } from './issue-labels';
 export type { TelegramStatus } from './telegram';
 export type { ErrorFamily } from './error-families';
+export type {
+  ErrorDeskStatus, ErrorIncident, ErrorIncidentLane, ErrorIncidentMember, ErrorMuteMode, MutedErrorItem,
+} from './error-desk-types';
 export type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite } from './http-api';
 export type { InboxItem } from './http-helpers';
 export type { SetupAgent, SetupInbox, SetupProject, SetupState } from './setup';

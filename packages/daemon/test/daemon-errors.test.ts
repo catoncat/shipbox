@@ -49,18 +49,25 @@ test('one cause is one row across request ids, builds and pages, and closing it 
       ['Failed to fetch module: /assets/Cart-….js', 2, ['/home', '/cart']],
     ]);
 
-    // A busy project must not push a quiet one off the shared list.
+    // Source-level canonicalization collapses 300 job/request-id variants before they can overflow one inbox page.
     const all = await list();
-    expect(all.partial).toBe(true);
+    expect(all.partial).toBe(false);
     expect(all.items.map(i => i.appId)).toEqual([...Array(6).fill('shop'), 'studio', 'studio']);
     const timeout = all.items.find(i => i.title.endsWith('upstream timeout'))!;
+    expect(timeout.count).toBe(300);
     expect((await api.get('errors/' + timeout.fingerprint)).data.item).toMatchObject({ message: job(299, 'upstream timeout') });
 
-    expect((await api.post(`errors/${timeout.fingerprint}/resolve`)).data.resolved).toBeGreaterThan(200);
+    expect((await api.post(`errors/${timeout.fingerprint}/resolve`)).data.resolved).toBe(2);
     expect((await list('?app=studio')).items.map(i => i.title)).toEqual(['gpt-image-… …: image rejected']);
     report('studio', { message: job(3, 'upstream timeout'), kind: 'network_fail' });
     expect((await list('?app=studio')).items).toHaveLength(2);
     expect((await api.post('errors/missing/resolve')).status).toBe(404);
+
+    // 205 genuinely distinct error groups still mark `partial: true` without pushing other apps off the list.
+    for (let i = 0; i < 205; i++) report('studio', { route: `/api/distinct-${i}`, message: `distinct failure ${i}` });
+    const flooded = await list();
+    expect(flooded.partial).toBe(true);
+    expect(flooded.items.some(i => i.appId === 'shop')).toBe(true);
 
     // Upstream "(request id: ...)" variants merge into one cause.
     report('studio', { message: 'gemini-nano-banana-2 req_ab12cd34 #1 : contents is required (request id: 2026122211d9d6qxXFl7nj)' });

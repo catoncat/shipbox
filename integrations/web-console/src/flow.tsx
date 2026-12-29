@@ -151,7 +151,7 @@ function Chart(props: { rules: Rules }) {
   const map = createMemo(() => plan(width() || 1000, props.rules))
   const place = ([left, top, w, h]: Box) => ({ left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` })
   const here = (n: Node) => (n.stage === undefined ? [] : c.sorted(c.orders().filter((o) => o.state !== 'done' && !o.split && o.stage === n.stage)))
-  const count = (n: Node) => (n.id === 'check' ? c.leads().length : n.id === 'need' ? c.ideas().length : n.id === 'reply' ? c.orders().filter((o) => o.state === 'customer').length : 0)
+  const count = (n: Node) => (n.id === 'check' ? c.actionableLeads().length : n.id === 'need' ? c.ideas().length : n.id === 'reply' ? c.orders().filter((o) => o.state === 'customer').length : 0)
   /** 已停止的异常排在前面。 */
   const fault = (n: Node) => c.faults().filter((f) => n.stage !== undefined && f.stage === n.stage).sort((a, b) => Number(b.state === 'stopped') - Number(a.state === 'stopped'))[0]
   const tone = (n: Node) => { const f = fault(n); return f ? (f.state === 'stopped' ? 'fail' : 'wait') : '' }
@@ -238,7 +238,7 @@ function Inspector(props: { rules: Rules }) {
             </header>
             <div class="scroll">
               <p class="prose">{n.about}</p>
-              <Show when={n.id === 'check' && c.leads().length}><section><h2>{tr`未创建工单`}<span>{tr`${c.leads().length} 条`}</span></h2><Leads /></section></Show>
+              <Show when={n.id === 'check' && (c.leads().length || c.mutedErrors().length)}><section><h2>{tr`未创建工单`}<span>{tr`${c.actionableLeads().length} 条`}</span></h2><Leads /></section></Show>
               <Show when={n.id === 'need'}><button type="button" class="primary" onClick={() => c.visit('ideas')}>{tr`打开想法`}</button></Show>
               <Show when={n.id === 'tell'}><Telegram /></Show>
               <div class="halves">

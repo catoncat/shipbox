@@ -128,10 +128,12 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |
 | `GET` | `/api/observations/:id` | Read a pending finding before taking action |
 | `POST` | `/api/observations/:id/review` | Forward the same `decision` as the admin review route |
-| `GET` | `/api/errors?app=<id>&days=<n>` | Open runtime errors seen in the last `days` days (default `7`; `days=0` returns every open group; invalid values return `400 invalid_days`), merged by cause across request ids, builds and pages. Supports conditional `If-None-Match` (`304`). Excludes slow-interaction samples. `id` stays the same when new fingerprints join. `partial` marks incomplete counts |
+| `GET` | `/api/errors?app=<id>&days=<n>` | Open runtime errors seen in the last `days` days (default `7`; `days=0` returns every open group; invalid values return `400 invalid_days`), merged by cause across request ids, builds and pages, excluding muted or actively covered families. Returns both raw `items` and grouped/prioritized `incidents` (hydrated from cached Error Desk analysis with live `count15m` / `uniqueSessions15m`), `muted`, `badgeCount`, and `deskStatus`. Supports conditional `If-None-Match` (`304`) |
+| `POST` | `/api/errors/organize` | Run the cheap-model Error Desk organizer on demand for `appId` (or all configured apps) and refresh cached incidents |
 | `GET` | `/api/errors/:fingerprint` | Latest original message and stack |
-| `POST` | `/api/errors/:fingerprint/resolve` | Close every open group with the same cause |
-| `POST` | `/api/errors/:fingerprint/promote` | Open or reuse a work order for an error family |
+| `POST` | `/api/errors/:fingerprint/resolve` | Close (and optionally mute via `mode`: `once`, `7d`, `release`, or `forever`) an error family or batch of `familyIds` |
+| `POST` | `/api/errors/:familyId/unmute` | Restore a locally muted error family back into the unbilled errors list |
+| `POST` | `/api/errors/:fingerprint/promote` | Open or reuse a work order for an error family (and optionally cover clustered sibling `familyIds`) |
 | `GET` | `/api/faults?app=<id>` | Stopped work orders by cause, those that need a person first |
 | `POST` | `/api/faults/:id/resume` | Continue every order with that cause. One goes first. Returns `404` when none is left, `409` when each needs its own decision |
 | `GET` | `/api/work-orders?app=<id>&status=<status>&bucket=<bucket>` | List local work orders. An unknown status or bucket returns `400` |

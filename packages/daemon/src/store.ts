@@ -4,6 +4,7 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DeliveryRepo } from './delivery-repo';
+import { ErrorDeskStore } from './error-desk-store';
 import { assertNotLiveStateInTest, resolveHomeDir, resolveHomeScopedEnv } from './env';
 import { PromptLedger } from './prompt-cost';
 import { RunRepo } from './run-repo';
@@ -95,6 +96,7 @@ export class DaemonStore {
   readonly promptLedger: PromptLedger;
   readonly operatorNotes: OperatorNotesRepo;
   readonly discussions: WorkOrderDiscussionsRepo;
+  readonly errorDesk: ErrorDeskStore;
 
   constructor(dbPath = resolveDaemonDbPath()) {
     this.dbPath = dbPath === ':memory:' ? ':memory:' : path.resolve(dbPath);
@@ -110,11 +112,11 @@ export class DaemonStore {
     }
     try {
       this.db.exec('PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-      [this.runs, this.deliveries, this.promptLedger, this.operatorNotes, this.discussions] = this.atomic(() => {
+      [this.runs, this.deliveries, this.promptLedger, this.operatorNotes, this.discussions, this.errorDesk] = this.atomic(() => {
         initStoreSchema(this.db);
         return [
           new RunRepo(this.db), new DeliveryRepo(this.db), new PromptLedger(this.db),
-          new OperatorNotesRepo(this.db), new WorkOrderDiscussionsRepo(this.db),
+          new OperatorNotesRepo(this.db), new WorkOrderDiscussionsRepo(this.db), new ErrorDeskStore(this.db),
         ] as const;
       });
     } catch (error) {

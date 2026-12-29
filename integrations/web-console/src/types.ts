@@ -1,4 +1,4 @@
-import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
+import type { AgentRunnerKind, ErrorDeskStatus, ErrorIncidentLane, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
 
 export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
@@ -143,8 +143,45 @@ export interface Live {
   said?: string;
 }
 
-/** 还没有变成工单的线索和报错。 */
-export interface Lead { id: string; kind: '线索' | '报错'; title: string; rawTitle?: string; app: string; at: number; count: number }
+export interface LeadMember {
+  id: string;
+  fingerprint: string;
+  title: string;
+  rawTitle?: string;
+  count: number;
+  count15m: number;
+  routes: string[];
+}
+
+/** 还没有变成工单的线索和报错事件。 */
+export interface Lead {
+  id: string;
+  kind: '线索' | '报错';
+  title: string;
+  rawTitle?: string;
+  app: string;
+  at: number;
+  count: number;
+  lane?: ErrorIncidentLane;
+  cause?: string;
+  recommendation?: string;
+  ongoing?: boolean;
+  aiOrganized?: boolean;
+  count15m?: number;
+  sessions15m?: number;
+  release?: string;
+  routes?: string[];
+  familyIds?: string[];
+  linkedWorkOrderId?: string;
+  linkedWorkOrderTitle?: string;
+  members?: LeadMember[];
+}
+
+export interface LeadsState {
+  list: Lead[];
+  muted: MutedErrorItem[];
+  desk: ErrorDeskStatus;
+}
 
 export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean; remoteUrl?: string; telegram?: { chat: string | null; problem?: string }; /** 还没有收件箱，只能打开接入页。 */ needsInbox?: boolean }
 export interface Snapshot { orders: Order[]; faults: Fault[]; apps: string[]; configuredApps: string[]; health: Health }

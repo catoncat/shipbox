@@ -13,6 +13,7 @@
 
 **Console**
 
+- Runtime errors without an order are now organized per project by a lightweight text-only Error Desk agent into four lanes (fix recommended, ongoing upstream waves, linked to open orders, and folded noise), with source-level deduplication, live 15-minute hit/session counts, reversible mute controls (7 days, current release, or forever), and Layer 2 code-check quota protection.
 - The first page starts with what needs you. Each question has answers to tap, and orders that stopped for the same reason share one card.
 - An order has one of four states: it needs you, the AI is working on it, it waits for a customer, or it is done.
 - An order is one conversation. Write in it to correct, add to or reopen the work. It shows whether the AI read your message.

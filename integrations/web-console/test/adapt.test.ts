@@ -154,3 +154,13 @@ test('orders preserve update time, report time, and processing duration separate
   expect(waiting.reportedAt).toBe(Date.parse('2026-01-01T00:02:00.000Z'));
   expect(waiting.workSec).toBeUndefined();
 });
+
+test('a closed order with pending notes shows queued while Shipbox is draining, and needs_info preserves markdown and quick replies', () => {
+  const replied = item({ status: 'shipped', resolutionKind: 'answered_no_code', pendingNotes: 1 });
+  expect(toOrder(replied, undefined, false)).toMatchObject({ state: 'done', label: '已回复' });
+  expect(toOrder(replied, undefined, true)).toMatchObject({ state: 'queue', label: '排队中', now: '等待 Shipbox 重启后开始' });
+
+  const question = '请确认以下两点：\n- 是否包含停用账号\n- 是否导出历史数据';
+  const asked = toOrder(item({ status: 'needs_info', pendingQuestion: { body: question, quickReplies: ['包含', '不包含'] } }));
+  expect(asked).toMatchObject({ state: 'reply', label: '待补充', note: question, quickReplies: ['包含', '不包含'] });
+});

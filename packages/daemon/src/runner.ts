@@ -258,6 +258,11 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     if (cancel) {
       const state = restart ? 'cancelled' : 'idle';
       restart = undefined;
+      if (state === 'cancelled') {
+        void startAnsweredOrders({ ...local, inbox, workerManager }).catch(err =>
+          logger.warn('Failed starting answered orders after cancelling drain', { error: errMsg(err) }),
+        );
+      }
       return {
         state, draining: false, requestedAt: null, activeWorkers,
         message: state === 'cancelled' ? '已取消排空重启，恢复接收新反馈' : '当前未处于排空重启状态',

@@ -70,4 +70,18 @@ describe('worker protocol', () => {
     expect(parseReviewDecision('{'.repeat(3000) + 'a}'.repeat(3000))).toBeNull();
     expect(performance.now() - started).toBeLessThan(1000);
   });
+
+  test('allows long owner proposals and reports explicit length/empty validation errors', () => {
+    const longProposal = '方案详情：' + '详细分析。'.repeat(600);
+    expect(parse({ version: 1, action: 'needs_info', needsInfo: { audience: 'owner', body: longProposal } })).toMatchObject({
+      kind: 'valid', result: { action: 'needs_info', needsInfo: { audience: 'owner', body: longProposal } },
+    });
+    expect(parse({ version: 1, action: 'defer', userSummary: '请拍板。', deferReason: longProposal })).toMatchObject({
+      kind: 'valid', result: { action: 'defer', deferReason: longProposal },
+    });
+    const overReporter = parse({ version: 1, action: 'needs_info', needsInfo: { audience: 'reporter', body: 'a'.repeat(4001) } });
+    expect(overReporter).toEqual({ kind: 'invalid', reason: 'Invalid needsInfo.body: 4001 chars exceeds limit of 4000' });
+    const emptyBody = parse({ version: 1, action: 'needs_info', needsInfo: { body: '   ' } });
+    expect(emptyBody).toEqual({ kind: 'invalid', reason: 'Invalid needsInfo.body: cannot be empty' });
+  });
 });

@@ -216,8 +216,6 @@
 `;var Eo=`
 :host {
   all: initial;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
   --sb-surface: var(--shipbox-surface, #ffffff);
   --sb-surface-2: var(--shipbox-surface-2, #f6f5f6);
   --sb-surface-hover: var(--shipbox-surface-hover, rgba(22, 22, 22, 0.055));
@@ -289,7 +287,7 @@
   --sb-shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.09);
   color-scheme: dark;
 }
-*, *::before, *::after { box-sizing: border-box; -webkit-app-region: no-drag; app-region: no-drag; }
+*, *::before, *::after { box-sizing: border-box; }
 :host(:popover-open) {
   position: fixed;
   inset: 0 auto auto 0;
@@ -307,6 +305,13 @@
 }
 `;var ko=Eo+xo+`
 
+/* Only active widget surfaces opt out of host window-drag regions so hidden overlays never block PWA titlebar dragging. */
+:is(.sb-launcher:not(.hidden), .sb-dock.show, .sb-countdown.show, .sb-stage.show, .sb-pop.show, .sb-backdrop.show, .sb-sheet.show, .sb-lightbox.show, .sb-toast.show, .sb-notif.show, .sb-tooltip.show),
+:is(.sb-launcher:not(.hidden), .sb-dock.show, .sb-countdown.show, .sb-stage.show, .sb-pop.show, .sb-backdrop.show, .sb-sheet.show, .sb-lightbox.show, .sb-toast.show, .sb-notif.show, .sb-tooltip.show) * {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
 /* 1. Idle Floating HUD Capsule */
 .sb-launcher {
   position: fixed; right: 20px; bottom: 20px; z-index: 2147483000;
@@ -314,11 +319,11 @@
   backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
   color: #f5f5f7; border-radius: 999px; padding: 3px; font-family: inherit;
   box-shadow: var(--sb-shadow-bar); display: inline-flex; align-items: center; gap: 2px;
-  transition: transform 0.16s var(--sb-ease), opacity 0.16s var(--sb-ease);
+  transition: transform 0.16s var(--sb-ease), opacity 0.16s var(--sb-ease), visibility 0s;
 }
 .sb-launcher[data-position="bottom-left"] { right: auto; left: 20px; }
 .sb-launcher:hover { transform: translateY(-1px); }
-.sb-launcher.hidden { opacity: 0; pointer-events: none; transform: translateY(8px); }
+.sb-launcher.hidden { opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(8px); transition: transform 0.16s var(--sb-ease), opacity 0.16s var(--sb-ease), visibility 0s linear 0.16s; }
 .sb-launcher-btn {
   border: 0; background: transparent; color: rgba(245, 245, 247, 0.9); font-family: inherit;
   font-size: 12px; font-weight: 500; height: 28px; padding: 0 10px; border-radius: 999px; cursor: pointer;
@@ -332,16 +337,16 @@
 
 /* 2. Floating Top HUD Dock */
 .sb-dock {
-  position: fixed; left: 50%; top: var(--shipbox-dock-top, 14px); transform: translate(-50%, -14px); opacity: 0; pointer-events: none;
+  position: fixed; left: 50%; top: var(--shipbox-dock-top, 14px); transform: translate(-50%, -14px); opacity: 0; visibility: hidden; pointer-events: none;
   z-index: 2147483160; background: var(--sb-bar-bg);
   backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
   color: #f5f5f7; border: 1px solid var(--sb-bar-line); border-radius: 999px; padding: 4px;
   box-shadow: var(--sb-shadow-bar); display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 3px;
-  transition: transform 0.2s var(--sb-ease), opacity 0.18s var(--sb-ease); max-width: calc(100vw - 16px);
+  transition: transform 0.2s var(--sb-ease), opacity 0.18s var(--sb-ease), visibility 0s linear 0.18s; max-width: calc(100vw - 16px);
 }
 .sb-dock button, .sb-dock span { white-space: nowrap; flex-shrink: 0; }
 .sb-dock .sb-target-label { flex-shrink: 1; min-width: 0; }
-.sb-dock.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.sb-dock.show { opacity: 1; visibility: visible; pointer-events: auto; transform: translate(-50%, 0); transition: transform 0.2s var(--sb-ease), opacity 0.18s var(--sb-ease), visibility 0s; }
 
 .sb-target-label {
   font-size: 12px; color: #a7c7e7; padding: 0 7px 0 9px; max-width: 170px;
@@ -474,18 +479,18 @@
 /* 5. Native macOS Side Sheet */
 .sb-backdrop {
   position: fixed; inset: 0; z-index: 2147483200; background: var(--sb-backdrop);
-  opacity: 0; pointer-events: none; transition: opacity 0.2s var(--sb-ease);
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.2s var(--sb-ease), visibility 0s linear 0.2s;
 }
-.sb-backdrop.show { opacity: 1; pointer-events: auto; }
+.sb-backdrop.show { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.2s var(--sb-ease), visibility 0s; }
 
 .sb-sheet {
   position: fixed; top: var(--shipbox-sheet-top, 10px); right: var(--shipbox-sheet-right, 10px); bottom: var(--shipbox-sheet-bottom, 10px);
   width: min(444px, calc(100vw - 20px)); z-index: 2147483210;
   background: var(--sb-surface); color: var(--sb-ink); border-radius: 12px;
   box-shadow: var(--sb-shadow-sheet); display: flex; flex-direction: column; overflow: hidden;
-  transform: translateX(calc(100% + 24px)); transition: transform 0.24s var(--sb-ease);
+  transform: translateX(calc(100% + 24px)); visibility: hidden; transition: transform 0.24s var(--sb-ease), visibility 0s linear 0.24s;
 }
-.sb-sheet.show { transform: translateX(0); }
+.sb-sheet.show { transform: translateX(0); visibility: visible; transition: transform 0.24s var(--sb-ease), visibility 0s; }
 .sb-sheet.drag-over { outline: 2px dashed var(--sb-accent); outline-offset: -6px; }
 
 .sb-sheet-head {
@@ -899,19 +904,19 @@
   background: var(--sb-bar-bg); color: #f5f5f7; border: 1px solid var(--sb-bar-line);
   padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 500;
   max-width: min(360px, calc(100vw - 28px)); text-align: center; line-height: 1.4;
-  box-shadow: var(--sb-shadow-bar); opacity: 0; pointer-events: none;
-  transition: opacity 0.18s var(--sb-ease), transform 0.18s var(--sb-ease);
+  box-shadow: var(--sb-shadow-bar); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity 0.18s var(--sb-ease), transform 0.18s var(--sb-ease), visibility 0s linear 0.18s;
 }
-.sb-toast.show { opacity: 1; transform: translate(-50%, 0); }
+.sb-toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity 0.18s var(--sb-ease), transform 0.18s var(--sb-ease), visibility 0s; }
 .sb-dock.show ~ .sb-toast { top: calc(var(--shipbox-dock-top, 14px) + 48px); }
 .sb-tooltip {
   position: fixed; left: 0; top: 0; z-index: 2147483550; pointer-events: none;
   background: rgba(28, 28, 30, 0.96); color: #f5f5f7; font-size: 11.5px; font-weight: 500; line-height: 1.4;
   padding: 5px 9px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); max-width: min(260px, calc(100vw - 16px));
-  opacity: 0; transform: translateY(3px); transition: opacity 0.12s var(--sb-ease), transform 0.12s var(--sb-ease);
+  opacity: 0; visibility: hidden; transform: translateY(3px); transition: opacity 0.12s var(--sb-ease), transform 0.12s var(--sb-ease), visibility 0s linear 0.12s;
 }
-.sb-tooltip.show { opacity: 1; transform: translateY(0); }
+.sb-tooltip.show { opacity: 1; visibility: visible; transform: translateY(0); transition: opacity 0.12s var(--sb-ease), transform 0.12s var(--sb-ease), visibility 0s; }
 .sb-notif {
   position: fixed; right: 20px; bottom: var(--shipbox-notif-bottom, 68px); z-index: 2147483050;
   width: min(320px, calc(100vw - 28px));
@@ -919,12 +924,12 @@
   border: 1px solid var(--sb-line); border-radius: 12px;
   padding: 11px 13px 10px; cursor: pointer;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
-  opacity: 0; transform: translateY(10px) scale(0.98); pointer-events: none;
-  transition: opacity 0.2s var(--sb-ease), transform 0.2s var(--sb-ease), border-color 0.14s var(--sb-ease);
+  opacity: 0; visibility: hidden; transform: translateY(10px) scale(0.98); pointer-events: none;
+  transition: opacity 0.2s var(--sb-ease), transform 0.2s var(--sb-ease), border-color 0.14s var(--sb-ease), visibility 0s linear 0.2s;
 }
 .sb-notif[data-position="bottom-left"] { right: auto; left: 20px; }
 .sb-notif[data-mode="menu"] { bottom: var(--shipbox-notif-bottom, 20px); }
-.sb-notif.show { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+.sb-notif.show { opacity: 1; visibility: visible; transform: translateY(0) scale(1); pointer-events: auto; transition: opacity 0.2s var(--sb-ease), transform 0.2s var(--sb-ease), border-color 0.14s var(--sb-ease), visibility 0s; }
 .sb-notif:hover { border-color: var(--sb-accent); }
 .sb-notif-head { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
 .sb-notif-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sb-accent); flex-shrink: 0; }

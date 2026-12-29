@@ -1,8 +1,6 @@
 export const WIDGET_THEME_TOKENS = `
 :host {
   all: initial;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
   --sb-surface: var(--shipbox-surface, #ffffff);
   --sb-surface-2: var(--shipbox-surface-2, #f6f5f6);
   --sb-surface-hover: var(--shipbox-surface-hover, rgba(22, 22, 22, 0.055));
@@ -74,7 +72,7 @@ export const WIDGET_THEME_TOKENS = `
   --sb-shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.09);
   color-scheme: dark;
 }
-*, *::before, *::after { box-sizing: border-box; -webkit-app-region: no-drag; app-region: no-drag; }
+*, *::before, *::after { box-sizing: border-box; }
 :host(:popover-open) {
   position: fixed;
   inset: 0 auto auto 0;

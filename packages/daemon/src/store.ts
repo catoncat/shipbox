@@ -138,22 +138,24 @@ export class DaemonStore {
 
   setCursor(eventId: number, appId?: string): void {
     const safe = Math.max(0, Math.trunc(eventId));
-    this.db.run(
-      'INSERT INTO kv_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      [this.cursorKey(appId), String(safe)],
-    );
+    this.writeValue(this.cursorKey(appId), String(safe));
+  }
+
+  readValue(key: string): string | null {
+    return this.db.query<{ value: string }, [string]>('SELECT value FROM kv_state WHERE key = ?').get(key)?.value ?? null;
+  }
+
+  writeValue(key: string, value: string): void {
+    this.db.run('INSERT INTO kv_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);
   }
 
   /** The order that covers this error because both have one cause. */
   errorCoveredBy(familyId: string): string | null {
-    return this.db.query<{ value: string }, [string]>('SELECT value FROM kv_state WHERE key = ?').get('error_covered_by:' + familyId)?.value ?? null;
+    return this.readValue('error_covered_by:' + familyId);
   }
 
   coverError(familyId: string, workOrderId: string): void {
-    this.db.run(
-      'INSERT INTO kv_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      ['error_covered_by:' + familyId, workOrderId],
-    );
+    this.writeValue('error_covered_by:' + familyId, workOrderId);
   }
 
   hasProcessedEvent(eventId: number): boolean {
@@ -532,6 +534,17 @@ export class DaemonStore {
         cost_cny AS costCny, acp_session_id AS acpSessionId, summary, error, created_at AS createdAt
       FROM work_order_events ${id ? 'WHERE work_order_id = ?' : ''} ORDER BY created_at, id
     `).all(...(id ? [id] : []));
+  }
+
+  lastWorkOrderEventId(): number {
+    return this.db.query<{ id: number | null }, []>('SELECT MAX(id) AS id FROM work_order_events').get()?.id ?? 0;
+  }
+
+  /** Orders confirmed live after this event. */
+  liveSince(eventId: number): { readonly id: number; readonly workOrderId: string }[] {
+    return this.db.query<{ id: number; workOrderId: string }, [number]>(
+      "SELECT id, work_order_id AS workOrderId FROM work_order_events WHERE id > ? AND resolution_kind = 'deployed' ORDER BY id",
+    ).all(eventId);
   }
 
   listProcessedEventsForThreads(threadIds?: readonly string[]): ProcessedEventRecord[] {

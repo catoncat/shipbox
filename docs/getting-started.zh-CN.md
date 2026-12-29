@@ -39,6 +39,16 @@ curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/install.
 
 这行代码关闭了自动错误上报。主动提交的截图仍可能含有隐私。需要登录用户历史和团队可见范围时，按[身份签名说明](../skills/shipbox-integrate/SKILL.md)接入。
 
+## 用 Telegram 接收通知
+
+工单需要确认或上线后，Shipbox 可以发消息到你的 Telegram，关掉页面也能收到。在页面的设置里打开「通知」。
+
+1. 在 Telegram 里向 [@BotFather](https://t.me/BotFather) 发送 `/newbot`，按提示取名，它会回复一个 Token。
+2. 把 Token 粘贴到页面，点「连接」。
+3. 打开页面显示的链接，点「开始」。机器人会回复一条消息，之后只发给你。
+
+运行 Shipbox 的电脑要能访问 `api.telegram.org`。工单的标题和问题会经过 Telegram。Token 只保存在 `~/.config/shipbox/config.json`。
+
 ## 不正常时
 
 ```sh

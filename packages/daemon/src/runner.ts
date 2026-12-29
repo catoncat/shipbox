@@ -37,6 +37,7 @@ import {
 } from './self-heal-status';
 import { createSseClient } from './sse-client';
 import { DaemonStore, resolveDaemonDbPath } from './store';
+import { createTelegram, type Telegram } from './telegram';
 import type { DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin, TriageEngine, WorkOrderRecord } from './types';
 import {
   analyzeBacklogInRex, analyzeRequirementsInRex, applyTriageOverride, digestWorkOrderRequirement,
@@ -94,6 +95,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const store = new DaemonStore(dbPath);
   const local = { store, homeDir, logger, execCmd, handoffHost };
   let http: ReturnType<typeof startDaemonHttpServer> | undefined;
+  let telegram: Telegram | undefined;
 
   const makeHealer = (app?: string) => new ShipboxSelfHealer({
     ...local, executionResolver,
@@ -296,6 +298,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       getRemoteUrl: () => readRemoteUrl(port),
       getConsoleWidget: consoleWidget,
       setup: createSetup({ homeDir, fetchImpl, inbox: { url: baseUrl, adminToken, local: options.localInbox } }),
+      createTelegram: readBoard => telegram = createTelegram({ store, homeDir, logger, fetchImpl, readBoard, consoleUrl: () => readRemoteUrl(port) }),
       getRuntimeState: () => ({
         sseConnected, startedAtMs, lastEventAt, draining: !!restart, drainRequestedAt: restart?.at,
         activeWorkers: workerManager.getActiveWorkOrderIds(),
@@ -406,6 +409,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     }
     if (port > 0) {
       http = serve();
+      if (!dryRun) telegram?.start();
       logger.info('shipboxd HTTP API listening', { url: http.url, port: http.port });
     }
     while (!stopping) {
@@ -429,6 +433,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     process.off('SIGTERM', stop);
     signal?.removeEventListener('abort', stop);
     reconciler.stop();
+    telegram?.stop();
     // Preserve the restart acknowledgement while stopping new requests.
     await http?.close(!restart);
     await checks.dispose();

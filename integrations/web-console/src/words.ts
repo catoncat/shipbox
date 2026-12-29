@@ -1,10 +1,11 @@
 // 守护进程的每个代码在界面上叫什么。用词规则见 ../GLOSSARY.md，`bun run lint` 会检查。
+import { issueLabels } from '@shipbox/daemon/client';
 import type {
-  AgentRunnerKind, PipelineFault, ResolutionKind, SetupProject, SplitProposalItem, WorkerLivePhase, WorkOrderAction, WorkOrderIssueCode, WorkOrderRecoveryStop, WorkOrderRound, WorkOrderRoundOutcome,
+  AgentRunnerKind, PipelineFault, ResolutionKind, SetupProject, SplitProposalItem, WorkerLivePhase, WorkOrderAction, WorkOrderRecoveryStop, WorkOrderRound, WorkOrderRoundOutcome,
   WorkOrderRoundTrigger, WorkOrderStage,
 } from '@shipbox/daemon/client';
 import type { Gate, Source, State, Tone } from './types';
-import { fromDaemon, tr } from './lang';
+import { fromDaemon, lang, tr } from './lang';
 
 export const agents: Record<AgentRunnerKind, string> = { claude: 'Claude Code', codex: 'Codex', 'agy-acp': 'agy', command: tr`自定义命令`, 'amp-orb': 'Amp', pi: 'pi' };
 
@@ -61,11 +62,8 @@ export const gates: Record<Gate, string> = {
   owner: tr`需要确认`, judge: tr`自动分诊未开启，需手动开始`, check: tr`自动核实未开启，需手动开始`, fix: tr`自动开发未开启，需手动开始`, merge: tr`开发完成，待上线`,
 };
 
-export const causes: Record<WorkOrderIssueCode, string> = {
-  quota: tr`模型额度不足`, provider: tr`模型服务异常`, interrupted: tr`模型响应中断`, network: tr`网络连接失败`, timeout: tr`执行超时`, daemon_restarted: tr`Shipbox 重启，执行中断`, takeover_closed: tr`人工处理窗口已关闭`,
-  install_failed: tr`依赖安装失败`, merge_conflict: tr`代码合并冲突`, main_broken: tr`主分支检查未通过`, review_blocked: tr`AI 复查未通过`, review_incomplete: tr`AI 复查未完成`, deploy_failed: tr`部署失败`,
-  deploy_unknown: tr`上线结果未确认`, reverted: tr`改动已撤回`, failed: tr`执行失败`,
-};
+/** 通知也用这份名称，所以中英文都由守护进程保存。 */
+export const causes = issueLabels[lang];
 
 export const gaveUp: Record<WorkOrderRecoveryStop, string> = {
   attempts: tr`自动恢复已达次数上限`, budget: tr`自动恢复已达费用上限`, daily: tr`自动处理已达每日上限，额度恢复后继续`, stale: tr`停止时间过长，未自动恢复`, environment: tr`本机缺少权限、空间或命令`,
@@ -106,6 +104,7 @@ const refusals: Record<string, string> = {
   duplicate_split_title: tr`已有同名工单，请先处理`, duplicate_split_item: tr`已有相同的工单，请先处理`, invalid_link_target: tr`方案关联的工单已结束`, rollback_blocked: tr`子工单已开始处理，无法撤销`,
   not_pending: tr`线索已处理`, unknown_app: tr`项目未在收件箱登记`, placeholder_message: tr`请写明具体内容`, unsupported_file_type: tr`不支持此文件类型`, asset_size_invalid: tr`附件不能超过 5 MB`, payload_too_large: tr`附件不能超过 5 MB`, invalid_asset_magic: tr`附件内容与文件类型不符`, too_many_items: tr`附件不能超过 20 个`, body_too_long: tr`内容不能超过 4000 字`, cloud_create_failed: tr`提交失败，请重试`, cloud_unavailable: tr`收件箱未连接`, cloud_reply_failed: tr`回复发送失败，请重试`, feedback_changed: tr`反馈有新消息，请查看后重试`,
   folder_missing: setupProblems.folder_missing, not_git: setupProblems.not_git, empty_repo: setupProblems.empty_repo, app_taken: tr`项目名已用于另一个文件夹`, invalid_site: tr`网址格式不正确`, invalid_app_id: tr`项目名格式不正确`,
+  telegram_token: tr`Token 不正确`, telegram_unreachable: tr`无法连接 Telegram`, telegram_blocked: tr`机器人已被停用，在 Telegram 重新开始后恢复`, telegram_in_use: tr`其他程序正在使用这个机器人`, telegram_missing: tr`Telegram 未连接`,
   inbox_missing: tr`收件箱未连接`, inbox_configured: tr`收件箱已连接`, inbox_unreachable: tr`无法连接收件箱`, inbox_refused: tr`管理密钥不正确`,
   local_only_setting: tr`命令和路径仅支持在本机修改`, forbidden_user: tr`当前账号无访问权限`, forbidden_device: tr`当前设备无访问权限`, no_active_self_heal: tr`自检已结束`,
   merge_conflict: causes.merge_conflict, deploy_failed: causes.deploy_failed, deployment_unknown: causes.deploy_unknown,

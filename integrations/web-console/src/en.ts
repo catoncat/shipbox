@@ -47,11 +47,11 @@ export const en = {
   已拆分: 'Split', 撤销拆分: 'Undo split', 已撤销拆分: 'Split undone', 按推荐处理: 'Go with the recommendation',
 
   // 异常和恢复
-  人工处理窗口已关闭: 'The window for manual handling was closed', 主分支检查未通过: 'Main branch fails its checks', 'AI 复查未通过': 'AI review blocked it', 'AI 复查未完成': 'AI review did not finish', 上线结果未确认: 'Deployment not confirmed', 改动已撤回: 'The change was undone',
+  主分支检查未通过: 'Main branch fails its checks', 'AI 复查未通过': 'AI review blocked it', 'AI 复查未完成': 'AI review did not finish', 上线结果未确认: 'Deployment not confirmed',
   '停止时间过长，未自动恢复': 'Stopped too long ago to recover', '未设置版本查询命令，无法确认线上版本': 'No version command, so the live version is unknown', '停止后代码有改动，未自动恢复': 'Code changed after it stopped, not recovered',
   未再次自动上线: 'Not shipped again automatically', 稍后自动重试: 'Will retry later', '人工处理#这一轮': 'Manual', 已询问客户: 'Asked the customer', 开发完成: 'Developed', 已停止: 'Stopped', 结束: 'Ended',
-  模型额度不足: 'Model quota used up', 模型服务异常: 'Model provider error', 模型响应中断: 'Model response cut off', 网络连接失败: 'Network connection failed',
-  执行超时: 'Timed out', 'Shipbox 重启，执行中断': 'Interrupted by a Shipbox restart', 依赖安装失败: 'Dependency install failed',
+  模型额度不足: 'Model quota used up', 模型响应中断: 'Model response cut off',
+  依赖安装失败: 'Dependency install failed',
   代码合并冲突: 'Merge conflict', 
   部署失败: 'Deploy failed', 执行失败: 'Failed',
   自动恢复已达次数上限: 'Recovery attempts used up', 自动恢复已达费用上限: 'Recovery cost limit reached', '自动处理已达每日上限，额度恢复后继续': 'Daily limit for automatic work reached. Continues once there is room', 自动核实失败: 'Automatic verification failed', '等待时间过长，未自动核实': 'Waited too long to be verified automatically', '本机缺少权限、空间或命令': 'Missing permission, disk space or a command',
@@ -170,6 +170,13 @@ export const en = {
   '收到反馈后默认仅通知，在「流程」中开启自动处理': 'New reports only notify you at first. Turn on automatic work under Flow', 使用: 'Use', 重新检查: 'Check again', '本机未安装 Git，安装后重新检查': 'Git is not installed. Install it and check again',
   网页代码: 'Web page code', '粘贴到网页的 </body> 前': 'Paste it before </body> in the web page', 复制网页代码: 'Copy the code', 已复制网页代码: 'Code copied', '在本机打开网页并提交一条反馈，等待接收': 'Open the page on this computer and send a report. Waiting for it',
   '打开网页并提交一条反馈，等待接收': 'Open the page and send a report. Waiting for it', 已收到反馈: 'Report received', 查看工单: 'View orders',
+
+  // 通知
+  '通知#设置': 'Notifications', 'Telegram 通知': 'Telegram messages', '工单需要确认或上线后发送，关闭看板也能收到': 'Sent when something needs you or goes live, also while the console is closed', 发送失败: 'Not sent', 未开启: 'Off',
+  新建机器人: 'Create a bot', '向 @BotFather 发送 /newbot，按提示取名': 'Send /newbot to @BotFather and choose a name', '打开 BotFather': 'Open BotFather', '创建后由 BotFather 提供': 'BotFather gives it to you once the bot exists',
+  '打开后点击「开始」，仅发送到此账号': 'Press Start there. Only you get the messages', '打开 Telegram': 'Open Telegram', 'Telegram 在其他设备时，在该设备打开此链接': 'Is Telegram on another device? Open this link there', 复制链接: 'Copy link', 已复制链接: 'Link copied',
+  '等待点击「开始」': 'Waiting for you to press Start', 更换机器人: 'Use another bot', '由 @{0} 发送': 'Sent by @{0}', '已发送，在 Telegram 查看': 'Sent. Look in Telegram', 发送测试消息: 'Send a test message', 断开: 'Disconnect',
+  'Token 不正确': 'The token is wrong', '无法连接 Telegram': 'Could not reach Telegram', '机器人已被停用，在 Telegram 重新开始后恢复': 'The bot is stopped. Start it again in Telegram', 其他程序正在使用这个机器人: 'Another program is using this bot', 'Telegram 未连接': 'Telegram is not connected',
 
   // 想法
   '仅保存，手动开始后才会处理': 'Saved only. Work starts by hand', 新建想法: 'New idea', 暂无想法: 'No ideas', 想法已保存: 'Idea saved', 'AI 分诊后按流程设置处理': 'AI triages it, then the flow settings apply',

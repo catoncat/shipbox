@@ -1,5 +1,5 @@
 import type {
-  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorFamily, InboxItem, InboxOverviewStats, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, WorkOrderAction, WorkOrderActivityTimeline,
+  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorFamily, InboxItem, InboxOverviewStats, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, TelegramStatus, WorkOrderAction, WorkOrderActivityTimeline,
 } from '@shipbox/daemon/client';
 import { compressImageFileForUpload } from '../../../packages/widget/src/image-compress';
 import { MAX_UPLOAD_BYTES } from '../../../packages/widget/src/types-local';
@@ -8,7 +8,7 @@ import type { MergePlan } from './merge-logic';
 import { readRules, writeRules, type PolicyResponse } from './rules';
 import { refusalOf, resolutionOf, states, verbs } from './words';
 import type { Detail, Fault, Lead, Live, Order, Patch, Rules, Snapshot, Stats } from './types';
-import { tr, setRate } from './lang';
+import { lang, tr, setRate } from './lang';
 
 /** 连不上 Shipbox，和它拒绝了某个操作是两回事。 */
 export class Unreachable extends Error {}
@@ -43,7 +43,7 @@ const order = (id: string) => `/api/work-orders/${encodeURIComponent(id)}`;
 const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURIComponent(app)}` : path;
 
 interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: string[]; overview: InboxOverviewStats }
-interface HealthResponse { needsInbox?: boolean; version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; selfHeal?: { activeSession: { alive: boolean } | null } }
+interface HealthResponse { needsInbox?: boolean; version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; telegram?: { chat: string | null; problem?: string }; selfHeal?: { activeSession: { alive: boolean } | null } }
 
 let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; stopped: Fault[] } | undefined;
 const statsCache = new Map<string, Stats>();
@@ -71,7 +71,7 @@ export async function snapshot(): Promise<Snapshot> {
   }
   return {
     orders: lastBoard.orders, faults: lastBoard.stopped, apps: inbox.apps, configuredApps: inbox.configuredApps ?? inbox.apps,
-    health: { version: health.version, connected: health.sseConnected, draining: health.draining, healing: !!health.selfHeal?.activeSession?.alive, remoteUrl: health.remoteUrl },
+    health: { version: health.version, connected: health.sseConnected, draining: health.draining, healing: !!health.selfHeal?.activeSession?.alive, remoteUrl: health.remoteUrl, telegram: health.telegram },
   };
 }
 /** 只要统计，不要工单，所以选一个最小的列表。 */
@@ -182,6 +182,12 @@ export const rules = async (app: string): Promise<Rules> => {
 export const save = (app: string, patch: Patch, now: Rules) => call<{ config: DaemonLocalConfig }>(inApp('/api/policy', app), { method: 'PATCH', body: writeRules(patch, now, app) });
 export const restart = async () => { await post('/api/daemon/restart', { drain: true }); };
 export const watchHealing = () => post('/api/self-heal/focus');
+
+export const telegram = () => call<TelegramStatus>('/api/telegram');
+/** 消息用现在的界面语言。 */
+export const connectTelegram = (botToken: string) => post<TelegramStatus>('/api/telegram', { botToken, language: lang });
+export const testTelegram = () => post('/api/telegram/test');
+export const disconnectTelegram = () => call<TelegramStatus>('/api/telegram', { method: 'DELETE', body: {} });
 
 export const setup = (app: string, fresh = false) => call<SetupState>(`/api/setup?${new URLSearchParams({ ...(app ? { app } : {}), ...(fresh ? { fresh: '1' } : {}) })}`);
 export const folders = async (path: string) => (await call<{ folders: string[] }>(`/api/setup/folders?${new URLSearchParams({ path })}`)).folders;

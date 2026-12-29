@@ -39,6 +39,16 @@ To add another project later, choose *Set up a project* in the project menu of t
 
 The line turns automatic error reports off. A submitted screenshot can still contain private information. Use [signed identity](../skills/shipbox-integrate/SKILL.md) for authenticated history and team access.
 
+## Get messages on Telegram
+
+Shipbox can write to you when an order needs you or goes live, also while the page is closed. In the settings of the page, open *Notifications*.
+
+1. Send `/newbot` to [@BotFather](https://t.me/BotFather) in Telegram and choose a name. It answers with a token.
+2. Paste the token and choose *Connect*.
+3. Open the link that the page shows and press *Start*. The bot answers, and only you get its messages.
+
+The computer that runs Shipbox needs to reach `api.telegram.org`. The bot sends titles and questions of your orders through Telegram. The token stays in `~/.config/shipbox/config.json`.
+
 ## If something does not work
 
 ```sh

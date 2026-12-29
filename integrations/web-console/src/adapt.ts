@@ -1,6 +1,7 @@
 // 把守护进程的事实换成页面要显示的内容。用词在 words.ts，能不能做什么由守护进程决定。
 import {
-  CANCELLED_ERROR_TEXT, CONSOLE_APP_ID, extractConciseResolution, OWNER_REPLY_AUTHOR, readRequirementBrief, type CloudFeedbackDetailLite, type ErrorFamily, type InboxItem, type OperatorNote, type PipelineFault,
+  cleanAgentText as clean, extractConciseResolution, isIdea, isOwnOrder as isOwn, isStoppedByOwner, isUnjudged as unjudged, openSplitPlan as planOf, orderStanding, OWNER_REPLY_AUTHOR,
+  readRequirementBrief, stripMarkdown, type CloudFeedbackDetailLite, type ErrorFamily, type InboxItem, type OperatorNote, type PipelineFault,
   type WorkOrderActionInfo, type WorkOrderActivityTimeline, type PendingWorkOrderDiscussion, type WorkOrderDiscussion, type WorkOrderRound,
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Order, Part, SayFrom, Shot, Source, Stage, Tone } from './types';
@@ -28,8 +29,7 @@ const ms = (iso: string | null | undefined) => (iso && Date.parse(iso)) || 0;
 const text = (s: string | null | undefined) => fromDaemon(s?.replace(/\s+/g, ' ').trim() ?? '');
 /** 执行器加在前面的外壳不说明原因。 */
 const reason = (s: string | null | undefined) => text(s).replace(/^Runner '[^']+' failed \(\d+\): /, '');
-/** AI 写的原文：去掉来源前缀、证据编号和本机文件链接。只放在详情里，不放进列表和标题。 */
-const clean = (s: string | null | undefined) => (s ?? '').replace(/^\s*\[[^\]\n]{2,8}\]\s*/, '').replace(/(?:\[\d+\])+/g, '').replace(/\[([^\]]+)\]\(file:[^)]*\)/g, '$1').trim();
+/** AI 写的原文，只放在详情里，不放进列表和标题。 */
 const original = (s: string | null | undefined) => fromDaemon(clean(s));
 /** 守护进程用固定的几个词隔开背景和要回答的问题，先分开再翻译。首页只放要回答的那一段。 */
 export const focusOf = (question: string) => fromDaemon(readRequirementBrief(question).question ?? question);
@@ -39,15 +39,6 @@ const resultOf = (s: string | null | undefined) => /USER_SUMMARY|更新说明|�
 const spent = (i: Pick<InboxItem, 'triageCostCny' | 'workerCostCny'>) => i.triageCostCny == null && i.workerCostCny == null ? undefined : (i.triageCostCny ?? 0) + (i.workerCostCny ?? 0);
 /** 手动部署不用 AI，还在处理的轮次可能稍后才有费用。 */
 const unknownCost = (x: WorkOrderRound) => !!x.endedAt && x.costCny == null && !!x.ownerKind && x.ownerKind !== 'manual';
-
-/** 你自己提的，没有客户可以问，也没有客户要回复。能打开控制台的都是你。 */
-const isOwn = (i: Pick<InboxItem, 'appId' | 'contributors'> & { author?: string | null }) => i.appId === CONSOLE_APP_ID || (i.author ?? i.contributors[0]) === OWNER_REPLY_AUTHOR;
-/** 你让 AI 停下的，不算出错。 */
-const stoppedByYou = (i: InboxItem) => i.issue?.message === CANCELLED_ERROR_TEXT;
-/** 还没说要做的是想法。开始做以后就是工单。 */
-const isIdea = (i: Pick<InboxItem, 'status'>) => i.status === 'collected';
-/** 没有分诊过的，守护进程用这几句话记下来，不是分诊的结论。 */
-const unjudged = (s: string | null | undefined) => /^(?:Notify-only mode|Triage disabled|已收录至需求池)/.test(s ?? '');
 
 const HTTP_ERROR_RE = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(.+?)\s+failed with HTTP\s+(\d+|…)(?=$|\s|[,.)])/i;
 const NETWORK_ERROR_RE = /^(?:TypeError:\s*)?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i;
@@ -86,12 +77,9 @@ function sourceOf(i: InboxItem): Source {
   return i.source === 'agent' || i.source === 'external' || i.source === 'audit' ? '线索' : '反馈';
 }
 
-/** 还没有执行的拆分方案。 */
-const planOf = (i: InboxItem) => i.splitPlan && !i.splitPlan.appliedKey ? i.splitPlan.items : [];
-
 type Standing = Pick<Order, 'state' | 'now'> & Partial<Pick<Order, 'label' | 'question' | 'gate' | 'stop' | 'trouble' | 'hand' | 'doing'>>;
 /** 长问题最后一段才是要回答的，列表里只放那一段。 */
-const asked = (question: string) => text(focusOf(question)).replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*#`>]+/g, '').trim();
+const asked = (question: string) => stripMarkdown(text(focusOf(question)));
 
 function finished(i: InboxItem): Standing {
   if (i.status === 'dropped') {
@@ -102,58 +90,55 @@ function finished(i: InboxItem): Standing {
   return { state: 'done', label: resolutionOf(i.resolutionKind), now: i.resolutionKind === 'merged_only' ? tr`未确认上线` : told.replace(/^已(?:上线|回复|解决)[。：:，,]\s*/, '') };
 }
 
-/** 有人或 AI 在处理就写在做什么，停着就写在等谁、等什么。 */
+/** 有人或 AI 在处理就写在做什么，停着就写在等谁、等什么。等谁由守护进程判断，通知用的是同一份。 */
 function standing(i: InboxItem, fault: Fault | undefined): Standing {
-  const live = i.liveProgress;
+  const at = orderStanding(i, fault), live = i.liveProgress, next = i.recovery;
   const ai = (now: string, more: Partial<Standing> = {}): Standing => ({ state: 'ai', now, ...more });
   const you = (now: string, more: Partial<Standing> = {}): Standing => ({ state: 'you', now, ...more });
-  const ask = (question: string): Standing => you(asked(question) || gates.owner, { gate: 'owner', question: question || undefined });
   const held = (gate: Gate): Standing => you(gates[gate], { gate });
-  if (i.startsAfterRestart) return ai(tr`等待 Shipbox 重启后开始`);
-  if (isIdea(i)) return { state: 'done', label: tr`想法`, now: ideaNow(i) };
-  if (i.status === 'shipped' || i.status === 'dropped') return finished(i);
-  if (i.manualControl || i.takeover === 'open') {
-    const ended = i.takeover === 'closed';
-    return you(i.terminal && !i.terminal.started ? tr`在终端运行命令后开始` : ended ? tr`人工处理中，窗口已关闭` : tr`人工处理中`, { hand: { terminal: i.terminal ?? undefined, ended } });
+  // 知道什么时候再试，就由时间来说。
+  const why = fault ? [fault.title, fault.due ? '' : fault.text].filter(Boolean).join(tr`，`) : '';
+  if (at.state === 'idea') return { state: 'done', label: tr`想法`, now: ideaNow(i) };
+  if (at.state === 'done') return finished(i);
+  if (at.state === 'customer') return { state: 'customer', now: asked(at.question) || tr`等待客户回复`, question: at.question || undefined };
+  if (at.state === 'ai') {
+    switch (at.doing) {
+      case 'restart': return ai(tr`等待 Shipbox 重启后开始`);
+      case 'live': {
+        const phase = live!.phase as Exclude<NonNullable<typeof live>['phase'], 'queued'>;
+        return ai(phase === 'shipping' && i.stage !== 'check' ? tr`正在上线` : phases[phase], { doing: phase in { running: 1, resolving_conflict: 1, shipping: 1 } ? text(live!.lastActivity) || undefined : undefined });
+      }
+      case 'children': return ai(tr`子工单处理中`);
+      case 'triaging': return ai(tr`正在分诊`);
+      case 'working': return ai(tr`正在开发`);
+      case 'queued': return ai(live?.queueReason === 'project_limit' ? tr`排队中，项目并行数已满` : tr`排队中`);
+      case 'fault': return ai(why);
+      case 'retry': return ai(recovering.waiting);
+      case 'checking': return ai(tr`正在核实`);
+      case 'check_later': return ai(next!.cause !== 'unchecked' && next!.cause in causes ? tr`${causes[next!.cause as keyof typeof causes]}，稍后重新核实` : tr`等待核实`);
+      case 'starting': return ai(tr`排队中`);
+      case 'splitting': return ai(tr`正在拆分`);
+      case 'new_message': return ai(tr`收到新消息，继续处理`);
+    }
   }
-  if (live && live.phase !== 'queued') return ai(live.phase === 'shipping' && i.stage !== 'check' ? tr`正在上线` : phases[live.phase], { doing: live.phase in { running: 1, resolving_conflict: 1, shipping: 1 } ? text(live.lastActivity) || undefined : undefined });
-  if (i.status === 'coordinating') return ai(tr`子工单处理中`);
-  if (i.status === 'triaging') return ai(tr`正在分诊`);
-  if (i.status === 'in_progress' || i.status === 'verifying') return ai(tr`正在开发`);
-  if (i.status === 'queued') return ai(live?.queueReason === 'project_limit' ? tr`排队中，项目并行数已满` : tr`排队中`);
-  if (i.status === 'needs_info') {
-    const question = clean(i.pendingQuestion?.body) || clean(i.nextStep?.issue ?? i.cloudProgressNote);
-    return { state: isOwn(i) ? 'you' : 'customer', now: asked(question) || tr`等待客户回复`, question: question || undefined };
+  switch (at.why) {
+    case 'hand': {
+      const ended = i.takeover === 'closed';
+      return you(i.terminal && !i.terminal.started ? tr`在终端运行命令后开始` : ended ? tr`人工处理中，窗口已关闭` : tr`人工处理中`, { hand: { terminal: i.terminal ?? undefined, ended } });
+    }
+    case 'reply': return you(asked(at.question) || tr`等待客户回复`, { question: at.question || undefined });
+    case 'question': return you(asked(at.question) || gates.owner, { gate: 'owner', question: at.question || undefined });
+    case 'resume': return you(tr`已停止，发送消息后继续`);
+    case 'fault': return you(why, { trouble: true });
+    case 'issue': return you(causes[i.issue!.code], { trouble: true });
+    case 'ship': return held('merge');
+    case 'look': return you(tr`开发完成，待确认`, { gate: 'merge' });
+    case 'plan': return you(tr`拆分方案待确认`, { gate: 'owner' });
+    case 'unchecked': return you(uncheckedBy(next!.reason!), { gate: 'check', stop: next!.reason });
+    case 'check': return held('check');
+    case 'judge': return held('judge');
+    case 'fix': return held('fix');
   }
-  if (stoppedByYou(i)) return you(tr`已停止，发送消息后继续`);
-  if (fault) {
-    // 知道什么时候再试，就由时间来说。
-    const why = [fault.title, fault.due ? '' : fault.text].filter(Boolean).join(tr`，`);
-    return fault.state === 'stopped' ? you(why, { trouble: true }) : ai(why);
-  }
-  if (i.nextStep?.kind === 'retry') return ai(recovering.waiting);
-  if (i.issue) return you(causes[i.issue.code], { trouble: true });
-  if (i.status === 'ready_review') return i.availableActions.includes('ship') ? held('merge') : you(tr`开发完成，待确认`, { gate: 'merge' });
-  const next = i.recovery;
-  if (next?.state === 'checking') return ai(tr`正在核实`);
-  if (next?.action === 'check') return ai(next.cause !== 'unchecked' && next.cause in causes ? tr`${causes[next.cause as keyof typeof causes]}，稍后重新核实` : tr`等待核实`);
-  if (next?.action === 'start') return ai(tr`排队中`);
-  if (next?.action === 'split') return ai(tr`正在拆分`);
-  // 上一轮没来得及读的话，几秒后自动接着做。
-  if (next?.state === 'scheduled') return ai(tr`收到新消息，继续处理`);
-  if (planOf(i).length) return you(tr`拆分方案待确认`, { gate: 'owner' });
-  const judged = unjudged(i.triageReason) ? '' : clean(i.triageReason);
-  // 分诊有事要问你，现在就能答，不用等核实。
-  if (next?.reason && !i.nextStep && !(i.triageRoute === 'needs_human' && judged)) return you(uncheckedBy(next.reason), { gate: 'check', stop: next.reason });
-  if (i.nextStep?.kind === 'verify') return held('check');
-  if (i.nextStep) {
-    // 问题前面的背景写在说明里，详情要一起显示。
-    const issue = clean(i.nextStep.issue), brief = clean(i.triageSummary);
-    return ask(issue && brief.includes(issue) ? brief : issue || judged);
-  }
-  if (i.stage === 'intake' || unjudged(i.triageReason)) return held('judge');
-  // 分诊的结论就是要人看，打开自动开发也不会开始。
-  return i.triageRoute === 'needs_human' ? ask(judged) : held('fix');
 }
 
 /** 分诊把验收标准接在说明后面，它另有一处单独列出。 */
@@ -179,7 +164,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
     state, label, trouble, ...where, advised: where.gate === 'owner' && i.nextStep?.kind === 'owner', quickReplies, resolution: i.resolutionKind ?? null,
     stage: stageAt[i.stage], at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt: ms(i.updatedAt),
     round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
-    fault: stoppedByYou(i) ? undefined : fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),
+    fault: isStoppedByOwner(i) ? undefined : fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),
   };
 }
 

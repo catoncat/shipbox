@@ -38,6 +38,7 @@ import { createRemoteUrlReader } from './remote-url';
 import type { AvailableModelsSnapshot } from './model-discovery';
 import { registerSetup } from './http-setup';
 import type { Setup } from './setup';
+import { registerTelegram, type ReadBoard, type Telegram } from './telegram';
 import { registerWebConsole } from './web-console';
 import type { ConsoleWidget } from './console-feedback';
 import { computeInboxOverviewStats } from './work-order-history';
@@ -126,6 +127,7 @@ export interface DaemonHttpServerDeps {
   readonly getPendingDiscussion?: (workOrderId: string) => PendingWorkOrderDiscussion | null;
   readonly getRemoteUrl?: () => string | null;
   readonly setup?: Setup;
+  readonly createTelegram?: (readBoard: ReadBoard) => Telegram;
   readonly getConsoleWidget?: () => Promise<ConsoleWidget | null>;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
   readonly listFaults?: (appId?: string) => PipelineFault[];
@@ -264,6 +266,23 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return { entries, page: filterAndSortByBucket(entries, bucket) };
   }
 
+  function inboxItems(page: ReturnType<typeof orderList>['page']) {
+    const baseUrl = localBaseUrl(), notes = deps.store.operatorNotes.waiting(), { draining } = deps.getRuntimeState();
+    return page.map(({ workOrder, cloud }) => toInboxItem(
+      workOrder, cloud, baseUrl, notes.get(workOrder.id), Boolean(draining) && notes.has(workOrder.id) && awaitsRestart(deps.store, workOrder),
+    ));
+  }
+
+  /** The open orders as the console shows them. Null while it is not known who asked a question. */
+  const readBoard: ReadBoard = async () => {
+    const open = deps.store.listWorkOrders().filter(wo => wo.status !== 'shipped' && wo.status !== 'dropped');
+    // Only a question needs the cloud: it goes to the customer or to the owner, whoever wrote the report.
+    const asks = open.some(wo => wo.status === 'needs_info');
+    const feedback = asks ? await feedbackIndex() : new Map<string, CloudFeedbackSummaryLite>();
+    if (asks && !feedbackIndexCache.has('')) return null;
+    return { items: inboxItems(orderList(open, feedback, 'all').page), faults: deps.listFaults?.() ?? [] };
+  };
+
   const safeCloudDetail = async (threadId: string): Promise<CloudFeedbackDetailLite | null> => {
     try { return await deps.getCloudFeedback?.(threadId) ?? null; } catch (err) {
       deps.logger?.warn('cloud feedback detail unavailable', { threadId, error: errMsg(err) });
@@ -284,6 +303,8 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   app.use('*', (c, next) => isRemoteRequest(c) ? compressed(c, next) : next());
   registerWebConsole(app, undefined, { widget: deps.getConsoleWidget });
   if (deps.setup) registerSetup(app, deps.setup);
+  const telegram = deps.createTelegram?.(readBoard);
+  if (telegram) registerTelegram(app, telegram);
 
   app.get('/api/health', async c => {
     const rt = deps.getRuntimeState();
@@ -300,6 +321,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       lastEventAt: rt.lastEventAt, ...counts,
       draining: Boolean(rt.draining),
       drainRequestedAt: rt.drainRequestedAt || undefined, activeWorkers,
+      telegram: telegram && { chat: telegram.read().chat, problem: telegram.read().problem?.code },
       selfHeal: sh ? { enabled: sh.enabled, activeSession: sh.activeSession, recentIncidentCount: sh.recentIncidentCount, lastRepair: sh.lastRepair } : undefined,
     });
   });
@@ -369,10 +391,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       ...computeInboxOverviewStats(entries), deliveryPeople,
       week: deps.store.runs.ownerLoadSince(new Date(Date.now() - 7 * 86_400_000).toISOString(), appId),
     };
-    const baseUrl = localBaseUrl();
-    const notes = deps.store.operatorNotes.waiting();
-    const { draining } = deps.getRuntimeState();
-    const items = page
+    const items = inboxItems(page
       .filter(({ workOrder, cloud }) => {
         if (bucket === 'actionable' && pending.has(workOrder.id)) return false;
         if (!needle) return true;
@@ -386,10 +405,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
           if (linked) fields.push(linked.title, linked.messagePreview, linked.author, linked.route);
         }
         return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(needle));
-      })
-      .map(({ workOrder, cloud }) => toInboxItem(
-        workOrder, cloud, baseUrl, notes.get(workOrder.id), Boolean(draining) && notes.has(workOrder.id) && awaitsRestart(deps.store, workOrder),
-      ));
+      }));
     return jsonWithEtag(c, { ok: true, items, ...counts, configuredApps, overview });
   });
 

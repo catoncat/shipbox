@@ -4,7 +4,10 @@ export { isAgentRunnerKind, isModelCompatibleWithRunner, isPiModel } from './run
 export { readRequirementBrief } from './requirement-brief';
 export { CONSOLE_APP_ID, OWNER_REPLY_AUTHOR } from './inbox-client';
 export { CANCELLED_ERROR_TEXT, resolutionLabel } from './resolution';
+export { cleanAgentText, isIdea, isOwnOrder, isStoppedByOwner, isUnjudged, openSplitPlan, orderStanding, stripMarkdown, type OrderStanding } from './order-standing';
 export { extractConciseResolution } from './work-order-overview';
+export { issueLabels } from './issue-labels';
+export type { TelegramStatus } from './telegram';
 export type { ErrorFamily } from './error-families';
 export type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite } from './http-api';
 export type { InboxItem } from './http-helpers';

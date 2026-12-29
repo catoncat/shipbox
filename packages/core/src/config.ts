@@ -19,6 +19,16 @@ export interface InboxConfig {
   readonly local?: boolean;
 }
 
+/** The bot that tells the owner what waits for them. */
+export interface TelegramConfig {
+  readonly botToken: string;
+  readonly bot: string;
+  readonly language: 'zh' | 'en';
+  /** Set once the owner has started the bot. */
+  readonly chatId?: number;
+  readonly chat?: string;
+}
+
 export interface ProjectPreset {
   readonly appId?: string;
   readonly repoPath?: string;
@@ -43,6 +53,7 @@ export interface GlobalShipboxConfig {
   readonly fallbackModel: FallbackModelPrice;
   readonly agyExtraDirs?: readonly string[];
   readonly inbox?: InboxConfig;
+  readonly telegram?: TelegramConfig;
   readonly projects: Readonly<Record<string, ProjectPreset>>;
 }
 
@@ -188,6 +199,16 @@ function parseInboxConfig(raw: unknown): InboxConfig | undefined {
   return url && adminToken ? { url, adminToken, ...(raw.local === true ? { local: true } : {}) } : undefined;
 }
 
+function parseTelegramConfig(raw: unknown): TelegramConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  const botToken = readStr(raw.botToken), bot = readStr(raw.bot);
+  if (!botToken || !bot) return undefined;
+  return {
+    botToken, bot, language: raw.language === 'zh' ? 'zh' : 'en',
+    ...(Number.isSafeInteger(raw.chatId) ? { chatId: raw.chatId as number, chat: readStr(raw.chat) } : {}),
+  };
+}
+
 export function createDefaultGlobalConfig(): GlobalShipboxConfig {
   return {
     version: 1,
@@ -251,6 +272,7 @@ export function parseGlobalConfig(raw: unknown): GlobalShipboxConfig {
     ? raw.models.map(item => parseModelRule(item, false)).filter((r): r is ModelPriceRule => r !== null)
     : [];
   const inbox = parseInboxConfig(raw.inbox);
+  const telegram = parseTelegramConfig(raw.telegram);
   const agyExtraDirs = readStringArray(raw.agyExtraDirs ?? raw.agy_extra_dirs);
   return {
     version: typeof raw.version === 'number' && Number.isInteger(raw.version) && raw.version > 0 ? raw.version : 1,
@@ -262,6 +284,7 @@ export function parseGlobalConfig(raw: unknown): GlobalShipboxConfig {
     fallbackModel: parseFallbackModel(raw.fallbackModel ?? raw.fallback_model),
     ...(agyExtraDirs.length > 0 ? { agyExtraDirs } : {}),
     ...(inbox ? { inbox } : {}),
+    ...(telegram ? { telegram } : {}),
     projects: parseProjectsMap(raw.projects),
   };
 }

@@ -47,6 +47,15 @@ export function Settings() {
               </span>
             </button>
           )}</Show>
+          <Show when={c.health().telegram}>{(telegram) => (
+            <button type="button" class="set-row set-btn" data-close onClick={() => c.inspect('tell')}>
+              <span>{tr`通知#设置`}</span>
+              <span class={['set-val', { fail: !!telegram().problem }]}>
+                <b>{telegram().problem ? tr`发送失败` : telegram().chat ? 'Telegram' : tr`未开启`}</b>
+                <Icon name="right" size={14} />
+              </span>
+            </button>
+          )}</Show>
         </div>
         <div class="set-card">
           <div class="set-row">

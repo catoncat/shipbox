@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { Leads } from './leads'
 import { Beads, Rows } from './rows'
 import { Board } from './shell'
+import { Telegram } from './telegram'
 import { useConsole } from './state'
 import type { Flip, Num, Pick, Rules, Text } from './types'
 import { Icon, Menu, Switch } from './ui'
@@ -239,6 +240,7 @@ function Inspector(props: { rules: Rules }) {
               <p class="prose">{n.about}</p>
               <Show when={n.id === 'check' && c.leads().length}><section><h2>{tr`未创建工单`}<span>{tr`${c.leads().length} 条`}</span></h2><Leads /></section></Show>
               <Show when={n.id === 'need'}><button type="button" class="primary" onClick={() => c.visit('ideas')}>{tr`打开想法`}</button></Show>
+              <Show when={n.id === 'tell'}><Telegram /></Show>
               <div class="halves">
                 <Show when={n.fields.length}><section><h2>{tr`设置`}</h2><div class="group"><For each={n.fields}>{(f) => <Show when={(f.kind !== 'pick' || f.key === 'runner' || props.rules.models.length) && (f.key !== 'repair' || props.rules.selfRepairable)}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
                 <Show when={n.fix.length}><section><h2>{tr`异常处理`}<Show when={!props.rules.on.recover && !['in', 'judge', 'split'].includes(n.id)}><span>{tr`自动恢复未开启`}</span></Show></h2><dl class="group fixes"><For each={n.fix}>{([when, then]) => <div><dt>{when}</dt><dd>{then}</dd></div>}</For></dl></section></Show>

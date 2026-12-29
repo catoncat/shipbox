@@ -114,11 +114,15 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | :--- | :--- | :--- |
 | `GET` | `/` | Redirects to the web console |
 | `GET` | `/console/*` | The built [web console](../integrations/web-console/README.md) |
-| `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status, `usdToCny` for showing costs in dollars. `needsInbox: true` means that no inbox is set yet. Then the daemon serves only the console, this route, `/api/setup*` and `/api/daemon/restart`, and answers others with `503 inbox_missing` |
+| `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status, `usdToCny` for showing costs in dollars, `telegram` with `chat` and the code of the current `problem`. `needsInbox: true` means that no inbox is set yet. Then the daemon serves only the console, this route, `/api/setup*` and `/api/daemon/restart`, and answers others with `503 inbox_missing` |
 | `GET` | `/api/setup?app=<id>` | What a working Shipbox needs: `inbox` with its `state`, `git`, installed `agents` and whether they are signed in, the chosen `runner`, and `projects` with `problem`, the script tag as `code` and `reported`. `fresh=1` asks the agents again |
 | `GET` | `/api/setup/folders?path=<start>` | Folders that complete a path. This computer only, like the next two |
 | `POST` | `/api/setup/inbox` | Connect the first inbox with `{ url, adminToken }`, or start one on this computer with `{ local: true }`. Checks the address and token before saving. Returns `409` when an inbox is set |
 | `POST` | `/api/setup/projects` | Register the project in the inbox and remember its folder with `{ path, appId?, site? }`. Origins that were already accepted stay |
+| `GET` | `/api/telegram` | Telegram messages for the owner: `bot`, `chat` (who gets them), `link` that connects this person while `chat` is null, and `problem` when Telegram does not work. Reading it starts waiting for the link to be opened |
+| `POST` | `/api/telegram` | Connect a bot with `{ botToken, language? }`. `language` is `zh` or `en` (default). Checks the token before saving it in `config.json`. No route returns the token |
+| `DELETE` | `/api/telegram` | Disconnect and delete the token |
+| `POST` | `/api/telegram/test` | Send a test message |
 | `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. Supports conditional `If-None-Match` (`304`) with `Cache-Control: no-store`. Archived items trim full worker/triage prose (available on `/api/work-orders/:id`) while keeping search (`q`) and concise user summaries intact. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket`. `stage` says where each order is in the pipeline, or where it stopped. `pendingNotes` counts what a person added since the last run. `startsAfterRestart` is true while the daemon drains and will start the order for such a note once it is back |
 | `POST` | `/api/feedback` | Create a report or requirement as the owner with `{ appId, kind, body, assetIds? }`. `kind` is `feedback` or `requirement`. Only admins see it in the app. Returns the future `workOrderId`: the order appears once triage has read the report. Retry with the same `Idempotency-Key` header |
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |
@@ -216,7 +220,7 @@ Queued workers report `liveProgress.queueReason` (`project_limit` | `global_limi
 }
 ```
 
-With `"local": true` in `inbox`, the daemon runs the inbox itself at `url` and keeps its data in `~/.local/state/shipbox/inbox`. The setup page writes it when you choose *This computer*.
+With `"local": true` in `inbox`, the daemon runs the inbox itself at `url` and keeps its data in `~/.local/state/shipbox/inbox`. The setup page writes it when you choose *This computer*. The console adds `telegram` when you [connect a bot](getting-started.md#get-messages-on-telegram).
 
 ### `~/.config/shipbox/daemon.json` (local daemon policy)
 

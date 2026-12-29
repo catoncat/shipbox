@@ -2,6 +2,7 @@ import { createEffect, Match, Switch } from 'solid-js'
 import { render } from '@solidjs/web'
 import './viewport'
 import './style.css'
+import { ContextMenuHost } from './context-menu'
 import { DetailPane } from './detail'
 import { FlowPage } from './flow'
 import { LivePage } from './live'
@@ -56,6 +57,7 @@ function App() {
       <Offline />
       <Update />
       <Toast />
+      <ContextMenuHost />
     </div>
   )
 }

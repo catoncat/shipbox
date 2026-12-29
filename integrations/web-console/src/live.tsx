@@ -1,4 +1,6 @@
 import { createMemo, createSignal, For, Loading, Show } from 'solid-js'
+import { faultContextMenu, orderContextMenu } from './context-actions'
+import { bindContextMenu, onRowKeyDown, shouldIgnoreRowClick } from './context-menu'
 import { going, shipped, until, useConsole } from './state'
 import { accept, gates, sourceIcon, stages } from './words'
 import * as api from './api'
@@ -73,11 +75,21 @@ function Trouble(props: { fault: Fault; on: boolean; onPick: () => void }) {
   /** 只有一个工单、原因也相同时，不重复说。 */
   const apart = () => { const { apart: [first, ...rest], orders, text } = f(); return !first || first.why === text ? '' : orders.length > 1 ? tr`${rest.length + 1} 个需单独处理：${first.why}` : first.why }
   return (
-    <li class={[f().state === 'stopped' ? 'fail' : 'wait', { on: props.on }]}>
-      <button type="button" class="about" aria-pressed={props.on ? 'true' : 'false'} onClick={props.onPick}>
+    <li
+      class={[f().state === 'stopped' ? 'fail' : 'wait', { on: props.on }]}
+      ref={(el) => bindContextMenu(el, () => faultContextMenu(c, f(), props.onPick, props.on))}
+    >
+      <div
+        role="button"
+        tabindex={0}
+        class="about"
+        aria-pressed={props.on ? 'true' : 'false'}
+        onClick={() => { if (!shouldIgnoreRowClick()) props.onPick() }}
+        onKeyDown={(e) => onRowKeyDown(e, props.onPick)}
+      >
         <Show when={f().state === 'stopped'} fallback={<i class={f().state === 'waiting' ? 'rest' : 'spin'} />}><Icon name="alert" size={18} /></Show>
-        <span><strong>{f().title}<Count n={f().orders.length} /></strong><small>{f().state === 'waiting' && f().due ? tr`${until(f().due!, c.now())}自动重试` : f().text}</small><Show when={apart()}><small>{apart()}</small></Show></span>
-      </button>
+        <span><strong><span data-selectable-text>{f().title}</span><Count n={f().orders.length} /></strong><small>{f().state === 'waiting' && f().due ? tr`${until(f().due!, c.now())}自动重试` : f().text}</small><Show when={apart()}><small>{apart()}</small></Show></span>
+      </div>
       <span class="acts">
         <Show when={f().fix}>{(fix) => <button type="button" class={stuck(f()) ? 'primary' : 'plain'} onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
         <Resume fault={f()} class={stuck(f()) || f().state !== 'stopped' ? 'plain' : 'primary'} />
@@ -115,10 +127,16 @@ function Now() {
         <section><h2>{gates.owner.label}</h2>
           <ul class="troubles"><For each={asks()} keyed={(o) => o.id}>
             {(o) => (
-              <li class="held">
-                <button type="button" class="about" onClick={() => c.open(o().id)}>
-                  <Icon name="message" size={18} /><span><strong>{o().title}<span class="count">{o().app}</span></strong><small class="question">{o().note ?? o().now}</small></span>
-                </button>
+              <li class="held" ref={(el) => bindContextMenu(el, () => orderContextMenu(c, o()))}>
+                <div
+                  role="button"
+                  tabindex={0}
+                  class="about"
+                  onClick={() => { if (!shouldIgnoreRowClick()) c.open(o().id) }}
+                  onKeyDown={(e) => onRowKeyDown(e, () => c.open(o().id))}
+                >
+                  <Icon name="message" size={18} /><span><strong><span data-selectable-text>{o().title}</span><span class="count">{o().app}</span></strong><small class="question">{o().note ?? o().now}</small></span>
+                </div>
                 <Show when={o().advised && o().can.includes('note')}><span class="acts"><button type="button" class="primary" disabled={!!c.busy()[o().id]} onClick={() => c.run(o().id, 'note', accept)}>{accept}</button></span></Show>
               </li>
             )}

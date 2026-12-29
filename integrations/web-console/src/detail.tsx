@@ -1,11 +1,13 @@
 import { createEffect, createMemo, createSignal, For, Loading, onFlush, onSettled, Show } from 'solid-js'
 import { OWNER_AUTHOR } from './adapt'
 import type { WorkOrderAction } from '@shipbox/daemon/client'
+import { orderContextMenu } from './context-actions'
+import { bindContextMenu, onRowKeyDown, shouldIgnoreRowClick } from './context-menu'
 import { Resume, stuck } from './live'
 import { AttachButton, AttachedList, createAttachments } from './attach'
 import { Markdown } from './markdown'
 import { about, clock, menuFor, money, railOf, showRail, span, toneOf, until, useConsole, verbFor } from './state'
-import { accept, sourceIcon, stages, verbs } from './words'
+import { accept, askToSplit, sourceIcon, stages, verbs } from './words'
 import { Gallery } from './shots'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Part, Stage } from './types'
@@ -138,12 +140,24 @@ function Children(props: { kids: Child[]; parallel: boolean }) {
       <ol class={['group kids chain', { apart: props.parallel }]}>
         <For each={props.kids} keyed={(k) => k.id}>
           {(kid) => (
-            <li class={kid().state}>
-              <button type="button" onClick={() => c.open(kid().id)}>
+            <li
+              class={kid().state}
+              ref={(el) => bindContextMenu(el, () => {
+                const found = c.orders().find((o) => o.id === kid().id)
+                return found ? orderContextMenu(c, found) : undefined
+              })}
+            >
+              <div
+                role="button"
+                tabindex={0}
+                class="kid-row"
+                onClick={() => { if (!shouldIgnoreRowClick()) c.open(kid().id) }}
+                onKeyDown={(e) => onRowKeyDown(e, () => c.open(kid().id))}
+              >
                 <i class="no"><Show when={kid().state === 'done'} fallback={kid().seq}><Icon name="check" size={12} /></Show></i>
-                <span><strong>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
+                <span><strong data-selectable-text>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
                 <em>{c.orders().find((o) => o.id === kid().id)?.label ?? kid().label}</em>
-              </button>
+              </div>
             </li>
           )}
         </For>
@@ -341,8 +355,6 @@ function Composer(props: { order: Order; onAsk?: () => void; onFocus?: () => voi
     </form>
   )
 }
-
-const askToSplit = tr`拆分成多个子工单，先查看代码，不做修改，只给出拆分方案`
 
 /** 工单详情从右边滑出来，盖住一部分页面，左边的表还能点。 */
 export function DetailPane() {

@@ -85,7 +85,7 @@ export const splitSuites = [
               assert(c2!.status === 'queued', `dependent c2 poisoned to ${c2!.status} (${c2!.workerError}) while c1=${c1!.status}`);
             }
             if (depShape === 'none' && !isTerminalWorkOrderStatus(c1!.status)) {
-              assert(env.started.length <= 1 && c2!.status === 'queued', `sequential dispatch ran c2 after c1 stopped at ${c1!.status}`);
+              assert(!env.started.includes(c2!.id) && c2!.status === 'queued', `sequential dispatch ran c2 after c1 stopped at ${c1!.status}`);
             }
           } finally {
             await env.mgr.dispose();

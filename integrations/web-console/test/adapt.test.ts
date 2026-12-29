@@ -155,10 +155,10 @@ test('orders preserve update time, report time, and processing duration separate
   expect(waiting.workSec).toBeUndefined();
 });
 
-test('a closed order with pending notes shows queued while Shipbox is draining, and needs_info preserves markdown and quick replies', () => {
+test('a closed order shows queued only when Shipbox will start it after the restart, and needs_info preserves markdown and quick replies', () => {
   const replied = item({ status: 'shipped', resolutionKind: 'answered_no_code', pendingNotes: 1 });
-  expect(toOrder(replied, undefined, false)).toMatchObject({ state: 'done', label: '已回复' });
-  expect(toOrder(replied, undefined, true)).toMatchObject({ state: 'queue', label: '排队中', now: '等待 Shipbox 重启后开始' });
+  expect(toOrder(replied)).toMatchObject({ state: 'done', label: '已回复' });
+  expect(toOrder({ ...replied, startsAfterRestart: true })).toMatchObject({ state: 'queue', label: '排队中', now: '等待 Shipbox 重启后开始' });
 
   const question = '请确认以下两点：\n- 是否包含停用账号\n- 是否导出历史数据';
   const asked = toOrder(item({ status: 'needs_info', pendingQuestion: { body: question, quickReplies: ['包含', '不包含'] } }));

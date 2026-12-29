@@ -82,13 +82,11 @@ const planOf = (i: InboxItem) => i.splitPlan && !i.splitPlan.appliedKey ? i.spli
 /** note 是 AI 或系统留下的原文，只在详情里显示。 */
 interface Standing { state: State; label: string; now?: string; gate?: Gate; note?: string }
 /** 先看有没有人或 Agent 在处理，再看为什么停。 */
-function standing(i: InboxItem, fault: Fault | undefined, draining = false): Standing {
+function standing(i: InboxItem, fault: Fault | undefined): Standing {
   const live = i.liveProgress;
   const judged = unjudged(i.triageReason) ? '' : original(i.triageReason);
   const held = (gate: Gate, note = judged): Standing => ({ state: 'held', label: gates[gate].label, now: gate === 'owner' ? '' : gates[gate].note, gate, note });
-  if (draining && i.pendingNotes > 0 && !i.manualControl && !live && !['in_progress', 'verifying', 'queued', 'coordinating'].includes(i.status)) {
-    return { state: 'queue', label: tr`排队中`, now: tr`等待 Shipbox 重启后开始` };
-  }
+  if (i.startsAfterRestart) return { state: 'queue', label: tr`排队中`, now: tr`等待 Shipbox 重启后开始` };
   if (i.status === 'shipped') {
     const summary = resultOf(i.workerSummary);
     const cloudNote = original(i.cloudResolutionNote?.replace(/^已上线[:：]\s*/, ''));
@@ -138,10 +136,10 @@ function standing(i: InboxItem, fault: Fault | undefined, draining = false): Sta
   return held(i.triageRoute === 'needs_human' ? 'owner' : 'fix');
 }
 
-const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.recovery?.state, i.recovery?.action].join('|');
+const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.startsAfterRestart ? 1 : 0, i.recovery?.state, i.recovery?.action].join('|');
 
-export function toOrder(i: InboxItem, fault?: Fault, draining = false): Order {
-  const { state, label, now = '', gate, note } = standing(i, fault, draining);
+export function toOrder(i: InboxItem, fault?: Fault): Order {
+  const { state, label, now = '', gate, note } = standing(i, fault);
   const live = !!i.liveProgress && i.liveProgress.phase !== 'queued';
   const source = sourceOf(i);
   const title = source === '报错' ? formatErrorTitle(i.title) : i.title;

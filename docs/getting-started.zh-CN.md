@@ -9,7 +9,7 @@
 在网页项目的文件夹里打开 Agent，发送：
 
 ```text
-把当前项目接入 Shipbox。运行 `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md`，按说明完成。
+安装 Shipbox 并接入当前项目。运行 `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md`，按说明完成，包括运行里面的安装脚本。
 ```
 
 它按[给 Agent 的说明](../skills/shipbox-setup/SKILL.md)安装 Shipbox、接入项目、在网页里加一行代码，并确认收到反馈。它会问你反馈存在哪里，需要登录时也会叫你。管理密钥填在接入页面里，不要发到聊天里。已经装好 Shipbox 时，接入页面上有一句更短的提示词，还会显示进度。

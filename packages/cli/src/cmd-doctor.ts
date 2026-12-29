@@ -20,7 +20,7 @@ const folderProblems: Readonly<Record<NonNullable<SetupProject['problem']>, read
   not_registered: ['the inbox does not know this project', (_, url) => `Add its folder again at ${url}`],
 };
 
-function checkAgent(runner: AgentRunnerKind, state: SetupState, daemonAnswered: boolean): Check {
+function checkAgent(runner: AgentRunnerKind, state: SetupState, daemonAnswered: boolean, inTerminal: SetupState['agents']): Check {
   const agent = agents[runner];
   if (!agent) return { name: 'Agent', state: 'ok', detail: 'your own command' };
   const found = state.agents.find(item => item.runner === runner);
@@ -32,6 +32,11 @@ function checkAgent(runner: AgentRunnerKind, state: SetupState, daemonAnswered: 
       fix: here ? 'Run here: shipbox daemon install' : `Install ${agent.name}, or choose another agent in the console`,
     };
   }
+  // The service gets no other variables of the terminal, so a key that is only exported there does not reach it.
+  if (found.signedIn === false && inTerminal.some(item => item.runner === runner && item.signedIn)) return {
+    name: 'Agent', state: 'fail', detail: `${agent.name} is signed in for this terminal, but not for the background service`,
+    fix: `The service does not see variables exported here. ${runner === 'claude' ? 'Put them under "env" in ~/.claude/settings.json, or sign in without them' : 'Sign in without them'}: ${agent.signIn}`,
+  };
   if (found.signedIn === false) return { name: 'Agent', state: 'fail', detail: `${agent.name} is not signed in`, fix: `Run: ${agent.signIn}` };
   return { name: 'Agent', state: 'ok', detail: found.signedIn ? `${agent.name}, signed in` : `${agent.name}. Shipbox cannot check whether it is signed in` };
 }
@@ -65,6 +70,8 @@ export async function checkSetup(app?: string): Promise<{ readonly ok: boolean; 
   const config = loadDaemonLocalConfig(resolveDaemonConfigPath(homeDir));
   const runners = new Set(state.projects.map(p => resolvePolicyForApp(config, p.appId).dispatch.runner));
   if (!runners.size) runners.add(resolvePolicyForApp(config).dispatch.runner);
+  const inTerminal = answer?.ok && state.agents.some(item => item.signedIn === false && runners.has(item.runner))
+    ? (await createSetup({ homeDir, inbox: null }).read({ app })).agents : [];
 
   const inbox = { name: 'Inbox', detail: state.inbox.url ?? '' };
   const checks: Check[] = [
@@ -77,7 +84,7 @@ export async function checkSetup(app?: string): Promise<{ readonly ok: boolean; 
       refused: { ...inbox, state: 'fail', detail: `${inbox.detail} refused the admin token`, fix: `Correct inbox.adminToken in ${resolveConfigPath()}, then run: shipbox daemon restart` },
       connected: { ...inbox, state: 'ok', detail: `${inbox.detail}${state.inbox.local ? ', on this computer only' : ''}` },
     }[state.inbox.state] as Check,
-    ...[...runners].map(runner => checkAgent(runner, state, answer?.ok ?? false)),
+    ...[...runners].map(runner => checkAgent(runner, state, answer?.ok ?? false, inTerminal)),
     ...state.projects.map((p): Check => {
       const name = `Project ${p.appId}`;
       if (p.problem) return { name, state: 'fail', detail: folderProblems[p.problem][0], fix: folderProblems[p.problem][1](p, page) };

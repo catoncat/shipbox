@@ -30,7 +30,7 @@ Choose who starts the work. You can use both.
 **Let your coding agent do it.** Open it in the folder of your web project and send:
 
 ```text
-Set up Shipbox in this project. Run `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md` and follow it.
+Install Shipbox and set it up in this project. Run `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md` and follow it, including its install script.
 ```
 
 It installs Shipbox, connects the project and checks that a first report arrives. You decide where reports are kept, sign in and enter keys.

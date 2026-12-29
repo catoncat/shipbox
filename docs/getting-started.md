@@ -9,7 +9,7 @@ You need Git, a web page whose code is in a Git repository on this computer, and
 Open the agent in the folder of your web project and send:
 
 ```text
-Set up Shipbox in this project. Run `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md` and follow it.
+Install Shipbox and set it up in this project. Run `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md` and follow it, including its install script.
 ```
 
 It follows [the guide for agents](../skills/shipbox-setup/SKILL.md): it installs Shipbox, connects the project, adds one line to the page and checks that a report arrives. It asks you where reports are kept and to sign in where needed. An admin token goes into the setup page, never into the chat. If Shipbox is installed already, the setup page has a shorter prompt and shows the progress.

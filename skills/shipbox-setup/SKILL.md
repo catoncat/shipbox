@@ -47,7 +47,7 @@ shipbox setup --local-inbox --agent claude
 It asks nothing and is safe to repeat. Each line of the answer says what works and what to do about the rest.
 
 - **Inbox on a server:** leave out `--local-inbox`. The command stops at the inbox. Ask the person to open the address it prints, choose *Existing inbox* and enter the address and admin token there. Never ask for the token in the chat. Then run the command again.
-- **An agent is not signed in:** ask the person to run the printed command in their own terminal, then run the command again.
+- **An agent is not signed in:** ask the person to do what the line says in their own terminal, then run the command again. Do not edit the service file: the next `shipbox daemon install` replaces it. Steps 5 and 6 work without an agent, so go on with them.
 
 ## 5. Add the line to the page
 

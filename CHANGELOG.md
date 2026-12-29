@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Set up**
+
+- `shipbox doctor` and `shipbox setup` say when an agent is signed in for the terminal but not for the background service, for example through an exported `ANTHROPIC_API_KEY`, and how to fix that.
+- The sentence for your agent now asks for the installation too. Without that, Claude Code in auto mode sometimes refused to run the installer.
+
 **Console**
 
 - The first page starts with what needs you. Each question has answers to tap, and orders that stopped for the same reason share one card.

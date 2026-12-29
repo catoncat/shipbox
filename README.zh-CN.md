@@ -30,7 +30,7 @@
 **交给编码 Agent。** 在网页项目的文件夹里打开它，发送：
 
 ```text
-把当前项目接入 Shipbox。运行 `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md`，按说明完成。
+安装 Shipbox 并接入当前项目。运行 `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md`，按说明完成，包括运行里面的安装脚本。
 ```
 
 它会安装 Shipbox、接入项目，并确认收到第一条反馈。你只需要决定反馈存在哪里、登录和填写密钥。

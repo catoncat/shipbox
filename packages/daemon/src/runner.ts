@@ -3,6 +3,7 @@ import { AcpTriageSessionPool } from './acp-client';
 import type { ExecCmdFn } from './exec';
 import type { ExecutionResolveContext } from './execution';
 import { IntakeCheck } from './intake-check';
+import { ErrorDesk } from './error-desk';
 import { createDaemonHooksPlugin } from './hooks';
 import { DEFAULT_AVAILABLE_MODELS, startDaemonHttpServer, type DaemonRestartResponse, type CloudFeedbackFilter } from './http-api';
 import { configureSplitLimits } from './work-order-split';
@@ -205,18 +206,26 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     } : undefined,
   };
   const recovery = new WorkRecovery(automatic);
+  const listApps = () => {
+    const { repoPaths, perApp } = readConfig();
+    return appId ? [appId] : [...new Set([...Object.keys(repoPaths ?? {}), ...Object.keys(perApp ?? {})])];
+  };
+  let cachedModels: readonly string[] = DEFAULT_AVAILABLE_MODELS;
+  const errorDesk = inbox.errors ? new ErrorDesk({
+    store, inbox: inbox.errors, homeDir, listApps, resolvePolicy, executionResolver,
+    listAvailableModels: () => cachedModels,
+    paused: () => stopping || !!restart,
+    logger,
+  }) : undefined;
   const checks = new IntakeCheck({
-    ...automatic, executionResolver, listCloudFeedback,
-    listApps: () => {
-      const { repoPaths, perApp } = readConfig();
-      return appId ? [appId] : [...new Set([...Object.keys(repoPaths ?? {}), ...Object.keys(perApp ?? {})])];
-    },
+    ...automatic, executionResolver, listCloudFeedback, errorDesk, listApps,
   });
   const reconciler = new DaemonReconciler({
-    // Work that already started goes first.
+    // Work that already started goes first. Error Desk triages raw errors before heavy Layer 2 code checks run.
     recover: async () => {
       if (!stopping && !restart) await startAnsweredOrders({ ...local, inbox, workerManager });
       await recovery.runOnce();
+      await errorDesk?.runOnce();
       await checks.runOnce();
     },
     followIntake: () => followIntake({ ...shared, store, logger, appId, triagePool, resumeQueuedWorkOrder, onIncident }),
@@ -292,7 +301,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const actions = { ...local, inbox, workerManager };
   const cloud = { baseUrl, adminToken, store, homeDir, logger, triagePool, inbox, fetchImpl, triageEngine: engine };
   function serve() {
-    void modelCatalog.load({ wait: false }).catch(() => {});
+    void modelCatalog.load({ wait: false }).then(snap => { cachedModels = snap.availableModels; }).catch(() => {});
     return startDaemonHttpServer({
       ...local, port, appId, resolveRepoRoot, resolveDeploymentCheck,
       getRemoteUrl: () => readRemoteUrl(port),
@@ -320,6 +329,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       uploadAsset: inbox.uploadAsset,
       reviewObservation: inbox.reviewObservation,
       errorInbox: inbox.errors,
+      errorDesk,
       replyCloudFeedback: inbox.replyFeedback,
       updateCloudFeedbackStatus: inbox.updateFeedbackStatus,
       isWorkerActive,
@@ -436,6 +446,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     telegram?.stop();
     // Preserve the restart acknowledgement while stopping new requests.
     await http?.close(!restart);
+    await errorDesk?.dispose();
     await checks.dispose();
     await workerManager.dispose();
     await triagePool.close();

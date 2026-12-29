@@ -1,7 +1,7 @@
 // 把守护进程的事实换成页面要显示的内容。用词在 words.ts，能不能做什么由守护进程决定。
 import {
   cleanAgentText as clean, extractConciseResolution, isIdea, isOwnOrder as isOwn, isStoppedByOwner, isUnjudged as unjudged, openSplitPlan as planOf, orderStanding, OWNER_REPLY_AUTHOR,
-  readRequirementBrief, stripMarkdown, type CloudFeedbackDetailLite, type ErrorFamily, type InboxItem, type OperatorNote, type PipelineFault,
+  readRequirementBrief, stripMarkdown, type CloudFeedbackDetailLite, type ErrorFamily, type ErrorIncident, type InboxItem, type OperatorNote, type PipelineFault,
   type WorkOrderActionInfo, type WorkOrderActivityTimeline, type PendingWorkOrderDiscussion, type WorkOrderDiscussion, type WorkOrderRound,
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Order, Part, SayFrom, Shot, Source, Stage, Tone } from './types';
@@ -350,10 +350,70 @@ export const toLive = (t: WorkOrderActivityTimeline): Live => ({
 });
 
 type Observation = Pick<CloudFeedbackDetailLite, 'id' | 'title' | 'appId' | 'createdAt'>;
-export const toLeads = (findings: readonly Observation[], errors: readonly ErrorFamily[]): Lead[] => [
-  ...findings.map((f): Lead => ({ id: f.id, kind: '线索', title: f.title, app: f.appId, at: ms(f.createdAt), count: 1 })),
-  ...errors.map((e): Lead => {
-    const title = formatErrorTitle(e.title);
-    return { id: e.fingerprint, kind: '报错', title, ...(title !== e.title ? { rawTitle: e.title } : {}), app: e.appId, at: ms(e.lastSeenAt), count: e.count };
-  }),
-].sort((a, b) => b.at - a.at);
+export const toLeads = (
+  findings: readonly Observation[],
+  errors: readonly ErrorFamily[],
+  incidents?: readonly ErrorIncident[],
+): Lead[] => {
+  const findingLeads: Lead[] = findings.map((f): Lead => ({
+    id: f.id, kind: '线索', title: f.title, app: f.appId, at: ms(f.createdAt), count: 1,
+  }));
+  if (incidents) {
+    const errorLeads: Lead[] = incidents.map((inc): Lead => {
+      const title = inc.aiOrganized ? inc.title : formatErrorTitle(inc.title);
+      const rawTitle = inc.aiOrganized
+        ? (inc.members[0]?.title && inc.members[0].title !== title ? inc.members[0].title : undefined)
+        : (title !== inc.title ? inc.title : undefined);
+      return {
+        id: inc.primaryFingerprint,
+        kind: '报错',
+        title,
+        ...(rawTitle ? { rawTitle } : {}),
+        app: inc.appId,
+        at: ms(inc.lastSeenAt),
+        count: inc.count,
+        lane: inc.lane,
+        cause: inc.cause || undefined,
+        recommendation: inc.recommendation || undefined,
+        ongoing: inc.ongoing,
+        aiOrganized: inc.aiOrganized,
+        count15m: inc.count15m,
+        sessions15m: inc.uniqueSessions15m,
+        release: inc.lastRelease && inc.lastRelease !== 'unknown' ? inc.lastRelease : undefined,
+        routes: [...inc.routes],
+        familyIds: [...inc.familyIds],
+        linkedWorkOrderId: inc.linkedWorkOrderId ?? undefined,
+        linkedWorkOrderTitle: inc.linkedWorkOrderTitle ?? undefined,
+        members: inc.members.map(m => {
+          const pretty = formatErrorTitle(m.title);
+          return {
+            id: m.id,
+            fingerprint: m.fingerprint,
+            title: pretty,
+            ...(pretty !== m.title ? { rawTitle: m.title } : {}),
+            count: m.count,
+            count15m: m.count15m,
+            routes: [...m.routes],
+          };
+        }),
+      };
+    });
+    return [...errorLeads, ...findingLeads];
+  }
+  return [
+    ...findingLeads,
+    ...errors.map((e): Lead => {
+      const title = formatErrorTitle(e.title);
+      return {
+        id: e.fingerprint, kind: '报错', title, ...(title !== e.title ? { rawTitle: e.title } : {}),
+        app: e.appId, at: ms(e.lastSeenAt), count: e.count, lane: 'fix',
+        count15m: e.count15m ?? 0, sessions15m: e.uniqueSessions15m ?? 0,
+        ongoing: (e.count15m ?? 0) > 0, familyIds: [e.id], routes: [...e.routes],
+      };
+    }),
+  ].sort((a, b) => b.at - a.at);
+};
+
+/** 首页角标只计入需要关注的线索、建议修复与持续波动，不含已收纳与关联工单。 */
+export const isActionableLead = (lead: Lead): boolean =>
+  lead.kind === '线索' || !lead.lane || lead.lane === 'fix' || (lead.lane === 'upstream' && Boolean(lead.ongoing));

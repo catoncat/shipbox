@@ -17,6 +17,8 @@ import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext
 import { resolveWorkOrderProofsDir } from './proof-gate';
 import { InboxRejectedError, type InboxAdminClient } from './inbox-client';
 import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, findErrorFamily, listErrorFamilies, resolveErrorFamily } from './error-families';
+import { ErrorDesk } from './error-desk';
+import { ERROR_MUTE_MODES, type ErrorMuteMode } from './error-desk-types';
 import { promoteErrorFamily } from './intake-sources';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
 import { listConfiguredApps } from './repo';
@@ -142,6 +144,7 @@ export interface DaemonHttpServerDeps {
   readonly uploadAsset?: InboxAdminClient['uploadAsset'];
   readonly reviewObservation?: InboxAdminClient['reviewObservation'];
   readonly errorInbox?: InboxAdminClient['errors'];
+  readonly errorDesk?: ErrorDesk;
   readonly replyCloudFeedback?: InboxAdminClient['replyFeedback'];
   readonly updateCloudFeedbackStatus?: InboxAdminClient['updateFeedbackStatus'];
   readonly onTriageWorkOrder: (id: string, opts?: { model?: string; force?: boolean; dispatch?: boolean; check?: boolean }) => Promise<TriageResult>;
@@ -539,6 +542,14 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     if (!deps.errorInbox) throw new HttpApiError(503, 'cloud_unavailable', '未连接收件箱');
     return deps.errorInbox;
   };
+  const boardErrorDesk = () => deps.errorDesk ?? new ErrorDesk({
+    store: deps.store,
+    inbox: errorInbox(),
+    homeDir: deps.homeDir ?? resolveHomeDir(),
+    listApps: () => Object.keys(deps.loadConfig().repoPaths ?? {}),
+    resolvePolicy: appId => resolvePolicyForApp(deps.loadConfig(), appId),
+    logger: deps.logger ?? { info() {}, warn() {}, error() {} },
+  });
   app.get('/api/errors', async c => {
     const appId = c.req.query('app')?.trim();
     const rawDays = c.req.query('days')?.trim();
@@ -552,7 +563,15 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     }
     const appIds = appId ? [appId] : Object.keys(deps.loadConfig().repoPaths ?? {});
     const maxAgeMs = days > 0 ? days * 24 * 60 * 60 * 1000 : undefined;
-    return jsonWithEtag(c, { ok: true, ...await listErrorFamilies(errorInbox(), appIds, { maxAgeMs }) });
+    return jsonWithEtag(c, { ok: true, ...await boardErrorDesk().buildBoardView(appIds, { maxAgeMs }) });
+  });
+
+  app.post('/api/errors/organize', async c => {
+    if (!deps.errorDesk) throw new HttpApiError(503, 'error_desk_unavailable', 'Error desk is not configured');
+    const body = await readJsonObject(c);
+    const appId = optString(body.appId, 'appId');
+    const apps = await deps.errorDesk.organizeNow(appId);
+    return c.json({ ok: true, apps });
   });
 
   app.get('/api/errors/:fingerprint', async c => {
@@ -562,15 +581,62 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   });
 
   app.post('/api/errors/:fingerprint/resolve', async c => {
-    const resolved = await resolveErrorFamily(errorInbox(), c.req.param('fingerprint'));
-    if (resolved === null) throw new HttpApiError(404, 'not_found', '未找到这条报错');
-    return c.json({ ok: true, resolved });
+    const body = await readJsonObject(c);
+    const rawMode = optString(body.mode, 'mode');
+    if (rawMode && rawMode !== 'once' && !(ERROR_MUTE_MODES as readonly string[]).includes(rawMode)) {
+      throw new HttpApiError(400, 'invalid_mute_mode', `mode must be once or one of: ${ERROR_MUTE_MODES.join(', ')}`);
+    }
+    const mode = rawMode && rawMode !== 'once' ? rawMode as ErrorMuteMode : null;
+    const extraFamilyIds = optStringList(body.familyIds, 'familyIds') ?? [];
+    const customTitle = optString(body.title, 'title');
+    const inbox = errorInbox();
+    const primary = await findErrorFamily(inbox, c.req.param('fingerprint'));
+    if (!primary) throw new HttpApiError(404, 'not_found', '未找到这条报错');
+
+    const targets = [primary];
+    if (extraFamilyIds.length > 0) {
+      const wanted = new Set(extraFamilyIds.filter(id => id !== primary.id));
+      if (wanted.size > 0) {
+        const { items } = await listErrorFamilies(inbox, [primary.appId]);
+        for (const fam of items) {
+          if (wanted.has(fam.id)) targets.push(fam);
+        }
+      }
+    }
+    let resolved = 0;
+    for (const fam of targets) {
+      if (mode) {
+        deps.store.errorDesk.mute({
+          familyId: fam.id,
+          appId: fam.appId,
+          fingerprint: fam.fingerprint,
+          title: targets.length === 1 && customTitle ? customTitle : fam.title,
+          mode,
+          release: fam.lastRelease,
+        });
+      }
+      resolved += await resolveErrorFamily(inbox, fam.fingerprint, { keepForRelease: mode === 'release' }) ?? 0;
+    }
+    return c.json({ ok: true, resolved, muted: mode ? targets.length : 0 });
+  });
+
+  app.post('/api/errors/:familyId/unmute', c => {
+    const unmuted = deps.store.errorDesk.unmute(c.req.param('familyId'));
+    return c.json({ ok: true, unmuted });
   });
 
   app.post('/api/errors/:fingerprint/promote', async c => {
+    const body = await readJsonObject(c);
+    const familyIds = optStringList(body.familyIds, 'familyIds');
+    const title = optString(body.title, 'title');
+    const cause = optString(body.cause, 'cause');
     const family = await findErrorFamily(errorInbox(), c.req.param('fingerprint'));
     if (!family) throw new HttpApiError(404, 'not_found', '未找到这条报错');
-    const { workOrder, existing } = promoteErrorFamily(deps.store, family);
+    const { workOrder, existing } = promoteErrorFamily(deps.store, family, {
+      siblingFamilyIds: familyIds,
+      title,
+      cause,
+    });
     return c.json({ ok: true, workOrderId: workOrder.id, workOrder, existing });
   });
 

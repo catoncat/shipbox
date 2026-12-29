@@ -112,5 +112,6 @@ const refusals: Record<string, string> = {
   already_shipping: tr`工单正在上线`, nothing_to_ship: tr`没有可上线的改动`, no_commits: tr`没有可上线的改动`, repo_dirty: tr`项目目录有未提交的改动`, worktree_dirty: tr`代码目录有未提交的改动`,
   wrong_branch: tr`项目目录不在目标分支`, origin_unreachable: tr`无法连接代码仓库`,
   merge_split_order: tr`已拆分的工单不支持合并`, merge_active_order: tr`部分工单正在处理，请稍后合并`, merge_different_apps: tr`仅支持合并同一项目的内容`,
+  error_desk_unavailable: tr`报错整理未开启`, invalid_mute_mode: tr`静音方式不正确`,
 };
 export const refusalOf = ({ code, message }: { readonly code?: string; readonly message: string }) => (code && refusals[code]) || fromDaemon(message);

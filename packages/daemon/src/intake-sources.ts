@@ -1,5 +1,6 @@
 import { isClosedFeedbackStatus, isUnconfirmedObservation, sourceLabels } from '@shipbox/core';
 import { errMsg } from './env';
+import type { ErrorIncidentLane } from './error-desk-types';
 import { listErrorFamilies, resolveErrorFamily, type ErrorFamily } from './error-families';
 import type { CloudFeedbackFilter } from './http-api';
 import type { InboxAdminClient } from './inbox-client';
@@ -17,10 +18,16 @@ interface Observation {
   readonly status: string; readonly source?: string | null; readonly confirmedAt?: string; readonly createdAt: string;
 }
 
+export interface ErrorDeskClassifier {
+  classifyFamily(appId: string, familyId: string): ErrorIncidentLane | null;
+  isPendingForApp(appId: string): boolean;
+}
+
 export interface IntakeSourcesOptions {
   readonly store: DaemonStoreApi;
   readonly inbox: InboxAdminClient;
   readonly listCloudFeedback: (filter: CloudFeedbackFilter) => Promise<readonly Observation[]>;
+  readonly errorDesk?: ErrorDeskClassifier | null;
   readonly logger: DaemonLogger;
 }
 
@@ -69,10 +76,19 @@ async function findings({ store, inbox, listCloudFeedback }: IntakeSourcesOption
   return found;
 }
 
-async function errors({ store, inbox, logger }: IntakeSourcesOptions, appId: string, now: number): Promise<NewInput[]> {
+async function errors({ store, inbox, errorDesk, logger }: IntakeSourcesOptions, appId: string, now: number): Promise<NewInput[]> {
   if (!inbox.errors) return [];
   const found: NewInput[] = [];
-  for (const family of (await listErrorFamilies(inbox.errors, [appId])).items) {
+  const families = (await listErrorFamilies(inbox.errors, [appId])).items;
+  // Prioritize higher real-time impact errors first when Layer 2 claims its next check.
+  const ordered = [...families].sort((a, b) =>
+    (b.count15m ?? 0) - (a.count15m ?? 0)
+    || (b.uniqueSessions15m ?? 0) - (a.uniqueSessions15m ?? 0)
+    || b.count - a.count
+    || b.lastSeenAt.localeCompare(a.lastSeenAt),
+  );
+  const deskPending = errorDesk?.isPendingForApp(appId) ?? false;
+  for (const family of ordered) {
     const orders = errorOrders(store, family.id);
     const last = orders.at(-1);
     const seenAt = Date.parse(family.lastSeenAt);
@@ -88,6 +104,11 @@ async function errors({ store, inbox, logger }: IntakeSourcesOptions, appId: str
         continue;
       }
     }
+    if (store.errorDesk.isMuted(family, now)) continue;
+    // Layer 2 code checks only handle actionable defects; upstream fluctuations, noise, and linked duplicates stay out of the daily check quota.
+    const lane = errorDesk?.classifyFamily(appId, family.id) ?? null;
+    if (lane && lane !== 'fix') continue;
+    if (!lane && deskPending) continue;
     if (family.count < MIN_OCCURRENCES || now - seenAt > MAX_AGE_MS) continue;
     found.push({ kind: 'error', appId, at: seenAt, family, orderId: errorOrderId(family.id, ownOrders(store, family.id).length + 1) });
   }
@@ -105,26 +126,54 @@ export async function scanInputs(opts: IntakeSourcesOptions, appId: string, now:
 
 const ERROR_ORDER_BASE = { kind: 'feedback', status: 'needs_human', track: 'B', triageRoute: 'needs_human' } as const;
 
-function createErrorOrder(store: DaemonStoreApi, orderId: string, family: ErrorFamily): WorkOrderRecord {
+function createErrorOrder(
+  store: DaemonStoreApi,
+  orderId: string,
+  family: ErrorFamily,
+  meta?: { readonly title?: string; readonly cause?: string },
+): WorkOrderRecord {
+  const title = cleanOneLine(meta?.title || family.title, 140) || '系统异常';
+  const reasonParts = [
+    `[${sourceLabels.error}] 已出现 ${family.count} 次`,
+    meta?.cause ? cleanOneLine(meta.cause, 240) : null,
+    '等待核查',
+  ].filter(Boolean);
   return transitionWorkOrder(store, {
     ...ERROR_ORDER_BASE, appId: family.appId, id: orderId,
-    title: cleanOneLine(family.title, 140) || '系统异常',
-    triageReason: `[${sourceLabels.error}] 已出现 ${family.count} 次，等待核查`,
+    title,
+    triageReason: reasonParts.join('，'),
   });
 }
 
-/** Open (or reuse an already-open) work order for an error family on demand. */
+/** Open (or reuse an already-open) work order for an error family (and optional clustered siblings) on demand. */
 export function promoteErrorFamily(
-  store: DaemonStoreApi, family: ErrorFamily,
+  store: DaemonStoreApi,
+  family: ErrorFamily,
+  opts?: { readonly siblingFamilyIds?: readonly string[]; readonly title?: string; readonly cause?: string },
 ): { readonly workOrder: WorkOrderRecord; readonly existing: boolean } {
+  const coverSiblings = (workOrderId: string) => {
+    for (const sid of opts?.siblingFamilyIds ?? []) {
+      const clean = sid.trim();
+      if (clean && clean !== family.id) store.coverError(clean, workOrderId);
+    }
+  };
   const last = errorOrders(store, family.id).at(-1);
   if (last && !isTerminalWorkOrderStatus(last.status)) {
+    coverSiblings(last.id);
     return { workOrder: last, existing: true };
   }
   const orderId = errorOrderId(family.id, ownOrders(store, family.id).length + 1);
   const existing = store.getWorkOrder(orderId);
-  if (existing) return { workOrder: existing, existing: true };
-  return { workOrder: createErrorOrder(store, orderId, family), existing: false };
+  if (existing) {
+    coverSiblings(existing.id);
+    return { workOrder: existing, existing: true };
+  }
+  const workOrder = store.atomic(() => {
+    const created = createErrorOrder(store, orderId, family, opts);
+    coverSiblings(created.id);
+    return created;
+  });
+  return { workOrder, existing: false };
 }
 
 /** Create the parked order just before its check starts. Null if the input is gone or already has an order. */

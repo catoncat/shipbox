@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
-import { ERROR_SOURCES, type ErrorGroupDetail, type ErrorGroupSummary, type ErrorSource } from '@shipbox/core';
+import {
+  canonicalizeErrorTemplate, ERROR_SOURCES,
+  type ErrorGroupDetail, type ErrorGroupSummary, type ErrorKind, type ErrorSource,
+} from '@shipbox/core';
 
 const PAGE_SIZE = 200;
 export const DEFAULT_BOARD_ERROR_WINDOW_DAYS = 7;
@@ -22,29 +25,25 @@ export interface ErrorFamily {
   readonly id: string;
   /** Newest member. Its samples are what the board shows when a row is opened. */
   readonly fingerprint: string;
+  /** All open member fingerprints in this family, newest first. */
+  readonly fingerprints?: readonly string[];
   readonly appId: string;
   readonly source: ErrorSource;
+  readonly kind?: ErrorKind;
+  readonly errorName?: string;
+  readonly topFrame?: string | null;
   readonly title: string;
   readonly routes: readonly string[];
   readonly count: number;
+  readonly count15m?: number;
+  readonly uniqueSessions15m?: number;
+  readonly lastRelease?: string;
   readonly firstSeenAt: string;
   readonly lastSeenAt: string;
 }
 
-// Stored templates still hold request ids ("req_f7<num>cd<num>") and build hashes, so one cause arrives as many groups.
-const PREFIXED_ID_RE = /(?<![A-Za-z0-9])[a-z]{2,8}_(?=[a-z]*(?:\d|<num>))(?:[0-9a-z]|<num>){4,}/g;
-const ASSET_HASH_RE = /-(?:[\w-]|<num>){6,}(?=\.(?:m?js|css)\b)/g;
-// "<job id> #3 my photo (1): upstream timeout" names the user's job. Only the reason after it identifies the error.
-const JOB_NAME_RE = /<id> #<num> [^:]*: /g;
-// Upstream APIs often append "(request id: 20261222...d9d6qxXFl7nj)" to the same error.
-const REQUEST_ID_RE = /(\brequest[\s_-]?id\s*[:=]\s*)(?:[A-Za-z0-9_-]|<num>){6,}/gi;
-
 function cause(group: ErrorGroupSummary): string {
-  return group.messageTemplate
-    .replace(PREFIXED_ID_RE, '<id>')
-    .replace(ASSET_HASH_RE, '-<id>')
-    .replace(JOB_NAME_RE, '<id>: ')
-    .replace(REQUEST_ID_RE, '$1<id>');
+  return canonicalizeErrorTemplate(group.messageTemplate);
 }
 
 // The page a browser error surfaced on is incidental. A server route says which operation failed.
@@ -56,6 +55,35 @@ const familyId = (group: ErrorGroupSummary) => createHash('sha256').update(famil
 
 function openErrors(inbox: ErrorInbox, appId: string, source: ErrorSource) {
   return inbox.listErrors({ appId, source, limit: PAGE_SIZE });
+}
+
+function formatFamilyTitle(group: ErrorGroupSummary): string {
+  return cause(group)
+    .replace('HTTP <num>', () => group.errorName.startsWith('HTTP ') ? group.errorName : 'HTTP …')
+    .replace(/<(?:num|id|uuid)>/g, '…');
+}
+
+function toFamily(groups: readonly ErrorGroupSummary[]): ErrorFamily {
+  const ordered = [...groups].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+  const newest = ordered[0]!;
+  return {
+    id: familyId(newest),
+    fingerprint: newest.fingerprint,
+    fingerprints: ordered.map(g => g.fingerprint),
+    appId: newest.appId,
+    source: newest.source,
+    kind: newest.kind,
+    errorName: newest.errorName,
+    topFrame: newest.topFrame,
+    title: formatFamilyTitle(newest),
+    routes: [...new Set(ordered.map(g => g.route))],
+    count: ordered.reduce((sum, g) => sum + g.countTotal, 0),
+    count15m: ordered.reduce((sum, g) => sum + g.count15m, 0),
+    uniqueSessions15m: ordered.reduce((max, g) => Math.max(max, g.uniqueSessions15m), 0),
+    lastRelease: newest.lastRelease,
+    firstSeenAt: ordered.reduce((min, g) => g.firstSeenAt < min ? g.firstSeenAt : min, newest.firstSeenAt),
+    lastSeenAt: newest.lastSeenAt,
+  };
 }
 
 /** `partial` means an app has more open groups than one page, so older occurrences are missing from the counts. */
@@ -72,17 +100,7 @@ export async function listErrorFamilies(
     families.set(key, [...families.get(key) ?? [], group]);
   }
   const cutoffMs = opts.maxAgeMs && opts.maxAgeMs > 0 ? (opts.nowMs ?? Date.now()) - opts.maxAgeMs : null;
-  const items = [...families.values()].map((groups): ErrorFamily => {
-    const newest = groups.reduce((a, b) => b.lastSeenAt > a.lastSeenAt ? b : a);
-    return {
-      id: familyId(newest), fingerprint: newest.fingerprint, appId: newest.appId, source: newest.source,
-      title: cause(newest).replace('HTTP <num>', () => newest.errorName.startsWith('HTTP ') ? newest.errorName : 'HTTP …').replace(/<(?:num|id|uuid)>/g, '…'),
-      routes: [...new Set(groups.map(g => g.route))],
-      count: groups.reduce((sum, g) => sum + g.countTotal, 0),
-      firstSeenAt: groups.reduce((min, g) => g.firstSeenAt < min ? g.firstSeenAt : min, newest.firstSeenAt),
-      lastSeenAt: newest.lastSeenAt,
-    };
-  }).filter(item => {
+  const items = [...families.values()].map(toFamily).filter(item => {
     if (cutoffMs === null) return true;
     const seen = Date.parse(item.lastSeenAt);
     return !Number.isFinite(seen) || seen >= cutoffMs;
@@ -99,13 +117,7 @@ export async function findErrorFamily(inbox: ErrorInbox, fingerprint: string): P
   if (!target) return null;
   const id = familyId(target);
   const { items } = await listErrorFamilies(inbox, [target.appId]);
-  const found = items.find(item => item.id === id);
-  if (found) return found;
-  return {
-    id, fingerprint: target.fingerprint, appId: target.appId, source: target.source,
-    title: cause(target).replace('HTTP <num>', () => target.errorName.startsWith('HTTP ') ? target.errorName : 'HTTP …').replace(/<(?:num|id|uuid)>/g, '…'),
-    routes: [target.route], count: target.countTotal, firstSeenAt: target.firstSeenAt, lastSeenAt: target.lastSeenAt,
-  };
+  return items.find(item => item.id === id) ?? toFamily([target]);
 }
 
 /** Closes every open group with the same cause. The inbox reopens one when it happens again. */

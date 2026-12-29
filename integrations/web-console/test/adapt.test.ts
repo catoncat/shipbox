@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { CANCELLED_ERROR_TEXT, type InboxItem, type PipelineFault } from '@shipbox/daemon/client';
-import { formatErrorTitle, toDetail, toFault, toLeads, toOrder, type OrderResponse } from '../src/adapt';
+import { formatErrorTitle, isActionableLead, toDetail, toFault, toLeads, toOrder, type OrderResponse } from '../src/adapt';
 import { answersOf } from '../src/answers';
 
 const item = (more: Partial<InboxItem>) => ({
@@ -159,6 +159,34 @@ test('auto-collected error titles are summarized for lists while keeping the raw
     routes: ['/'], count: 4, firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:01:00Z',
   }]);
   expect(leads[0]).toMatchObject({ kind: '报错', title: '接口报错 500 · /api/models', rawTitle: raw });
+
+  const deskLeads = toLeads([], [], [
+    {
+      id: 'inc1', appId: 'shiguang', lane: 'fix', title: '生图接口参数不兼容', cause: '模型不支持 input_fidelity',
+      recommendation: '移除该参数', priority: 5, ongoing: true, aiOrganized: true, count: 39, count15m: 6,
+      uniqueSessions15m: 3, firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:10:00Z', lastRelease: 'v2',
+      routes: ['/api/generate'], primaryFingerprint: 'fp_bug', familyIds: ['fam_bug'],
+      linkedWorkOrderId: null, linkedWorkOrderTitle: null,
+      members: [{ id: 'fam_bug', fingerprint: 'fp_bug', source: 'backend', title: raw, routes: ['/api/generate'], count: 39, count15m: 6, uniqueSessions15m: 3, lastRelease: 'v2', firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:10:00Z' }],
+    },
+    {
+      id: 'inc2', appId: 'kada', lane: 'upstream', title: '上游推理 502 波动', cause: '第三方服务闪断',
+      recommendation: '暂不改代码', priority: 30, ongoing: false, aiOrganized: true, count: 12, count15m: 0,
+      uniqueSessions15m: 0, firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:02:00Z', lastRelease: 'v1',
+      routes: ['/api/health', '/api/inference'], primaryFingerprint: 'fp_up', familyIds: ['fam_u1', 'fam_u2'],
+      linkedWorkOrderId: null, linkedWorkOrderTitle: null,
+      members: [],
+    },
+    {
+      id: 'inc3', appId: 'kada', lane: 'noise', title: '单次前端断网', cause: '网络抖动',
+      recommendation: '已收纳', priority: 90, ongoing: false, aiOrganized: true, count: 1, count15m: 0,
+      uniqueSessions15m: 0, firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:01:00Z', lastRelease: 'v1',
+      routes: ['/'], primaryFingerprint: 'fp_noise', familyIds: ['fam_n'],
+      linkedWorkOrderId: null, linkedWorkOrderTitle: null,
+      members: [],
+    },
+  ]);
+  expect(deskLeads.filter(isActionableLead).map(l => l.id)).toEqual(['fp_bug']);
 });
 
 test('a running order counts from the start of this run, any other from its last change', () => {

@@ -185,5 +185,11 @@ export const en = {
   提交: 'Submit',
 
   '取消': 'Cancel',
+  建议修复: 'Fix recommended', 持续波动: 'Ongoing wave', 已平息: 'Subsided', 偶发: 'Occasional', 已关联工单: 'Linked to order',
+  已收纳: 'Folded', 静音: 'Mute', 已静音: 'Muted', '静音 7 天': 'Mute for 7 days', 本版本静音: 'Mute this release', '本版本静音 · {0}': 'Muted in {0}',
+  永久静音: 'Mute forever', 仅本次关闭: 'Close once', '全部静音 7 天': 'Mute all for 7 days', 恢复显示: 'Restore', 已恢复显示: 'Restored',
+  重新整理: 'Organize', 整理中: 'Organizing', 已整理: 'Organized', 查看原文: 'Show raw error',
+  '近 15 分钟 {0} 次': '{0} in 15m', '影响 {0} 会话': '{0} {0|session|sessions}', '包含 {0} 项': '{0} {0|item|items}',
+  报错整理未开启: 'Error organizer is not available', 静音方式不正确: 'Invalid mute option',
 
 } as const

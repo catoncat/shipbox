@@ -4,6 +4,8 @@ import { bindContextMenu, onRowKeyDown, shouldIgnoreRowClick } from './context-m
 import { Gallery } from './shots'
 import { Discuss, Files, Message, PendingDiscuss } from './story'
 import { AttachButton, AttachedList, createAttachments } from './attach'
+import { splitPromptContent } from './decision-card'
+import { Markdown } from './markdown'
 import { clock, menuForNeed, money, since, useConsole } from './state'
 import { accept, verbs } from './words'
 import { BoardHeader } from './shell'
@@ -125,7 +127,22 @@ function Paper(props: { need: Need }) {
       <Show when={n().terminal && !n().terminal!.started}><section><h2>{tr`在终端继续对话`}</h2><TerminalCommand of={n().terminal} say={c.say} /></section></Show>
       <Show when={n().state === 'ask'}>
         <section class="asks"><h2>{tr`待确认问题`}</h2>
-          <div class="ask"><p class="lines">{n().question}</p><div class="acts"><button type="button" class="primary" disabled={!!c.busy()[n().id]} onClick={() => c.run(n().id, 'note', accept)}>{accept}</button></div><Say need={n()} id="answer" hint={tr`输入决定`} button={tr`提交`} /></div>
+          {(() => {
+            const parts = () => splitPromptContent(n().question ?? '')
+            return (
+              <div class="ask">
+                <div class="decision-body">
+                  <Show when={parts().context}><div class="decision-context"><Markdown text={parts().context} /></div></Show>
+                  <div class={parts().context ? 'decision-callout' : 'decision-main'}>
+                    <Show when={parts().context}><p class="decision-kicker"><Icon name="alert" size={14} /><span>{tr`待决策点`}</span></p></Show>
+                    <Markdown text={parts().focus} />
+                  </div>
+                </div>
+                <div class="acts"><button type="button" class="primary" disabled={!!c.busy()[n().id]} onClick={() => c.run(n().id, 'note', accept)}>{accept}</button></div>
+                <Say need={n()} id="answer" hint={tr`输入决定`} button={tr`提交`} />
+              </div>
+            )
+          })()}
         </section>
       </Show>
       <Show when={n().goal}><section><h2>{tr`需求说明`}</h2><Long text={n().goal} /></section></Show>

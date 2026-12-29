@@ -1092,7 +1092,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 }
 .linked p { display: grid; gap: 2px; padding: 6px 0; line-height: 1.5; } .linked p small { color: var(--label-2); }
 
-/* 桌面 PWA 无边框窗口（Window Controls Overlay）：顶部栏可拖拽并避让系统窗口控制按钮 */
+/* 桌面 PWA 无边框窗口（Window Controls Overlay）：统一顶栏拖拽区、避让系统窗口控制按钮并与顶栏底色无缝衔接 */
 @media (display-mode: window-controls-overlay) {
   :root {
     --wco-x: env(titlebar-area-x, 0px);
@@ -1101,13 +1101,30 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     --wco-h: env(titlebar-area-height, 0px);
     --wco-top: calc(var(--wco-y) + var(--wco-h));
     --wco-right: max(0px, calc(100vw - var(--wco-x) - var(--wco-w)));
+    --wco-bar: max(40px, var(--wco-top));
+  }
+}
+
+@media (display-mode: window-controls-overlay) and (width >= 44rem) {
+  /* 全宽顶栏底色与 meta[name=theme-color]（var(--ground)）完全一致，消除左上角原生窗口控制区色差 */
+  .app::before {
+    content: '';
+    position: fixed;
+    z-index: 0;
+    top: var(--wco-y);
+    left: 0;
+    right: 0;
+    height: var(--wco-bar);
+    background: var(--ground);
+    -webkit-app-region: drag;
+    app-region: drag;
   }
 
+  /* 侧栏保持浮卡形态落在顶栏下方，避免与左上角系统窗口控制按钮区域产生色块接缝 */
   .sidebar {
-    margin: 0;
-    padding: max(14px, calc(var(--wco-top) + 4px)) 8px 8px;
-    border-radius: 0;
-    border-right: 0.5px solid var(--sep);
+    margin: var(--wco-bar) 0 10px 10px;
+    padding: 10px 8px 8px;
+    border-radius: 18px;
     -webkit-app-region: drag;
     app-region: drag;
   }
@@ -1116,9 +1133,38 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     app-region: no-drag;
   }
 
+  /* 品牌移入统一顶栏并避让左上角红黄绿窗口按钮，垂直居中对齐 */
+  .sidebar .brand {
+    position: fixed;
+    z-index: 7;
+    top: var(--wco-y);
+    left: max(12px, calc(var(--wco-x) + 10px));
+    height: var(--wco-bar);
+    padding: 0 8px 0 0;
+    gap: 8px;
+    font-size: 14.5px;
+    white-space: nowrap;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .sidebar .brand .mark {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* 各页面顶栏直接融入统一标题栏带，空白区宽裕可拖，操作按钮避让右侧系统控制按钮且不再被详情抽屉裁切 */
   .board > header,
   .list > header,
   .need > header.bar {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    flex-wrap: nowrap;
+    height: var(--wco-bar);
+    min-height: var(--wco-bar);
+    padding: var(--wco-y) max(20px, calc(var(--wco-right) + 12px)) 0 24px;
     -webkit-app-region: drag;
     app-region: drag;
   }
@@ -1128,44 +1174,100 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
-
-  .board > header {
-    padding-top: max(20px, calc(var(--wco-y) + 12px));
-    padding-right: max(32px, calc(var(--wco-right) + 16px));
+  .board > header h1,
+  .list > header h1,
+  .need > header.bar h1 {
+    font-size: 16px;
+    line-height: 1.25;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .board > header .head-top {
+    height: 100%;
+  }
+  .board > header .head-acts,
+  .list > header .head-acts {
+    gap: 6px;
+  }
+  .board > header .head-acts :is(.filter, .primary),
+  .list > header .head-acts :is(.filter, .primary),
+  .need > header.bar :is(.primary, .round) {
+    height: 28px;
+    font-size: 13px;
+  }
+  .board > header .head-acts .primary,
+  .need > header.bar .primary {
+    padding: 0 12px;
+  }
+  .board > header .head-acts .filter {
+    padding: 0 8px;
+  }
+  .board > header .app-pill-name,
+  .list > header .app-pill-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .list > header {
-    padding-top: max(20px, calc(var(--wco-y) + 12px));
+    padding: var(--wco-y) 12px 0 18px;
   }
-  .need > header.bar {
-    padding-top: max(14px, calc(var(--wco-y) + 10px));
-    padding-right: max(24px, calc(var(--wco-right) + 16px));
+  .list > header .head-acts .filter {
+    max-width: 7.5rem;
+  }
+  .list > header .create-open,
+  .need > header.bar .round {
+    width: 28px;
+  }
+  .need > header.bar h1 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .need:not(:has(> header))::before {
     content: '';
     display: block;
     flex: none;
-    height: var(--wco-top);
+    height: var(--wco-bar);
     -webkit-app-region: drag;
     app-region: drag;
   }
 
+  /* 内容区与统一顶栏保持呼吸间距 */
+  .board > .scroll {
+    padding-top: 12px;
+  }
+  .orders-head {
+    padding-top: 10px;
+  }
+  .list > .scroll {
+    padding-top: 8px;
+  }
+  .need > .scroll {
+    padding-top: 10px;
+  }
+
+  /* 详情与二级页浮卡顶边与侧栏齐平，落在统一顶栏正下方 */
   .detail, .subpage {
-    top: max(10px, var(--wco-top));
+    top: var(--wco-bar);
   }
   .offline {
-    top: max(14px, calc(var(--wco-top) + 6px));
+    top: max(14px, calc(var(--wco-bar) + 8px));
   }
 }
 
 @media (display-mode: window-controls-overlay) and (44rem <= width < 74rem) {
-  .app {
-    grid-template-columns: max(62px, calc(var(--wco-x) + 8px)) minmax(0, 1fr);
+  :root:not([data-desktop]) .sidebar .brand {
+    left: max(24px, calc(var(--wco-x) + 10px));
+    padding: 0;
   }
-  .board > header {
-    padding-right: max(24px, calc(var(--wco-right) + 16px));
+  :root:not([data-desktop]) .board > header {
+    padding: var(--wco-y) max(20px, calc(var(--wco-right) + 12px)) 0 max(24px, calc(var(--wco-x) - 16px));
   }
-  .bulk {
-    left: calc(50% + max(31px, calc((var(--wco-x) + 8px) / 2)));
+  :root:not([data-desktop]) .list > header {
+    padding: var(--wco-y) 12px 0 max(18px, calc(var(--wco-x) - 16px));
   }
 }
 

@@ -22,7 +22,8 @@ type Suggestion =
 
 function Desk() {
   const c = useConsole()
-  const [view, setView] = createSignal('all')
+  const view = c.orderView
+  const setView = c.setOrderView
   const [query, setQuery] = createSignal('')
   const [source, setSource] = createSignal<Source | ''>('')
   const [person, setPerson] = createSignal('')

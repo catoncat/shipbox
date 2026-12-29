@@ -42,7 +42,7 @@ function App() {
     next.scrollIntoView({ block: 'nearest' })
   })
   return (
-    <div class={['app', { frozen: !!c.offline() }]} data-open={(c.opened() && c.currentId()) || c.nodeOpen() || c.needOpen() ? '' : undefined}>
+    <div class={['app', { frozen: !!c.offline() }]} data-open={(c.opened() && c.currentId()) || c.nodeOpen() || c.needOpen() || c.liveSheet() ? '' : undefined}>
       <Sidebar />
       <Guard><Switch>
         <Match when={c.place() === 'live'}><LivePage /></Match>

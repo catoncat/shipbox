@@ -121,6 +121,8 @@ function createConsole() {
   const [place, setPlace] = createSignal<Place>('live')
   /** 该读哪一页的数据。和 place 分开，换页才不用等正在读的数据。 */
   const [reading, setReading] = createSignal<Place>('live')
+  const [orderView, setOrderView] = createSignal('all')
+  const [liveSheet, setLiveSheet] = createSignal<'leads' | 'shipped' | ''>('')
   const [app, setApp] = createSignal('')
   /** 替你切到某个项目之前选的是什么。离开流程页就还原，不然别处会少看到东西。 */
   let chosen: string | undefined
@@ -293,7 +295,12 @@ function createConsole() {
     choose('')
     setNodeOpen(false)
     setNeedOpen(false)
+    setLiveSheet('')
     setNeedId('')
+  }
+  function openOrders(next = 'all') {
+    setOrderView(next)
+    visit('orders')
   }
   /** 需求和工单共用编号，谁那里有就去谁那里。 */
   function open(id: string) {
@@ -338,7 +345,7 @@ function createConsole() {
     needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
     setup: () => preparing().item, setupError: () => preparing().error, setupApp, setSetupApp: followSetup,
     recheck: (again = false) => { fresh = again; void refresh(preparing) }, prepare: () => { known = undefined; setSetupApp(''); visit('setup') },
-    open, close: () => { choose(''); setNodeOpen(false); setNeedOpen(false) }, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
+    open, close: () => { if (untrack(opened)) { choose(''); return } setNodeOpen(false); setNeedOpen(false); setLiveSheet('') }, orderView, setOrderView, openOrders, liveSheet, setLiveSheet, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }

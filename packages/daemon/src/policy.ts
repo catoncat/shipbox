@@ -79,6 +79,7 @@ export const DEFAULT_DISPATCH_POLICY: DispatchPolicyConfig = {
   bootstrapCommand: null,
   language: 'auto',
   generateCommand: null,
+  afterMergeCommand: null,
   highRiskReview: true,
   highRiskReviewModel: '',
   runnerProfiles: DEFAULT_RUNNER_PROFILES,
@@ -193,7 +194,7 @@ function appPatch(raw: unknown): AppPolicyOverride | undefined {
     recoverBudgetCny: integer(d.recoverBudgetCny, 1, 1000), shipCommand: nullable(d.shipCommand),
     deploymentCheckCommand: nullable(d.deploymentCheckCommand),
     verifyCommand: nullable(d.verifyCommand), bootstrapCommand: nullable(d.bootstrapCommand),
-    generateCommand: nullable(d.generateCommand), language: oneOf(d.language, ['auto', 'zh', 'en']),
+    generateCommand: nullable(d.generateCommand), afterMergeCommand: nullable(d.afterMergeCommand), language: oneOf(d.language, ['auto', 'zh', 'en']),
     highRiskReview: bool(d.highRiskReview), highRiskReviewModel: trimmed(d.highRiskReviewModel)?.slice(0, 120),
   }) : undefined;
   return defined({

@@ -523,6 +523,8 @@ export interface DispatchPolicyConfig {
   readonly language: OwnerLanguage;
   /** Writes the files Git marks `linguist-generated` again after Shipbox merges main into an order branch. */
   readonly generateCommand: string | null;
+  /** Runs on main after an order is merged, before it is published. What it changes joins the merge commit. */
+  readonly afterMergeCommand: string | null;
   /** Conditional pre-ship semantic review of high-risk diffs (deps / SQL / auth / heavy runtime paths). */
   readonly highRiskReview: boolean;
   readonly highRiskReviewModel: string;

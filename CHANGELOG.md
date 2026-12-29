@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Merging**
+
+- `dispatch.afterMergeCommand` runs on main after an order is merged and before it is published. A project can use it to settle what Git does not see as a conflict, such as two orders with the same database migration number.
+
 **Feedback box**
 
 - Tapping a suggested answer puts it in the reply box, so customers can change it or add to it before they send. Text they already typed stays.

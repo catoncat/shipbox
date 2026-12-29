@@ -193,7 +193,7 @@ export type Stats = InboxOverviewStats;
 export type Flip = 'append' | 'autoCheck' | 'judge' | 'answer' | 'noise' | 'shots' | 'fixBugs' | 'improve' | 'review' | 'autoShip' | 'recover' | 'heal' | 'repair';
 export type Pick = 'triage' | 'language' | 'runner' | 'bug' | 'improve' | 'light' | 'heavy' | 'review';
 export type Num = 'workers' | 'timeout' | 'budget' | 'launches';
-export type Text = 'extra' | 'setup' | 'generate' | 'verify' | 'ship' | 'live';
+export type Text = 'extra' | 'setup' | 'generate' | 'verify' | 'merged' | 'ship' | 'live';
 /** 流程图里每一环能调的东西。 */
 export interface Rules {
   selfRepairable: boolean;

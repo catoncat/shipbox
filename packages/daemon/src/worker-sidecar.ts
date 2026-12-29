@@ -69,7 +69,7 @@ const isOwnedSidecarAlive = (record: Pick<SidecarWorkerRecord, 'pid' | 'processM
 // Keep process-local hooks, clients and the store out of the serialized spec.
 const settings = [
   'runnerCommand', 'operatorPrompt', 'replyOnShip', 'allowAutoShip', 'autoRecover',
-  'autoReplyNeedsInfo', 'shipCommand', 'deploymentCheckCommand', 'verifyCommand', 'bootstrapCommand', 'generateCommand', 'language', 'highRiskReview',
+  'autoReplyNeedsInfo', 'shipCommand', 'deploymentCheckCommand', 'verifyCommand', 'bootstrapCommand', 'generateCommand', 'afterMergeCommand', 'language', 'highRiskReview',
   'highRiskReviewModel', 'promptTimeoutMs', 'idleTimeoutMs', 'orphanedTaskSettleMs', 'killGraceMs', 'agyBin',
 ] as const;
 

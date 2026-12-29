@@ -43,6 +43,14 @@ dist/** linguist-generated
 
 Shipbox then merges the latest main branch into the order branch before the checks, runs the command and commits its output. The checks see what will be merged, and a conflict in marked files needs no agent. A conflict in source files still goes to the agent. The command may only change marked files. Without this setting Shipbox merges main at publish time and does not rebuild anything.
 
+Some clashes appear only once two orders are on main, although Git merges both without a conflict. Parallel orders can take the same database migration number, for example. Set `dispatch.afterMergeCommand` to a command that settles this:
+
+```json
+{ "perApp": { "demo-web": { "dispatch": { "afterMergeCommand": "bun scripts/renumber-migrations.ts" } } } }
+```
+
+Shipbox runs it right after it merges an order into main and before it publishes, one order at a time. `HEAD^1` and, in a project with a remote, `origin/main` are main without the order. What the command changes becomes part of the merge commit, so the deployment and an undo treat it as part of the order. If the command fails, nothing is published. With a remote, this happens in a temporary checkout and never in your own folder.
+
 ## The language an agent writes in
 
 A reply to a reporter always uses the language of that reporter's latest message. This needs no setting.

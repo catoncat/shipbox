@@ -44,6 +44,7 @@ export async function executeShip(
 ) {
   const { repo, main, branch, sha, origin } = plan;
   const { id, title } = opts.workOrder;
+  const afterMerge = opts.afterMergeCommand?.trim();
   const checkCandidate = async () => {
     const tip = await repo.rev(`refs/heads/${branch}`);
     assertOwner();
@@ -157,6 +158,23 @@ export async function executeShip(
             conflictFiles: files, conflictTargetRef: target,
           });
         }
+        if (afterMerge) {
+          assertOwner();
+          const done = await git.exec('sh', ['-lc', afterMerge], { cwd: git.cwd })
+            .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
+          const failed = done.exitCode || await git.status() === '' ? done
+            : [await git.run('add', '-A'), await git.run('commit', '--amend', '--no-edit')].find(step => step.exitCode);
+          if (failed?.exitCode) {
+            // Without a remote this is the project folder itself. It was clean before the merge.
+            if (!isolated) {
+              await git.run('add', '-A');
+              await git.run('reset', '--hard', start);
+            }
+            throw new ShipFailure('deploy_failed', `合并后命令失败（退出码 ${failed.exitCode}）`, {
+              outputTail: [failed.stdout, failed.stderr].join('\n').trim().slice(-600), conflictTargetRef: target,
+            });
+          }
+        }
         const merged = await git.rev();
         if (!merged) throw new ShipFailure('deploy_failed', '无法读取合入后的提交。');
         head = merged;
@@ -268,7 +286,8 @@ export async function executeShip(
     }
   };
 
-  let isolated = plan.isolated;
+  // Its changes are committed as a whole, so nobody else may be writing in that checkout.
+  let isolated = plan.isolated || Boolean(afterMerge && origin);
   let resynced = false;
   for (;;) {
     await checkCandidate();

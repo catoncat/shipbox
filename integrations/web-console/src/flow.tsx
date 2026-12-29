@@ -51,7 +51,8 @@ const nodes: Node[] = [
       { kind: 'flip', key: 'review', name: tr`AI 复查`, on: tr`改动涉及权限、数据库或依赖时复查`, off: tr`仅执行检查命令` }, { kind: 'pick', key: 'review', name: tr`复查模型` }],
     fix: [[tr`AI 复查未通过`, tr`在原会话中修改后重新检查`], [tr`AI 复查未完成`, tr`自动重试，最多 3 次`]] },
   { id: 'merge', name: tr`合并`, icon: 'merge', stage: 5, about: tr`合并到主分支`, line: (r) => (r.on.autoShip ? tr`自动合并` : tr`手动上线`), off: (r) => !r.on.autoShip,
-    fields: [{ kind: 'flip', key: 'autoShip', name: tr`自动合并和上线`, on: tr`检查通过后自动合并和上线`, off: tr`手动上线` }], fix: [[tr`代码合并冲突`, tr`在原会话中解决，失败则基于最新主分支重做`], [tr`主分支检查未通过`, tr`主分支恢复后自动重试`]] },
+    fields: [{ kind: 'flip', key: 'autoShip', name: tr`自动合并和上线`, on: tr`检查通过后自动合并和上线`, off: tr`手动上线` },
+      { kind: 'text', key: 'merged', name: tr`合并后命令`, note: tr`合并后、部署前执行，改动并入合并提交`, hint: tr`例如 bun run renumber` }], fix: [[tr`代码合并冲突`, tr`在原会话中解决，失败则基于最新主分支重做`], [tr`主分支检查未通过`, tr`主分支恢复后自动重试`]] },
   { id: 'ship', name: tr`上线`, icon: 'up', stage: 6, about: tr`部署并确认线上版本`, line: (r) => (r.text.live ? tr`部署后确认版本` : tr`未设置版本查询`),
     fields: [
       { kind: 'text', key: 'ship', name: tr`部署命令`, note: tr`合并后执行，留空则使用项目的 deploy 脚本`, hint: tr`例如 bun run deploy` },

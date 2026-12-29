@@ -141,6 +141,33 @@ test.each(['conflict', 'stale'])('committed build output is rebuilt from both so
   expect(f.git(f.origin, 'show', 'main:out.gen')).toBe('order\nmain');
 });
 
+test.each(['local', 'origin'] as const)('what the after-merge command changes is part of the merge, and a failure publishes nothing: %s', async mode => {
+  const f = fixture(mode);
+  const sha = f.commit(f.worktreePath, '1_order.sql');
+  const main = () => f.git(mode === 'origin' ? f.origin : f.repoRoot, 'rev-parse', 'main');
+  if (mode === 'origin') {
+    const peer = f.peer();
+    f.commit(peer, '1_peer.sql');
+    f.git(peer, 'push', 'origin', 'main');
+  } else f.commit(f.repoRoot, '1_peer.sql');
+  const before = main();
+  const shipCommand = mode === 'origin' ? 'git push origin main' : 'true';
+
+  const failed = await shipWorkOrder({ ...f.options, shipCommand, afterMergeCommand: 'touch stray; echo "no number left"; exit 3' });
+  expect(failed).toMatchObject({ code: 'deploy_failed', outputTail: 'no number left', merged: false });
+  expect(main()).toBe(before);
+  expect(f.git(f.repoRoot, 'status', '--porcelain')).toBe('');
+
+  const shipped = await shipWorkOrder({
+    ...f.options, workOrder: f.store.getWorkOrder(order.id)!, shipCommand,
+    afterMergeCommand: 'git cat-file -e HEAD^1:1_peer.sql && mv 1_order.sql 2_order.sql',
+  });
+  expect(shipped.code).toBe('shipped');
+  const repo = mode === 'origin' ? f.origin : f.repoRoot;
+  expect(f.git(repo, 'rev-parse', 'main^1', 'main^2').split('\n')).toEqual([before, sha]);
+  expect(f.git(repo, 'ls-tree', '--name-only', 'main').split('\n')).toEqual(['1_peer.sql', '2_order.sql', 'base', 'checked.ts']);
+});
+
 for (const mode of ['origin', 'isolated'] as const) {
   test(`${mode}: cancellation during a deployment records the actual push and receipt without closing`, async () => {
     const f = fixture(mode);

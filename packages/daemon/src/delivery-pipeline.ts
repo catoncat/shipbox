@@ -52,6 +52,7 @@ export interface DeliveryPipelineInput {
   readonly deploymentCheckCommand?: string | null;
   readonly verifyCommand?: string | null;
   readonly generateCommand?: string | null;
+  readonly afterMergeCommand?: string | null;
   readonly canAutoShipNow: boolean;
   readonly primaryThreadId: string | null;
   readonly store: DaemonStoreApi;
@@ -397,7 +398,7 @@ export async function runDeliveryPipeline(
         const ship = await shipWorkOrder({
           workOrder: verified, delivery, waitForLock: true,
           store, homeDir, repoRoot, execCmd: input.execCmd, logger: input.logger, inbox: input.inbox,
-          shipCommand: input.shipCommand, deploymentCheckCommand: input.deploymentCheckCommand, isAborted: input.isAborted, replyPrimaryThread: input.replyOnShip,
+          shipCommand: input.shipCommand, afterMergeCommand: input.afterMergeCommand, deploymentCheckCommand: input.deploymentCheckCommand, isAborted: input.isAborted, replyPrimaryThread: input.replyOnShip,
           resolutionNote: userSummary,
         });
         if (ship.ok) return complete(ship.workOrder);

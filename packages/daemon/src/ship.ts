@@ -48,6 +48,7 @@ export interface ShipWorkOrderOptions {
   readonly deploymentCheckCommand?: string | null;
   readonly verifyCommand?: string | null;
   readonly generateCommand?: string | null;
+  readonly afterMergeCommand?: string | null;
   readonly commitDirty?: boolean;
   readonly dryRun?: boolean;
   readonly waitForLock?: boolean;

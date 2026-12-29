@@ -10,6 +10,7 @@ import { Markdown } from './markdown'
 import { about, clock, menuFor, money, railOf, showRail, span, toneOf, until, useConsole, verbFor } from './state'
 import { accept, askToSplit, sourceIcon, stages, verbs } from './words'
 import { Gallery } from './shots'
+import { MobileStatusDrawer } from './mobile-status'
 import { Story } from './story'
 import type { Child, Detail, Live, Order, Part, Stage } from './types'
 import { agentLocator, copyText, Guard, Icon, Long, Menu, onSwitch, TerminalCommand } from './ui'
@@ -17,7 +18,7 @@ import { tr } from './lang'
 import { isPhoneLayout } from './viewport'
 
 const stageName: Record<Stage, string> = { done: tr`完成`, now: tr`进行中#这一轮`, fail: tr`异常`, todo: tr`未开始`, skip: tr`跳过` }
-const Rail = (props: { at: Stage[] }) => (
+export const Rail = (props: { at: Stage[] }) => (
   <ol class="rail">
     <For each={props.at} keyed={false}>
       {(stage, i) => (
@@ -108,13 +109,12 @@ function Running(props: { order: Order }) {
   )
 }
 
-/** 进行中的工单，状态和中止留在上面，步骤和改动放在处理记录末尾。 */
+/** 进行中的工单，桌面端顶部仅展示轮次、阶段与耗时，中止统一收进更多操作菜单。 */
 function RunningNow(props: { order: Order }) {
   const c = useConsole()
   return (
     <section class="now run">
       <header><i class="spin" /><strong>{props.order.round ? tr`第 ${props.order.round} 轮 · ` : ''}{props.order.label}</strong><time>{span((c.now() - props.order.at) / 1000)}</time></header>
-      <Show when={props.order.can.includes('cancel')}><div class="acts"><button type="button" class="plain" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, 'cancel')}>{verbs.cancel.name}</button></div></Show>
     </section>
   )
 }
@@ -142,10 +142,10 @@ const Plan = (props: { parts: Part[] }) => (
   </section>
 )
 
-function Children(props: { kids: Child[]; parallel: boolean }) {
+export function Children(props: { kids: Child[]; parallel: boolean; defaultOpen?: boolean }) {
   const c = useConsole()
   return (
-    <details class="logs family"><summary>{tr`子工单 ${props.kids.filter((k) => k.state === 'done').length}/${props.kids.length} 已完成`}<Icon name="down" size={14} /><small>{props.parallel ? tr`同时处理` : tr`依次处理`}</small></summary>
+    <details class="logs family" open={props.defaultOpen}><summary>{tr`子工单 ${props.kids.filter((k) => k.state === 'done').length}/${props.kids.length} 已完成`}<Icon name="down" size={14} /><small>{props.parallel ? tr`同时处理` : tr`依次处理`}</small></summary>
       <ol class={['group kids chain', { apart: props.parallel }]}>
         <For each={props.kids} keyed={(k) => k.id}>
           {(kid) => (
@@ -201,7 +201,7 @@ function Facts(props: { order: Order; detail: Detail }) {
 }
 
 /** 上面一行只写最常看的几项，其余在「详情」里。 */
-const summary = (order: Order, d?: Detail) => [
+export const summary = (order: Order, d?: Detail) => [
   order.person && tr`${order.person} 提交`, order.cost === undefined ? '' : about(order.cost), d?.spent.total !== undefined && span(d.spent.total), order.round && tr`${order.round} 轮`,
 ].filter(Boolean).join(' · ')
 
@@ -228,52 +228,6 @@ function Body(props: { order: Order; onFocusInput?: () => void }) {
         </div>
       )}
     </Show>
-  )
-}
-
-/** 手机端单行状态条：默认收起顶部状态卡片与进度条，把首屏留给对话和 AI 回复。 */
-function MobileStatusBar(props: { order: Order; detail?: Detail; open: boolean; onToggle: () => void }) {
-  const c = useConsole()
-  const fault = () => c.faults().find((f) => f.id === props.order.fault)
-  const next = createMemo(() => primaryActionOf(props.order))
-  const meta = () => {
-    const o = props.order
-    if (o.live) return [o.round ? tr`第 ${o.round} 轮` : '', span((c.now() - o.at) / 1000)].filter(Boolean).join(' · ')
-    if (showRail(o)) return `${stages[o.stage]} ${o.stage + 1}/${stages.length}`
-    return summary(o, props.detail)
-  }
-  return (
-    <div class={['mobile-status phone-only', toneOf(props.order)]} data-open={props.open ? '' : undefined}>
-      <button
-        type="button"
-        class="status-toggle"
-        aria-expanded={props.open ? 'true' : 'false'}
-        aria-label={props.open ? tr`收起状态和进度` : tr`展开状态和进度`}
-        onClick={props.onToggle}
-      >
-        <Show when={props.order.live || props.order.state === 'run'} fallback={<i class={['dot', toneOf(props.order)]} />}><i class="spin" /></Show>
-        <strong>{fault()?.title ?? props.order.label}</strong>
-        <Show when={meta()}>{(m) => <small>{m()}</small>}</Show>
-        <Icon name="down" size={14} />
-      </button>
-      <Show when={!props.open && !hasDecisionCard(props.order)}>
-        <Show when={fault()} fallback={
-          <Show when={props.order.live && props.order.can.includes('cancel')} fallback={
-            <Show when={next()} keyed>
-              {(name) => (
-                <button type="button" class="primary compact-act" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, name, name === 'note' ? accept : undefined)}>
-                  {name === 'note' ? accept : verbFor(props.order, name)}
-                </button>
-              )}
-            </Show>
-          }>
-            <button type="button" class="plain compact-act" disabled={!!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, 'cancel')}>{verbs.cancel.name}</button>
-          </Show>
-        }>
-          {(f) => <Resume fault={f()} class={stuck(f()) ? 'plain compact-act' : 'primary compact-act'} />}
-        </Show>
-      </Show>
-    </div>
   )
 }
 
@@ -401,6 +355,16 @@ export function DetailPane() {
       el.scrollIntoView({ block: 'nearest' })
     }
   }
+  const phone = () => !c.desktopView() && c.narrow()
+  const scrollToDecision = () => {
+    const target = scroller?.querySelector('.decision-card')
+    if (target instanceof HTMLElement) {
+      follow = false
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    } else {
+      scrollBottom()
+    }
+  }
   const loaded = (id: string) => { const d = c.detail(); return d?.id === id ? d : undefined }
   const parent = createMemo(() => c.orders().find((o) => o.id === c.current()?.parent))
   const copyLocator = async (order: Order) => {
@@ -442,15 +406,30 @@ export function DetailPane() {
                   <Loading><Show when={c.detail()?.id === order().id && c.detail()!.blocked.find((b) => b.name === 'run')}>{(b) => <p class="menu-note">{b().why}</p>}</Show></Loading>
                 </Menu>
               </header>
-              <MobileStatusBar order={order()} detail={loaded(order().id)} open={topOpen()} onToggle={() => setTopOpen((v) => !v)} />
-              <div class="top" data-open={topOpen() ? '' : undefined}>
-                <h1>{order().title}</h1>
-                <Show when={order().rawTitle}>{(raw) => <code class="raw-title">{raw()}</code>}</Show>
-                <Loading fallback={<p class="sum">{summary(order())}</p>}><p class="sum">{summary(order(), loaded(order().id))}</p></Loading>
-                <Show when={order().live} fallback={<Show when={!hasDecisionCard(order())}><Now order={order()} /></Show>}><RunningNow order={order()} /></Show>
-                <Show when={showRail(order())}><Rail at={railOf(order())} /></Show>
-                <Loading><Show when={loaded(order().id)?.children.length ? loaded(order().id) : undefined}>{(d) => <Children kids={d().children} parallel={d().parallel} />}</Show></Loading>
-              </div>
+              <Show
+                when={phone()}
+                fallback={
+                  <div class="top">
+                    <h1>{order().title}</h1>
+                    <Show when={order().rawTitle}>{(raw) => <code class="raw-title">{raw()}</code>}</Show>
+                    <Loading fallback={<p class="sum">{summary(order())}</p>}><p class="sum">{summary(order(), loaded(order().id))}</p></Loading>
+                    <Show when={order().live} fallback={<Show when={!hasDecisionCard(order())}><Now order={order()} /></Show>}><RunningNow order={order()} /></Show>
+                    <Show when={showRail(order())}><Rail at={railOf(order())} /></Show>
+                    <Loading><Show when={loaded(order().id)?.children.length ? loaded(order().id) : undefined}>{(d) => <Children kids={d().children} parallel={d().parallel} />}</Show></Loading>
+                  </div>
+                }
+              >
+                <MobileStatusDrawer
+                  order={order()}
+                  detail={loaded(order().id)}
+                  parent={parent()}
+                  open={topOpen()}
+                  onToggle={() => setTopOpen((v) => !v)}
+                  onClose={() => setTopOpen(false)}
+                  onJumpLive={scrollBottom}
+                  onJumpDecision={scrollToDecision}
+                />
+              </Show>
               <div class="scroll" ref={(el) => { sizes.disconnect(); scroller = el; sizes.observe(el) }} onScroll={(e) => { follow = atEnd(e.currentTarget); setAway(!follow) }}
                 onClick={(e) => { if ((e.target as Element).closest('summary, .more')) follow = false }}>
                 <div ref={(el) => sizes.observe(el)}><Loading on={c.currentId()} fallback={<div class="empty slow">{tr`加载中`}</div>}><Body order={order()} onFocusInput={focusComposer} /></Loading></div>

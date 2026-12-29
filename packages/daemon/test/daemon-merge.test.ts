@@ -110,13 +110,69 @@ test('allows merging an idle source into an actively running primary without bre
   expect(store.getWorkOrder(src.id)!.status).toBe('dropped');
 });
 
+test('takes ideas along and only quotes finished orders', async () => {
+  using store = new TestStore();
+  const open = store.seed('wo_open', 'needs_human', { appId: 'app-a', title: '翻页后筛选没了', primaryThreadId: 'fb_o', threadIds: ['fb_o'] });
+  const idea = store.seed('wo_idea', 'collected', { appId: 'app-a', kind: 'requirement', title: '回访记录导出表格', primaryThreadId: 'fb_i', threadIds: ['fb_i'] });
+  const done = store.seed('wo_done', 'shipped', { appId: 'app-a', title: '回访记录按日期查', resolutionKind: 'deployed', primaryThreadId: 'fb_d', threadIds: ['fb_d'] });
+  store.discussions.add({ workOrderId: idea.id, question: '能导出哪些列？', answer: '页面上的列都能导出。' });
+  const before = store.getWorkOrder(done.id);
+  const cloud: Array<{ threadId: string; kind?: string; status?: string }> = [];
+  using api = controlApi(store, {
+    updateCloudFeedbackStatus: async (threadId, { kind, status }) => { cloud.push({ threadId, kind, status }); return true; },
+  });
+
+  const res = await api.post(`work-orders/${open.id}/merge`, { sourceIds: [done.id, idea.id], body: '这几条一起改' });
+  expect(res).toMatchObject({ status: 200, data: { mergedIds: [idea.id], relatedIds: [done.id] } });
+  expect(store.getWorkOrder(done.id)).toEqual(before);
+  expect(store.getWorkOrder(idea.id)!.status).toBe('dropped');
+  // The reporter of the finished order already has an answer, so that thread stays where it is.
+  expect(store.getWorkOrder(open.id)!.threadIds).toEqual(['fb_o', 'fb_i']);
+  const notes = store.operatorNotes.pending(open.id).map(note => note.body);
+  expect(notes).toContain('这几条一起改');
+  for (const text of ['回访记录导出表格', '能导出哪些列？', '页面上的列都能导出。', '回访记录按日期查']) expect(notes.join('\n')).toContain(text);
+  expect(cloud).toEqual([{ threadId: 'fb_i', kind: 'feedback', status: undefined }]);
+});
+
+test('starts a merged selection after the restart when the daemon drains', async () => {
+  using store = new TestStore();
+  const open = store.seed('wo_open', 'needs_human', { appId: 'app-a' });
+  const other = store.seed('wo_other', 'needs_human', { appId: 'app-a' });
+  using api = controlApi(store, { getRuntimeState: () => ({ sseConnected: true, startedAtMs: Date.now(), lastEventAt: null, draining: true }) });
+  expect(await api.post(`work-orders/${open.id}/merge`, { sourceIds: [other.id], dispatch: true }))
+    .toMatchObject({ status: 200, data: { dispatched: false, startsAfterRestart: true } });
+  expect((await api.get('inbox')).data.items).toContainEqual(expect.objectContaining({ workOrderId: open.id, startsAfterRestart: true }));
+});
+
+test('keeps a merged selection as one idea without starting it', async () => {
+  using store = new TestStore();
+  const open = store.seed('wo_open', 'needs_human', { appId: 'app-a', primaryThreadId: 'fb_o', threadIds: ['fb_o'] });
+  const other = store.seed('wo_other', 'needs_human', { appId: 'app-a', primaryThreadId: 'fb_2', threadIds: ['fb_2'] });
+  const busy = store.seed('wo_busy', 'in_progress', { appId: 'app-a', primaryThreadId: 'fb_b', threadIds: ['fb_b'] });
+  const kinds: Array<[string, string | undefined]> = [];
+  using api = controlApi(store, {
+    isWorkerActive: id => id === busy.id,
+    updateCloudFeedbackStatus: async (threadId, { kind }) => { kinds.push([threadId, kind]); return true; },
+    onRunAcpWorker: async () => { throw new Error('An idea must not start'); },
+  });
+
+  expect(await api.post(`work-orders/${open.id}/merge`, { sourceIds: [other.id], later: true, dispatch: true }))
+    .toMatchObject({ status: 400, data: { code: 'invalid_dispatch' } });
+  expect(await api.post(`work-orders/${busy.id}/merge`, { sourceIds: [other.id], later: true }))
+    .toMatchObject({ status: 409, data: { code: 'worker_active' } });
+  expect(store.getWorkOrder(other.id)!.status).toBe('needs_human');
+
+  expect(await api.post(`work-orders/${open.id}/merge`, { sourceIds: [other.id], later: true }))
+    .toMatchObject({ status: 200, data: { dispatched: false, workOrder: { status: 'collected', kind: 'requirement' } } });
+  expect(kinds.sort()).toEqual([['fb_2', 'requirement'], ['fb_o', 'requirement']]);
+});
+
 test('rejects invalid merge combinations cleanly without mutating store', async () => {
   using store = new TestStore();
   const a1 = store.seed('wo_a1', 'needs_human', { appId: 'app-a' });
   const a2 = store.seed('wo_a2', 'needs_human', { appId: 'app-a' });
   const otherApp = store.seed('wo_b1', 'needs_human', { appId: 'app-b' });
   const done = store.seed('wo_done', 'shipped', { appId: 'app-a', resolutionKind: 'deployed' });
-  const req = store.seed('wo_req', 'collected', { appId: 'app-a', kind: 'requirement' });
   const child = store.seed('wo_child', 'needs_human', { appId: 'app-a', parentId: 'wo_parent' });
   const manual = store.seed('wo_hand', 'in_progress', { appId: 'app-a', manualControl: true });
   const active = store.seed('wo_busy', 'in_progress', { appId: 'app-a' });
@@ -128,12 +184,8 @@ test('rejects invalid merge combinations cleanly without mutating store', async 
     .toMatchObject({ status: 400, data: { code: 'merge_invalid_sources' } });
   expect(await api.post(`work-orders/${a1.id}/merge`, { sourceIds: [otherApp.id] }))
     .toMatchObject({ status: 409, data: { code: 'merge_different_apps' } });
-  expect(await api.post(`work-orders/${a1.id}/merge`, { sourceIds: [done.id] }))
-    .toMatchObject({ status: 409, data: { code: 'merge_terminal_order' } });
   expect(await api.post(`work-orders/${done.id}/merge`, { sourceIds: [a1.id] }))
     .toMatchObject({ status: 409, data: { code: 'merge_terminal_order' } });
-  expect(await api.post(`work-orders/${a1.id}/merge`, { sourceIds: [req.id] }))
-    .toMatchObject({ status: 409, data: { code: 'merge_requirement_order' } });
   expect(await api.post(`work-orders/${a1.id}/merge`, { sourceIds: [child.id] }))
     .toMatchObject({ status: 409, data: { code: 'merge_split_order' } });
   expect(await api.post(`work-orders/${a1.id}/merge`, { sourceIds: [manual.id] }))

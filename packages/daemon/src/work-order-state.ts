@@ -173,7 +173,7 @@ export function awaitsRestart(store: DaemonStoreApi, wo: WorkOrderRecord): boole
   if (wo.activeRunId || wo.manualControl) return false;
   for (const { kind, summary, fromStatus, toStatus } of store.listWorkOrderEvents(wo.id).toReversed()) {
     if (kind === 'resume_requested' && summary === 'note') return true;
-    if (kind === 'run_started' || (fromStatus !== toStatus && ['shipped', 'dropped', 'deferred'].includes(toStatus!))) return false;
+    if (kind === 'run_started' || (fromStatus !== toStatus && ['shipped', 'dropped', 'deferred', 'collected'].includes(toStatus!))) return false;
   }
   return false;
 }

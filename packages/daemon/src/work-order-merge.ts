@@ -13,10 +13,8 @@ export function mergeCandidateBlocker(
   role: MergeRole,
 ): Blocker<string> | null {
   if (isTerminalWorkOrderStatus(wo.status)) {
-    return { code: 'merge_terminal_order', message: '已结束的工单不能合并。' };
-  }
-  if (wo.kind === 'requirement' || wo.status === 'collected') {
-    return { code: 'merge_requirement_order', message: '需求池条目不支持合并工单。' };
+    // A finished source is only quoted, so its state does not matter.
+    return role === 'source' ? null : { code: 'merge_terminal_order', message: '已结束的工单不能作为主工单。' };
   }
   if (isSplitParent(ctx.store, wo) || Boolean(wo.parentId)) {
     return { code: 'merge_split_order', message: '已拆分或子工单不支持合并。' };
@@ -36,11 +34,15 @@ export function mergeCandidateBlocker(
 export interface MergeWorkOrdersInput {
   readonly primaryId: string;
   readonly sourceIds: readonly string[];
+  /** What the owner wants done with the selection. */
+  readonly body?: string;
 }
 
 export interface MergeWorkOrdersResult {
   readonly primary: WorkOrderRecord;
   readonly mergedSources: readonly WorkOrderRecord[];
+  /** Finished orders that the primary only quotes. */
+  readonly relatedIds: readonly string[];
   readonly linkedThreadIds: readonly string[];
 }
 
@@ -98,12 +100,14 @@ export function mergeWorkOrders(
     const threadLastMessages = new Map<string, string>();
     const summaryAdditions: string[] = [];
     const acceptanceAdditions: string[] = [];
-    const noteLines: string[] = ['已合并以下工单到本工单统一处理：'];
+    const finished = sources.filter(src => isTerminalWorkOrderStatus(src.status));
+    const open = sources.filter(src => !finished.includes(src));
+    const noteLines: string[] = open.length ? ['已合并以下工单到本工单统一处理：'] : [];
     const copiedFiles: string[] = [];
     const mergedSources: WorkOrderRecord[] = [];
     const closureNote = `已合并至工单 ${primary.id}「${primary.title}」`;
 
-    for (const src of sources) {
+    for (const src of open) {
       const srcThreads = collectWorkOrderThreadIds(src);
       for (const tid of srcThreads) {
         if (!existingThreads.has(tid)) {
@@ -129,6 +133,10 @@ export function mergeWorkOrders(
       for (const note of pendingNotes) {
         itemParts.push(`  补充说明：${note.body.trim().slice(0, 300)}`);
         if (note.files?.length) copiedFiles.push(...note.files);
+      }
+      for (const { question, answer, files } of store.discussions.recent(src.id, 2)) {
+        itemParts.push(`  问过 AI：${question.trim().slice(0, 300)}\n  AI 回答：${answer.trim().slice(0, 700)}`);
+        if (files?.length) copiedFiles.push(...files);
       }
       noteLines.push(itemParts.join('\n'));
 
@@ -161,18 +169,22 @@ export function mergeWorkOrders(
       store.recordThreadMessage(updatedPrimary.id, tid, msgId);
     }
 
-    const mergedNoteBody = noteLines.join('\n').slice(0, 3900);
+    if (finished.length) {
+      noteLines.push('相关的已结束工单，结果保持不变，只作参考（用 order_get 查看详情）：', ...finished.map(src => `- ${src.title}（${src.id}）`));
+    }
     store.operatorNotes.add(
       updatedPrimary.id,
-      mergedNoteBody,
+      noteLines.join('\n'),
       undefined,
       undefined,
       copiedFiles.length ? [...new Set(copiedFiles)] : undefined,
     );
+    if (input.body) store.operatorNotes.add(updatedPrimary.id, input.body);
 
     return {
       primary: store.getWorkOrder(updatedPrimary.id) ?? updatedPrimary,
       mergedSources,
+      relatedIds: finished.map(src => src.id),
       linkedThreadIds: newlyLinked,
     };
   });

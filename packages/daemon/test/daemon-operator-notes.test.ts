@@ -133,6 +133,9 @@ test('an answer given while the daemon drains starts the order once afterwards, 
   store.operatorNotes.add('old_note', '之前没读到的说明');
   for (const id of ['follow_up', 'closed']) await api.post(`work-orders/${id}/notes`, { body: '还有一处要改' });
   expect((await api.post('work-orders/closed/status', { status: 'dropped' })).data).toMatchObject({ workOrder: { status: 'dropped' } });
+  store.seed('shelved', 'needs_human');
+  await api.post('work-orders/shelved/notes', { body: '先不做了' });
+  expect((await api.post('work-orders/shelved/kind', { kind: 'requirement' })).data).toMatchObject({ workOrder: { status: 'collected' } });
   expect((await api.post('work-orders/answered/notes', { body: '按推荐处理' })).data).toMatchObject({ dispatched: false, startsAfterRestart: true });
   store.operatorNotes.add('silent', '先记一笔');
   // The owner resumed this fault together with others. Recovery has to check the deployment before anything runs.

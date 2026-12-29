@@ -73,6 +73,26 @@ export function registerWorkOrderActions(
     }
   };
 
+  const changeKind = (wo: WorkOrderRecord, kind: 'feedback' | 'requirement', status: WorkOrderStatus) => changeAndSync(
+    () => transitionWorkOrder(store, {
+      id: wo.id, appId: wo.appId, title: wo.title, kind, status, workerError: null, deferReason: null,
+      track: kind === 'requirement' ? 'C' : wo.track === 'C' ? 'B' : wo.track,
+    }, { expectedEpoch: wo.executionEpoch, reopen: isTerminalWorkOrderStatus(wo.status) }),
+    kind === 'requirement' ? { kind, status: 'open' } : { kind },
+  );
+
+  /** Why a saved note cannot start work now. `startAnsweredOrders` picks it up after a restart. */
+  const holdNote = (wo: WorkOrderRecord) => {
+    const waiting = blocker(wo, 'run');
+    if (!waiting) return null;
+    const startsAfterRestart = waiting.code === 'daemon_draining';
+    if (startsAfterRestart) store.recordWorkOrderEvent({
+      workOrderId: wo.id, kind: 'resume_requested', fromStatus: wo.status, toStatus: wo.status,
+      model: null, accountSlot: null, costCny: null, acpSessionId: null, summary: 'note', error: null,
+    });
+    return { startsAfterRestart, message: '已记下，暂未派发：' + waiting.message };
+  };
+
   app.post('/api/work-orders/:id/triage', async c => {
     const { wo, body } = await request(c);
     const model = optString(body.model, 'model'), force = optBool(body.force, 'force');
@@ -158,14 +178,8 @@ export function registerWorkOrderActions(
     }
     if (wo.manualControl || dispatch === false) return c.json(queued);
     // The note is already saved. An error here would invite a duplicate.
-    const waiting = blocker(wo, 'run');
-    // `startAnsweredOrders` picks it up after the restart.
-    const startsAfterRestart = waiting?.code === 'daemon_draining';
-    if (startsAfterRestart) store.recordWorkOrderEvent({
-      workOrderId: wo.id, kind: 'resume_requested', fromStatus: wo.status, toStatus: wo.status,
-      model: null, accountSlot: null, costCny: null, acpSessionId: null, summary: 'note', error: null,
-    });
-    if (waiting) return c.json({ ...queued, startsAfterRestart, message: '已记下，暂未派发：' + waiting.message });
+    const waiting = holdNote(wo);
+    if (waiting) return c.json({ ...queued, ...waiting });
     const { started, workOrder } = await deps.onRunAcpWorker(wo.id);
     return c.json({ ok: true, note, running: !started, dispatched: started, delivery: started ? 'dispatched' : 'queued', workOrder });
   });
@@ -329,12 +343,7 @@ export function registerWorkOrderActions(
     const start = !requirement && dispatch;
     assertAllowed(wo, requirement ? 'to_requirement' : start ? 'develop' : 'to_feedback');
     const keepStatus = !start && !isTerminalWorkOrderStatus(wo.status) && isSplitParent(store, wo);
-    let workOrder = await changeAndSync(() => transitionWorkOrder(store, {
-      id: wo.id, appId: wo.appId, title: wo.title, kind, workerError: null, deferReason: null,
-      status: requirement ? 'collected' : start ? 'queued' : keepStatus ? wo.status : 'needs_human',
-      track: requirement ? 'C' : wo.track === 'C' ? 'B' : wo.track,
-    }, { expectedEpoch: wo.executionEpoch, reopen: isTerminalWorkOrderStatus(wo.status) }),
-    requirement ? { kind, status: 'open' } : { kind });
+    let workOrder = await changeKind(wo, kind, requirement ? 'collected' : start ? 'queued' : keepStatus ? wo.status : 'needs_human');
     let dispatched = false;
     if (requirement && workOrder.kind === 'requirement') {
       const alreadyDigested = wo.kind === 'requirement' && Boolean(wo.triageSummary?.trim());
@@ -422,9 +431,12 @@ export function registerWorkOrderActions(
   app.post('/api/work-orders/:id/merge', async c => {
     const { wo, body } = await request(c, false);
     const sourceIds = optStringList(body.sourceIds, 'sourceIds') ?? [];
-    const dispatch = optBool(body.dispatch, 'dispatch') ?? false;
+    const dispatch = optBool(body.dispatch, 'dispatch') ?? false, later = optBool(body.later, 'later') ?? false;
+    const note = body.body === undefined ? undefined : requiredBody(body.body, 'invalid_note_body', MAX_OPERATOR_NOTE_LEN);
+    if (later && dispatch) throw new HttpApiError(400, 'invalid_dispatch', '先记成想法时不能同时开工。');
+    if (later) assertAllowed(wo, 'to_requirement');
     const ctx = actionContext();
-    const result = mergeWorkOrders(ctx, { primaryId: wo.id, sourceIds });
+    const result = mergeWorkOrders(ctx, { primaryId: wo.id, sourceIds, body: note });
     for (const closed of result.mergedSources) {
       if (!deps.onWorkOrderClosed) continue;
       try {
@@ -435,10 +447,23 @@ export function registerWorkOrderActions(
     }
     let primary = result.primary;
     let dispatched = false;
-    if (dispatch && !primary.activeRunId && !ctx.workerActive(primary.id) && !blocker(primary, 'run')) {
-      const run = await deps.onRunAcpWorker(primary.id);
-      dispatched = run.started;
-      primary = run.workOrder;
+    let waiting: ReturnType<typeof holdNote> = null;
+    if (later) primary = await changeKind(primary, 'requirement', 'collected');
+    else {
+      // The inbox shows each report as an idea or as work, so the merged ones follow the primary.
+      const moved = result.mergedSources.filter(source => source.kind !== primary.kind).flatMap(collectWorkOrderThreadIds);
+      if (moved.length) await enqueueCloudSync({
+        store, inbox: patchInbox, workOrderId: primary.id, threadIds: moved, action: 'update_status',
+        payload: { kind: primary.kind }, flushNow: Boolean(patchInbox), logger: deps.logger,
+      });
+    }
+    if (dispatch && !primary.activeRunId && !ctx.workerActive(primary.id)) {
+      waiting = holdNote(primary);
+      if (!waiting) {
+        const run = await deps.onRunAcpWorker(primary.id);
+        dispatched = run.started;
+        primary = run.workOrder;
+      }
     }
     if (result.linkedThreadIds.length && (primary.status === 'in_progress' || primary.status === 'queued')) {
       await enqueueCloudSync({
@@ -452,6 +477,8 @@ export function registerWorkOrderActions(
         logger: deps.logger,
       });
     }
-    return c.json({ ok: true, workOrder: primary, mergedIds: result.mergedSources.map(s => s.id), dispatched });
+    return c.json({
+      ok: true, workOrder: primary, mergedIds: result.mergedSources.map(s => s.id), relatedIds: result.relatedIds, dispatched, ...waiting,
+    });
   });
 }

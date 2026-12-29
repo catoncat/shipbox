@@ -13,6 +13,7 @@ import type { DaemonLogger, WorkOrderRecord } from './types';
 import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
 import { createSidecarSpec, getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
 import { prepareWorkerPromptContext } from './worker-prompt';
+import { parseWorkerProtocol } from './worker-protocol';
 import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
 import {
   workerResult, WorkOrderCancelledError, WorkOrderHandedOffError, type AcpWorkerRunResult,
@@ -216,6 +217,24 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       check();
       for (const note of pending) store.operatorNotes.markDelivered(note.id, 'live');
       modelText = followup.text;
+    }
+    const protocolCheck = parseWorkerProtocol(modelText);
+    if (protocolCheck.kind === 'invalid' && session.sid && session.canResume && (runner === 'agy-acp' || runner === 'claude' || runner === 'pi')) {
+      progress.update({ lastActivity: '正在修正结果格式' });
+      try {
+        const repaired = await session.prompt({
+          ...timeouts,
+          blocks: [{
+            type: 'text',
+            text: `Your final \`\`\`shipbox-worker JSON block failed validation (${protocolCheck.reason}). Do not redo your work; reply with only a valid \`\`\`shipbox-worker JSON block that fixes this error.`,
+          }],
+          phase: 'repair',
+        });
+        check();
+        if (parseWorkerProtocol(repaired.text).kind === 'valid') modelText = repaired.text;
+      } catch (err) {
+        logger.warn('In-session worker protocol repair failed', { workOrderId: id, error: String(err) });
+      }
     }
     if (runner === 'amp-orb') await pullAmpOrbBranch(worktreePath, branchName, guardedExec, logger);
     releaseSlot?.();

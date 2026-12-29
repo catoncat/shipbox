@@ -82,10 +82,13 @@ const planOf = (i: InboxItem) => i.splitPlan && !i.splitPlan.appliedKey ? i.spli
 /** note 是 AI 或系统留下的原文，只在详情里显示。 */
 interface Standing { state: State; label: string; now?: string; gate?: Gate; note?: string }
 /** 先看有没有人或 Agent 在处理，再看为什么停。 */
-function standing(i: InboxItem, fault: Fault | undefined): Standing {
+function standing(i: InboxItem, fault: Fault | undefined, draining = false): Standing {
   const live = i.liveProgress;
   const judged = unjudged(i.triageReason) ? '' : original(i.triageReason);
   const held = (gate: Gate, note = judged): Standing => ({ state: 'held', label: gates[gate].label, now: gate === 'owner' ? '' : gates[gate].note, gate, note });
+  if (draining && i.pendingNotes > 0 && !i.manualControl && !live && !['in_progress', 'verifying', 'queued', 'coordinating'].includes(i.status)) {
+    return { state: 'queue', label: tr`排队中`, now: tr`等待 Shipbox 重启后开始` };
+  }
   if (i.status === 'shipped') {
     const summary = resultOf(i.workerSummary);
     const cloudNote = original(i.cloudResolutionNote?.replace(/^已上线[:：]\s*/, ''));
@@ -109,7 +112,10 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   if (i.status === 'triaging') return { state: 'run', label: tr`分诊中` };
   if (i.status === 'in_progress' || i.status === 'verifying') return { state: 'run', label: tr`开发中` };
   if (i.status === 'queued') return { state: 'queue', label: tr`排队中`, now: live?.queueReason === 'project_limit' ? tr`项目并行数已满` : '' };
-  if (i.status === 'needs_info') return { state: 'reply', label: tr`待补充`, now: text(i.pendingQuestion?.body) || (i.nextStep?.kind === 'question' ? original(i.nextStep.issue) : ''), note: i.pendingQuestion || i.nextStep?.kind === 'question' ? '' : original(i.nextStep?.issue ?? i.cloudProgressNote) };
+  if (i.status === 'needs_info') {
+    const questionBody = original(i.pendingQuestion?.body) || (i.nextStep?.kind === 'question' ? original(i.nextStep.issue) : '');
+    return { state: 'reply', label: tr`待补充`, now: text(questionBody), note: questionBody || original(i.nextStep?.issue ?? i.cloudProgressNote) };
+  }
   if (i.status === 'deferred') return { state: 'later', label: tr`已搁置`, now: text(i.deferReason) };
   if (fault) return { state: fault.state === 'stopped' ? 'stuck' : 'heal', label: causes[i.issue?.code ?? 'failed'][1], now: fault.text };
   if (i.nextStep?.kind === 'retry') return { state: 'heal', label: tr`待重试`, now: recovering.waiting, note: original(i.nextStep.issue) };
@@ -129,8 +135,8 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
 
 const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.recovery?.state, i.recovery?.action].join('|');
 
-export function toOrder(i: InboxItem, fault?: Fault): Order {
-  const { state, label, now = '', gate, note } = standing(i, fault);
+export function toOrder(i: InboxItem, fault?: Fault, draining = false): Order {
+  const { state, label, now = '', gate, note } = standing(i, fault, draining);
   const live = !!i.liveProgress && i.liveProgress.phase !== 'queued';
   const source = sourceOf(i);
   const title = source === '报错' ? formatErrorTitle(i.title) : i.title;
@@ -138,9 +144,10 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   const reportedAt = ms(i.metrics?.reportedAt) || ms(i.createdAt) || updatedAt;
   const workSec = i.metrics?.firstDispatchedAt && i.metrics.activeWorkSec != null ? i.metrics.activeWorkSec : undefined;
   const leadSec = i.metrics?.totalLeadSec ?? undefined;
+  const quickReplies = i.pendingQuestion?.quickReplies?.length ? [...i.pendingQuestion.quickReplies] : undefined;
   return {
     id: i.workOrderId, title, ...(title !== i.title ? { rawTitle: i.title } : {}), app: i.appId, source, person: i.author ?? i.contributors[0], stage: stageAt[i.stage], verified: i.verified,
-    state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, advised: gate === 'owner' && i.nextStep?.kind === 'owner', note: note || undefined,
+    state, label, resolution: i.resolutionKind ?? null, commit: i.resolvedCommit ?? undefined, now, gate, advised: gate === 'owner' && i.nextStep?.kind === 'owner', note: note || undefined, quickReplies,
     at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt, reportedAt, workSec, leadSec,
     round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', terminal: i.terminal ?? undefined, ended: i.takeover === 'closed', can: [...i.availableActions], stamp: stampOf(i),

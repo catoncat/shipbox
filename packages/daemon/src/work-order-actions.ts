@@ -165,9 +165,19 @@ export async function startAnsweredOrders(
   const started: string[] = [];
   for (const id of store.operatorNotes.waiting().keys()) {
     const wo = store.getWorkOrder(id);
-    const latest = store.listWorkOrderEvents(id).at(-1);
+    if (!wo || wo.activeRunId || wo.manualControl) continue;
+    const events = store.listWorkOrderEvents(id);
+    let requested = false;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i]!;
+      if (ev.kind === 'run_started') break;
+      if (ev.kind === 'resume_requested' && ev.summary === 'note') {
+        requested = true;
+        break;
+      }
+    }
     // Recovery serves the requests without a note. It checks the last deployment first.
-    if (!wo || wo.activeRunId || wo.manualControl || latest?.kind !== 'resume_requested' || latest.summary !== 'note') continue;
+    if (!requested) continue;
     try {
       if ((await triggerWorkOrderAcpWorker({ ...opts, workOrderId: id, background: true })).started) started.push(id);
     } catch (error) {

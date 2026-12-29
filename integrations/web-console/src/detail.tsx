@@ -36,9 +36,10 @@ const Note = (props: { order: Order }) => (
 )
 
 /** 没有异常但需要处理的工单，主要操作是什么。 */
-function primaryActionOf(order: Order): WorkOrderAction | undefined {
+export function primaryActionOf(order: Order): WorkOrderAction | undefined {
   const asks = order.gate === 'owner'
   const name = ({
+    queue: (['split', 'run'] as const).find((n) => order.can.includes(n)),
     held: (order.advised ? ['note'] as const : asks ? ['split', 'run'] as const : ['ship', 'run', order.gate === 'merge' ? 'close' : 'triage'] as const).find((n) => order.can.includes(n)),
     later: 'run' as const,
     hand: 'handback' as const,
@@ -155,7 +156,7 @@ function Children(props: { kids: Child[]; parallel: boolean }) {
                 onKeyDown={(e) => onRowKeyDown(e, () => c.open(kid().id))}
               >
                 <i class="no"><Show when={kid().state === 'done'} fallback={kid().seq}><Icon name="check" size={12} /></Show></i>
-                <span><strong data-selectable-text>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
+                <span><strong>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
                 <em>{c.orders().find((o) => o.id === kid().id)?.label ?? kid().label}</em>
               </div>
             </li>
@@ -234,7 +235,7 @@ function MobileStatusBar(props: { order: Order; detail?: Detail; open: boolean; 
         aria-label={props.open ? tr`收起状态和进度` : tr`展开状态和进度`}
         onClick={props.onToggle}
       >
-        <Show when={props.order.live} fallback={<i class={['dot', toneOf(props.order)]} />}><i class="spin" /></Show>
+        <Show when={props.order.live || props.order.state === 'run'} fallback={<i class={['dot', toneOf(props.order)]} />}><i class="spin" /></Show>
         <strong>{fault()?.title ?? props.order.label}</strong>
         <Show when={meta()}>{(m) => <small>{m()}</small>}</Show>
         <Icon name="down" size={14} />
@@ -401,6 +402,9 @@ export function DetailPane() {
                   <Loading><Show when={loaded(order().id)} fallback={<p class="menu-note">{tr`加载中`}</p>}>{(d) => <Facts order={order()} detail={d()} />}</Show></Loading>
                 </Menu>
                 <Menu label={tr`更多操作`} class="round" trigger={<Icon name="more" size={20} />}>
+                  <Show when={order().advised && order().can.includes('note')}>
+                    <button type="button" class="item" data-close onClick={() => c.run(order().id, 'note', accept)}><Icon name="check" size={17} /><span>{accept}</span></button>
+                  </Show>
                   <button type="button" class="item" data-close onClick={() => void copyLocator(order())}><Icon name="copy" size={17} /><span>{tr`复制给本地 Agent`}</span></button>
                   <For each={menuFor(order())}>
                     {(name) => <>

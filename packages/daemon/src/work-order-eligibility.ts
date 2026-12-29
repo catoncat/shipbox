@@ -115,6 +115,7 @@ const isRequirement = (wo: WorkOrderRecord) => wo.kind === 'requirement' || wo.s
 // Repeating one of these stays harmless, so handlers accept a retry. Clients need not offer it.
 function notApplicable(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrderAction): boolean {
   switch (action) {
+    case 'triage': return !resolvePrimaryThreadId(wo);
     case 'run': return Boolean(wo.activeRunId) || ctx.workerActive(wo.id);
     case 'cancel': return wo.manualControl || !ctx.workerActive(wo.id);
     case 'close':

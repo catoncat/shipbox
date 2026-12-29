@@ -249,29 +249,21 @@ export function faultContextMenu(c: ConsoleStore, fault: Fault, onToggleFilter: 
 }
 
 export function leadContextMenu(c: ConsoleStore, lead: Lead): ContextMenuSpec {
-  const items: ContextAction[] = []
-  if (lead.kind === '线索') {
-    items.push({
+  const items: ContextAction[] = [
+    {
       id: 'confirm',
       label: tr`创建工单`,
       icon: 'plus',
       run: () => { void c.review(lead, 'confirm') },
-    })
-  } else {
-    items.push({
-      id: 'dismiss',
-      label: tr`标为已处理`,
-      icon: 'check',
-      run: () => { void c.review(lead, 'dismiss') },
-    })
-  }
-  items.push({
-    id: 'copy-title',
-    label: tr`复制标题`,
-    icon: 'copy',
-    apart: true,
-    run: () => { void copyWithNotice(c, lead.title, tr`已复制标题`) },
-  })
+    },
+    {
+      id: 'copy-title',
+      label: tr`复制标题`,
+      icon: 'copy',
+      apart: true,
+      run: () => { void copyWithNotice(c, lead.title, tr`已复制标题`) },
+    },
+  ]
   if (lead.rawTitle) {
     const raw = lead.rawTitle
     items.push({
@@ -281,16 +273,14 @@ export function leadContextMenu(c: ConsoleStore, lead: Lead): ContextMenuSpec {
       run: () => { void copyWithNotice(c, raw, tr`已复制报错原文`) },
     })
   }
-  if (lead.kind === '线索') {
-    items.push({
-      id: 'drop',
-      label: tr`关闭`,
-      icon: 'ban',
-      danger: true,
-      apart: true,
-      run: () => { void c.review(lead, 'dismiss') },
-    })
-  }
+  items.push({
+    id: 'drop',
+    label: tr`关闭`,
+    icon: 'ban',
+    danger: true,
+    apart: true,
+    run: () => { void c.review(lead, 'dismiss') },
+  })
   return {
     title: lead.title,
     meta: [tr(lead.kind), lead.app].filter(Boolean).join(' · '),

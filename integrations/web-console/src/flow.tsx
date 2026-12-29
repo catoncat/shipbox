@@ -222,7 +222,7 @@ function Row(props: { field: Field; rules: Rules }) {
   )
 }
 
-/** 待核实的线索和报错。线索确认后创建工单；报错标为已处理后，再次出现会重新显示。 */
+/** 待核实的线索和报错。可手动创建工单，或关闭不再处理（报错再次出现后会重新显示）。 */
 function Leads() {
   const c = useConsole()
   return (
@@ -233,13 +233,13 @@ function Leads() {
             <span class="lead-main">
               <span class="src" title={tr(l().kind)}><Icon name={sourceIcon[l().kind]} size={15} /></span>
               <span>
-                <strong data-selectable-text>{l().title}</strong>
-                <Show when={l().rawTitle}>{(raw) => <code class="lead-raw" data-selectable-text>{raw()}</code>}</Show>
+                <strong>{l().title}</strong>
+                <Show when={l().rawTitle}>{(raw) => <code class="lead-raw">{raw()}</code>}</Show>
                 <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small>
               </span>
             </span>
-            <Show when={l().kind === '线索'}><button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button></Show>
-            <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{l().kind === '线索' ? tr`关闭` : tr`标为已处理`}</button>
+            <button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button>
+            <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{tr`关闭`}</button>
           </div>
         )}
       </For></div>

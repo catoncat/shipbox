@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { ErrorGroupDetail } from '@shipbox/core';
 import type { WorkOrderActionInfo } from '../src/client';
 import { isTerminalWorkOrderStatus, WORK_ORDER_STATUSES, type DaemonLocalConfig, type WorkOrderRecord } from '../src/types';
 import { parseSplitProposal } from '../src/work-order-split';
@@ -110,4 +111,36 @@ test('lists reject filters they do not know instead of returning every order', a
     expect(await api.get(route)).toMatchObject({ status: 400, data: { code: 'invalid_bucket' } });
   }
   expect(await api.get('work-orders?status=done')).toMatchObject({ status: 400, data: { code: 'invalid_status' } });
+});
+
+test('error orders omit feedback triage and error families can be promoted idempotently', async () => {
+  using store = new TestStore();
+  const group: ErrorGroupDetail = {
+    fingerprint: 'fp-1', appId: 'app', source: 'backend', kind: 'http_5xx', status: 'open',
+    errorName: 'HTTP 500', route: '/api/orders', messageTemplate: 'POST /api/orders failed with HTTP 500',
+    topFrame: null, countTotal: 2, count15m: 2, uniqueSessions15m: 1, workOrderId: null, linkedThreadIds: [],
+    firstSeenAt: '2026-12-28T00:00:00Z', lastSeenAt: '2026-12-28T01:00:00Z',
+    firstRelease: 'v1', lastRelease: 'v1', resolvedInRelease: null, samples: [],
+  };
+  using api = controlApi(store, {
+    errorInbox: {
+      listErrors: async () => [group],
+      getError: async fp => fp === group.fingerprint ? group : null,
+      resolveError: async () => {},
+    },
+  });
+  const first = await api.post('errors/fp-1/promote', {});
+  expect(first.status).toBe(200);
+  expect(first.data).toMatchObject({ ok: true, existing: false });
+  const id = String(first.data.workOrderId);
+  expect(id.startsWith('wo_err_')).toBe(true);
+
+  const second = await api.post('errors/fp-1/promote', {});
+  expect(second.status).toBe(200);
+  expect(second.data).toMatchObject({ ok: true, workOrderId: id, existing: true });
+
+  const detail = await api.get(`work-orders/${id}`);
+  const actions = detail.data.actions as WorkOrderActionInfo[];
+  expect(actions.find(a => a.action === 'run')?.blocked).toBeNull();
+  expect(actions.find(a => a.action === 'triage')?.blocked?.code).toBe('not_applicable');
 });

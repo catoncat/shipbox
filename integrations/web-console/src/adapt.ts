@@ -117,7 +117,12 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   if (i.status === 'ready_review') return { ...held('merge', ''), ...(i.availableActions.includes('ship') ? {} : { label: tr`待审核`, now: '' }), note: resultOf(i.workerSummary) };
   const next = i.recovery;
   if (next?.state === 'checking') return { state: 'run', label: tr`核实中` };
-  if (next?.action === 'check') return { state: 'queue', label: tr`等待核实` };
+  if (next?.action === 'check') {
+    const retryWhy = next.cause !== 'unchecked' && next.cause in causes
+      ? tr`${causes[next.cause as keyof typeof causes][1]}，将重试核实`
+      : '';
+    return { state: 'queue', label: tr`等待核实`, now: retryWhy };
+  }
   if (next?.action === 'start') return { state: 'queue', label: tr`排队中`, now: tr`核实通过` };
   if (next?.action === 'split') return { state: 'queue', label: tr`等待拆分` };
   if (planOf(i).length) return { state: 'held', label: tr`待拆分`, now: tr`确认后创建子工单`, gate: 'owner' };

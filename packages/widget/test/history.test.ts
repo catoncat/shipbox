@@ -102,6 +102,37 @@ test('a question or result keeps its card until it is opened, closed or listed',
   expect(handle.getState().unreadCount).toBe(1);
 });
 
+test('marking all as read clears the badge, and a failure keeps what is still unread', async () => {
+  using fx = browser();
+  const threads = Array.from({ length: 6 }, (_, i) => row('fb_' + i, { status: 'resolved', unread: true, messageCount: 2 }));
+  fx.state.threads = [...threads, row('fb_read')];
+  const handle = await fx.mount();
+  await handle.open('history');
+  await flush();
+  const fetch = fx.window.fetch;
+  let broken = true;
+  using _inbox = override(fx.window, 'fetch', async (input: string, init?: RequestInit) => {
+    const id = new URL(input).pathname.split('/')[4];
+    if (id === 'fb_5' && broken) return Response.json({ ok: false, error: 'down' }, { status: 503 });
+    const res = await fetch(input, init);
+    if (id) fx.state.threads = fx.state.threads.map(t => t.id === id ? { ...t, unread: false } : t);
+    return res;
+  });
+  async function markAll() {
+    fx.get('.sb-unread-bar button').click();
+    for (let i = 0; i < 8; i++) await flush();
+  }
+  await markAll();
+  expect(handle.getState().unreadCount).toBe(1);
+  expect(fx.get('.sb-hist-row.unread-row').textContent).toContain('fb_5');
+  broken = false;
+  await markAll();
+  expect(handle.getState().unreadCount).toBe(0);
+  expect(fx.shadow().querySelector('.sb-unread-bar button')).toBeNull();
+  expect(fx.active('history')).toBe(true);
+  expect(fx.requests('/v1/me/feedback/fb_read')).toHaveLength(0);
+});
+
 test('built-in thread text follows the widget language and leaves written text alone', async () => {
   using fx = browser();
   const working = row('fb_working', {

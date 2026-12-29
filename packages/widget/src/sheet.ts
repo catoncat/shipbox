@@ -535,6 +535,7 @@ export class FeedbackSheetController {
         },
         onRetry: () => void (hist.scope === 'team' ? this.cb.history.refreshTeam(true) : this.cb.history.refresh(true)),
         onResetFilter: () => this.cb.history.resetFilters(),
+        onMarkAllRead: () => void this.cb.history.markAllRead(),
         i18n: this.i18n,
         markAdminsOnly: Boolean(this.cb.hasGroupAudience?.()),
       },

@@ -15,6 +15,7 @@
 **Feedback box**
 
 - Customers no longer miss a reply. The card with a question or a result stays until they open or close it, also after a reload, and a reply that arrives while the feedback box is open shows once it closes. The card shows the reply itself. On phones it leaves room for a tab bar.
+- Customers can mark all their feedback as read in one tap.
 
 **Console**
 

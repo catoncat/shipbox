@@ -426,6 +426,10 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
 .sb-sec-head.action-needed { color: var(--sb-ink-2); }
 .sb-sec-cnt { font-weight: 500; color: var(--sb-faint); }
 
+.sb-unread-bar {
+  display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 0 16px;
+  font-size: 12px; color: var(--sb-muted);
+}
 .sb-hist-row {
   position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 11px 16px;
   cursor: pointer; transition: background 0.12s var(--sb-ease);

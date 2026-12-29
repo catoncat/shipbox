@@ -143,6 +143,7 @@ export interface HistoryState {
   error: string | null;
   items: ReporterThreadSummary[];
   unreadCount: number;
+  markingRead: boolean;
   viewScope: ReporterViewScope;
   scope: HistoryScope;
   teamLoading: boolean;

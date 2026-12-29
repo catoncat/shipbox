@@ -37,6 +37,7 @@ export class HistoryController {
     error: null,
     items: [],
     unreadCount: 0,
+    markingRead: false,
     viewScope: 'self',
     scope: 'self',
     teamLoading: false,
@@ -356,6 +357,10 @@ export class HistoryController {
 
   private displayThread(thread: ReporterThreadDetail): void {
     this.state.activeThread = thread;
+    this.noteRead(thread);
+  }
+
+  private noteRead(thread: ReporterThreadDetail): void {
     if (thread.isMine === false) return;
     for (const list of [this.state.items, this.state.teamItems]) {
       const summary = list.find(x => x.id === thread.id);
@@ -366,6 +371,39 @@ export class HistoryController {
     this.deps.onThreadOpened?.({
       id: thread.id, status: thread.status, updatedAt: thread.updatedAt, messageCount: thread.messages.length,
     });
+  }
+
+  /** Fetching a thread marks it read on the inbox, so this works with every inbox version. */
+  async markAllRead(): Promise<void> {
+    if (this.state.markingRead) return;
+    const reqEpoch = this.deps.getEpoch();
+    const stale = (): boolean => this.deps.isDestroyed() || reqEpoch !== this.deps.getEpoch();
+    const sheet = this.deps.getSheet();
+    let queue: string[] = [];
+    let failure: unknown = null;
+    this.state.markingRead = true;
+    sheet.renderHistory();
+    try {
+      // The count covers older reports than the list shows, so ask for as many as the inbox gives at once.
+      const { items } = await this.deps.api.listMyThreads('self', undefined, 100);
+      queue = items.filter(item => item.unread).map(item => item.id);
+    } catch (err) {
+      failure = err;
+    }
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let id = queue.shift(); id && !failure && !stale(); id = queue.shift()) {
+        try {
+          const thread = await this.deps.api.getMyThread(id);
+          if (!stale()) this.noteRead(thread);
+        } catch (err) {
+          failure = err;
+        }
+      }
+    }));
+    if (stale()) return;
+    this.state.markingRead = false;
+    if (failure) this.deps.showToast(formatApiError(failure, this.i18n));
+    await this.refresh(true);
   }
 
   async openThreadDetail(threadId: string): Promise<void> {
@@ -464,6 +502,7 @@ export class HistoryController {
     this.state.loading = false;
     this.state.items = [];
     this.state.unreadCount = 0;
+    this.state.markingRead = false;
     this.state.viewScope = 'self';
     this.state.scope = 'self';
     this.state.teamLoading = false;

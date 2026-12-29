@@ -199,6 +199,7 @@ export class WidgetApiClient {
   async listMyThreads(
     scope: 'self' | 'team' = 'self',
     kind?: FeedbackKind,
+    limit?: number,
   ): Promise<{
     readonly items: ReporterThreadSummary[];
     readonly unreadCount: number;
@@ -207,6 +208,7 @@ export class WidgetApiClient {
     const params: Record<string, string> = { appId: this.opts.appId };
     if (scope === 'team') params.scope = 'team';
     if (kind) params.kind = kind;
+    if (limit) params.limit = String(limit);
     const qs = new URLSearchParams(params).toString();
     const data = await this.requestJson<{
       ok: true;

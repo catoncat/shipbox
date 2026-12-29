@@ -124,6 +124,8 @@ export interface WidgetStrings {
   readonly historySortUpdated: string;
   readonly historySortCreated: string;
   readonly historyUnreadAria: string;
+  readonly historyUnreadCount: string;
+  readonly historyMarkAllRead: string;
   readonly reqBadgeShort: string;
   readonly historyContributors: string;
   readonly historyLoadingSelf: string;
@@ -359,6 +361,8 @@ export const EN_STRINGS: Readonly<WidgetStrings> = {
   historySortUpdated: 'Updated',
   historySortCreated: 'Created',
   historyUnreadAria: 'Unread update',
+  historyUnreadCount: '{count} unread',
+  historyMarkAllRead: 'Mark all as read',
   reqBadgeShort: 'Request',
   historyContributors: '{count} participants',
   historyLoadingSelf: 'Loading history…',
@@ -588,6 +592,8 @@ export const ZH_STRINGS: Readonly<WidgetStrings> = {
   historySortUpdated: '按更新',
   historySortCreated: '按提交',
   historyUnreadAria: '未读更新',
+  historyUnreadCount: '{count} 条未读',
+  historyMarkAllRead: '全部已读',
   reqBadgeShort: '想法',
   historyContributors: '{count}人参与',
   historyLoadingSelf: '正在加载反馈记录…',
@@ -761,6 +767,7 @@ export interface WidgetI18n {
   formatContributors(count: number): string;
   formatReqContributors(count: number): string;
   formatMessageCount(count: number): string;
+  formatUnreadCount(count: number): string;
   formatNotifExtra(count: number): string;
   formatHistoryEmptyFiltered(filter: I18nHistoryFilter, kind: I18nHistoryKindFilter): string;
 }
@@ -845,6 +852,8 @@ export function createWidgetI18n(
       interpolate(strings.reqContributors, { count }),
     formatMessageCount: (count: number) =>
       interpolate(count === 1 ? strings.reqMessageCountOne : strings.reqMessageCountMany, { count }),
+    formatUnreadCount: (count: number) =>
+      interpolate(strings.historyUnreadCount, { count }),
     formatNotifExtra: (count: number) =>
       interpolate(strings.notifExtraUpdates, { count }),
     formatHistoryEmptyFiltered: (filter: I18nHistoryFilter, kind: I18nHistoryKindFilter) => {

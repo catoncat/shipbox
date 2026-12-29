@@ -230,6 +230,7 @@ export function renderHistoryView(
     onOpenThread: (id: string) => void;
     onRetry: () => void;
     onResetFilter?: () => void;
+    onMarkAllRead?: () => void;
     readonly i18n?: WidgetI18n;
     /** Show a lock on the viewer's own admins-only submissions (only meaningful for group members). */
     readonly markAdminsOnly?: boolean;
@@ -286,6 +287,21 @@ export function renderHistoryView(
         + `<span>${escapeHtml(s.historyEmptySelfDesc)}</span>`;
     container.appendChild(el);
     return;
+  }
+
+  if (!isTeam && handlers.onMarkAllRead && hist.unreadCount > 0) {
+    const bar = document.createElement('div');
+    bar.className = 'sb-unread-bar';
+    const label = document.createElement('span');
+    label.textContent = i18n.formatUnreadCount(hist.unreadCount);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sb-link-btn';
+    btn.textContent = s.historyMarkAllRead;
+    btn.disabled = hist.markingRead;
+    btn.addEventListener('click', handlers.onMarkAllRead);
+    bar.append(label, btn);
+    container.appendChild(bar);
   }
 
   const availableSources = new Set(scopedItems.map(it => it.source?.trim()).filter((v): v is string => !!v));

@@ -105,10 +105,10 @@ export function effect(name: WorkOrderAction): Partial<Order> | undefined {
     case 'develop': return ai(tr`排队中`);
     case 'ship': return ai(tr`正在上线`);
     case 'split': return ai(tr`正在拆分`);
-    case 'takeover': return { ...idle, state: 'you', label: states.you.name, now: tr`你正在处理`, hand: { ended: false }, at };
+    case 'takeover': return { ...idle, state: 'you', label: states.you.name, now: tr`人工处理中`, hand: { ended: false }, at };
     case 'to_requirement': return { ...done(tr`想法`), idea: true };
     case 'close': return done(tr`已解决`);
-    case 'drop': return done(tr`不处理`);
+    case 'drop': return done(tr`已关闭`);
   }
 }
 
@@ -169,7 +169,7 @@ export async function resume(fault: string): Promise<string> {
 
 /** 返回合成以后的那一条。选的都是已完成的工单时，先新建一条想法接住它们，你写的话就是它的内容。 */
 export async function combine(plan: MergePlan, text: string, later: boolean): Promise<string> {
-  const id = plan.into?.id ?? await create(plan.app, 'requirement', text || tr`把这几个工单一起改`, []);
+  const id = plan.into?.id ?? await create(plan.app, 'requirement', text || tr`统一处理以上工单`, []);
   await post(`${order(id)}/merge`, { sourceIds: plan.from, ...(plan.into && text ? { body: text } : {}), ...(later ? { later } : { dispatch: true }) });
   return id;
 }

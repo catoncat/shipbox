@@ -157,8 +157,8 @@ function Create() {
         class="create" onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget) }}
         onDragOver={files.over} onDrop={files.drop} onPaste={files.paste}
       >
-        <Segments label={tr`类型`} value={kind()} options={[['order', tr`现在做`], ['idea', tr`先记成想法`]]} onPick={setKind} />
-        <p>{kind() === 'idea' ? tr`先记着，你说开始才做` : tr`AI 先看一遍，再按流程设置处理`}</p>
+        <Segments label={tr`类型`} value={kind()} options={[['order', tr`立即处理`], ['idea', tr`保存为想法`]]} onPick={setKind} />
+        <p>{kind() === 'idea' ? tr`仅保存，手动开始后才会处理` : tr`AI 分诊后按流程设置处理`}</p>
         <label class="pick"><span>{tr`项目`}</span>
           <select aria-label={tr`项目`} value={app()} onChange={(e) => setWhere(e.currentTarget.value)}>
             <option value="" disabled>{tr`选择项目`}</option>
@@ -167,14 +167,14 @@ function Create() {
           <Icon name="updown" size={13} />
         </label>
         <textarea
-          rows={6} maxlength={4000} aria-label={tr`内容`} placeholder={kind() === 'idea' ? tr`想解决什么问题，希望变成什么样` : tr`哪个页面、什么问题、希望变成什么样`}
+          rows={6} maxlength={4000} aria-label={tr`内容`} placeholder={kind() === 'idea' ? tr`要解决的问题和期望结果` : tr`所在页面、问题描述和期望结果`}
           value={text()} onInput={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }}
         />
         <AttachedList of={files} disabled={sending()} />
         <AttachButton of={files} wide disabled={sending()} />
         <Show when={files.refused()}><p class="danger" role="alert">{files.refused()}</p></Show>
-        <button type="submit" class="primary" disabled={!ready()}>{sending() ? tr`提交中` : kind() === 'idea' ? tr`记下` : tr`提交`}</button>
+        <button type="submit" class="primary" disabled={!ready()}>{sending() ? tr`提交中` : kind() === 'idea' ? tr`保存` : tr`提交`}</button>
       </form>
     </Menu>
   )
@@ -255,7 +255,7 @@ export function Offline() {
     <Show when={c.offline()}>
       <div class="offline" role="alert">
         <Icon name="alert" size={18} />
-        <p><b>{c.offline()}</b><small>{c.loaded() ? tr`显示的是断开前的内容` : tr`启动后自动连接`}</small></p>
+        <p><b>{c.offline()}</b><small>{c.loaded() ? tr`当前显示断开前的内容` : tr`启动后自动连接`}</small></p>
         <button type="button" class="plain" onClick={() => { void navigator.clipboard?.writeText(command); c.say({ text: tr`已复制启动命令` }) }}><code>{command}</code></button>
         <button type="button" class="primary" onClick={c.reload}>{tr`重新连接`}</button>
       </div>

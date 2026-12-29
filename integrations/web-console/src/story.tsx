@@ -1,4 +1,4 @@
-import { For, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { money, tr } from './lang'
 import { Markdown } from './markdown'
@@ -11,14 +11,16 @@ import { undo } from './words'
 
 type Of<K extends Entry['kind']> = Extract<Entry, { kind: K }>
 
-/** 一条对话。你的靠右，AI 和客户的靠左。 */
+/** 人说的话有气泡，你的靠右，客户的靠左。AI 写的直接平铺，不写名字。 */
 export function Message(props: { from: SayFrom; name: string; at?: number; files?: string[]; foot?: string; children: JSX.Element }) {
   return (
-    <article class="msg" data-from={props.from}>
-      <header><strong>{props.name}</strong><Show when={props.at}><time>{clock(props.at!)}</time></Show></header>
-      <div class="bubble">{props.children}</div>
+    <article class="msg" data-from={props.from} aria-label={props.name}>
+      <Show when={props.from !== 'ai'} fallback={props.children}>
+        <header><Show when={props.from === 'reporter'}><strong>{props.name}</strong></Show><Show when={props.at}><time>{clock(props.at!)}</time></Show></header>
+        <div class="bubble">{props.children}</div>
+      </Show>
       <For each={props.files ?? []} keyed={false}>{(f) => <span class="file"><Icon name="file" size={14} />{f()}</span>}</For>
-      <Show when={props.foot}><small class="foot">{props.foot}</small></Show>
+      <Show when={props.foot}><small class="foot">{props.from === 'ai' && props.at ? `${clock(props.at)} · ` : ''}{props.foot}</small></Show>
     </article>
   )
 }
@@ -53,19 +55,19 @@ function Round(props: { entry: Of<'round'> }) {
 
 /** 分诊是 AI 写给 AI 的，默认收起。 */
 const Judge = (props: { entry: Of<'judge'> }) => (
-  <Work text={[tr`AI 看过，整理了要求`, props.entry.cost && money(props.entry.cost)].filter(Boolean).join(' · ')}>
+  <Work text={[tr`分诊结论`, props.entry.cost && money(props.entry.cost)].filter(Boolean).join(' · ')}>
     <Markdown text={props.entry.text} />
     <Show when={props.entry.accept.length}><h3>{tr`验收标准`}</h3><ul class="accept"><For each={props.entry.accept}>{(line) => <li><Icon name="check" size={13} />{line}</li>}</For></ul></Show>
     <small>{props.entry.model}</small>
   </Work>
 )
 
-/** 你问了一句，AI 只看代码、不动手。 */
-const Asked = (props: { question: string; files?: string[]; at: number; answer?: string; cost?: number }) => (
+/** 你问了一句，AI 只看代码、不动手。没有答案又不在回答时，可以原样再问一次。 */
+const Asked = (props: { question: string; files?: string[]; at: number; answer?: string; cost?: number; again?: () => void }) => (
   <>
     <Message from="owner" name={tr`你`} at={props.at} files={props.files}><p class="lines">{props.question}</p></Message>
     <Message from="ai" name="AI" foot={props.cost ? about(props.cost) : undefined}>
-      <Show when={props.answer} fallback={<p class="thinking" role="status"><i class="spin" />{tr`正在看代码，不会改动`}</p>}>{(text) => <Markdown text={text()} />}</Show>
+      <Show when={props.answer} fallback={<Show when={props.again} fallback={<p class="thinking" role="status"><i class="spin" />{tr`正在查看代码，不做修改`}</p>}>{(again) => <p class="thinking">{tr`AI 未回答`}<button type="button" class="plain" onClick={() => again()()}>{tr`重试`}</button></p>}</Show>}>{(text) => <Markdown text={text()} />}</Show>
     </Message>
   </>
 )
@@ -77,13 +79,14 @@ const keyOf = (e: Entry) => [e.kind, e.at, 'n' in e ? e.n : 'text' in e ? e.text
 export function Story(props: { order: Order; detail: Detail; pending?: { question: string; files?: string[]; at: number }; progress: JSX.Element }) {
   const c = useConsole()
   const o = () => props.order
-  const list = () => props.detail.story
+  /** 开始和结果之间没人说话，就只写结果那一行。 */
+  const list = createMemo(() => props.detail.story.filter((e, i, all) => { const next = all[i + 1]; return !(e.kind === 'start' && next?.kind === 'round' && next.n === e.n) }))
   const last = () => list().findLastIndex((e) => e.kind === 'round')
   /** 还没有结果的那一轮。详情晚一步到时找不到，进度先放在最后。 */
   const going = () => (o().live ? list().findLastIndex((e) => e.kind === 'start' && !list().some((r) => r.kind === 'round' && r.n === e.n)) : -1)
   const proofs = () => props.detail.shots.filter((s) => s.proof)
   const shots = () => props.detail.shots.filter((s) => !s.proof)
-  const foot = (m: Of<'say'>) => m.seen ?? (m.channel === 'thread' && m.from !== 'reporter' ? tr`已发给客户` : undefined)
+  const foot = (m: Of<'say'>) => m.seen ?? (m.channel === 'thread' && m.from !== 'reporter' ? tr`已发送给客户` : undefined)
   /** 刚上线的改动才能撤回，已经撤回的不再问。 */
   const asked = () => list().slice(0, last()).filter((e): e is Of<'say'> => e.kind === 'say' && e.from === 'owner').at(-1)?.text
   const canUndo = () => o().state === 'done' && o().resolution === 'deployed' && last() >= 0 && !props.detail.children.length && asked() !== undo.said
@@ -100,11 +103,11 @@ export function Story(props: { order: Order; detail: Detail; pending?: { questio
                 </Message>
               )}
             </Show>
-            <Show when={e().kind === 'discuss' && (e() as Of<'discuss'>)}>{(m) => <Asked question={m().question} files={m().files} at={m().at} answer={m().answer} cost={m().cost} />}</Show>
+            <Show when={e().kind === 'discuss' && (e() as Of<'discuss'>)}>{(m) => <Asked question={m().question} files={m().files} at={m().at} answer={m().answer} cost={m().cost} again={() => { if (!props.pending) void c.ask(o().id, m().question) }} />}</Show>
             <Show when={e().kind === 'judge' && (e() as Of<'judge'>)}>{(m) => <Judge entry={m()} />}</Show>
             <Show when={e().kind === 'round' && (e() as Of<'round'>)}>{(m) => <Round entry={m()} />}</Show>
-            <Show when={e().kind === 'merged' && (e() as Of<'merged'>)}>{(m) => <Work text={tr`合进来 ${m().count} 条，对话和截图都在`}><Markdown text={m().text} /></Work>}</Show>
-            <Show when={e().kind === 'start' && (e() as Of<'start'>)}>{(m) => <p class="work"><time>{clock(m().at)}</time> {m().n > 1 ? tr`AI 开始第 ${m().n} 轮` : tr`AI 开始处理`}</p>}</Show>
+            <Show when={e().kind === 'merged' && (e() as Of<'merged'>)}>{(m) => <Work text={tr`已并入 ${m().count} 项，保留对话和截图`}><Markdown text={m().text} /></Work>}</Show>
+            <Show when={e().kind === 'start' && (e() as Of<'start'>)}>{(m) => <p class="work"><time>{clock(m().at)}</time> {m().n > 1 ? tr`AI 开始第 ${m().n} 轮处理` : tr`AI 开始处理`}</p>}</Show>
             <Show when={e().kind === 'gap' && (e() as Of<'gap'>)}>{(m) => <p class="work"><time>{clock(m().at)}</time> {m().text}</p>}</Show>
             <Show when={i() === last() && proofs().length}><Gallery shots={proofs()} /></Show>
             <Show when={i() === going()}>{props.progress}</Show>
@@ -113,7 +116,7 @@ export function Story(props: { order: Order; detail: Detail; pending?: { questio
       </For>
       <Show when={o().live && going() < 0}>{props.progress}</Show>
       <Show when={going() >= 0 && going() < list().length - 1}><p class="thinking" role="status"><i class="spin" />{tr`AI 处理中`}</p></Show>
-      <Show when={props.detail.decided}><Message from="ai" name="AI"><strong>{tr`没说清的地方，AI 这样定的`}</strong><Markdown text={props.detail.decided!} /></Message></Show>
+      <Show when={props.detail.decided}><Message from="ai" name="AI"><strong>{tr`以下内容由 AI 决定`}</strong><Markdown text={props.detail.decided!} /></Message></Show>
       <Show when={canUndo()}><button type="button" class="undo" disabled={!!c.busy()[o().id]} onClick={() => c.run(o().id, 'note', undo.said)}>{undo.name}</button></Show>
       <Show when={props.pending}>{(p) => <Asked question={p().question} files={p().files} at={p().at} />}</Show>
     </section>

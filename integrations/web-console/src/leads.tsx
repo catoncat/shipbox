@@ -40,7 +40,7 @@ export function LeadsEntry() {
   const text = () => [count('报错') && tr`${count('报错')} 条报错`, count('线索') && tr`${count('线索')} 条线索`].filter(Boolean).join(tr`，`)
   return (
     <Show when={c.leads().length}>
-      <button type="button" class="entry" onClick={c.openLeads}><Icon name="bug" size={16} /><span>{tr`${text()}未开单`}</span><Icon name="right" size={15} /></button>
+      <button type="button" class="entry" onClick={c.openLeads}><Icon name="bug" size={16} /><span>{tr`${text()}未创建工单`}</span><Icon name="right" size={15} /></button>
     </Show>
   )
 }
@@ -53,13 +53,13 @@ export function LeadsPage() {
       <Show when={c.leadsOpen()}>
         <header>
           <button type="button" class="round phone-only" aria-label={tr`返回`} onClick={c.close}><Icon name="back" size={22} /></button>
-          <h1>{tr`未开单`}</h1>
+          <h1>{tr`未创建工单`}</h1>
           <span class="grow" />
           <button type="button" class="plain" onClick={() => c.inspect('check')}>{tr`核实设置`}</button>
           <button type="button" class="round wide-only" aria-label={tr`关闭`} onClick={c.close}><Icon name="x" size={18} /></button>
         </header>
         <div class="scroll">
-          <Show when={c.leads().length} fallback={<div class="empty"><Icon name="check" size={30} /><b>{tr`暂无未开单`}</b></div>}><Leads /></Show>
+          <Show when={c.leads().length} fallback={<div class="empty"><Icon name="check" size={30} /><b>{tr`暂无报错和线索`}</b></div>}><Leads /></Show>
         </div>
       </Show>
     </aside>

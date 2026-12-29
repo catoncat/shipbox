@@ -3,9 +3,9 @@ import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemo
 export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
 export type Stage = 'done' | 'now' | 'fail' | 'todo' | 'skip';
-/** 只分四种：没有你就停着，AI 在做或会自己接着做，等客户回复，结束了。具体在做什么写在 `now`。 */
+/** 只分四种：待处理、AI 处理中（包括会自动继续的）、待客户回复、已完成。具体情况写在 `now`。 */
 export type State = 'you' | 'ai' | 'customer' | 'done';
-/** 等你的原因。owner 要你拿主意，其余是那一环没打开自动。 */
+/** 待处理的原因。owner 需要确认，其余是那一环没打开自动。 */
 export type Gate = 'owner' | 'judge' | 'check' | 'fix' | 'merge';
 export type Source = '反馈' | '报错' | '线索' | '拆分' | '想法';
 
@@ -90,7 +90,7 @@ export type SayFrom = 'reporter' | 'owner' | 'ai';
 export type SayChannel = 'thread' | 'private';
 export type Entry = { at: number } & (
   | { kind: 'say'; from: SayFrom; channel: SayChannel; name: string; text: string; files: string[]; /** 补充说明有没有被 AI 读到。 */ seen?: string }
-  | { kind: 'discuss'; question: string; files?: string[]; answer: string; model: string; cost?: number; sha?: string }
+  | { kind: 'discuss'; question: string; files?: string[]; /** AI 没答上来时是空的。 */ answer: string; model: string; cost?: number; sha?: string }
   | { kind: 'judge'; text: string; accept: string[]; model: string; cost: number }
   | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; billed?: number; unknownCost: boolean; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
   | { kind: 'start'; n: number }

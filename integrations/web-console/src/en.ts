@@ -1,5 +1,5 @@
 // 英文界面。键是源码里的中文原文，缺一条或多一条 `bun run lint` 都会报。
-// Terms: 工单 order · 想法 idea · 反馈 feedback · 线索 finding · 客户 customer · 你 you · 轮 run · 上线 ship / live · 合起来 combine
+// Terms: 工单 order · 想法 idea · 反馈 feedback · 线索 finding · 客户 customer · 轮 run · 上线 ship / live · 合并 merge / combine
 export const en = {
   // 外壳
   已复制远程链接: 'Remote link copied', '复制失败，请重试': 'Could not copy. Try again', 未连接: 'Not connected', 等待重启: 'Restart pending', 收件箱: 'Inbox', 已连接: 'Connected',
@@ -8,7 +8,7 @@ export const en = {
   项目: 'Project', 设置: 'Settings', 反馈: 'Feedback', 标注当前页: 'Mark up this page', 反馈记录: 'Feedback history', 新建: 'New', 类型: 'Type',
   内容: 'Details',
   提交中: 'Submitting',
-  加载中: 'Loading', 连接中: 'Connecting', 收件箱未连接: 'Inbox not connected', 主导航: 'Main navigation', 连接和外观: 'Connection and appearance', 显示的是断开前的内容: 'Showing the last known state',
+  加载中: 'Loading', 连接中: 'Connecting', 收件箱未连接: 'Inbox not connected', 主导航: 'Main navigation', 连接和外观: 'Connection and appearance', 当前显示断开前的内容: 'Showing the last known state',
   启动后自动连接: 'Connects once Shipbox starts', 已复制启动命令: 'Start command copied', 重新连接: 'Reconnect', 有新版本: 'New version', 更新中: 'Updating', 更新: 'Update', 查看: 'View',
   '放大：{0}': 'Enlarge: {0}', 大图: 'Full size', 下一张: 'Next', 关闭: 'Close', 返回: 'Back', 收起: 'Show less', 展开全文: 'Show more', 内容加载失败: 'Could not load this part',
   复制命令: 'Copy command', 已复制命令: 'Command copied',
@@ -18,12 +18,12 @@ export const en = {
   '工单#页面': 'Orders', '想法#页面': 'Ideas', '自动核实#流程图': 'Automatic', '自动回复#流程图': 'Automatic',
 
   // 状态
-  你: 'You', 客户: 'Customer', 等你: 'Needs you', 等客户: 'Waiting for customer', 想法: 'Idea', 已合进: 'Folded into', 不处理: 'Not doing', 已解决: 'Resolved', 还没确认上线: 'Not confirmed live yet', '等 Shipbox 重启后开始': 'Starts after Shipbox restarts',
-  '你在处理，窗口已关闭': 'You were on it, the window is closed', 你正在处理: 'You are on it', 正在上线: 'Shipping', '刚收到，正在分诊': 'Just in, triaging', 正在开发: 'Developing', '排队中，项目并行数已满': 'Queued, the project is at its limit',
-  等客户回复: 'Waiting for the customer to reply', '已经停下，发一句话就继续': 'Stopped. Send a message to continue', '改好了，等你看过': 'Done, waiting for your review', 正在核实: 'Verifying', '{0}，稍后重新核实': '{0}, will verify again later', 正在拆分: 'Splitting',
-  '有新消息，接着处理': 'New message, continuing', 拆分方案等你确认: 'A split is waiting for you', 还没聊过: 'Nothing discussed yet', 检查没通过: 'Checks failed', 没有绑定代码仓库: 'No repository bound', 没开自动恢复: 'Automatic recovery is off',
-  要你拿主意: 'Needs your decision', '没开自动分诊，等你开始': 'Automatic triage is off, waiting for you', '没开自动核实，等你开始': 'Automatic verification is off, waiting for you', '没开自动开发，等你开始': 'Automatic development is off, waiting for you',
-  '改好了，等你上线': 'Done, waiting for you to ship', 正在准备: 'Preparing', 正在解决合并冲突: 'Resolving merge conflicts', 正在检查: 'Checking', 正在合并: 'Merging',
+  你: 'You', 客户: 'Customer', 待处理: 'Needs action', 待客户回复: 'Waiting for customer', 想法: 'Idea', 已并入: 'Merged into', 不处理: 'Not doing', 已解决: 'Resolved', 未确认上线: 'Not confirmed live', '等待 Shipbox 重启后开始': 'Starts after Shipbox restarts',
+  '人工处理中，窗口已关闭': 'Handled manually, window closed', 人工处理中: 'Handled manually', 正在上线: 'Shipping', 正在分诊: 'Triaging', 正在开发: 'Developing', '排队中，项目并行数已满': 'Queued, the project is at its limit',
+  等待客户回复: 'Waiting for the customer to reply', '已停止，发送消息后继续': 'Stopped. Send a message to continue', '开发完成，待确认': 'Developed, waiting for review', 正在核实: 'Verifying', '{0}，稍后重新核实': '{0}, will verify again later', 正在拆分: 'Splitting',
+  '收到新消息，继续处理': 'New message, continuing', 拆分方案待确认: 'Split plan needs confirmation', 暂无讨论: 'No discussion yet', 检查未通过: 'Checks failed', 未绑定代码仓库: 'No repository bound', 
+  需要确认: 'Decision needed', '自动分诊未开启，需手动开始': 'Automatic triage is off. Start by hand', '自动核实未开启，需手动开始': 'Automatic verification is off. Start by hand', '自动开发未开启，需手动开始': 'Automatic development is off. Start by hand',
+  '开发完成，待上线': 'Developed, ready to ship', 正在准备: 'Preparing', 正在解决合并冲突: 'Resolving merge conflicts', 正在检查: 'Checking', 正在合并: 'Merging',
 
   已关闭: 'Closed',
   在终端运行命令后开始: 'Run the command in a terminal to start', 子工单处理中: 'Child orders running',
@@ -35,10 +35,10 @@ export const en = {
   进行中: 'Open', 已完成: 'Done',
 
   // 操作
-  'AI 会开始处理': 'AI will start on it', '发给 AI': 'Send to AI', '已发给 AI': 'Sent to AI', 发给客户: 'Send to customer', 已发给客户: 'Sent to the customer', 我自己处理: 'I will handle it', 交给你处理了: 'It is yours now', 开始做: 'Start',
-  改成想法: 'Turn into an idea', 已改成想法: 'Now an idea', 已经解决: 'Already resolved', '让 AI 停下': 'Stop the AI', 'AI 已停下': 'The AI stopped', 撤回这次改动: 'Undo this change', '撤回这次改动，恢复到改之前的样子': 'Undo this change and put it back the way it was',
-  现在做: 'Do it now', 先记成想法: 'Save as an idea', 已有工单在做: 'Already covered by an order', 推荐: 'Recommended', 看完整内容: 'Read all of it', '另有 {0} 个工单因为同样的原因停下': '{0} more {0|order|orders} stopped for the same reason', 现在重试: 'Retry now',
-  '不等了，直接做': 'Start without an answer', 重新打开窗口: 'Open the window again', 改成自动: 'Make it automatic', 不要了: 'Drop it', 打开: 'Open', 取消选中: 'Deselect',
+  已开始处理: 'Started', '发送给 AI': 'Send to AI', '已发送给 AI': 'Sent to AI', 发送给客户: 'Send to customer', 已发送给客户: 'Sent to the customer', 转为人工处理: 'Handle manually', 已转为人工处理: 'Now handled manually', 
+  转为想法: 'Turn into an idea', 已转为想法: 'Now an idea', 停止处理: 'Stop', 已停止处理: 'Stopped', 撤回本次改动: 'Undo this change', '撤回本次改动，恢复到改动前的状态': 'Undo this change and restore the previous state',
+  立即处理: 'Start now', 保存为想法: 'Save as an idea', 关联已有工单: 'Link to an existing order', 推荐: 'Recommended', 查看全文: 'Read in full', '另有 {0} 个工单因相同原因停止': '{0} more {0|order|orders} stopped for the same reason', 立即重试: 'Retry now',
+  '跳过回复，开始处理': 'Start without an answer', 重新打开窗口: 'Open the window again', 设为自动: 'Make it automatic', 关闭想法: 'Close idea', 打开: 'Open', 取消选中: 'Deselect',
   '交还 AI': 'Hand back to AI', '已交还 AI': 'Handed back to AI', 已上线: 'Live',
   方案调研: 'Research', 'AI 已回复': 'AI replied', 回复: 'Reply', 已回复: 'Replied',
 
@@ -47,23 +47,23 @@ export const en = {
   已拆分: 'Split', 撤销拆分: 'Undo split', 已撤销拆分: 'Split undone', 按推荐处理: 'Go with the recommendation',
 
   // 异常和恢复
-  你处理的窗口已关闭: 'Your window was closed', 主分支检查没通过: 'Main branch fails its checks', 'AI 复查没通过': 'AI review blocked it', 'AI 复查没完成': 'AI review did not finish', 不确定有没有上线: 'Not sure whether it is live', 改动已被撤回: 'The change was undone',
-  '停了太久，没有自动恢复': 'Stopped too long ago to recover', '没设版本查询命令，查不到线上版本': 'No version command, so the live version is unknown', '停下后代码有改动，没有自动恢复': 'Code changed after it stopped, not recovered',
-  没有再次自动上线: 'Not shipped again automatically', 稍后自动重试: 'Will retry later', '你来处理#这一轮': 'You', 问了客户: 'Asked the customer', 改好了: 'Done', 已停下: 'Stopped', 结束: 'Ended',
+  人工处理窗口已关闭: 'The window for manual handling was closed', 主分支检查未通过: 'Main branch fails its checks', 'AI 复查未通过': 'AI review blocked it', 'AI 复查未完成': 'AI review did not finish', 上线结果未确认: 'Deployment not confirmed', 改动已撤回: 'The change was undone',
+  '停止时间过长，未自动恢复': 'Stopped too long ago to recover', '未设置版本查询命令，无法确认线上版本': 'No version command, so the live version is unknown', '停止后代码有改动，未自动恢复': 'Code changed after it stopped, not recovered',
+  未再次自动上线: 'Not shipped again automatically', 稍后自动重试: 'Will retry later', '人工处理#这一轮': 'Manual', 已询问客户: 'Asked the customer', 开发完成: 'Developed', 已停止: 'Stopped', 结束: 'Ended',
   模型额度不足: 'Model quota used up', 模型服务异常: 'Model provider error', 模型响应中断: 'Model response cut off', 网络连接失败: 'Network connection failed',
   执行超时: 'Timed out', 'Shipbox 重启，执行中断': 'Interrupted by a Shipbox restart', 依赖安装失败: 'Dependency install failed',
   代码合并冲突: 'Merge conflict', 
   部署失败: 'Deploy failed', 执行失败: 'Failed',
-  自动恢复已达次数上限: 'Recovery attempts used up', 自动恢复已达费用上限: 'Recovery cost limit reached', '自动处理已达每日总上限，有余量时自动继续': 'Daily limit for automatic work reached. Continues once there is room', 自动核实没有成功: 'Automatic verification failed', '等了太久，没有自动核实': 'Waited too long to be verified automatically', '本机缺少权限、空间或命令': 'Missing permission, disk space or a command',
+  自动恢复已达次数上限: 'Recovery attempts used up', 自动恢复已达费用上限: 'Recovery cost limit reached', '自动处理已达每日上限，额度恢复后继续': 'Daily limit for automatic work reached. Continues once there is room', 自动核实失败: 'Automatic verification failed', '等待时间过长，未自动核实': 'Waited too long to be verified automatically', '本机缺少权限、空间或命令': 'Missing permission, disk space or a command',
 
   正在重试: 'Retrying', 已合并: 'Merged', 首次处理: 'First run', 返工: 'Rework', 补充反馈: 'New feedback', 重试: 'Retry', 手动开始: 'Started by hand', 自动恢复: 'Automatic recovery',
   自动重做: 'Rebuilt', 未完成: 'Unfinished', 合并未推送: 'Merged, not pushed',
 
   // 拒绝原因
-  '你正在处理这个工单，关闭窗口后再交还 AI': 'You are on this order. Close the window, then hand it back', 'AI 正在处理，先让它停下': 'AI is working on it. Stop it first', 这个工单不在你手上: 'This order is not with you',
-  '当前设置不能和 AI 聊想法': 'The settings do not allow talking to AI about ideas', '改动已被撤回，请单独处理': 'The change was undone. Handle it separately', '停下后代码有改动，请单独处理': 'Code changed after it stopped. Handle it separately',
-  拆分过的工单不能合起来: 'A split order cannot be combined', 'AI 正在处理其中几个，稍后再合': 'AI is working on some of them. Combine them later', 不同项目的不能合起来: 'They belong to different projects', 至少选两条: 'Select at least two',
-  '你在处理的工单要先交还 AI': 'Hand the order you are on back to AI first',
+  '工单正在人工处理，请关闭窗口后交还 AI': 'The order is handled manually. Close the window, then hand it back', 'AI 正在处理，请先停止': 'AI is working on it. Stop it first', 工单未转为人工处理: 'The order is not handled manually',
+  '当前设置不支持问 AI': 'The settings do not allow talking to AI about ideas', '改动已撤回，请单独处理': 'The change was undone. Handle it separately', '停止后代码有改动，请单独处理': 'Code changed after it stopped. Handle it separately',
+  已拆分的工单不支持合并: 'A split order cannot be combined', '部分工单正在处理，请稍后合并': 'AI is working on some of them. Combine them later', 仅支持合并同一项目的内容: 'Only items of one project can be combined', 请至少选择两项: 'Select at least two',
+  '人工处理中的工单需先交还 AI': 'Hand manually handled orders back to AI first',
   'Shipbox 即将重启，暂不接受新任务': 'Shipbox is about to restart and takes no new work',
   工单已结束: 'The order is closed', '工单已更新，请重试': 'The order changed. Try again', 当前状态不支持此操作: 'Not available in this state',
   工单没有关联反馈: 'The order has no linked feedback', '正在等待 AI 回复，请稍候': 'Waiting for the AI to reply', 'AI 回复失败，请重试': 'The AI could not reply. Try again',
@@ -81,7 +81,7 @@ export const en = {
   '图片不能超过 20 MB': 'Images can be up to 20 MB', 附件: 'Files', '移除 {0}': 'Remove {0}', 上传截图或附件: 'Upload a screenshot or file', 可粘贴或拖入: 'Or paste or drop it',
 
   // 统计
-  '全自动 {0} · 有人参与 {1} · 进行中 {2}': 'Automatic {0} · with a person {1} · open {2}', '近 7 天问你': 'Asked you, last 7 days', '按推荐 {0} · AI 自己定 {1} · 返工 {2}': 'As recommended {0} · AI decided {1} · reworked {2}',
+  '全自动 {0} · 人工参与 {1} · 进行中 {2}': 'Automatic {0} · with a person {1} · open {2}', '近 7 天待确认': 'Decisions, last 7 days', '按推荐 {0} · AI 决定 {1} · 返工 {2}': 'As recommended {0} · AI decided {1} · reworked {2}',
   '≤5 分钟': '≤5 min', '5–15 分钟': '5–15 min', '15–30 分钟': '15–30 min', '30–60 分钟': '30–60 min', '>1 小时': '>1 h', 解决用时分布: 'Time to resolve', '{0}：{1} 个': '{0}: {1}', '{0} 个，占 {1}%': '{0} ({1}%)',
   解决用时中位数: 'Median time to resolve', 一次通过率: 'Right the first time', '返工 {0} 个工单': '{0} {0|order|orders} reworked', 平均费用: 'Average cost',
   '合计 {0}': 'Total {0}', 加载失败: 'Could not load', '{0} 个工单': '{0} {0|order|orders}', 返工和重试最多: 'Most rework and retries',
@@ -97,19 +97,19 @@ export const en = {
   工单已创建: 'Order created', 已创建工单: 'Order created', 已保存: 'Saved',
 
   // 处理记录
-  '第 {0} 轮{1}': 'Run {0}: {1}', 'AI 看过，整理了要求': 'AI read it and wrote down what to do', '正在看代码，不会改动': 'Reading the code, changing nothing', 对话: 'Conversation',
-  '合进来 {0} 条，对话和截图都在': '{0} folded in, with their messages and screenshots', 'AI 开始第 {0} 轮': 'AI started run {0}', 'AI 开始处理': 'AI started', '没说清的地方，AI 这样定的': 'What was unclear, and what AI chose', 你开始自己处理: 'You took it on',
-  改成了想法: 'Turned into an idea', 想法开始做: 'Work on the idea started', '{0}：{1}': '{0}: {1}', '这里面有 {0} 件事，分开处理': 'This contains {0} separate things, handled one by one', '拆得不对，直接说': 'If the split is wrong, just say so',
-  '已交给 AI · 第 {0} 轮': 'With AI · run {0}', '开始做时交给 AI': 'AI gets this when work starts',
-  'Amp 实扣 ${0}': 'Amp charged ${0}', 费用未记录: 'Cost not recorded', '{0} 结束': 'Ended {0}', 'AI 已读 · 第 {0} 轮': 'Read by AI · run {0}', 'AI 已读': 'Read by AI', 'AI 未读': 'Not read by AI yet', 验收标准: 'Acceptance criteria',
+  '第 {0} 轮{1}': 'Run {0}: {1}', 分诊结论: 'Triage result', '正在查看代码，不做修改': 'Reading the code, changing nothing', 对话: 'Conversation',
+  '已并入 {0} 项，保留对话和截图': '{0} merged in, with their messages and screenshots', 'AI 开始第 {0} 轮处理': 'AI started run {0}', 'AI 开始处理': 'AI started', '以下内容由 AI 决定': 'Decided by AI', 
+  想法开始处理: 'Work on the idea started', '{0}：{1}': '{0}: {1}', '包含 {0} 项独立内容，已拆分处理': 'Contains {0} separate items, now split', '如需调整拆分，请发送消息': 'Send a message to change the split',
+  '已发送给 AI · 第 {0} 轮': 'Sent to AI · run {0}', '开始处理时发送给 AI': 'Sent to AI when work starts',
+  'Amp 实扣 ${0}': 'Amp charged ${0}', 费用未记录: 'Cost not recorded', '{0} 结束': 'Ended {0}', 'AI 已读 · 第 {0} 轮': 'Read by AI · run {0}', 'AI 已读': 'Read by AI', 'AI 未读': 'Not read by AI yet', 'AI 未回答': 'AI did not answer', 验收标准: 'Acceptance criteria',
 
   轮次: 'Runs', 费用: 'Cost',
 
   // 流程
   跟随客户: 'Same as the customer', '标题、原因和问题，回复客户时始终用对方的语言': 'Titles, reasons and questions. Replies always use the language of the customer',
-  '属实则开发，不属实则关闭，涉及权限或金额时问你': 'Starts what is real and closes what is not. Asks you about access and money', 停下等你: 'Stops and waits for you', '网络问题自动重试，其余停下等你': 'Retries network errors, stops and waits for you on others',
-  '确认未上线后重新部署，无法确认则停下等你': 'Deploys again if it is not live. Stops and waits for you if that is unknown', 等你开始: 'You start these', '上线后通知客户，客户可重新打开工单': 'Tells the customer when it is live. They can reopen the order',
-  通知客户: 'Tells customer', '检查通过后更新并重启，失败则恢复原版本': 'Updates and restarts after checks pass, restores the old version on failure', 改动已被撤回或代码被修改: 'Undone, or the code was changed', 打开想法: 'Open ideas',
+  '属实则开发，不属实则关闭，涉及权限或金额时需确认': 'Starts what is real and closes what is not. Access and money need a decision', '停止，等待处理': 'Stops and waits', '网络问题自动重试，其余停止并等待处理': 'Retries network errors, stops and waits on others',
+  '确认未上线后重新部署，无法确认则停止': 'Deploys again if it is not live. Stops if that is unknown', '上线后通知客户，客户可重新打开工单': 'Tells the customer when it is live. They can reopen the order',
+  通知客户: 'Tells customer', '检查通过后更新并重启，失败则恢复原版本': 'Updates and restarts after checks pass, restores the old version on failure', 改动已撤回或代码被修改: 'Undone, or the code was changed', 打开想法: 'Open ideas',
   自定义命令: 'Custom command', '接收反馈，合并重复内容': 'Receives feedback and merges duplicates', 自动合并重复反馈: 'Merges repeats', 沿用已有会话: 'Reuse open sessions', 相同问题的新反馈发送到已打开的会话: 'New feedback on the same problem goes to the open session',
   每条反馈单独分诊: 'Each report is triaged on its own', 收件箱断开: 'Inbox disconnects', 重新连接后继续接收: 'Continues once it reconnects', 对照代码核实报错和线索: 'Checks errors and findings against the code', 自动核实: 'Verify automatically', 需开启自动分诊: 'Needs triage',
   手动核实: 'Verify by hand', '核实失败 3 次': 'Verification fails 3 times',
@@ -135,21 +135,21 @@ export const en = {
   '未设置 · {0}': 'Not set · {0}', 保存: 'Save', '{0} 条': '{0}', '出现 {0} 次': 'Seen {0} {0|time|times}', 创建工单: 'Create order', 异常处理: 'When something fails', 当前工单: 'Orders here', '{0} 个': '{0}',
 
   // 列表
-  '有 {0} 件事等你': '{0} {0|thing needs|things need} you', 没有要你定的事: 'Nothing needs you', '搜标题、客户或状态': 'Search title, customer or status', 没有找到: 'Nothing found', 还没有工单: 'No orders yet', '{0}未开单': '{0}, not yet orders',
-  核实设置: 'Verification settings', 选几条: 'Select', 选几条合起来: 'Select what to combine', 已选的几条: 'Selected', '已选 {0} 条': '{0} selected', 合起来: 'Combine', '把这 {0} 条合成一个工单': 'Combine these {0} into one order',
-  '只作参考，不受影响': 'For reference only, stays as it is', 留下这一条: 'This one stays', 合进来后关闭: 'Folded in and closed', 想怎么改: 'What do you want', '想怎么改？可以不写': 'What do you want? Optional', 已合成一条想法: 'Combined into one idea',
-  '已合成一个工单，AI 会开始处理': 'Combined into one order. AI will start on it', 把这几个工单一起改: 'Handle these orders together',
+  '{0} 项待处理': '{0} {0|item needs|items need} action', 暂无待处理: 'Nothing needs action', '搜索标题、客户或状态': 'Search title, customer or status', 无搜索结果: 'No results', 暂无工单: 'No orders', '{0}未创建工单': '{0} without an order',
+  核实设置: 'Verification settings', 多选: 'Select', 选择要合并的内容: 'Select items to combine', 已选内容: 'Selected', '已选 {0} 项': '{0} selected', '将 {0} 项合并为一个工单': 'Combine {0} items into one order',
+  '仅供参考，不受影响': 'For reference only, not changed', 保留: 'Kept', 并入后关闭: 'Merged in, then closed', 补充说明: 'Instructions', '补充说明（选填）': 'Instructions (optional)', 已合并为一条想法: 'Combined into one idea',
+  '已合并为一个工单，开始处理': 'Combined into one order and started', 统一处理以上工单: 'Handle these orders together',
   '接口报错 {0} · {1}': 'API error {0} · {1}', '接口报错 · {0}': 'API error · {0}', 网络请求失败: 'Network request failed', 页面资源加载失败: 'Page resource failed to load', 页面未处理报错: 'Unhandled runtime error', '页面脚本报错 · {0}': 'Script error · {0}',
   清空搜索: 'Clear search', 搜索工单: 'Search orders',
-  取消选择: 'Clear selection', 选中: 'Select', 复制标题: 'Copy title', 已复制标题: 'Title copied', 复制报错原文: 'Copy error message', 已复制报错原文: 'Error message copied', 快捷操作: 'Quick actions', '{0} 条报错': '{0} {0|error|errors}', '{0} 条线索': '{0} {0|finding|findings}', 未开单: 'Not yet orders', '，': ', ',
+  取消选择: 'Clear selection', 选中: 'Select', 复制标题: 'Copy title', 已复制标题: 'Title copied', 复制报错原文: 'Copy error message', 已复制报错原文: 'Error message copied', 快捷操作: 'Quick actions', '{0} 条报错': '{0} {0|error|errors}', '{0} 条线索': '{0} {0|finding|findings}', 未创建工单: 'Without an order', '，': ', ',
   '{0}自动重试': 'Retries {0}',
-  暂无未开单: 'Nothing pending',
+  暂无报错和线索: 'No errors or findings',
   已切换到自检窗口: 'Switched to the self-check window', 'Shipbox 自检中': 'Shipbox self-check running',
 
   // 详情
-  标题: 'Title', '等客户 {0}': 'waiting for customer {0}', 一起处理的反馈: 'Feedback handled together', '拆成了 {0} 个子工单': 'Split into {0} {0|order|orders}', '问题已发给客户，回复后 AI 继续处理': 'The question went to the customer. AI continues once they reply',
-  相关的: 'Related', 直接回复客户: 'Reply to the customer', '哪里不对，直接说': 'Something wrong? Just say so', '跟 AI 说': 'Tell AI', 发给谁: 'Send to', '给 AI': 'To AI', 给客户: 'To customer', 更多: 'More', '想继续，发一句话就行': 'To continue, just send a message',
-  '会告诉客户，以后发一句话还能继续': 'Tells the customer. A message later continues it', 以后发一句话还能继续: 'A message later continues it', '费用、用时和编号': 'Cost, time and IDs', '从「{0}」拆出来': 'Split from “{0}”',
+  标题: 'Title', '待客户回复 {0}': 'waiting for customer {0}', 关联反馈: 'Linked feedback', '已拆分为 {0} 个子工单': 'Split into {0} {0|order|orders}', '问题已发送给客户，回复后继续处理': 'The question was sent to the customer. Work continues after the reply',
+  相关工单: 'Related orders', 回复客户: 'Reply to the customer', 输入修改要求: 'Describe what to change', 输入补充说明: 'Add instructions', 发送对象: 'Send to', 更多: 'More', 发送消息可继续处理: 'Send a message to continue',
+  '将通知客户，之后可发送消息继续处理': 'Notifies the customer. A message continues it later', 之后可发送消息继续处理: 'A message continues it later', '费用、用时和编号': 'Cost, time and IDs', '拆分自「{0}」': 'Split from “{0}”',
   切换到窗口: 'Go to window', '{0}重试': 'Retries {0}', 报错原文: 'Original error',
   新增: 'Added', 删除: 'Deleted', 修改: 'Modified', '」「': '”, “', '「{0}」完成后开始': 'Starts after “{0}”', 同时处理: 'In parallel', 依次处理: 'One after another',
   未记录: 'Not recorded', '分诊 {0}': 'triage {0}', '另有 {0} 轮未记录': '{0} more {0|run|runs} not recorded', 用时: 'Time', 'AI 执行 {0}': 'AI {0}', '复制 {0}': 'Copy {0}', '已复制{0}': '{0} copied', 页面诊断: 'Page diagnostics',
@@ -165,16 +165,16 @@ export const en = {
   接入项目: 'Set up a project', 已有收件箱: 'Existing inbox', '只能接收在本机打开的网页，适合开发和试用': 'Works for pages opened on this computer. Good for development and trying it out', 地址: 'Address', 管理密钥: 'Admin token', '部署收件箱时设置的 SHIPBOX_ADMIN_TOKEN': 'SHIPBOX_ADMIN_TOKEN of the inbox',
   启用: 'Turn on', 连接: 'Connect', 收件箱已连接: 'Inbox connected', 保存网页提交的反馈: 'Keeps the reports from the web page', 本机: 'This computer', 无法连接收件箱: 'Could not reach the inbox', 管理密钥不正确: 'The admin token is wrong',
   网页的代码所在的文件夹: 'The folder with the code of the web page', 代码文件夹: 'Code folder', '本机上的 Git 仓库': 'A Git repository on this computer', 项目名: 'Project name', '小写字母、数字和连字符': 'Lowercase letters, digits and hyphens', 默认使用文件夹名: 'Folder name if empty',
-  线上网址: 'Live address', '选填，本机打开的网页无需填写': 'Optional. Pages on this computer already work', 接入: 'Add', 项目已接入: 'Project added', 找不到此文件夹: 'This folder does not exist', '文件夹不是 Git 仓库': 'The folder is not a Git repository', 仓库还没有提交: 'The repository has no commit yet', 项目名已用于另一个文件夹: 'Another folder already uses this name', 网址格式不正确: 'The address is not valid', 项目名格式不正确: 'The project name is not valid',
+  线上网址: 'Live address', '选填，本机打开的网页无需填写': 'Optional. Pages on this computer already work', 接入: 'Add', 项目已接入: 'Project added', 找不到此文件夹: 'This folder does not exist', '文件夹不是 Git 仓库': 'The folder is not a Git repository', 仓库暂无提交: 'The repository has no commit yet', 项目名已用于另一个文件夹: 'Another folder already uses this name', 网址格式不正确: 'The address is not valid', 项目名格式不正确: 'The project name is not valid',
   修改代码的程序: 'The program that changes the code', '未找到 Agent，支持 Claude Code、Codex、agy、pi 和 Amp': 'No agent found. Shipbox works with Claude Code, Codex, agy, pi and Amp', '未登录，在终端运行后重新检查': 'Not signed in. Run this in a terminal, then check again', 已登录: 'Signed in', '已安装，无法检查登录状态': 'Installed. Cannot tell whether it is signed in',
   '收到反馈后默认仅通知，在「流程」中开启自动处理': 'New reports only notify you at first. Turn on automatic work under Flow', 使用: 'Use', 重新检查: 'Check again', '本机未安装 Git，安装后重新检查': 'Git is not installed. Install it and check again',
   网页代码: 'Web page code', '粘贴到网页的 </body> 前': 'Paste it before </body> in the web page', 复制网页代码: 'Copy the code', 已复制网页代码: 'Code copied', '在本机打开网页并提交一条反馈，等待接收': 'Open the page on this computer and send a report. Waiting for it',
   '打开网页并提交一条反馈，等待接收': 'Open the page and send a report. Waiting for it', 已收到反馈: 'Report received', 查看工单: 'View orders',
 
   // 想法
-  '先记着，你说开始才做': 'Kept for later. Nothing starts until you say so', 记一条想法: 'Write down an idea', 记下: 'Save', 还没有想法: 'No ideas yet', 想法已记下: 'Idea saved', 'AI 先看一遍，再按流程设置处理': 'AI reads it first, then the flow settings apply',
-  '想解决什么问题，希望变成什么样': 'What problem to solve, and what it should become', '哪个页面、什么问题、希望变成什么样': 'Which page, what is wrong, what it should become', 'AI 正在看代码，不会改动': 'AI is reading the code and changes nothing',
-  '只是记着，还没开始做': 'Kept for later, not started', '补充，或者问 AI': 'Add to it, or ask AI',
+  '仅保存，手动开始后才会处理': 'Saved only. Work starts by hand', 新建想法: 'New idea', 暂无想法: 'No ideas', 想法已保存: 'Idea saved', 'AI 分诊后按流程设置处理': 'AI triages it, then the flow settings apply',
+  要解决的问题和期望结果: 'The problem and the expected result', '所在页面、问题描述和期望结果': 'The page, the problem and the expected result', 
+  '已保存，未开始处理': 'Saved, not started', '补充内容或问 AI': 'Add details or ask AI',
   提交: 'Submit',
 
   '取消': 'Cancel',

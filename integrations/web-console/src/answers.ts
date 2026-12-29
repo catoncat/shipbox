@@ -19,7 +19,7 @@ export function faultAnswers(f: Fault): Answer[] {
   if (f.state === 'trying' || f.state === 'resuming') return []
   const n = resumable(f)
   return [
-    ...(n ? [{ name: f.state === 'waiting' ? tr`现在重试` : tr`重试`, main: f.state === 'stopped', resume: f }] : []),
+    ...(n ? [{ name: f.state === 'waiting' ? tr`立即重试` : tr`重试`, main: f.state === 'stopped', resume: f }] : []),
     ...(f.fix ? [{ name: f.fix.name, main: !n, node: f.fix.node, apps: f.apps }] : []),
   ]
 }
@@ -30,7 +30,7 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
   if (o.idea) return []
   if (fault && !fault.apart.some((a) => a.id === o.id)) return faultAnswers(fault)
   if (o.state === 'done') return o.resolution === 'merged_only' ? pick('ship', undefined, { main: true }) : []
-  if (o.state === 'customer') return pick('run', tr`不等了，直接做`)
+  if (o.state === 'customer') return pick('run', tr`跳过回复，开始处理`)
   if (o.state !== 'you') return []
   if (o.hand) return [...pick('handback', undefined, { main: true }), ...(o.hand.terminal ? [] : pick('takeover', o.hand.ended ? tr`重新打开窗口` : tr`切换到窗口`))]
   if (o.trouble) return [...pick('run', tr`重试`, { main: true }), ...(fault?.fix ? [{ name: fault.fix.name, node: fault.fix.node, apps: fault.apps }] : [])]
@@ -40,10 +40,10 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
   if (o.advised) return pick('note', accept, { main: true, text: accept })
   return [...pick('split', undefined, { main: true }), ...(can('split') ? [] : pick('run', undefined, { main: true }))]
 }
-const setting = (o: Order): Answer[] => o.stop ? o.stop === 'daily' ? [{ name: tr`调整费用上限`, node: 'heal', apps: [o.app] }] : [] : [{ name: tr`改成自动`, node: o.gate!, apps: [o.app] }]
+const setting = (o: Order): Answer[] => o.stop ? o.stop === 'daily' ? [{ name: tr`调整费用上限`, node: 'heal', apps: [o.app] }] : [] : [{ name: tr`设为自动`, node: o.gate!, apps: [o.app] }]
 
 /** 按钮上写什么。想法还没开工，关掉就是不要了。 */
-export const nameOf = (o: Order, name: Verb) => (o.idea && name === 'drop' ? tr`不要了` : verbs[name].name)
+export const nameOf = (o: Order, name: Verb) => (o.idea && name === 'drop' ? tr`关闭想法` : verbs[name].name)
 
 /** 不常用的操作。返工、重试、继续都是发一句话，不在这里。 */
 export type Item = Verb | 'end'

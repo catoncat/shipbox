@@ -96,10 +96,10 @@ const asked = (question: string) => text(focusOf(question)).replace(/!?\[([^\]]*
 function finished(i: InboxItem): Standing {
   if (i.status === 'dropped') {
     const into = /^已合并至工单 \S+?「(.+)」$/.exec(i.workerSummary?.trim() ?? '')?.[1];
-    return into ? { state: 'done', label: tr`已合进`, now: into } : { state: 'done', label: tr`不处理`, now: unjudged(i.triageReason) ? '' : text(original(i.triageReason)) };
+    return into ? { state: 'done', label: tr`已并入`, now: into } : { state: 'done', label: tr`已关闭`, now: unjudged(i.triageReason) ? '' : text(original(i.triageReason)) };
   }
   const told = resultOf(i.workerSummary) || text(original(i.cloudResolutionNote));
-  return { state: 'done', label: resolutionOf(i.resolutionKind), now: i.resolutionKind === 'merged_only' ? tr`还没确认上线` : told.replace(/^已(?:上线|回复|解决)[。：:，,]\s*/, '') };
+  return { state: 'done', label: resolutionOf(i.resolutionKind), now: i.resolutionKind === 'merged_only' ? tr`未确认上线` : told.replace(/^已(?:上线|回复|解决)[。：:，,]\s*/, '') };
 }
 
 /** 有人或 AI 在处理就写在做什么，停着就写在等谁、等什么。 */
@@ -109,23 +109,23 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   const you = (now: string, more: Partial<Standing> = {}): Standing => ({ state: 'you', now, ...more });
   const ask = (question: string): Standing => you(asked(question) || gates.owner, { gate: 'owner', question: question || undefined });
   const held = (gate: Gate): Standing => you(gates[gate], { gate });
-  if (i.startsAfterRestart) return ai(tr`等 Shipbox 重启后开始`);
+  if (i.startsAfterRestart) return ai(tr`等待 Shipbox 重启后开始`);
   if (isIdea(i)) return { state: 'done', label: tr`想法`, now: ideaNow(i) };
   if (i.status === 'shipped' || i.status === 'dropped') return finished(i);
   if (i.manualControl || i.takeover === 'open') {
     const ended = i.takeover === 'closed';
-    return you(i.terminal && !i.terminal.started ? tr`在终端运行命令后开始` : ended ? tr`你在处理，窗口已关闭` : tr`你正在处理`, { hand: { terminal: i.terminal ?? undefined, ended } });
+    return you(i.terminal && !i.terminal.started ? tr`在终端运行命令后开始` : ended ? tr`人工处理中，窗口已关闭` : tr`人工处理中`, { hand: { terminal: i.terminal ?? undefined, ended } });
   }
   if (live && live.phase !== 'queued') return ai(live.phase === 'shipping' && i.stage !== 'check' ? tr`正在上线` : phases[live.phase], { doing: live.phase in { running: 1, resolving_conflict: 1, shipping: 1 } ? text(live.lastActivity) || undefined : undefined });
   if (i.status === 'coordinating') return ai(tr`子工单处理中`);
-  if (i.status === 'triaging') return ai(tr`刚收到，正在分诊`);
+  if (i.status === 'triaging') return ai(tr`正在分诊`);
   if (i.status === 'in_progress' || i.status === 'verifying') return ai(tr`正在开发`);
   if (i.status === 'queued') return ai(live?.queueReason === 'project_limit' ? tr`排队中，项目并行数已满` : tr`排队中`);
   if (i.status === 'needs_info') {
     const question = clean(i.pendingQuestion?.body) || clean(i.nextStep?.issue ?? i.cloudProgressNote);
-    return { state: isOwn(i) ? 'you' : 'customer', now: asked(question) || tr`等客户回复`, question: question || undefined };
+    return { state: isOwn(i) ? 'you' : 'customer', now: asked(question) || tr`等待客户回复`, question: question || undefined };
   }
-  if (stoppedByYou(i)) return you(tr`已经停下，发一句话就继续`);
+  if (stoppedByYou(i)) return you(tr`已停止，发送消息后继续`);
   if (fault) {
     // 知道什么时候再试，就由时间来说。
     const why = [fault.title, fault.due ? '' : fault.text].filter(Boolean).join(tr`，`);
@@ -133,15 +133,15 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   }
   if (i.nextStep?.kind === 'retry') return ai(recovering.waiting);
   if (i.issue) return you(causes[i.issue.code], { trouble: true });
-  if (i.status === 'ready_review') return i.availableActions.includes('ship') ? held('merge') : you(tr`改好了，等你看过`, { gate: 'merge' });
+  if (i.status === 'ready_review') return i.availableActions.includes('ship') ? held('merge') : you(tr`开发完成，待确认`, { gate: 'merge' });
   const next = i.recovery;
   if (next?.state === 'checking') return ai(tr`正在核实`);
   if (next?.action === 'check') return ai(next.cause !== 'unchecked' && next.cause in causes ? tr`${causes[next.cause as keyof typeof causes]}，稍后重新核实` : tr`等待核实`);
   if (next?.action === 'start') return ai(tr`排队中`);
   if (next?.action === 'split') return ai(tr`正在拆分`);
   // 上一轮没来得及读的话，几秒后自动接着做。
-  if (next?.state === 'scheduled') return ai(tr`有新消息，接着处理`);
-  if (planOf(i).length) return you(tr`拆分方案等你确认`, { gate: 'owner' });
+  if (next?.state === 'scheduled') return ai(tr`收到新消息，继续处理`);
+  if (planOf(i).length) return you(tr`拆分方案待确认`, { gate: 'owner' });
   const judged = unjudged(i.triageReason) ? '' : clean(i.triageReason);
   // 分诊有事要问你，现在就能答，不用等核实。
   if (next?.reason && !i.nextStep && !(i.triageRoute === 'needs_human' && judged)) return you(uncheckedBy(next.reason), { gate: 'check', stop: next.reason });
@@ -163,7 +163,7 @@ const briefOf = (i: Pick<InboxItem, 'triageSummary' | 'triageReason'> & { aiSumm
 /** 想法里 AI 问的事不催，只是说在前面。 */
 function ideaNow(i: InboxItem): string {
   const open = i.nextStep && ['owner', 'review', 'question'].includes(i.nextStep.kind) ? clean(i.nextStep.issue) : '';
-  return asked(open || briefOf(i)) || tr`还没聊过`;
+  return asked(open || briefOf(i)) || tr`暂无讨论`;
 }
 
 const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.startsAfterRestart ? 1 : 0, i.recovery?.state, i.recovery?.action].join('|');
@@ -195,8 +195,8 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
   const checks = f.cause === 'failed' && members[0]?.stage === 'check';
   return {
     id: f.id, app: f.appId ?? '', apps: [...new Set(f.orders.map(o => o.appId))], stage: stageAt[members[0]?.stage ?? 'work'], state: f.state,
-    title: checks ? tr`检查没通过` : causes[f.cause],
-    text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : noRepo ? tr`没有绑定代码仓库` : manual ? tr`没开自动恢复` : '',
+    title: checks ? tr`检查未通过` : causes[f.cause],
+    text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : noRepo ? tr`未绑定代码仓库` : manual ? tr`自动恢复未开启` : '',
     error: reason(f.message), due: ms(f.nextAt) || undefined, orders: f.orders.map(o => o.id), apart,
     fix: !stopped ? undefined : uncertain ? { node: 'ship', name: tr`设置查询命令` } : stop === 'budget' || stop === 'daily' ? { node: 'heal', name: tr`调整费用上限` } : manual ? { node: 'heal', name: tr`自动恢复设置` } : undefined,
   };
@@ -204,9 +204,15 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
 
 /** 图片走当前页面的地址，换一台设备打开也能看到。 */
 const here = (url: string) => { const u = new URL(url, location.href); return u.pathname + u.search; };
-const shotsOf = (r: OrderResponse): Shot[] => r.screenshotUrls.map(s => ({
-  url: here(s.url), proof: s.kind === 'proof', label: s.kind === 'proof' ? tr`完成后 ${fromDaemon(s.label)}` : s.label === 'Primary screenshot' ? tr`反馈截图` : fromDaemon(s.label), note: s.note ?? undefined,
-}));
+const squeeze = (s: string) => s.replace(/\s+/g, '');
+function shotsOf(r: OrderResponse): Shot[] {
+  // 截图的说明常常就是客户那句话，对话里已经有了，不再写一遍。
+  const said = squeeze((r.primaryThread?.messages ?? []).map(m => m.body).join(''));
+  return r.screenshotUrls.map(s => ({
+    url: here(s.url), proof: s.kind === 'proof', label: s.kind === 'proof' ? tr`完成后 ${fromDaemon(s.label)}` : s.label === 'Primary screenshot' ? tr`反馈截图` : fromDaemon(s.label),
+    note: s.note && !said.includes(squeeze(s.note)) ? s.note : undefined,
+  }));
+}
 
 const outcomeTone: Partial<Record<WorkOrderRound['outcome'], Tone>> = { running: 'run', shipped: 'done', failed: 'fail', ready_review: 'wait' };
 type RoundDelivery = NonNullable<WorkOrderRound['deliveries']>[number];
@@ -222,7 +228,7 @@ function toDelivery(d: RoundDelivery): Delivery {
 }
 
 /** 收件箱里记下的换类型，客户也看得到，这里换成你按过的按钮名。 */
-const movedText = (body: string) => /^(?:已转为需求资料收录|Converted to requirement)/.test(body) ? tr`改成了想法` : /^(?:已转为问题|Converted to feedback)/.test(body) ? tr`想法开始做` : fromDaemon(body);
+const movedText = (body: string) => /^(?:已转为需求资料收录|Converted to requirement)/.test(body) ? tr`已转为想法` : /^(?:已转为问题|Converted to feedback)/.test(body) ? tr`想法开始处理` : fromDaemon(body);
 
 function messagesOf(thread: CloudFeedbackDetailLite | null, own: boolean): Entry[] {
   if (!thread) return [];
@@ -245,7 +251,7 @@ function splitNote(i: InboxItem): Entry[] {
   const plan = i.splitPlan;
   if (!plan?.appliedKey) return [];
   const lines = plan.items.map(p => `- ${tr`${p.title}：${partKinds[p.action]}`}`);
-  return [{ at: ms(plan.appliedAt), kind: 'say', from: 'ai', channel: 'private', name: 'AI', text: [tr`这里面有 ${plan.items.length} 件事，分开处理`, lines.join('\n'), tr`拆得不对，直接说`].join('\n\n'), files: [] }];
+  return [{ at: ms(plan.appliedAt), kind: 'say', from: 'ai', channel: 'private', name: 'AI', text: [tr`包含 ${plan.items.length} 项独立内容，已拆分处理`, lines.join('\n'), tr`如需调整拆分，请发送消息`].join('\n\n'), files: [] }];
 }
 
 /** 合起来的时候，守护进程把其余几条抄成一条说明。 */
@@ -277,11 +283,12 @@ function storyOf(r: OrderResponse): Entry[] {
       const holder = n.deliveredAt ? undefined : done.find(x => x.ownerKind !== 'manual' && !x.endedAt && x.startedAt >= n.createdAt);
       return {
         at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'private', name: tr`你`, text: n.body, files: noteFiles(n),
-        seen: reader ? tr`AI 已读 · 第 ${reader.round} 轮` : n.deliveredAt ? tr`AI 已读` : holder ? tr`已交给 AI · 第 ${holder.round} 轮` : idea ? tr`开始做时交给 AI` : tr`AI 未读`,
+        seen: reader ? tr`AI 已读 · 第 ${reader.round} 轮` : n.deliveredAt ? tr`AI 已读` : holder ? tr`已发送给 AI · 第 ${holder.round} 轮` : idea ? tr`开始处理时发送给 AI` : tr`AI 未读`,
       };
     }),
     ...splitNote(wo),
-    ...(r.discussions ?? []).map((d): Entry => ({
+    // 正在回答的那一句由 pendingDiscussion 显示，不写两遍。
+    ...(r.discussions ?? []).filter(d => d.answer || d.createdAt !== r.pendingDiscussion?.startedAt).map((d): Entry => ({
       at: ms(d.createdAt), kind: 'discuss', question: d.question, files: noteFiles(d), answer: d.answer,
       model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,
     })),
@@ -289,7 +296,7 @@ function storyOf(r: OrderResponse): Entry[] {
     // 上一轮结束和下一轮开始可能记在同一刻，先写结束。
     ...done.flatMap((x, i): Entry[] => {
       const at = Math.max(ms(x.startedAt), ms(done[i - 1]?.endedAt) + 1);
-      return x.ownerKind === 'manual' ? [] : x.ownerKind === 'rex' ? [{ at, kind: 'gap', text: tr`你开始自己处理` }] : [{ at, kind: 'start', n: x.round }];
+      return x.ownerKind === 'manual' ? [] : x.ownerKind === 'rex' ? [{ at, kind: 'gap', text: tr`已转为人工处理` }] : [{ at, kind: 'start', n: x.round }];
     }),
     ...done.filter(x => x.endedAt || (x.outcome !== 'running' && x.outcome !== 'queued')).map((x): Entry => ({
       at: ms(x.endedAt) || ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
@@ -314,7 +321,7 @@ function storyOf(r: OrderResponse): Entry[] {
 }
 
 const childState = (c: OrderResponse['splitChildren'][number]): [Stage, string] =>
-  c.status === 'shipped' ? ['done', resolutionOf(c.resolutionKind)] : c.status === 'dropped' ? ['skip', tr`不处理`]
+  c.status === 'shipped' ? ['done', resolutionOf(c.resolutionKind)] : c.status === 'dropped' ? ['skip', tr`已关闭`]
     : c.status === 'in_progress' || c.status === 'verifying' ? ['now', phases.running] : c.status === 'ready_review' ? ['fail', gates.merge] : ['todo', tr`未开始`];
 
 function partsOf(i: InboxItem): Part[] {

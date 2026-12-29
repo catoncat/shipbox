@@ -39,12 +39,12 @@ function Lists() {
       <div class="tools">
         <label class="search">
           <Icon name="search" size={16} />
-          <input id="search" type="search" placeholder={tr`搜标题、客户或状态`} aria-label={tr`搜索工单`} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+          <input id="search" type="search" placeholder={tr`搜索标题、客户或状态`} aria-label={tr`搜索工单`} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
           <Show when={query()}><button type="button" class="search-clear" aria-label={tr`清空搜索`} onClick={() => setQuery('')}><Icon name="x" size={14} /></button></Show>
         </label>
         <PickToggle />
       </div>
-      <Show when={!word()} fallback={<Show when={found().length} fallback={<div class="empty"><Icon name="search" size={30} /><b>{tr`没有找到`}</b></div>}><Rows orders={found()} named /></Show>}>
+      <Show when={!word()} fallback={<Show when={found().length} fallback={<div class="empty"><Icon name="search" size={30} /><b>{tr`无搜索结果`}</b></div>}><Rows orders={found()} named /></Show>}>
         <Show when={c.loaded()} fallback={<div class="empty slow">{tr`加载中`}</div>}>
           <Show when={c.picks()} fallback={<Show when={c.asks().length}><section class="asks"><For each={c.asks()} keyed={(o) => o.id}>{(o) => <AskCard order={o()} />}</For></section></Show>}>
             <Group of="you" orders={by('you')} count />
@@ -53,7 +53,7 @@ function Lists() {
           <Group of="customer" orders={by('customer')} count />
           <Loading><LeadsEntry /></Loading>
           <Group of="done" orders={by('done')} />
-          <Show when={!c.orders().length}><div class="empty"><Icon name="inbox" size={30} /><b>{tr`还没有工单`}</b></div></Show>
+          <Show when={!c.orders().length}><div class="empty"><Icon name="inbox" size={30} /><b>{tr`暂无工单`}</b></div></Show>
         </Show>
       </Show>
     </>
@@ -62,7 +62,7 @@ function Lists() {
 
 export function OrdersPage() {
   const c = useConsole()
-  const title = () => (c.picks() ? tr`选几条合起来` : !c.loaded() ? tr`工单#页面` : c.asks().length ? tr`有 ${c.asks().length} 件事等你` : tr`没有要你定的事`)
+  const title = () => (c.picks() ? tr`选择要合并的内容` : !c.loaded() ? tr`工单#页面` : c.asks().length ? tr`${c.asks().length} 项待处理` : tr`暂无待处理`)
   return (
     <>
       <section class="board" aria-label={tr`工单#页面`}>

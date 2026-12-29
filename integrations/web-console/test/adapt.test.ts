@@ -34,7 +34,7 @@ test('an order that Shipbox did not check says why, not that a switch is off', (
   const stopped = (reason: 'daily' | 'stale', more: Partial<InboxItem> = {}) => toOrder(item({
     triageRoute: 'auto_acp', availableActions: ['run'], recovery: { state: 'stopped', cause: 'unchecked', action: null, attempt: 0, nextAt: null, reason }, ...more,
   }));
-  expect(stopped('daily')).toMatchObject({ state: 'you', now: '自动处理已达每日总上限，有余量时自动继续' });
+  expect(stopped('daily')).toMatchObject({ state: 'you', now: '自动处理已达每日上限，额度恢复后继续' });
   expect(answersOf(stopped('daily')).map(a => a.name)).toEqual(['开始处理', '调整费用上限']);
   // The switch is on already.
   expect(answersOf(stopped('stale')).map(a => a.name)).toEqual(['开始处理']);
@@ -53,7 +53,7 @@ test('a proposed split waits for a person unless Shipbox applies it by itself', 
 
 test('an idea waits for nobody, and says what the AI still wants to know', () => {
   const idea = (triageReason: string | null) => toOrder(item({ status: 'collected', kind: 'requirement', triageReason }));
-  expect(idea('Triage disabled; parked for human review')).toMatchObject({ idea: true, state: 'done', now: '还没聊过' });
+  expect(idea('Triage disabled; parked for human review')).toMatchObject({ idea: true, state: 'done', now: '暂无讨论' });
   expect(idea('Export several months at once')).toMatchObject({ idea: true, state: 'done', now: 'Export several months at once' });
   expect(idea('Export by month.\n待决策点：\n1. Which months?').now).toBe('1. Which months?');
   // Starting it makes it an order again, and it keeps saying where it came from.
@@ -123,14 +123,14 @@ test('stopped faults show the concrete stop reason instead of claiming auto-reco
     appId: 'shipbox-console', state: 'stopped', nextAt: null, since: '2026-01-01T00:00:00.000Z',
     orders: [{ id: 'wo_ed', appId: 'shipbox-console', title: 't', blocked: { code: 'edited', message: '停下以后有人改过这张单的代码，请单独处理。' } }],
   };
-  expect(toFault(editedFault, new Map([['wo_ed', editedItem]]))).toMatchObject({ state: 'stopped', text: '停下后代码有改动，没有自动恢复' });
+  expect(toFault(editedFault, new Map([['wo_ed', editedItem]]))).toMatchObject({ state: 'stopped', text: '停止后代码有改动，未自动恢复' });
 
   const unboundItem = item({ workOrderId: 'wo_ub', appId: 'ghost', stage: 'work', issue: { code: 'failed', message: 'boom' } });
   const unboundFault: PipelineFault = {
     id: 'f_ub', cause: 'failed', message: 'boom', appId: 'ghost', state: 'stopped', nextAt: null, since: '2026-01-01T00:00:00.000Z',
     orders: [{ id: 'wo_ub', appId: 'ghost', title: 't', blocked: { code: 'no_repository', message: '这个项目还没有绑定代码仓库。' } }],
   };
-  expect(toFault(unboundFault, new Map([['wo_ub', unboundItem]]))).toMatchObject({ state: 'stopped', text: '没有绑定代码仓库' });
+  expect(toFault(unboundFault, new Map([['wo_ub', unboundItem]]))).toMatchObject({ state: 'stopped', text: '未绑定代码仓库' });
 });
 
 test('auto-collected error titles are summarized for lists while keeping the raw error for details', () => {
@@ -171,7 +171,7 @@ test('a running order counts from the start of this run, any other from its last
 test('a closed order shows as working only when Shipbox will start it after the restart', () => {
   const replied = item({ status: 'shipped', resolutionKind: 'answered_no_code', pendingNotes: 1 });
   expect(toOrder(replied)).toMatchObject({ state: 'done', label: '已回复' });
-  expect(toOrder({ ...replied, startsAfterRestart: true })).toMatchObject({ state: 'ai', now: '等 Shipbox 重启后开始' });
+  expect(toOrder({ ...replied, startsAfterRestart: true })).toMatchObject({ state: 'ai', now: '等待 Shipbox 重启后开始' });
 });
 
 test('a note written during a run sits between its start and its result, and says which run read it', () => {

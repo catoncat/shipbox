@@ -323,13 +323,13 @@ function createConsole() {
     await refresh(board)
     setPicks(undefined)
     open(id)
-  }, { text: later ? tr`已合成一条想法` : tr`已合成一个工单，AI 会开始处理` })
+  }, { text: later ? tr`已合并为一条想法` : tr`已合并为一个工单，开始处理` })
   const create = async (where: string, idea: boolean, text: string, files: File[]) => {
     say({ text: tr`提交中`, busy: true })
     try {
       const id = await api.create(where, idea ? 'requirement' : 'feedback', text, files)
       await refresh(board)
-      say({ text: idea ? tr`想法已记下` : tr`工单已创建`, follow: id })
+      say({ text: idea ? tr`想法已保存` : tr`工单已创建`, follow: id })
       return true
     } catch (error) {
       say({ text: messageOf(error), fail: true })

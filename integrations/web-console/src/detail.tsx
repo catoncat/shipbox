@@ -36,7 +36,7 @@ function Shelf(props: { order: Order; asking: boolean }) {
   const c = useConsole()
   return (
     <div class="standing idea">
-      <span>{props.asking ? tr`AI 正在看代码，不会改动` : tr`只是记着，还没开始做`}</span>
+      <span>{props.asking ? tr`正在查看代码，不做修改` : tr`已保存，未开始处理`}</span>
       <button type="button" class="primary" disabled={!props.order.can.includes('develop') || !!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, 'develop')}>{verbs.develop.name}</button>
     </div>
   )
@@ -50,12 +50,12 @@ function Halt(props: { order: Order; detail: Detail }) {
   const why = () => fault()?.apart.find((a) => a.id === o().id)?.why
   const others = () => (c.together(o())?.orders.length ?? 1) - 1
   const due = () => fault()?.due
-  const text = () => (o().state === 'customer' ? tr`问题已发给客户，回复后 AI 继续处理` : [o().now, due() && tr`${until(due()!, c.now())}自动重试`, why()].filter(Boolean).join(tr`，`))
+  const text = () => (o().state === 'customer' ? tr`问题已发送给客户，回复后继续处理` : [o().now, due() && tr`${until(due()!, c.now())}自动重试`, why()].filter(Boolean).join(tr`，`))
   return (
     <Show when={!o().idea && !o().live && (o().state === 'you' || o().state === 'customer' || !!fault() || o().resolution === 'merged_only')}>
-      <article class={['ask', toneOf(o())]}>
+      <article class="halt">
         <Show when={o().state === 'you' && o().question} fallback={<p class="ask-text">{text()}</p>}>{(question) => <div class="ask-text"><Markdown text={wholeOf(question())} /></div>}</Show>
-        <Show when={others()}>{(n) => <p class="ask-more">{tr`另有 ${n()} 个工单因为同样的原因停下`}</p>}</Show>
+        <Show when={others()}>{(n) => <p class="ask-more">{tr`另有 ${n()} 个工单因相同原因停止`}</p>}</Show>
         <Show when={fault()?.error}>{(error) => <details class="work"><summary>{tr`报错原文`}<Icon name="down" size={13} /></summary><code class="error">{error()}</code></details>}</Show>
         <Show when={props.detail.plan.length}><Plan parts={props.detail.plan} /></Show>
         <TerminalCommand of={o().hand?.terminal} say={c.say} />
@@ -84,7 +84,7 @@ function Body(props: { order: Order; detail?: Detail }) {
           <Show when={d().children.length}><Children kids={d().children} parallel={d().parallel} /></Show>
           <Halt order={o()} detail={d()} />
           <Show when={related().length}>
-            <section class="family"><h2>{tr`相关的`}</h2><div class="group"><For each={related()} keyed={(r) => r.id}>{(r) => <button type="button" class="line-row" onClick={() => c.open(r().id)}><span><strong>{r().title}</strong></span><small>{r().label}</small><Icon name="right" size={15} /></button>}</For></div></section>
+            <section class="family"><h2>{tr`相关工单`}</h2><div class="group"><For each={related()} keyed={(r) => r.id}>{(r) => <button type="button" class="line-row" onClick={() => c.open(r().id)}><span><strong>{r().title}</strong></span><small>{r().label}</small><Icon name="right" size={15} /></button>}</For></div></section>
           </Show>
         </div>
       )}
@@ -103,9 +103,9 @@ function Talk(props: { order: Order; asking: boolean; onSend: () => void }) {
   return (
     <Composer
       of={o().id} busy={o().idea && props.asking}
-      hint={o().idea ? tr`补充，或者问 AI` : customer() ? tr`直接回复客户` : o().state === 'done' ? tr`哪里不对，直接说` : tr`跟 AI 说`}
+      hint={o().idea ? tr`补充内容或问 AI` : customer() ? tr`回复客户` : o().state === 'done' ? tr`输入修改要求` : tr`输入补充说明`}
       send={(text, files) => { props.onSend(); return o().idea ? c.ask(o().id, text, files) : customer() ? c.run(o().id, 'reply', text, files) : c.tell(o(), text, files) }}
-      tools={<Show when={both()}><Segments label={tr`发给谁`} value={to()} options={[['ai', tr`给 AI`], ['customer', tr`给客户`]]} onPick={setTo} /></Show>}
+      tools={<Show when={both()}><Segments label={tr`发送对象`} value={to()} options={[['ai', tr`发送给 AI`], ['customer', tr`发送给客户`]]} onPick={setTo} /></Show>}
     />
   )
 }
@@ -121,10 +121,10 @@ function More(props: { order: Order; detail?: Detail }) {
   }
   return (
     <Menu label={tr`更多`} class="round" trigger={<Icon name="more" size={20} />}>
-      <Show when={o().state === 'done' && !o().idea}><p class="menu-note">{tr`想继续，发一句话就行`}</p></Show>
+      <Show when={o().state === 'done' && !o().idea}><p class="menu-note">{tr`发送消息可继续处理`}</p></Show>
       <For each={items()}>
         {(name) => name === 'end' ? (
-          <details class="ending"><summary class="item"><span>{tr`关闭`}<small>{o().person ? tr`会告诉客户，以后发一句话还能继续` : tr`以后发一句话还能继续`}</small></span><Icon name="down" size={15} /></summary>
+          <details class="ending"><summary class="item"><span>{tr`关闭`}<small>{o().person ? tr`将通知客户，之后可发送消息继续处理` : tr`之后可发送消息继续处理`}</small></span><Icon name="down" size={15} /></summary>
             <Show when={o().can.includes('close')}><Act name="close" /></Show><Show when={o().can.includes('drop')}><Act name="drop" /></Show>
           </details>
         ) : <Act name={name} />}
@@ -169,7 +169,7 @@ export function DetailPane() {
               <div class="scroll" ref={(el) => { sizes.disconnect(); scroller = el; sizes.observe(el) }} onScroll={(e) => { follow = atEnd(e.currentTarget); setAway(!follow) }}
                 onClick={(e) => { if ((e.target as Element).closest('summary, .more')) follow = false }}>
                 <div ref={(el) => sizes.observe(el)}>
-                  <Show when={parent()}>{(p) => <button type="button" class="work origin" onClick={() => c.open(p().id)}><Icon name="split" size={13} />{tr`从「${p().title}」拆出来`}</button>}</Show>
+                  <Show when={parent()}>{(p) => <button type="button" class="work origin" onClick={() => c.open(p().id)}><Icon name="split" size={13} />{tr`拆分自「${p().title}」`}</button>}</Show>
                   <Body order={order()} detail={detail()} />
                 </div>
               </div>

@@ -14,6 +14,8 @@
 - An order is one conversation. Write in it to correct, add to or reopen the work. It shows whether the AI read your message.
 - Ideas replace requirements. Talk an idea through with the AI and press Start when you want it done. The AI gets the whole conversation.
 - Select several orders and ideas, finished ones too, and combine them into one order.
+- Only what a person wrote has a bubble. Answers, progress and results of the AI are plain text in one column.
+- A question that the AI could not answer stays in the order and can be asked again with one tap.
 - Setting an order aside is gone. Turn it into an idea or close it. A message reopens a closed order. Orders that were set aside become ideas.
 
 **Working on orders**

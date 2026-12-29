@@ -15,7 +15,7 @@ function Note() {
   const app = () => (apps().includes(c.app()) ? c.app() : where() || (apps().length === 1 ? apps()[0]! : ''))
   return (
     <Composer
-      of="note" hint={tr`记一条想法`} button={tr`记下`} busy={!app() || !!c.offline()} send={(text, files) => c.create(app(), true, text, files)}
+      of="note" hint={tr`新建想法`} button={tr`保存`} busy={!app() || !!c.offline()} send={(text, files) => c.create(app(), true, text, files)}
       tools={
         <Show when={!apps().includes(c.app()) && apps().length > 1}>
           <label class="pick"><select aria-label={tr`项目`} value={app()} onChange={(e) => setWhere(e.currentTarget.value)}>
@@ -32,11 +32,11 @@ export function IdeasPage() {
   const c = useConsole()
   return (
     <section class="board ideas" aria-label={tr`想法#页面`}>
-      <BoardHeader name={tr`想法#页面`} title={c.picks() ? tr`选几条合起来` : tr`想法#页面`} />
+      <BoardHeader name={tr`想法#页面`} title={c.picks() ? tr`选择要合并的内容` : tr`想法#页面`} />
       <div class="scroll"><div class="page">
-        <div class="tools"><p class="calm">{tr`先记着，你说开始才做`}</p><PickToggle /></div>
+        <div class="tools"><p class="calm">{tr`仅保存，手动开始后才会处理`}</p><PickToggle /></div>
         <Loading fallback={<div class="empty slow">{tr`加载中`}</div>}>
-          <Show when={c.ideas().length} fallback={<div class="empty"><Icon name="spark" size={30} /><b>{tr`还没有想法`}</b></div>}><Rows orders={c.ideas()} /></Show>
+          <Show when={c.ideas().length} fallback={<div class="empty"><Icon name="spark" size={30} /><b>{tr`暂无想法`}</b></div>}><Rows orders={c.ideas()} /></Show>
         </Loading>
       </div></div>
       <Loading><Show when={!c.picks()}><footer><Note /></footer></Show></Loading>

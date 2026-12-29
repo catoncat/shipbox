@@ -15,7 +15,8 @@ const han = /[一-鿿]/g;
 function check(text: string, at: string) {
   const length = text.match(han)?.length ?? 0;
   if (!length) return;
-  for (const { word, use } of banned) if (text.includes(word)) errors.push(`${at}: 「${text}」 uses 「${word}」, the glossary says 「${use}」`);
+  // A word may be the name of one thing and nothing else, such as 「你」 for the sender of a message.
+  for (const { word, use } of banned) if (text.includes(word) && text !== use.trim()) errors.push(`${at}: 「${text}」 uses 「${word}」, the glossary says 「${use}」`);
   if (text.includes('。')) errors.push(`${at}: 「${text}」 is a full sentence, use one phrase`);
   if (length > LIMIT) errors.push(`${at}: 「${text}」 is longer than ${LIMIT} Chinese characters`);
 }

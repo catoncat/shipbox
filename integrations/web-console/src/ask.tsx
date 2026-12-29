@@ -47,12 +47,12 @@ export function AskCard(props: { order: Order }) {
       <Show when={question()} fallback={<p class="ask-text">{o().now}</p>}>
         {(text) => (
           <>
-            <div class={['ask-text', { clip: text().length > LONG }]}><Markdown text={text()} /></div>
-            <Show when={text().length > LONG}><button type="button" class="more" onClick={() => c.open(o().id)}>{tr`看完整内容`}</button></Show>
+            <div class={['ask-text', { cut: text().length > LONG }]}><Markdown text={text()} /></div>
+            <Show when={text().length > LONG}><button type="button" class="more" onClick={() => c.open(o().id)}>{tr`查看全文`}</button></Show>
           </>
         )}
       </Show>
-      <Show when={more()}>{(n) => <p class="ask-more">{tr`另有 ${n()} 个工单因为同样的原因停下`}</p>}</Show>
+      <Show when={more()}>{(n) => <p class="ask-more">{tr`另有 ${n()} 个工单因相同原因停止`}</p>}</Show>
       <TerminalCommand of={o().hand?.terminal} say={c.say} />
       <Answers order={o()} />
     </article>

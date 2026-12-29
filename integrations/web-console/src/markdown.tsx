@@ -27,9 +27,9 @@ function parseInline(text: string): JSX.Element[] {
         nodes.push(token)
       }
     } else if (token.startsWith('**')) {
-      nodes.push(<strong>{token.slice(2, -2)}</strong>)
+      nodes.push(<strong>{parseInline(token.slice(2, -2))}</strong>)
     } else if (token.startsWith('~~')) {
-      nodes.push(<del>{token.slice(2, -2)}</del>)
+      nodes.push(<del>{parseInline(token.slice(2, -2))}</del>)
     } else if (match[4] !== undefined) {
       nodes.push(<em>{match[4]}</em>)
     }

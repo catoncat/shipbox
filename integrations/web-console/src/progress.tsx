@@ -53,7 +53,7 @@ export function Children(props: { kids: Child[]; parallel: boolean }) {
   const order = (id: string) => c.all().find((o) => o.id === id)
   return (
     <section class="family">
-      <h2>{tr`拆成了 ${props.kids.length} 个子工单`}<span>{props.parallel ? tr`同时处理` : tr`依次处理`}</span></h2>
+      <h2>{tr`已拆分为 ${props.kids.length} 个子工单`}<span>{props.parallel ? tr`同时处理` : tr`依次处理`}</span></h2>
       <ol class={['group kids chain', { apart: props.parallel }]}>
         <For each={props.kids} keyed={(k) => k.id}>
           {(kid) => (

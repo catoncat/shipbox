@@ -3,9 +3,11 @@ import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { useConsole } from './state'
 import { sourceIcon, verbs, views } from './words'
 import { BoardHeader } from './shell'
+import { MergeSheet } from './merge-sheet'
 import { Table } from './table'
 import type { Order, Source } from './types'
 import { Icon, Menu } from './ui'
+import { isPhoneLayout } from './viewport'
 import { tr } from './lang'
 
 const sources: Source[] = ['反馈', '报错', '线索', '拆分', '需求']
@@ -29,6 +31,8 @@ function Desk() {
   const [person, setPerson] = createSignal('')
   const [sort, setSort] = createSignal('')
   const [picks, setPicks] = createSignal<string[]>([])
+  const [selectMode, setSelectMode] = createSignal(false)
+  const [mergeOpen, setMergeOpen] = createSignal(false)
   const [suggestOpen, setSuggestOpen] = createSignal(false)
   const [activeIdx, setActiveIdx] = createSignal(-1)
 
@@ -106,9 +110,21 @@ function Desk() {
       && (!word || [o.title, o.rawTitle, o.id, o.person, o.label, o.now].join(' ').toLowerCase().includes(word)))
     return sort() ? [...found].sort(sorts.find((s) => s.id === sort())!.cmp) : c.sorted(found)
   })
-  const flip = (id: string) => setPicks((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+  const flip = (id: string) => {
+    setPicks((p) => {
+      const next = p.includes(id) ? p.filter((x) => x !== id) : [...p, id]
+      if (next.length > 0 && isPhoneLayout() && !selectMode()) setSelectMode(true)
+      return next
+    })
+  }
+  const clearPicks = () => { setPicks([]); setSelectMode(false); setMergeOpen(false) }
+  const toggleSelectMode = () => {
+    if (selectMode() || picks().length) clearPicks()
+    else setSelectMode(true)
+  }
+  const pickedOrders = createMemo(() => picks().map((id) => c.orders().find((o) => o.id === id)).filter((o): o is Order => Boolean(o)))
   const able = (name: WorkOrderAction) => picks().filter((id) => c.orders().find((o) => o.id === id)?.can.includes(name))
-  const all = (name: WorkOrderAction) => { const ids = able(name); setPicks([]); void c.runAll(ids, name) }
+  const all = (name: WorkOrderAction) => { const ids = able(name); clearPicks(); void c.runAll(ids, name) }
 
   const activeFilterCount = () => (source() ? 1 : 0) + (person() ? 1 : 0) + (sort() ? 1 : 0)
   const resetFilters = () => { setSource(''); setPerson(''); setSort('') }
@@ -182,6 +198,14 @@ function Desk() {
                 </div>
               </Show>
             </div>
+            <button
+              type="button"
+              class={['select-trigger phone-only', { active: selectMode() || picks().length > 0 }]}
+              aria-pressed={selectMode() || picks().length > 0 ? 'true' : 'false'}
+              onClick={toggleSelectMode}
+            >
+              {selectMode() || picks().length > 0 ? tr`完成选择` : tr`多选`}
+            </button>
             <span class="phone-only">
               <Menu
                 label={tr`筛选`}
@@ -257,7 +281,7 @@ function Desk() {
                     type="button"
                     class={{ 'hide-empty-phone': !coreViews.has(v.id) && view() !== v.id && count() === 0 }}
                     aria-pressed={!query() && view() === v.id ? 'true' : 'false'}
-                    onClick={() => { setQuery(''); setPicks([]); setView(v.id) }}
+                    onClick={() => { setQuery(''); clearPicks(); setView(v.id) }}
                   >
                     {v.name}<small>{count()}</small>
                   </button>
@@ -267,6 +291,15 @@ function Desk() {
           </div>
           <span class="grow" />
           <div class="filters wide-only">
+            <button
+              type="button"
+              class={['filter select-btn', { active: selectMode() || picks().length > 0 }]}
+              aria-pressed={selectMode() || picks().length > 0 ? 'true' : 'false'}
+              onClick={toggleSelectMode}
+            >
+              <Icon name="check" size={14} />
+              <span>{selectMode() || picks().length > 0 ? tr`完成选择` : tr`多选`}</span>
+            </button>
             <Menu label={tr`来源`} class="filter" trigger={<><Show when={source() || undefined}>{(s) => <Icon name={sourceIcon[s()]} size={14} />}</Show><span class="filter-label">{tr(source() || tr`全部来源`)}</span><Icon name="updown" size={13} /></>}>
               <For each={['', ...sources] as (Source | '')[]}>{(s) => <button type="button" class="item" data-close onClick={() => setSource(s)}><Icon name={s ? sourceIcon[s] : 'inbox'} size={16} /><span>{tr(s || tr`全部来源`)}</span><Show when={source() === s}><Icon name="check" size={16} /></Show></button>}</For>
             </Menu>
@@ -325,17 +358,34 @@ function Desk() {
       <div class="scroll">
         <Loading fallback={<div class="empty slow">{tr`加载中`}</div>}>
           <Show when={list().length} fallback={<div class="empty"><Icon name={query() || person() || source() ? 'search' : 'check'} size={30} /><b>{query() || person() || source() ? tr`无搜索结果` : tr`暂无工单`}</b></div>}>
-            <Table orders={list()} picks={picks()} onPick={flip} sort={sort()} />
+            <Table orders={list()} picks={picks()} onPick={flip} selecting={selectMode()} selectMode={selectMode()} sort={sort()} />
           </Show>
         </Loading>
       </div>
       <Show when={picks().length}>
         <div class="bulk" role="group" aria-label={tr`批量操作`}>
           <b>{tr`已选 ${picks().length} 个`}</b>
+          <button
+            type="button"
+            class={picks().length >= 2 ? 'primary' : 'plain'}
+            disabled={picks().length < 2}
+            onClick={() => setMergeOpen(true)}
+          >
+            <Icon name="merge" size={14} />
+            <span>{tr`合并处理`}</span>
+          </button>
           <For each={['run', 'to_requirement', 'drop'] as WorkOrderAction[]}>{(name) => <button type="button" class="plain" disabled={!able(name).length} onClick={() => all(name)}>{verbs[name].name}<Show when={able(name).length && able(name).length < picks().length}> {able(name).length}</Show></button>}</For>
-          <button type="button" class="round" aria-label={tr`取消选择`} onClick={() => setPicks([])}><Icon name="x" size={16} /></button>
+          <button type="button" class="round" aria-label={tr`取消选择`} onClick={clearPicks}><Icon name="x" size={16} /></button>
         </div>
       </Show>
+      <MergeSheet
+        open={mergeOpen()}
+        orders={pickedOrders()}
+        onRemove={(id) => setPicks((p) => p.filter((x) => x !== id))}
+        onRemoveMany={(ids) => setPicks((p) => p.filter((x) => !ids.includes(x)))}
+        onClose={() => setMergeOpen(false)}
+        onDone={clearPicks}
+      />
     </section>
   )
 }

@@ -49,7 +49,7 @@ export const Beads = (props: { orders: Order[] }) => (
 )
 
 /** 工单表。概览和工单页共用，桌面紧凑表格，手机独立卡片。 */
-export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: string) => void; sort?: string }) {
+export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: string) => void; selecting?: boolean; selectMode?: boolean; sort?: string }) {
   const c = useConsole()
   const [limit, setLimit] = createSignal(INITIAL_ROWS)
   // 筛选或排序切换时重置首屏窗口，避免一次性挂载数百行卡顿。
@@ -74,18 +74,25 @@ export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: 
   const nested = (o: Order) => !!o.parent && orderIds().has(o.parent)
   return (
     <>
-      <table class={['orders', { picking: !!props.picks?.length, 'sort-cost': props.sort === 'cost', 'sort-round': props.sort === 'round' }]}>
+      <table class={['orders', { picking: Boolean(props.selecting || props.picks?.length), 'sort-cost': props.sort === 'cost', 'sort-round': props.sort === 'round' }]}>
         <thead><tr><Show when={props.onPick}><th class="tick"><span class="hide">{tr`选择`}</span></th></Show><th>{tr`工单`}</th><th>{tr`状态`}</th><th class="say-now">{tr`说明`}</th><th class="num col-when">{tr`时间`}</th><th class="num col-round">{tr`轮次`}</th><th class="num col-cost">{tr`费用`}</th></tr></thead>
         <tbody>
           <For each={visible()} keyed={(o) => o.id}>
             {(o) => (
               <tr
-                class={{ child: nested(o()) }}
+                class={{ child: nested(o()), picked: Boolean(props.picks?.includes(o().id)) }}
                 tabindex={0}
                 aria-selected={c.currentId() === o().id ? 'true' : undefined}
                 ref={(el) => bindContextMenu(el, () => orderContextMenu(c, o(), { picks: props.picks, onPick: props.onPick }))}
-                onClick={() => { if (!shouldIgnoreRowClick()) c.open(o().id) }}
-                onKeyDown={(e) => onRowKeyDown(e, () => c.open(o().id))}
+                onClick={() => {
+                  if (shouldIgnoreRowClick()) return
+                  if (props.selectMode && props.onPick) { props.onPick(o().id); return }
+                  c.open(o().id)
+                }}
+                onKeyDown={(e) => onRowKeyDown(e, () => {
+                  if (props.selectMode && props.onPick) props.onPick(o().id)
+                  else c.open(o().id)
+                })}
               >
                 <Show when={props.onPick}>
                   <td class="tick" onClick={(e) => e.stopPropagation()}><label><input type="checkbox" aria-label={tr`选中 ${o().title}`} checked={props.picks!.includes(o().id)} onChange={() => props.onPick!(o().id)} /></label></td>

@@ -166,6 +166,10 @@ export async function resume(fault: string): Promise<string> {
   return tr`${resumed.length} 个工单已开始恢复${left}`;
 }
 
+export async function mergeOrders(primaryId: string, sourceIds: readonly string[], dispatch = false): Promise<{ mergedIds: string[]; dispatched: boolean }> {
+  return post<{ mergedIds: string[]; dispatched: boolean }>(`${order(primaryId)}/merge`, { sourceIds, dispatch });
+}
+
 export const rules = async (app: string): Promise<Rules> => {
   const next = readRules(await call<PolicyResponse>(inApp('/api/policy', app)), app);
   rulesCache.set(app, next);

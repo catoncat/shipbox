@@ -19,6 +19,7 @@ import {
   resolvePolicyForApp, resolveRexTakeoverTarget, selectWorkerModel,
 } from './policy';
 import { resolveRepoRootForApp } from './repo';
+import { isRexContextBloated } from './prompt-cost';
 import { shipWorkOrder, type ShipWorkOrderOptions } from './ship';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
 import type { AgentRunnerKind, DispatchPolicyConfig, DaemonLogger, DaemonStoreApi, WorkOrderRecord, WorkOrderRoundTrigger, WorkerTier } from './types';
@@ -79,6 +80,16 @@ function assertExecutionEligible(store: OrderAction['store'], wo: WorkOrderRecor
   if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
 }
 
+const EXPLICIT_HEAVY_TIER_RE = /(?:高思考|深度思考|高配模型|重型模型|升[级档].{0,4}(?:高配|重型|heavy)|(?:use|switch\s+to|escalate\s+to)\s+(?:a\s+)?(?:heavy|high[- ]?(?:thinking|effort|reasoning))|heavy[\s-]?tier|high[\s-]?(?:thinking|effort)\s+model)/i;
+
+/** Detects an explicit operator request for the heavy/high-thinking tier in free-text notes or prompts. */
+export function inferRequestedWorkerTier(texts: readonly (string | null | undefined)[]): WorkerTier | undefined {
+  for (const text of texts) {
+    if (text && EXPLICIT_HEAVY_TIER_RE.test(text)) return 'heavy';
+  }
+  return undefined;
+}
+
 export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerOptions): Promise<{
   readonly started: boolean; readonly workOrder: WorkOrderRecord; readonly result?: AcpWorkerRunResult;
 }> {
@@ -127,11 +138,16 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   const reopen = isTerminalWorkOrderStatus(wo.status);
   const effectiveRunner = opts.runner ?? dispatch.runner;
   const requirement = wo.kind === 'requirement';
+  const requestedTier = opts.workerTier ?? (
+    !opts.model?.trim() && dispatch.heavyWorkerModel
+      ? inferRequestedWorkerTier([opts.prompt, ...opts.store.operatorNotes.pending(wo.id).map(n => n.body)])
+      : undefined
+  );
   const targetWo = transitionWorkOrder(opts.store, {
     id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track === 'C' ? 'B' : wo.track,
     ...(requirement ? { kind: 'feedback' as const } : {}), deferReason: null,
     injectedSkills: resolvedSkillIds, workerError: null,
-    ...(opts.workerTier ? { workerTier: opts.workerTier } : {}),
+    ...(requestedTier ? { workerTier: requestedTier } : {}),
     ...(opts.handback || isHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
   }, { expectedEpoch: wo.executionEpoch, reopen });
   if (requirement) {
@@ -223,8 +239,14 @@ export async function forwardOperatorNoteToRex(opts: OrderAction & { readonly bo
   assertExecutionEligible(opts.store, wo);
   const { homeDir, repoRoot, policy } = orderContext(opts, wo);
   if (!repoRoot) return { delivered: false };
-  const line = buildRexNotesPrompt(wo, [{ body: opts.body }], policy.dispatch.allowAutoShip);
-  if (!line || !await sendToHandoff({ ...opts, homeDir, repoRoot, ref: wo.sessionRef, line })) return { delivered: false };
+  const baseLine = buildRexNotesPrompt(wo, [{ body: opts.body }], policy.dispatch.allowAutoShip);
+  if (!baseLine) return { delivered: false };
+  const liveRex = opts.store.promptLedger.liveRexUsage(wo.id);
+  const bloatHint = liveRex && isRexContextBloated(liveRex.turns, liveRex.cny)
+    ? ` （提示：当前接管会话已 ${liveRex.turns} 轮，均价 ¥${(liveRex.cny / liveRex.turns).toFixed(2)}/轮，建议先 /compact 或新开会话以控成本）`
+    : '';
+  const line = baseLine + bloatHint;
+  if (!await sendToHandoff({ ...opts, homeDir, repoRoot, ref: wo.sessionRef, line })) return { delivered: false };
   const updatedWo = isTerminalWorkOrderStatus(wo.status)
     ? await reopenInRex(opts, wo, wo.sessionRef)
     : opts.store.getWorkOrder(wo.id) ?? wo;

@@ -436,3 +436,37 @@ test('needs_human preserves triage workerTier, PromptLedger.runTurns sums active
   const snap = buildCostRetroSnapshot({ homeDir: ctx.homeDir, dbPath, nowMs });
   expect(snap.summary).toMatchObject({ automaticCny: 2.5, takeoverCny: 50, unassignedCny: 0 });
 });
+
+test('Rex rounds backfill transcript model into runs/retro and flag rex_context_bloat when turns or unit cost spike', () => {
+  using ctx = project();
+  const dbPath = path.join(ctx.homeDir, 'daemon.db');
+  const store = new DaemonStore(dbPath);
+  const startedAt = new Date(nowMs - 300_000).toISOString();
+  try {
+    store.upsertWorkOrder({
+      id: 'wo_rex_bloat', appId: 'demo', title: 'Workbench polish', status: 'in_progress', track: 'B',
+      createdAt: startedAt, updatedAt: startedAt, manualControl: true, acpSessionId: 'rex-s1',
+    });
+    store.runs.save({
+      workOrderId: 'wo_rex_bloat', runId: 'rex_run_1', epoch: 1, ownerKind: 'rex', trigger: 'rex',
+      status: 'open', model: null, accountSlot: null, acpSessionId: 'rex-s1', ownerRef: 'block:1',
+      costCny: null, error: null, startedAt, endedAt: null,
+    });
+    store.recordWorkOrderEvent({
+      workOrderId: 'wo_rex_bloat', runId: 'rex_run_1', kind: 'rex_attached', fromStatus: 'in_progress', toStatus: 'in_progress',
+      model: null, accountSlot: null, acpSessionId: 'rex-s1', summary: null, error: null, costCny: null,
+    });
+    store.promptLedger.trackRexResume('rex_run_1');
+    const [prompt] = store.promptLedger.recent(0, nowMs);
+    store.promptLedger.post(prompt!.id, { turns: 14, cny: 42.37, model: 'flagship-high' });
+    expect(store.runs.list('wo_rex_bloat')[0]?.model).toBe('flagship-high');
+    expect(store.promptLedger.liveRexUsage('wo_rex_bloat')).toEqual({ turns: 14, cny: 42.37 });
+  } finally {
+    store.close();
+  }
+
+  const snap = buildCostRetroSnapshot({ homeDir: ctx.homeDir, dbPath, nowMs });
+  expect(snap.summary.byModel.map(m => m.model)).toEqual(['flagship-high']);
+  expect(snap.orders[0]?.rounds[0]).toMatchObject({ phase: 'rex', model: 'flagship-high', tier: 'takeover', turns: 14, costCny: 42.37 });
+  expect(snap.orders[0]?.clues).toContain('rex_context_bloat');
+});

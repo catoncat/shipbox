@@ -22,7 +22,17 @@ export interface WorkerPrompt extends PromptWindow {
   billedUsd: number | null;
 }
 
-export interface PromptCharge { turns: number; cny: number }
+export interface PromptCharge { turns: number; cny: number; model?: string | null }
+
+export const REX_BLOAT_TURNS = 40;
+export const REX_BLOAT_MIN_TURNS_FOR_UNIT_COST = 10;
+export const REX_BLOAT_CNY_PER_TURN = 1.5;
+
+export function isRexContextBloated(turns: number, cny: number | null | undefined): boolean {
+  if (turns >= REX_BLOAT_TURNS) return true;
+  return turns >= REX_BLOAT_MIN_TURNS_FOR_UNIT_COST
+    && typeof cny === 'number' && Number.isFinite(cny) && cny / turns >= REX_BLOAT_CNY_PER_TURN;
+}
 
 const ORDER_LINE = /^\[Shipbox\b[^\n]*?\bworkOrder=([\w.-]+)/m;
 const HANDOFF_LINE = /^\[Shipbox (?:接管|反馈总控|追加相关反馈|反馈补充回复)\][^\n]*?\bworkOrder=([\w.-]+)/m;
@@ -47,6 +57,7 @@ export async function findHandoffMessages(since: number, homeDir: string, config
 // Only a time-bounded slice belongs to the caller, even when the session is reused.
 export async function pricePrompts(windows: readonly (PromptWindow | WorkerPrompt)[], homeDir: string, config: GlobalShipboxConfig) {
   const amounts = new Map<PromptWindow, PromptCharge>();
+  const modelCosts = new Map<PromptWindow, Map<string, number>>();
   /** Windows cut short because their session moved to another order. */
   const handedOver = new Map<PromptWindow, number>();
   const priceScan = (turns: readonly UsageTurn[], childrenMap: Readonly<Record<string, readonly string[]>>) => {
@@ -63,8 +74,18 @@ export async function pricePrompts(windows: readonly (PromptWindow | WorkerPromp
       const w = owners.get(turn.sessionId)?.find(p => ms >= p.start && ms <= (handedOver.get(p) ?? p.end));
       if (!w) continue;
       const amount = amounts.get(w) ?? { turns: 0, cny: 0 };
+      const turnCny = computeTurnUsd(turn, resolvePrice(turn.model, turn.localDay || turn.timestampIso, config)) * config.usdToCny;
       amount.turns++;
-      amount.cny += computeTurnUsd(turn, resolvePrice(turn.model, turn.localDay || turn.timestampIso, config)) * config.usdToCny;
+      amount.cny += turnCny;
+      const modelName = turn.model?.trim();
+      if (modelName) {
+        let byModel = modelCosts.get(w);
+        if (!byModel) {
+          byModel = new Map();
+          modelCosts.set(w, byModel);
+        }
+        byModel.set(modelName, (byModel.get(modelName) ?? 0) + (turnCny > 0 ? turnCny : 0.0001));
+      }
       amounts.set(w, amount);
     }
   };
@@ -96,7 +117,21 @@ export async function pricePrompts(windows: readonly (PromptWindow | WorkerPromp
     const codex = await scanCodex({ sessionsDir: path.join(homeDir, '.codex', 'sessions'), sessionIds });
     priceScan(codex.turns, codex.childrenMap);
   }
-  for (const amount of amounts.values()) amount.cny = Math.round(amount.cny * 10000) / 10000;
+  for (const [w, amount] of amounts.entries()) {
+    amount.cny = Math.round(amount.cny * 10000) / 10000;
+    const byModel = modelCosts.get(w);
+    if (byModel?.size) {
+      let bestModel: string | undefined;
+      let bestWeight = -1;
+      for (const [modelName, weight] of byModel.entries()) {
+        if (weight > bestWeight) {
+          bestWeight = weight;
+          bestModel = modelName;
+        }
+      }
+      if (bestModel) amount.model = bestModel;
+    }
+  }
   const read = new Set(amp.sessions.map(s => s.sessionId));
   return { amounts, handedOver, unread: new Set(threadIds.filter(id => !read.has(id))) };
 }
@@ -122,6 +157,9 @@ export class PromptLedger {
       db.exec(`ALTER TABLE worker_prompts ADD COLUMN follows_order INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE worker_prompts ADD COLUMN scanned_ms INTEGER;
         ALTER TABLE worker_prompts ADD COLUMN billed_usd REAL;`);
+    }
+    if (!db.query("SELECT 1 FROM pragma_table_info('worker_prompts') WHERE name='model'").get()) {
+      db.exec('ALTER TABLE worker_prompts ADD COLUMN model TEXT');
     }
     const since = (key: string) => {
       db.run('INSERT OR IGNORE INTO kv_state(key,value) VALUES (?,?)', [key, new Date().toISOString()]);
@@ -246,14 +284,31 @@ export class PromptLedger {
     this.db.run('UPDATE worker_prompts SET billed_usd=? WHERE id=?', [usd, id]);
   }
 
+  liveRexUsage(orderId: string): { turns: number; cny: number } | null {
+    const row = this.db.query<{ turns: number; cny: number | null }, [string]>(
+      `SELECT turns, charged AS cny FROM worker_prompts
+       WHERE order_id=? AND phase='rex' AND end_ms IS NULL
+       ORDER BY start_ms DESC LIMIT 1`,
+    ).get(orderId);
+    if (!row || row.turns <= 0) return null;
+    return { turns: row.turns, cny: row.cny ?? 0 };
+  }
+
   // The daemon and detached worker can finish scans in either order. Apply only the
   // difference from the last posting, including negative corrections to estimates.
   post(id: number, charge?: PromptCharge, finish?: { end: number; estimate: number | null }): boolean {
     return this.db.transaction(() => {
-      const row = this.db.query<{ order_id: string; run_id: string | null; event_id: number | null; turns: number; charged: number | null; end_ms: number | null; follows_order: number }, [number]>(
-        'SELECT order_id,run_id,event_id,turns,charged,end_ms,follows_order FROM worker_prompts WHERE id=?').get(id);
+      const row = this.db.query<{ order_id: string; run_id: string | null; event_id: number | null; turns: number; charged: number | null; end_ms: number | null; follows_order: number; model: string | null }, [number]>(
+        'SELECT order_id,run_id,event_id,turns,charged,end_ms,follows_order,model FROM worker_prompts WHERE id=?').get(id);
       if (!row) return false;
       if (finish) this.db.run('UPDATE worker_prompts SET end_ms=COALESCE(end_ms,?), estimate=? WHERE id=?', [finish.end, finish.estimate, id]);
+      const nextModel = charge?.model?.trim() || null;
+      if (nextModel && nextModel !== row.model) {
+        this.db.run('UPDATE worker_prompts SET model=? WHERE id=?', [nextModel, id]);
+        if (row.run_id !== null) {
+          this.db.run("UPDATE work_order_runs SET model=COALESCE(NULLIF(TRIM(model),''),?) WHERE run_id=?", [nextModel, row.run_id]);
+        }
+      }
       // Closing a followed session can move its last usage to the next owner, so only there may the count go down.
       const recounted = !!charge && (charge.turns > row.turns || (!!row.follows_order && row.end_ms !== null && charge.turns < row.turns));
       const next = recounted ? charge!.cny : row.charged ?? finish?.estimate;

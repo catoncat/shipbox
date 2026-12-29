@@ -1,7 +1,9 @@
 import { aggregateCosts, isAmpThreadId, readAmpCredits, type AggregateCostsOptions, type CostReport, type GlobalShipboxConfig } from '@shipbox/core';
 import { errMsg, loadDaemonGlobalConfig } from './env';
-import { findHandoffMessages, pricePrompts } from './prompt-cost';
+import { findHandoffMessages, isRexContextBloated, pricePrompts } from './prompt-cost';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
+
+const WARNED_BLOATED_PROMPTS = new Set<number>();
 
 const DEFAULT_RECENT_CLOSED_WINDOW_MS = 10 * 60_000;
 /** A handoff is sent just before its run is claimed. Its session can take some seconds to start. */
@@ -57,8 +59,20 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
       }
       const end = handedOver.get(p);
       if (p.follows) ledger.scanned(p.id, nowMs, end);
-      const changed = ledger.post(p.id, amounts.get(p));
+      const amount = amounts.get(p);
+      const changed = ledger.post(p.id, amount);
       if (changed) posted.add(p.orderId);
+      if (p.follows && !p.closed && amount && isRexContextBloated(amount.turns, amount.cny) && !WARNED_BLOATED_PROMPTS.has(p.id)) {
+        WARNED_BLOATED_PROMPTS.add(p.id);
+        opts.logger?.warn('Rex takeover session context bloat detected; consider /compact or a fresh session', {
+          workOrderId: p.orderId,
+          sessionId: p.sessionId,
+          model: amount.model ?? null,
+          turns: amount.turns,
+          costCny: amount.cny,
+          cnyPerTurn: amount.turns > 0 ? round4(amount.cny / amount.turns) : null,
+        });
+      }
       // Amp can add the machine time some minutes late, so read once more before leaving a closed window.
       const settling = p.closed && ((p.scannedMs ?? 0) <= p.end || nowMs - p.end > recentWindowMs - 60_000);
       if (isAmpThreadId(p.sessionId) && (changed || settling || p.billedUsd === null)) {

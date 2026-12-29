@@ -6,6 +6,8 @@ import type { CostReport } from '@shipbox/core';
 import { DaemonReconciler } from '../src/reconciler';
 import { DaemonStore } from '../src/store';
 import { reconcileWorkOrderTranscriptCosts, type AggregateCostsFn } from '../src/worker-cost';
+import { isRexContextBloated } from '../src/prompt-cost';
+import { inferRequestedWorkerTier } from '../src/work-order-actions';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { createTestHarness } from './helpers';
 
@@ -358,5 +360,15 @@ describe('transcript workerCostCny reconciliation & graceful drain-restart API',
       else process.env.SHIPBOX_AMP_BIN = before;
       store.close();
     }
+  });
+
+  test('inferRequestedWorkerTier detects explicit heavy-tier requests and isRexContextBloated flags high turns or unit cost', () => {
+    expect(inferRequestedWorkerTier(['请使用高思考度重新设计方案'])).toBe('heavy');
+    expect(inferRequestedWorkerTier(['switch to heavy tier for this migration'])).toBe('heavy');
+    expect(inferRequestedWorkerTier(['改一下按钮文案和间距'])).toBeUndefined();
+    expect(isRexContextBloated(40, 12)).toBe(true);
+    expect(isRexContextBloated(14, 42)).toBe(true);
+    expect(isRexContextBloated(5, 10)).toBe(false);
+    expect(isRexContextBloated(20, 10)).toBe(false);
   });
 });

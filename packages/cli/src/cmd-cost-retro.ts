@@ -262,10 +262,10 @@ export function buildCostRetroSnapshot(opts: {
     if (woIds.length > 0) {
       const ph = woIds.map(() => '?').join(',');
       const hasEventId = promptCols.has('event_id');
-      const modelExpr = hasRuns && hasEventId ? 'COALESCE(r.model, e.model)'
-        : hasRuns ? 'r.model'
-        : hasEventId ? 'e.model'
-        : 'NULL';
+      const hasPromptModel = promptCols.has('model');
+      const modelCandidates = [hasPromptModel && 'p.model', hasRuns && 'r.model', hasEventId && 'e.model'].filter(Boolean);
+      const modelExpr = modelCandidates.length > 1 ? `COALESCE(${modelCandidates.join(', ')})`
+        : modelCandidates[0] || 'NULL';
       const joins = [
         hasRuns ? 'LEFT JOIN work_order_runs r ON r.run_id = p.run_id' : '',
         hasEventId ? 'LEFT JOIN work_order_events e ON e.id = p.event_id' : '',
@@ -387,11 +387,12 @@ export function buildCostRetroSnapshot(opts: {
           };
         }
         const resolvedModel = p.runModel ?? (canFallbackToOrderModel ? (r.worker_model?.trim() || null) : null);
-        const resolvedTier = p.runModel
+        const inferredTier = p.runModel
           ? inferRoundTier(p.runModel, r.worker_model, r.worker_tier, appDispatch)
           : canFallbackToOrderModel
             ? fallbackTier
             : 'unknown';
+        const resolvedTier = p.phase === 'rex' && inferredTier === 'unknown' ? 'takeover' : inferredTier;
         return {
           phase: p.phase,
           ...(resolvedModel ? { model: resolvedModel } : {}),
@@ -475,6 +476,9 @@ export function buildCostRetroSnapshot(opts: {
       if (ev.reopen >= 2 && (workerRounds.length > 0 || createdInWindow)) clues.push('multi_reopen');
       if (workerRounds.length >= 2 && workerRounds.some((x, i) => i > 0 && (x.costCny ?? 0) >= 15 && isExpensiveTier(x.tier))) {
         clues.push('followup_heavy_cost');
+      }
+      if (rounds.some(x => x.phase === 'rex' && (x.turns >= 40 || (x.turns >= 10 && x.costCny !== null && x.costCny / x.turns >= 1.5)))) {
+        clues.push('rex_context_bloat');
       }
 
       const order: CostRetroOrder = {

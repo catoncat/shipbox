@@ -243,4 +243,63 @@ describe('external closure wiring across PluginBus, Reconciler, and HTTP status'
       store.close();
     }
   });
+
+  test('Reconciler upgrades merged_only orders without summaryCommitSha via probe or later deployed sibling', async () => {
+    const f = makeGitFixture();
+    const store = new DaemonStore(':memory:');
+    try {
+      const earlierAt = new Date(Date.now() - 3600_000).toISOString();
+      const laterAt = new Date(Date.now() - 1800_000).toISOString();
+
+      // Case 1: With probe configured, deliveryGit commit is used even when summaryCommitSha is null.
+      store.upsertWorkOrder({
+        id: 'wo_probe_merged', appId: 'with-probe', title: 'Merged before deploy', kind: 'feedback', track: 'B',
+        status: 'shipped', resolutionKind: 'merged_only', deliveryGit: `merge=${f.c2}`,
+        primaryThreadId: 'fb_probe_merged', threadIds: ['fb_probe_merged'], createdAt: earlierAt, updatedAt: earlierAt,
+      });
+      f.setLive(f.c3);
+      const probeReconciler = new DaemonReconciler({
+        store, inbox: null, homeDir: f.root, appId: 'with-probe',
+        resolveRepoRoot: () => f.repo,
+        resolveDeploymentCheck: () => f.probe,
+        listCloudFeedback: async () => [],
+      });
+      expect(await probeReconciler.reconcileCloudClosedStatus()).toBe(1);
+      expect(store.getWorkOrder('wo_probe_merged')).toMatchObject({
+        resolutionKind: 'deployed', summaryCommitSha: f.c2, updatedAt: earlierAt,
+      });
+
+      // Case 2: Without probe, a later deployed order in the same app upgrades earlier merged_only orders.
+      store.upsertWorkOrder({
+        id: 'wo_no_probe_merged', appId: 'no-probe', title: 'Earlier merged', kind: 'feedback', track: 'B',
+        status: 'shipped', resolutionKind: 'merged_only', deliveryGit: `merge=${f.c2}`,
+        workerSummary: 'USER_SUMMARY: 已优化展示。\n\n[已合入主分支（未配置部署命令）]',
+        primaryThreadId: 'fb_no_probe_merged', threadIds: ['fb_no_probe_merged'], createdAt: earlierAt, updatedAt: earlierAt,
+      });
+      const noProbeReconciler = new DaemonReconciler({
+        store, inbox: null, homeDir: f.root, appId: 'no-probe',
+        resolveRepoRoot: () => f.repo,
+        resolveDeploymentCheck: () => null,
+        listCloudFeedback: async () => [],
+      });
+      // No deployed sibling yet -> stays merged_only honestly.
+      expect(await noProbeReconciler.reconcileCloudClosedStatus()).toBe(0);
+      expect(store.getWorkOrder('wo_no_probe_merged')?.resolutionKind).toBe('merged_only');
+
+      // Once a later order deploys c3 (descendant of c2), reconciler upgrades wo_no_probe_merged.
+      store.upsertWorkOrder({
+        id: 'wo_no_probe_deployed', appId: 'no-probe', title: 'Later deployed', kind: 'feedback', track: 'B',
+        status: 'shipped', resolutionKind: 'deployed', deliveryGit: `merge=${f.c3}`,
+        primaryThreadId: 'fb_no_probe_deployed', threadIds: ['fb_no_probe_deployed'], createdAt: laterAt, updatedAt: laterAt,
+      });
+      expect(await noProbeReconciler.reconcileCloudClosedStatus()).toBe(1);
+      const upgraded = store.getWorkOrder('wo_no_probe_merged')!;
+      expect(upgraded.resolutionKind).toBe('deployed');
+      expect(upgraded.updatedAt).toBe(earlierAt);
+      expect(upgraded.workerSummary).toContain('[已随同仓后续部署（wo_no_probe_deployed）一并上线]');
+      expect(upgraded.workerSummary).not.toContain('[已合入主分支（未配置部署命令）]');
+    } finally {
+      store.close();
+    }
+  });
 });

@@ -879,3 +879,29 @@ test('manual ship deploys a merged_only order without a worktree and upgrades si
   expect(f.store.getWorkOrder(first.workOrder.id)).toMatchObject({ status: 'shipped', resolutionKind: 'deployed' });
   expect(workOrderActions(ctx, deployed.workOrder).find(a => a.action === 'ship')?.blocked?.code).toBe('work_order_closed');
 });
+
+test('a later normal deploy upgrades earlier merged_only orders unless reverted', async () => {
+  const f = fixture('origin');
+  const first = await shipWorkOrder({ ...f.options, shipCommand: undefined });
+  expect(first.workOrder).toMatchObject({ status: 'shipped', resolutionKind: 'merged_only' });
+
+  const revertedOrder = f.sibling('reverted_merged');
+  const second = await shipWorkOrder({ ...f.options, workOrder: revertedOrder, shipCommand: undefined });
+  expect(second.workOrder).toMatchObject({ status: 'shipped', resolutionKind: 'merged_only' });
+  const revertedHead = f.git(f.repoRoot, 'rev-parse', 'HEAD');
+  f.git(f.repoRoot, 'revert', '--no-edit', '-m', '1', revertedHead);
+  f.git(f.repoRoot, 'push', 'origin', 'main');
+
+  const later = f.sibling('later_deploy');
+  const deployed = await shipWorkOrder({ ...f.options, workOrder: later, shipCommand: 'echo DEPLOYED' });
+  expect(deployed).toMatchObject({ ok: true, code: 'shipped', merged: true, deployed: true });
+  expect(deployed.convergedWorkOrderIds).toEqual([first.workOrder.id]);
+
+  const upgradedFirst = f.store.getWorkOrder(first.workOrder.id)!;
+  expect(upgradedFirst.resolutionKind).toBe('deployed');
+  expect(upgradedFirst.updatedAt).toBe(first.workOrder.updatedAt);
+  expect(upgradedFirst.workerSummary).toContain(`[已随同仓后续部署（${later.id}）一并上线]`);
+  expect(upgradedFirst.workerSummary).not.toContain('[已合入主分支（未配置部署命令）]');
+
+  expect(f.store.getWorkOrder(revertedOrder.id)?.resolutionKind).toBe('merged_only');
+});

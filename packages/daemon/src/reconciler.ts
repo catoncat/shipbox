@@ -10,6 +10,7 @@ import type { FeedbackDetail } from './triage-prompt';
 import type { InboxAdminClient } from './inbox-client';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { extractUserFacingResolutionNote } from './ship-command';
+import { mergedCommitSha, upgradeMergedOnlyOrder } from './ship-recovery';
 import { dropSupersededRefs } from './recovery-rebuild';
 import { handoffProbe, hostOf, resolveHandoffHost } from './handoff-host';
 import { isHandoffRef, latestHandoffOwnerRef, type HandoffHost } from './handoff-window';
@@ -24,7 +25,7 @@ import {
 import { reconcileWorkOrderTranscriptCosts, type AggregateCostsFn } from './worker-cost';
 import { getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, type SidecarWorkerRecord } from './worker-sidecar';
 import {
-  Git, capturePartialWorktreeSummary, findBranchWorktree, findWorkOrderMergeCommit,
+  Git, capturePartialWorktreeSummary, findBranchWorktree, findWorkOrderMergeCommit, liveRevisionMatch,
   resolveWorktreePath, sanitizeWorktreeBranch,
 } from './worktree';
 
@@ -231,6 +232,23 @@ export class DaemonReconciler {
     const nowMs = (this.opts.nowFn ?? Date.now)();
     const cutoffMs = nowMs - CLOSURE_VERIFY_WINDOW_MS;
     const shipped = store.listWorkOrders(appId ? { appId, status: 'shipped' } : { status: 'shipped' });
+    const latestDeployedByApp = new Map<string, { id: string; head: string } | null>();
+    const latestDeployedFor = (targetAppId: string) => {
+      if (latestDeployedByApp.has(targetAppId)) return latestDeployedByApp.get(targetAppId) ?? null;
+      const deployed = shipped
+        .filter(wo => wo.appId === targetAppId && wo.resolutionKind === 'deployed')
+        .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+      for (const order of deployed) {
+        const head = mergedCommitSha(store, order);
+        if (head) {
+          const found = { id: order.id, head };
+          latestDeployedByApp.set(targetAppId, found);
+          return found;
+        }
+      }
+      latestDeployedByApp.set(targetAppId, null);
+      return null;
+    };
     let upgraded = 0;
     for (const wo of shipped) {
       if (wo.resolutionKind !== 'cloud_resolved' && wo.resolutionKind !== 'manual_closed' && wo.resolutionKind !== 'merged_only') continue;
@@ -238,11 +256,35 @@ export class DaemonReconciler {
       const repoRoot = this.opts.resolveRepoRoot(wo.appId);
       if (!repoRoot) continue;
       const probe = this.opts.resolveDeploymentCheck?.(wo.appId) ?? null;
-      if (wo.resolutionKind === 'merged_only' && !probe) continue;
       const commit = wo.summaryCommitSha?.trim()
+        || mergedCommitSha(store, wo)
         || collectWorkOrderThreadIds(wo).map(id => states.get(id)?.resolvedCommit?.trim()).find(Boolean)
         || null;
       if (!commit) continue;
+      if (wo.resolutionKind === 'merged_only' && !probe) {
+        const latest = latestDeployedFor(wo.appId);
+        if (!latest || !existsSync(repoRoot)) continue;
+        const cacheKey = `${wo.id}|${commit}|${latest.head}`;
+        const lastAt = this.lastVerifiedClosureAt.get(cacheKey);
+        if (lastAt !== undefined && nowMs - lastAt < CLOSURE_VERIFY_RETRY_MS) continue;
+        this.lastVerifiedClosureAt.set(cacheKey, nowMs);
+        try {
+          const repo = new Git(repoRoot, this.opts.execCmd ?? defaultExecCmd);
+          const match = await liveRevisionMatch(repo, commit, latest.head);
+          if (match !== 'exact' && match !== 'descendant' && match !== 'overwritten') continue;
+          const current = store.getWorkOrder(wo.id);
+          if (!sameExecution(wo, current) || current.status !== 'shipped' || current.resolutionKind !== 'merged_only') continue;
+          await upgradeMergedOnlyOrder({
+            store, target: current, head: latest.head,
+            badge: `[已随同仓后续部署（${latest.id}）一并上线]`,
+            preserveUpdatedAt: true, inbox: this.opts.inbox, logger,
+          });
+          upgraded++;
+        } catch (error) {
+          logger?.warn('Skipped one merged_only closure upgrade', { workOrderId: wo.id, error: errMsg(error) });
+        }
+        continue;
+      }
       const cacheKey = `${wo.id}|${commit}`;
       const lastAt = this.lastVerifiedClosureAt.get(cacheKey);
       if (lastAt !== undefined && nowMs - lastAt < CLOSURE_VERIFY_RETRY_MS) continue;

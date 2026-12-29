@@ -40,17 +40,18 @@ function mockElement(matches: readonly string[]): Element {
 }
 
 describe('shouldIgnoreContextTrigger', () => {
-  test('longpress ignores selectable title text and interactive controls', () => {
-    expect(shouldIgnoreContextTrigger(mockElement(['[data-selectable-text]']), '', 'longpress')).toBe(true)
-    expect(shouldIgnoreContextTrigger(mockElement(['button']), '', 'longpress')).toBe(true)
-    expect(shouldIgnoreContextTrigger(mockElement(['input']), '', 'longpress')).toBe(true)
-    expect(shouldIgnoreContextTrigger(mockElement([]), '', 'longpress')).toBe(false)
+  test('longpress ignores interactive controls and allows triggering on titles and cards', () => {
+    expect(shouldIgnoreContextTrigger(mockElement(['button']), 'longpress')).toBe(true)
+    expect(shouldIgnoreContextTrigger(mockElement(['input']), 'longpress')).toBe(true)
+    expect(shouldIgnoreContextTrigger(mockElement(['label']), 'longpress')).toBe(true)
+    expect(shouldIgnoreContextTrigger(mockElement(['a[href]']), 'longpress')).toBe(true)
+    expect(shouldIgnoreContextTrigger(mockElement([]), 'longpress')).toBe(false)
   })
 
-  test('contextmenu preserves native menu when right-clicking selected title text or inputs', () => {
-    expect(shouldIgnoreContextTrigger(mockElement(['[data-selectable-text]']), 'selected', 'contextmenu', true)).toBe(true)
-    expect(shouldIgnoreContextTrigger(mockElement(['[data-selectable-text]']), 'selected', 'contextmenu', false)).toBe(false)
-    expect(shouldIgnoreContextTrigger(mockElement(['[data-selectable-text]']), '', 'contextmenu', true)).toBe(false)
-    expect(shouldIgnoreContextTrigger(mockElement(['textarea']), '', 'contextmenu', false)).toBe(true)
+  test('contextmenu preserves native menu only on native inputs and links', () => {
+    expect(shouldIgnoreContextTrigger(mockElement(['textarea']), 'contextmenu')).toBe(true)
+    expect(shouldIgnoreContextTrigger(mockElement(['a[href]']), 'contextmenu')).toBe(true)
+    expect(shouldIgnoreContextTrigger(mockElement(['button']), 'contextmenu')).toBe(false)
+    expect(shouldIgnoreContextTrigger(mockElement([]), 'contextmenu')).toBe(false)
   })
 })

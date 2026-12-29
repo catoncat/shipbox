@@ -93,6 +93,21 @@ export async function listErrorFamilies(
   };
 }
 
+/** Looks up the aggregated error family for a single fingerprint. */
+export async function findErrorFamily(inbox: ErrorInbox, fingerprint: string): Promise<ErrorFamily | null> {
+  const target = await inbox.getError(fingerprint);
+  if (!target) return null;
+  const id = familyId(target);
+  const { items } = await listErrorFamilies(inbox, [target.appId]);
+  const found = items.find(item => item.id === id);
+  if (found) return found;
+  return {
+    id, fingerprint: target.fingerprint, appId: target.appId, source: target.source,
+    title: cause(target).replace('HTTP <num>', () => target.errorName.startsWith('HTTP ') ? target.errorName : 'HTTP …').replace(/<(?:num|id|uuid)>/g, '…'),
+    routes: [target.route], count: target.countTotal, firstSeenAt: target.firstSeenAt, lastSeenAt: target.lastSeenAt,
+  };
+}
+
 /** Closes every open group with the same cause. The inbox reopens one when it happens again. */
 export async function resolveErrorFamily(
   inbox: ErrorInbox, fingerprint: string, { keepForRelease = false }: { readonly keepForRelease?: boolean } = {},

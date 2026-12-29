@@ -21,7 +21,7 @@ export const en = {
   '外部上线，已确认版本': 'Shipped elsewhere, version confirmed', '已合并，未确认上线': 'Merged, not confirmed live', 无需改代码: 'No code change needed', '外部已结单，未确认上线': 'Closed elsewhere, not confirmed live',
   '人工已结单，未确认上线': 'Closed by hand, not confirmed live', '早期记录，无上线核验': 'Older record, no live check', 已关闭: 'Closed', 人工处理中: 'You are working on it', 正在终端中处理: 'Open in your terminal',
   在终端运行命令后开始: 'Run the command in a terminal to start', 接管窗口已打开: 'Takeover window is open', 接管窗口已关闭: 'Takeover window closed', 上线中: 'Shipping', 子工单处理中: 'Child orders running', 分诊中: 'Triaging',
-  开发中: 'Developing', 排队中: 'Queued', 项目并行数已满: 'Project limit reached', 待补充: 'Waiting for reporter', 已搁置: 'Deferred', 待重试: 'Will retry', 待审核: 'Needs review', 核实中: 'Verifying', 等待核实: 'Waiting to verify',
+  开发中: 'Developing', 排队中: 'Queued', 项目并行数已满: 'Project limit reached', 待补充: 'Waiting for reporter', 已搁置: 'Deferred', 待重试: 'Will retry', 待审核: 'Needs review', 核实中: 'Verifying', 等待核实: 'Waiting to verify', '{0}，将重试核实': '{0}, will retry verification',
   核实通过: 'Verified', 等待拆分: 'Waiting to split', 待拆分: 'Split proposed', 确认后创建子工单: 'Creates child orders once confirmed', 检查未通过: 'Checks failed', 未绑定代码仓库: 'No repository bound',
   自动恢复未开启: 'Automatic recovery is off', 设置查询命令: 'Set version command', 调整费用上限: 'Change cost limit', 自动恢复设置: 'Recovery settings', '{0} 等 {1} 人': '{0} and others ({1})', 自动创建: 'Created automatically',
   '完成后 {0}': 'After: {0}', 反馈截图: 'Reported screenshot', 检查: 'Check', 合并: 'Merge', 上线: 'Ship', 负责人: 'Owner', 提交人: 'Reporter', 待上线: 'Ready to ship', 未开始: 'Not started', 页面: 'Page', 对应提交: 'Commit',
@@ -107,7 +107,7 @@ export const en = {
   '单个工单上限 {0}': 'Up to {0} per order', 手动恢复: 'Recover by hand', 自动重试或重做: 'Retries or rebuilds', 单个工单费用上限: 'Cost limit per order', '每日总上限为该值的 5 倍': 'The daily limit is 5 times this', 元: 'CNY', 'Shipbox 自检': 'Shipbox self-check',
   '无法恢复时检查 Shipbox 自身问题': 'Looks for a fault in Shipbox when recovery fails', 仅显示异常: 'Only shows the problem', '自动修复 Shipbox': 'Repair Shipbox automatically', '检查通过后更新并重启，失败则回退': 'Updates and restarts after checks pass, rolls back on failure', 仅分析原因: 'Only finds the cause',
   每小时自检上限: 'Self-checks per hour', 次: '', 改动已回退或代码被修改: 'Reverted, or the code was changed', 不重复部署: 'Does not deploy again', 报错: 'Error', 线索: 'Finding', 项目设置: 'This project', 全局设置: 'All projects', 已开启: 'On', 未设置: 'Not set', 减少: 'Less', 增加: 'More',
-  '未设置 · {0}': 'Not set · {0}', 保存: 'Save', '{0} 条': '{0}', '出现 {0} 次': 'Seen {0} {0|time|times}', 创建工单: 'Create order', 标为已处理: 'Mark as handled', 打开需求池: 'Open backlog', 异常处理: 'When something fails', 当前工单: 'Orders here', '{0} 个': '{0}',
+  '未设置 · {0}': 'Not set · {0}', 保存: 'Save', '{0} 条': '{0}', '出现 {0} 次': 'Seen {0} {0|time|times}', 创建工单: 'Create order', 打开需求池: 'Open backlog', 异常处理: 'When something fails', 当前工单: 'Orders here', '{0} 个': '{0}',
 
   // 列表
   '接口报错 {0} · {1}': 'API error {0} · {1}', '接口报错 · {0}': 'API error · {0}', 网络请求失败: 'Network request failed', 页面资源加载失败: 'Page resource failed to load', 页面未处理报错: 'Unhandled runtime error', '页面脚本报错 · {0}': 'Script error · {0}',

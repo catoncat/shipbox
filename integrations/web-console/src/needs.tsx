@@ -1,4 +1,6 @@
 import { createSignal, For, Loading, onFlush, Show } from 'solid-js'
+import { needContextMenu } from './context-actions'
+import { bindContextMenu, onRowKeyDown, shouldIgnoreRowClick } from './context-menu'
 import { Gallery } from './shots'
 import { Discuss, Files, Message, PendingDiscuss } from './story'
 import { AttachButton, AttachedList, createAttachments } from './attach'
@@ -26,10 +28,18 @@ function List() {
                   <div class="rows">
                     <For each={c.needs().filter((n) => n.state === g.id).sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.at - a.at)} keyed={(n) => n.id}>
                       {(n) => (
-                        <button type="button" class="row" aria-current={c.need()?.id === n().id ? 'true' : undefined} onClick={() => c.open(n().id)}>
-                          <strong>{n().title}</strong><time>{since(n().at, c.now())}</time>
+                        <div
+                          role="button"
+                          tabindex={0}
+                          class="row"
+                          aria-current={c.need()?.id === n().id ? 'true' : undefined}
+                          ref={(el) => bindContextMenu(el, () => needContextMenu(c, n()))}
+                          onClick={() => { if (!shouldIgnoreRowClick()) c.open(n().id) }}
+                          onKeyDown={(e) => onRowKeyDown(e, () => c.open(n().id))}
+                        >
+                          <strong data-selectable-text>{n().title}</strong><time>{since(n().at, c.now())}</time>
                           <small>{n().from}</small><em class={n().urgent ? 'wait' : 'quiet'}>{n().urgent ? tr`紧急` : n().topic ?? n().app}</em>
-                        </button>
+                        </div>
                       )}
                     </For>
                   </div>

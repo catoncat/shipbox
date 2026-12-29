@@ -62,6 +62,7 @@ export const verbs: Record<WorkOrderAction, { name: string; icon: string; said: 
 
 /** 按钮名，也是发给 AI 的原话。 */
 export const accept = tr`按推荐处理`;
+export const askToSplit = tr`拆分成多个子工单，先查看代码，不做修改，只给出拆分方案`;
 
 export const partKinds: Record<SplitProposalItem['action'], string> = { spawn_ticket: tr`子工单`, route_to_backlog: tr`移至需求池`, link_existing: tr`关联已有工单`, drop: tr`已关闭` };
 

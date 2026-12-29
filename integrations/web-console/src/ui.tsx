@@ -142,7 +142,7 @@ export const Guard = (props: ParentProps<{ back?: () => void }>) => (
 )
 
 /** 手机上把底部面板往下拖就关掉。电脑上是普通菜单，不受影响。 */
-function sheet(el: HTMLElement) {
+export function sheet(el: HTMLElement) {
   let from = 0
   let moved = 0
   el.addEventListener('touchstart', (e) => { from = isPhoneLayout() && el.scrollTop <= 0 ? e.touches[0]!.clientY : 0 }, { passive: true })

@@ -1,4 +1,6 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { leadContextMenu } from './context-actions'
+import { bindContextMenu } from './context-menu'
 import { going, since, useConsole } from './state'
 import { sourceIcon } from './words'
 import { Board } from './shell'
@@ -227,12 +229,12 @@ function Leads() {
     <section><h2>{tr`待核实`}<span>{tr`${c.leads().length} 条`}</span></h2>
       <div class="group"><For each={c.leads()} keyed={(l) => l.kind + l.id}>
         {(l) => (
-          <div class="line-row lead">
+          <div class="line-row lead" ref={(el) => bindContextMenu(el, () => leadContextMenu(c, l()))}>
             <span class="lead-main">
               <span class="src" title={tr(l().kind)}><Icon name={sourceIcon[l().kind]} size={15} /></span>
               <span>
-                <strong>{l().title}</strong>
-                <Show when={l().rawTitle}>{(raw) => <code class="lead-raw">{raw()}</code>}</Show>
+                <strong data-selectable-text>{l().title}</strong>
+                <Show when={l().rawTitle}>{(raw) => <code class="lead-raw" data-selectable-text>{raw()}</code>}</Show>
                 <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small>
               </span>
             </span>

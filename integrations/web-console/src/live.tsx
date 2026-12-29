@@ -154,8 +154,8 @@ function StageDistribution() {
   )
 }
 
-/** 近一日上线战果卡：点击查看 24h 已上线清单或跳转已完成。 */
-function ShippedCard(props: { orders: Order[] }) {
+/** 近一日上线战果卡：点击查看 24h 已上线清单，底部一键直达全部已完成工单。 */
+function ShippedCard(props: { orders: Order[]; doneCount: number }) {
   const c = useConsole()
   const preview = () => props.orders.slice(0, 2)
   const open = () => {
@@ -165,26 +165,34 @@ function ShippedCard(props: { orders: Order[] }) {
   return (
     <section class="cmd-shipped">
       <h2>{tr`近一日上线`}</h2>
-      <button type="button" class="shipped-card" onClick={open}>
-        <span class="shipped-top">
-          <span class={['cmd-nav-icon', props.orders.length ? 'ok' : 'muted']}><Icon name="check" size={16} /></span>
-          <span class="shipped-label">{tr`近一日上线`}</span>
-          <b class={props.orders.length ? 'done' : 'quiet'}>{c.loaded() ? props.orders.length : '—'}</b>
-          <Icon name="right" size={15} />
-        </span>
-        <Show when={preview().length}>
-          <ul class="shipped-preview">
-            <For each={preview()}>
-              {(o) => (
-                <li>
-                  <span>{o.title}</span>
-                  <small>{since(o.at, c.now())}</small>
-                </li>
-              )}
-            </For>
-          </ul>
+      <div class="shipped-group">
+        <button type="button" class="shipped-card" onClick={open}>
+          <span class="shipped-top">
+            <span class={['cmd-nav-icon', props.orders.length ? 'ok' : 'muted']}><Icon name="check" size={16} /></span>
+            <span class="shipped-label">{tr`近一日上线`}</span>
+            <b class={props.orders.length ? 'done' : 'quiet'}>{c.loaded() ? props.orders.length : '—'}</b>
+            <Icon name="right" size={15} />
+          </span>
+          <Show when={preview().length}>
+            <ul class="shipped-preview">
+              <For each={preview()}>
+                {(o) => (
+                  <li>
+                    <span>{o.title}</span>
+                    <small>{since(o.at, c.now())}</small>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </button>
+        <Show when={props.doneCount > 0}>
+          <button type="button" class="cmd-more" onClick={() => c.openOrders('done')}>
+            <span>{tr`全部已完成`}</span>
+            <span class="cmd-nav-end"><b>{tr`${props.doneCount} 个工单`}</b><Icon name="right" size={15} /></span>
+          </button>
         </Show>
-      </button>
+      </div>
     </section>
   )
 }
@@ -252,6 +260,7 @@ function Now(props: { shipped: Order[] }) {
   const asks = createMemo(() => c.sorted(c.inApp().filter((o) => o.gate === 'owner')))
   const held = createMemo(() => (Object.keys(gates) as Gate[]).filter((id) => id !== 'owner').map((id) => ({ id, apps: c.inApp().filter((o) => o.gate === id).map((o) => o.app) })).filter((g) => g.apps.length))
   const goingList = createMemo(() => c.sorted(c.inApp().filter((o) => going(o) && !o.split)))
+  const doneCount = createMemo(() => c.inApp().filter((o) => o.state === 'done' && !o.split).length)
   const activeOrders = createMemo(() => goingList().filter((o) => o.state === 'run' || o.state === 'hand' || o.state === 'queue'))
   const runningCount = () => activeOrders().filter((o) => o.state === 'run' || o.state === 'hand').length
   const queuedCount = () => activeOrders().filter((o) => o.state === 'queue').length
@@ -365,7 +374,7 @@ function Now(props: { shipped: Order[] }) {
       <div class="cmd-rail">
         <StageDistribution />
         <Loading><UnopenedCard /></Loading>
-        <ShippedCard orders={props.shipped} />
+        <ShippedCard orders={props.shipped} doneCount={doneCount()} />
       </div>
     </div>
   )

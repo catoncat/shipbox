@@ -92,10 +92,7 @@ function UnopenedCard() {
 function LiveCard(props: { order: Order }) {
   const c = useConsole()
   const o = () => props.order
-  const duration = () => {
-    const now = c.now()
-    return o().live ? span((now - o().at) / 1000) : briefSpan((now - o().reportedAt) / 1000)
-  }
+  const duration = () => o().live ? span((c.now() - o().at) / 1000) : briefSpan((c.minute() - o().reportedAt) / 1000)
   return (
     <div
       role="button"
@@ -179,7 +176,7 @@ function ShippedCard(props: { orders: Order[]; doneCount: number }) {
                 {(o) => (
                   <li>
                     <span>{o.title}</span>
-                    <small>{since(o.at, c.now())}</small>
+                    <small>{since(o.at, c.minute())}</small>
                   </li>
                 )}
               </For>
@@ -201,7 +198,7 @@ function ShippedCard(props: { orders: Order[]; doneCount: number }) {
 function LiveSheets(props: { shipped: Order[] }) {
   const c = useConsole()
   const sheet = () => c.liveSheet()
-  const close = () => c.setLiveSheet('')
+  const close = () => c.close()
   return (
     <aside class="subpage" data-open={sheet() ? '' : undefined} aria-hidden={sheet() ? undefined : 'true'}>
       <Show when={sheet() === 'leads'}>
@@ -224,7 +221,7 @@ function LiveSheets(props: { shipped: Order[] }) {
                       <span>
                         <strong>{l().title}</strong>
                         <Show when={l().rawTitle}>{(raw) => <code class="lead-raw">{raw()}</code>}</Show>
-                        <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small>
+                        <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.minute())].filter(Boolean).join(' · ')}</small>
                       </span>
                     </span>
                     <button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button>
@@ -393,7 +390,7 @@ function SummaryMeta() {
 
 export function LivePage() {
   const c = useConsole()
-  const shipped24h = createMemo(() => c.sorted(c.inApp().filter((o) => shipped(o) && c.now() - o.at < 86_400_000)))
+  const shipped24h = createMemo(() => c.sorted(c.inApp().filter((o) => shipped(o) && c.minute() - o.at < 86_400_000)))
   return (
     <>
       <Board name={tr`概览`} create title={tr`概览`} meta={<SummaryMeta />}>

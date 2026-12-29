@@ -45,6 +45,10 @@ interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: s
 interface HealthResponse { needsInbox?: boolean; version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; selfHeal?: { activeSession: { alive: boolean } | null } }
 
 let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; draining: boolean; orders: Order[]; needs: Need[]; stopped: Fault[] } | undefined;
+const statsCache = new Map<string, Stats>();
+const rulesCache = new Map<string, Rules>();
+export const cachedStats = (app: string): Stats | undefined => statsCache.get(app);
+export const cachedRules = (app: string): Rules | undefined => rulesCache.get(app);
 
 export async function snapshot(): Promise<Snapshot> {
   const reading = Promise.all([conditional<InboxResponse>('/api/inbox'), conditional<{ items: PipelineFault[] }>('/api/faults')]);
@@ -54,6 +58,7 @@ export async function snapshot(): Promise<Snapshot> {
   if (health.needsInbox) return { orders: [], needs: [], faults: [], apps: [], configuredApps: [], health: { version: health.version, connected: false, draining: false, healing: false, needsInbox: true } };
   const [inbox, faults] = await reading;
   setRate(health.usdToCny);
+  statsCache.set('', inbox.overview);
   if (!lastBoard || lastBoard.inbox !== inbox || lastBoard.faults !== faults.items || lastBoard.draining !== health.draining) {
     const items = new Map(inbox.items.map(i => [i.workOrderId, i]));
     const stopped = faults.items.map(f => toFault(f, items));
@@ -70,7 +75,11 @@ export async function snapshot(): Promise<Snapshot> {
   };
 }
 /** 只要统计，不要工单，所以选一个最小的列表。 */
-export const stats = async (app: string): Promise<Stats> => (await conditional<InboxResponse>(`${inApp('/api/inbox', app)}${app ? '&' : '?'}bucket=waiting`)).overview;
+export const stats = async (app: string): Promise<Stats> => {
+  const overview = (await conditional<InboxResponse>(`${inApp('/api/inbox', app)}${app ? '&' : '?'}bucket=waiting`)).overview;
+  statsCache.set(app, overview);
+  return overview;
+};
 export const detail = async (id: string): Promise<Detail> => toDetail(await call<OrderResponse>(order(id)));
 export const need = async (id: string, title: (id: string) => string | undefined): Promise<NeedDetail> => toNeedDetail(await call<OrderResponse>(order(id)), title);
 export const live = async (id: string): Promise<Live> => toLive(await call<WorkOrderActivityTimeline>(`${order(id)}/activity`));
@@ -157,7 +166,11 @@ export async function resume(fault: string): Promise<string> {
   return tr`${resumed.length} 个工单已开始恢复${left}`;
 }
 
-export const rules = async (app: string): Promise<Rules> => readRules(await call<PolicyResponse>(inApp('/api/policy', app)), app);
+export const rules = async (app: string): Promise<Rules> => {
+  const next = readRules(await call<PolicyResponse>(inApp('/api/policy', app)), app);
+  rulesCache.set(app, next);
+  return next;
+};
 export const save = (app: string, patch: Patch, now: Rules) => call<{ config: DaemonLocalConfig }>(inApp('/api/policy', app), { method: 'PATCH', body: writeRules(patch, now, app) });
 export const restart = async () => { await post('/api/daemon/restart', { drain: true }); };
 export const watchHealing = () => post('/api/self-heal/focus');

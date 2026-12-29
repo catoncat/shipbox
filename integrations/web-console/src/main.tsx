@@ -1,4 +1,4 @@
-import { createEffect, Match, Switch } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 import { render } from '@solidjs/web'
 import './viewport'
 import './style.css'
@@ -13,12 +13,18 @@ import { Offline, Sidebar, Tabs, Toast, Update } from './shell'
 import { ConsoleProvider, useConsole } from './state'
 import { SetupPage } from './setup'
 import { StatsPage } from './stats'
+import type { Place } from './types'
 import { Guard, useKey } from './ui'
 
 const root = document.documentElement
 
 function App() {
   const c = useConsole()
+  // 访问过的顶层页保留在 DOM 中，切换菜单时仅切换可见性，实现 <50ms 瞬切并保留滚动位置。
+  const [visited, setVisited] = createSignal<Partial<Record<Place, true>>>({ [c.place()]: true })
+  createEffect(() => c.place(), (p) => {
+    if (p !== 'setup' && !visited()[p]) setVisited((prev) => ({ ...prev, [p]: true }))
+  })
   createEffect(() => c.look(), (look) => {
     if (look === 'auto') delete root.dataset.look
     else root.dataset.look = look
@@ -34,7 +40,7 @@ function App() {
     if (e.key === 'Escape') return c.close()
     // 详情开着时，上下键按表里的顺序换单。
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
-    const rows = [...document.querySelectorAll<HTMLElement>('.board .orders tbody tr')]
+    const rows = [...document.querySelectorAll<HTMLElement>('.tab-pane:not([hidden]) .orders tbody tr')]
     const next = rows[rows.findIndex((r) => r.ariaSelected === 'true') + step]
     if (!step || !c.currentId() || !next) return
     e.preventDefault()
@@ -44,14 +50,14 @@ function App() {
   return (
     <div class={['app', { frozen: !!c.offline() }]} data-open={(c.opened() && c.currentId()) || c.nodeOpen() || c.needOpen() || c.liveSheet() ? '' : undefined}>
       <Sidebar />
-      <Guard><Switch>
-        <Match when={c.place() === 'live'}><LivePage /></Match>
-        <Match when={c.place() === 'orders'}><OrdersPage /></Match>
-        <Match when={c.place() === 'needs'}><NeedsPage /></Match>
-        <Match when={c.place() === 'stats'}><StatsPage /></Match>
-        <Match when={c.place() === 'flow'}><FlowPage /></Match>
-        <Match when={c.place() === 'setup'}><SetupPage /></Match>
-      </Switch></Guard>
+      <Guard>
+        <Show when={visited().live}><div class="tab-pane" hidden={c.place() !== 'live'}><LivePage /></div></Show>
+        <Show when={visited().orders}><div class="tab-pane" hidden={c.place() !== 'orders'}><OrdersPage /></div></Show>
+        <Show when={visited().needs}><div class="tab-pane" hidden={c.place() !== 'needs'}><NeedsPage /></div></Show>
+        <Show when={visited().stats}><div class="tab-pane" hidden={c.place() !== 'stats'}><StatsPage /></div></Show>
+        <Show when={visited().flow}><div class="tab-pane" hidden={c.place() !== 'flow'}><FlowPage /></div></Show>
+        <Show when={c.place() === 'setup'}><SetupPage /></Show>
+      </Guard>
       <DetailPane />
       <Tabs />
       <Offline />

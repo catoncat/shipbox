@@ -1,5 +1,4 @@
-import { createMemo, For, Show } from 'solid-js'
-import * as api from './api'
+import { For, Show } from 'solid-js'
 import { clock, span, useConsole } from './state'
 import { Board } from './shell'
 import type { Stats } from './types'
@@ -32,10 +31,16 @@ const tiles = (s: Stats): [name: string, value: string, note: string][] => [
 
 function Report() {
   const c = useConsole()
-  const data = createMemo(async () => api.stats(c.app()).catch(() => null))
   const hard = (s: Stats) => s.highlights.filter((h) => h.roundCount > 1 || h.reworkCount || h.retryCount)
   return (
-    <Show when={data()} fallback={<div class="empty"><b>{tr`加载失败`}</b></div>}>
+    <Show
+      when={c.stats()}
+      fallback={
+        <Show when={c.statsError()} fallback={<div class="empty slow">{tr`加载中`}</div>}>
+          <div class="empty"><b>{tr`加载失败`}</b><button type="button" class="plain" onClick={c.reload}>{tr`重试`}</button></div>
+        </Show>
+      }
+    >
       {(s) => (
         <div class="report">
           <dl class="meters tiles"><For each={tiles(s())} keyed={false}>{(t) => <div><dt>{t()[0]}</dt><dd>{t()[1]}</dd><small>{t()[2]}</small></div>}</For></dl>

@@ -82,8 +82,9 @@ export async function leads(): Promise<Lead[]> {
   ]);
   return toLeads(findings.items, errors.items);
 }
-export const review = (lead: Lead, decision: 'confirm' | 'dismiss') => lead.kind === '线索'
-  ? post(`/api/observations/${encodeURIComponent(lead.id)}/review`, { decision }) : post(`/api/errors/${encodeURIComponent(lead.id)}/resolve`);
+export const review = (lead: Lead, decision: 'confirm' | 'dismiss'): Promise<{ workOrderId?: string }> => lead.kind === '线索'
+  ? post(`/api/observations/${encodeURIComponent(lead.id)}/review`, { decision })
+  : post(decision === 'confirm' ? `/api/errors/${encodeURIComponent(lead.id)}/promote` : `/api/errors/${encodeURIComponent(lead.id)}/resolve`);
 
 /** 操作之后工单会变成什么样。界面先按它显示，再用守护进程的结果对齐。 */
 export function effect(name: WorkOrderAction): Partial<Order> | undefined {

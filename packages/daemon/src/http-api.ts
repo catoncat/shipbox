@@ -16,7 +16,8 @@ import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery } from './c
 import { workOrderActions, workOrderIssue, workOrderTakeover, type ActionContext } from './work-order-eligibility';
 import { resolveWorkOrderProofsDir } from './proof-gate';
 import { InboxRejectedError, type InboxAdminClient } from './inbox-client';
-import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, resolveErrorFamily } from './error-families';
+import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, findErrorFamily, listErrorFamilies, resolveErrorFamily } from './error-families';
+import { promoteErrorFamily } from './intake-sources';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
 import { listConfiguredApps } from './repo';
 import { cleanOneLine } from './triage-prompt';
@@ -544,6 +545,13 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const resolved = await resolveErrorFamily(errorInbox(), c.req.param('fingerprint'));
     if (resolved === null) throw new HttpApiError(404, 'not_found', '未找到这条报错');
     return c.json({ ok: true, resolved });
+  });
+
+  app.post('/api/errors/:fingerprint/promote', async c => {
+    const family = await findErrorFamily(errorInbox(), c.req.param('fingerprint'));
+    if (!family) throw new HttpApiError(404, 'not_found', '未找到这条报错');
+    const { workOrder, existing } = promoteErrorFamily(deps.store, family);
+    return c.json({ ok: true, workOrderId: workOrder.id, workOrder, existing });
   });
 
   app.post('/api/sync-inbox', async c => {

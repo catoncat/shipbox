@@ -103,15 +103,36 @@ export async function scanInputs(opts: IntakeSourcesOptions, appId: string, now:
   return parts.flat();
 }
 
+const ERROR_ORDER_BASE = { kind: 'feedback', status: 'needs_human', track: 'B', triageRoute: 'needs_human' } as const;
+
+function createErrorOrder(store: DaemonStoreApi, orderId: string, family: ErrorFamily): WorkOrderRecord {
+  return transitionWorkOrder(store, {
+    ...ERROR_ORDER_BASE, appId: family.appId, id: orderId,
+    title: cleanOneLine(family.title, 140) || '系统异常',
+    triageReason: `[${sourceLabels.error}] 已出现 ${family.count} 次，等待核查`,
+  });
+}
+
+/** Open (or reuse an already-open) work order for an error family on demand. */
+export function promoteErrorFamily(
+  store: DaemonStoreApi, family: ErrorFamily,
+): { readonly workOrder: WorkOrderRecord; readonly existing: boolean } {
+  const last = errorOrders(store, family.id).at(-1);
+  if (last && !isTerminalWorkOrderStatus(last.status)) {
+    return { workOrder: last, existing: true };
+  }
+  const orderId = errorOrderId(family.id, ownOrders(store, family.id).length + 1);
+  const existing = store.getWorkOrder(orderId);
+  if (existing) return { workOrder: existing, existing: true };
+  return { workOrder: createErrorOrder(store, orderId, family), existing: false };
+}
+
 /** Create the parked order just before its check starts. Null if the input is gone or already has an order. */
 export async function claimInput({ store, inbox }: IntakeSourcesOptions, input: NewInput): Promise<WorkOrderRecord | null> {
   const { appId } = input;
-  const base = { appId, kind: 'feedback', status: 'needs_human', track: 'B', triageRoute: 'needs_human' } as const;
+  const base = { appId, ...ERROR_ORDER_BASE } as const;
   if (input.kind === 'error') {
-    return store.getWorkOrder(input.orderId) ? null : transitionWorkOrder(store, {
-      ...base, id: input.orderId, title: cleanOneLine(input.family.title, 140) || '系统异常',
-      triageReason: `[${sourceLabels.error}] 已出现 ${input.family.count} 次，等待核查`,
-    });
+    return store.getWorkOrder(input.orderId) ? null : createErrorOrder(store, input.orderId, input.family);
   }
   const { id } = input.observation;
   // The list can be minutes old. A person may have confirmed or dismissed it since.

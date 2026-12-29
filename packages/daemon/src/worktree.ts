@@ -341,3 +341,23 @@ export async function findWorkOrderMergeCommit(
   const parsed = rawTs && /^\d+$/.test(rawTs.trim()) ? Number(rawTs.trim()) : null;
   return { mergeSha, committedAtSec: parsed };
 }
+
+/** Whether a later revision still carries the change that `head` merged. */
+export async function liveRevisionMatch(
+  repo: Git, head: string, observedSha: string,
+): Promise<'exact' | 'descendant' | 'reverted' | 'overwritten' | false> {
+  if (observedSha === head) return 'exact';
+  if (!await repo.contains(head, observedSha)) return false;
+  const parent = await repo.rev(`${head}^1`);
+  if (!parent) return false;
+  const [headTree, parentTree, observedTree] = await Promise.all([
+    repo.rev(`${head}^{tree}`), repo.rev(`${parent}^{tree}`), repo.rev(`${observedSha}^{tree}`),
+  ]);
+  if (!headTree || !parentTree || !observedTree) return false;
+  if (headTree !== parentTree) {
+    const res = await repo.run('merge-tree', '--write-tree', `--merge-base=${head}`, observedSha, parent);
+    if (res.exitCode !== 0) return 'overwritten';
+    if (res.stdout.trim() === observedTree) return 'reverted';
+  }
+  return 'descendant';
+}

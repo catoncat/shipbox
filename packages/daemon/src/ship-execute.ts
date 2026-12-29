@@ -8,7 +8,9 @@ import { resolveShipCommand, ShipFailure, summarizeDeployFailure } from './ship-
 import { changedBranch, onMainline, type Checkout, type ShipPlan } from './ship-main';
 import { runDeployWithRecovery } from './ship-recovery';
 import { readWorkOrderCycleHistory } from './work-order-state';
-import type { Git } from './worktree';
+import { liveRevisionMatch, type Git } from './worktree';
+
+export { liveRevisionMatch };
 
 export async function pendingCommits(plan: ShipPlan, opts: ShipWorkOrderOptions, git: Git, base: string) {
   const { sha, main, origin } = plan;
@@ -32,26 +34,6 @@ async function pushedToOrigin({ repo, origin, main }: ShipPlan, git: Git, head: 
   if (repo === git && await repo.contains(head, ref)) return true;
   const fetched = await repo.fetch(main);
   return (fetched.exitCode ? git : repo).contains(head, ref);
-}
-
-/** Whether a later revision still carries the change that `head` merged. */
-export async function liveRevisionMatch(
-  repo: Git, head: string, observedSha: string,
-): Promise<'exact' | 'descendant' | 'reverted' | 'overwritten' | false> {
-  if (observedSha === head) return 'exact';
-  if (!await repo.contains(head, observedSha)) return false;
-  const parent = await repo.rev(`${head}^1`);
-  if (!parent) return false;
-  const [headTree, parentTree, observedTree] = await Promise.all([
-    repo.rev(`${head}^{tree}`), repo.rev(`${parent}^{tree}`), repo.rev(`${observedSha}^{tree}`),
-  ]);
-  if (!headTree || !parentTree || !observedTree) return false;
-  if (headTree !== parentTree) {
-    const res = await repo.run('merge-tree', '--write-tree', `--merge-base=${head}`, observedSha, parent);
-    if (res.exitCode !== 0) return 'overwritten';
-    if (res.stdout.trim() === observedTree) return 'reverted';
-  }
-  return 'descendant';
 }
 
 /** A checkout has exactly one pinned candidate, one rollback point and one deployment receipt. */

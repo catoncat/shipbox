@@ -227,8 +227,8 @@ function LiveSheets(props: { shipped: Order[] }) {
                         <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small>
                       </span>
                     </span>
-                    <Show when={l().kind === '线索'}><button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button></Show>
-                    <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{l().kind === '线索' ? tr`关闭` : tr`标为已处理`}</button>
+                    <button type="button" class="plain" onClick={() => c.review(l(), 'confirm')}>{tr`创建工单`}</button>
+                    <button type="button" class="plain" onClick={() => c.review(l(), 'dismiss')}>{tr`关闭`}</button>
                   </div>
                 )}
               </For>

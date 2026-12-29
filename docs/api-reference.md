@@ -127,6 +127,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/api/errors?app=<id>&days=<n>` | Open runtime errors seen in the last `days` days (default `7`; `days=0` returns every open group; invalid values return `400 invalid_days`), merged by cause across request ids, builds and pages. Supports conditional `If-None-Match` (`304`). Excludes slow-interaction samples. `id` stays the same when new fingerprints join. `partial` marks incomplete counts |
 | `GET` | `/api/errors/:fingerprint` | Latest original message and stack |
 | `POST` | `/api/errors/:fingerprint/resolve` | Close every open group with the same cause |
+| `POST` | `/api/errors/:fingerprint/promote` | Open or reuse a work order for an error family |
 | `GET` | `/api/faults?app=<id>` | Stopped work orders by cause, those that need a person first |
 | `POST` | `/api/faults/:id/resume` | Continue every order with that cause. One goes first. Returns `404` when none is left, `409` when each needs its own decision |
 | `GET` | `/api/work-orders?app=<id>&status=<status>&bucket=<bucket>` | List local work orders. An unknown status or bucket returns `400` |

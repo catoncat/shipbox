@@ -137,9 +137,12 @@ function Chart(props: { rules: Rules }) {
   let box!: HTMLDivElement
   const [width, setWidth] = createSignal(0)
   onSettled(() => {
+    const initial = Math.floor(box.clientWidth)
+    if (initial > 0) setWidth(initial)
     let frame = 0
     const watch = new ResizeObserver(([e]) => {
       const next = Math.floor(e!.contentRect.width)
+      if (!next) return
       if (frame) cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => { frame = 0; setWidth((prev) => (prev === next ? prev : next)) })
     })
@@ -278,6 +281,17 @@ function Inspector(props: { rules: Rules }) {
 
 function Page() {
   const c = useConsole()
-  return <Show when={c.rules()} fallback={<Show when={c.rulesError()}>{(why) => <div class="empty"><Icon name="alert" size={30} /><b>{why()}</b></div>}</Show>}>{(r) => <div class="flow-page" data-open={c.nodeOpen() ? '' : undefined}><Chart rules={r()} /><Inspector rules={r()} /></div>}</Show>
+  return (
+    <Show
+      when={c.rules()}
+      fallback={
+        <Show when={c.rulesError()} fallback={<div class="empty slow">{tr`加载中`}</div>}>
+          {(why) => <div class="empty"><Icon name="alert" size={30} /><b>{why()}</b></div>}
+        </Show>
+      }
+    >
+      {(r) => <div class="flow-page" data-open={c.nodeOpen() ? '' : undefined}><Chart rules={r()} /><Inspector rules={r()} /></div>}
+    </Show>
+  )
 }
 export const FlowPage = () => <Board name={tr`流程`} class="flow" title={tr`流程`}><Page /></Board>

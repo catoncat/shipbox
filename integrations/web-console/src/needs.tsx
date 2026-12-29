@@ -37,7 +37,7 @@ function List() {
                           onClick={() => { if (!shouldIgnoreRowClick()) c.open(n().id) }}
                           onKeyDown={(e) => onRowKeyDown(e, () => c.open(n().id))}
                         >
-                          <strong data-selectable-text>{n().title}</strong><time>{since(n().at, c.now())}</time>
+                          <strong data-selectable-text>{n().title}</strong><time>{since(n().at, c.minute())}</time>
                           <small>{n().from}</small><em class={n().urgent ? 'wait' : 'quiet'}>{n().urgent ? tr`紧急` : n().topic ?? n().app}</em>
                         </div>
                       )}

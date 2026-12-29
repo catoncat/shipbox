@@ -200,7 +200,14 @@ function Body(props: { order: Order }) {
   const c = useConsole()
   const pending = () => c.askingFor(props.order.id) ?? (c.detail()?.id === props.order.id ? c.detail()?.pendingDiscussion : undefined)
   return (
-    <Show when={c.detail()?.id === props.order.id && c.detail()} fallback={<div class="empty"><Icon name="alert" size={30} /><b>{c.detailError()}</b><button type="button" class="plain" onClick={c.reload}>{tr`重试`}</button></div>}>
+    <Show
+      when={c.detail()?.id === props.order.id && c.detail()}
+      fallback={
+        <Show when={c.detailError()} fallback={<div class="empty slow">{tr`加载中`}</div>}>
+          <div class="empty"><Icon name="alert" size={30} /><b>{c.detailError()}</b><button type="button" class="plain" onClick={c.reload}>{tr`重试`}</button></div>
+        </Show>
+      }
+    >
       {(d) => (
         <div class="story">
           <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>

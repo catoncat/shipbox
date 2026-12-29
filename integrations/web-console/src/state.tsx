@@ -1,10 +1,12 @@
 import { action, createContext, createEffect, createMemo, createOptimisticStore, createSignal, flush, onSettled, refresh, untrack, useContext, type ParentProps } from 'solid-js'
 import type { SetupState, WorkOrderAction } from '@shipbox/daemon/client'
 import * as api from './api'
+import { closeContextMenu } from './context-menu'
 import { setAutoReloadGuard } from './pwa'
+import { createRouter, type LiveSheet, type Route } from './router'
 import { play } from './sound'
 import { stages, verbs, views } from './words'
-import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Place, Rules, Snapshot, Stage, State, Tone } from './types'
+import type { Detail, Fault, Lead, Live, Need, NeedDetail, Order, Patch, Place, Rules, Snapshot, Stage, State, Stats, Tone } from './types'
 import { tr, money } from './lang'
 import { desktopView, isPhoneLayout, narrow, setDesktopView } from './viewport'
 
@@ -98,48 +100,113 @@ interface InstallPrompt extends Event { prompt(): Promise<unknown> }
 export type Look = 'auto' | 'light' | 'dark'
 const looked = (): Look => { const look = localStorage.getItem('look'); return look === 'light' || look === 'dark' ? look : 'auto' }
 
+const detailCache = new Map<string, Detail>()
+const needCache = new Map<string, NeedDetail>()
+function putCache<T>(map: Map<string, T>, key: string, value: T, max = 30) {
+  map.delete(key)
+  map.set(key, value)
+  if (map.size > max) map.delete(map.keys().next().value!)
+}
+
 function createConsole() {
   /** 连不上的原因。连不上时留着上一次的内容，继续试，连上就自己恢复。 */
   const [offline, setOffline] = createSignal('')
   const [loaded, setLoaded] = createSignal(false)
   let last = nothing
   let arrived = false
+  let prefetched = false
+
+  /** 路由作为导航与内页状态的单一事实来源，驱动浏览器历史栈与安卓返回手势。 */
+  const router = createRouter((next) => {
+    closeContextMenu()
+    if (last.health.needsInbox && next.place !== 'setup') {
+      router.replace({ ...next, place: 'setup', app: '', orderId: '', liveSheet: '', needOpen: false, nodeOpen: false })
+      return
+    }
+    setRoute(next)
+  })
+  const [route, setRoute] = createSignal<Route>(router.initial)
+
+  const place = createMemo(() => route().place)
+  const orderView = createMemo(() => route().orderView)
+  const liveSheet = createMemo(() => route().liveSheet)
+  const app = createMemo(() => route().app)
+  const picked = createMemo(() => route().orderId)
+  const opened = createMemo(() => !!route().orderId)
+  const node = createMemo(() => route().node)
+  const nodeOpen = createMemo(() => route().nodeOpen)
+  const needOpen = createMemo(() => route().needOpen)
+  const routeNeedId = createMemo(() => route().needId)
+  const routeSetupApp = createMemo(() => route().setupApp)
+  /** 正在接入的项目，刷新页面后接着做。 */
+  const [setupAppSignal, setSetupAppSignal] = createSignal(router.initial.setupApp || localStorage.getItem('setup') || '')
+  const setupApp = createMemo(() => (place() === 'setup' && routeSetupApp()) || setupAppSignal())
+
+  /** 桌面端需求池默认选中项（不写入历史栈，避免返回手势被默认选中吞掉）。 */
+  const [fallbackNeedId, setFallbackNeedId] = createSignal('')
+  const needId = createMemo(() => routeNeedId() || fallbackNeedId())
+
+  /** 替你切到某个项目之前选的是什么。离开流程页就还原，不然别处会少看到东西。 */
+  let chosen: string | undefined
+
+  /** 统计与流程设置采用缓存优先 + 后台刷新，保证切换菜单 <50ms 且不阻塞渲染。 */
+  const [statsState, setStatsState] = createSignal<Read<Stats>>({})
+  let statsSeq = 0
+  const loadStats = (where: string) => {
+    const cached = api.cachedStats(where)
+    if (cached) setStatsState({ item: cached })
+    const seq = ++statsSeq
+    void read(api.stats(where)).then((res) => {
+      if (seq !== statsSeq) return
+      if (res.item || !cached) setStatsState(res)
+    })
+  }
+
+  const [rulesState, setRulesState] = createSignal<Read<Rules>>({})
+  let rulesSeq = 0
+  const loadRules = (where: string, silent = false) => {
+    const cached = api.cachedRules(where)
+    if (cached) setRulesState({ item: cached })
+    else if (!silent) setRulesState({})
+    const seq = ++rulesSeq
+    void read(api.rules(where)).then((res) => {
+      if (seq !== rulesSeq) return
+      if (res.item || !cached) setRulesState(res)
+    })
+  }
+
   const [board, setBoard] = createOptimisticStore<Snapshot>(async () => {
     try {
       last = await api.snapshot()
       setLoaded(true)
       setOffline('')
+      // snapshot 已携带全部项目的统计总览，顺手灌入统计状态，首次点统计 0ms 呈现。
+      const curApp = untrack(app)
+      if (!curApp) {
+        const overview = api.cachedStats('')
+        if (overview) setStatsState({ item: overview })
+      }
       const { orders, needs, configuredApps, health } = last
       const unfinished = localStorage.getItem('setup') !== null || !(orders.length || needs.length || configuredApps.length)
-      if (health.needsInbox || (!arrived && unfinished)) { setPlace('setup'); setReading('setup') }
+      if (health.needsInbox || (!arrived && unfinished)) {
+        router.replace({ ...untrack(route), place: 'setup', app: '', orderId: '', liveSheet: '', needOpen: false, nodeOpen: false, setupApp: untrack(setupAppSignal) })
+      } else if (!prefetched) {
+        prefetched = true
+        // 首次快照完成后后台预热流程配置，确保首次点击「流程」也无需等待网络。
+        window.setTimeout(() => void loadRules(untrack(app), true), 120)
+      }
       arrived = true
     } catch (error) {
       setOffline(messageOf(error))
     }
     return last
   }, nothing, { key: 'id' })
-  const [place, setPlace] = createSignal<Place>('live')
-  /** 该读哪一页的数据。和 place 分开，换页才不用等正在读的数据。 */
-  const [reading, setReading] = createSignal<Place>('live')
-  const [orderView, setOrderView] = createSignal('all')
-  const [liveSheet, setLiveSheet] = createSignal<'leads' | 'shipped' | ''>('')
-  const [app, setApp] = createSignal('')
-  /** 替你切到某个项目之前选的是什么。离开流程页就还原，不然别处会少看到东西。 */
-  let chosen: string | undefined
-  const [picked, setPicked] = createSignal('')
-  /** 详情开没开单独记。返回只看它，不等正在读的数据。 */
-  const [opened, setOpened] = createSignal(false)
-  function choose(id: string) { setOpened(!!id); flush(); setPicked(id) }
+
   const [notice, setNotice] = createSignal<Notice>()
   const [look, setLook] = createSignal<Look>(looked())
-  /** 全页共用一个秒表，每一行不各开一个。 */
+  /** 秒表仅给实时运行计时和秒级倒计时；静态相对时间用 15 秒节拍，避免每秒全表重算。 */
   const [now, setNow] = createSignal(Date.now())
-  const [node, setNode] = createSignal('fix')
-  /** 手机上环节设置盖在流程图上面。 */
-  const [nodeOpen, setNodeOpen] = createSignal(false)
-  /** 右边摊开的那一条，空着就先摊开等你回答的。它走了也不换成别的，免得接着点到另一条。 */
-  const [needId, setNeedId] = createSignal('')
-  const [needOpen, setNeedOpen] = createSignal(false)
+  const [minute, setMinute] = createSignal(Date.now())
   const [installer, setInstaller] = createSignal<InstallPrompt>()
   /** 每一单正在做的操作，做完才有结果。 */
   const [busy, setBusy] = createSignal<Readonly<Record<string, WorkOrderAction | undefined>>>({})
@@ -154,28 +221,78 @@ function createConsole() {
   const current = createMemo(() => board.orders.find((o) => o.id === picked()))
   const currentId = createMemo(() => current()?.id)
   const need = createMemo(() => needId() ? needs().find((n) => n.id === needId()) : needs().find((n) => n.state === 'ask') ?? needs()[0])
-  createEffect(() => (place() === 'needs' ? need()?.id : undefined), (id) => { if (id) setNeedId(id) })
+  createEffect(() => (place() === 'needs' ? need()?.id : undefined), (id) => { if (id && !route().needId) setFallbackNeedId(id) })
   const nameOf = (id: string) => (last.orders.find((o) => o.id === id) ?? last.needs.find((n) => n.id === id))?.title
-  // 详情要问远端收件箱，所以只在单子变了的时候重新读。
+  // 详情要问远端收件箱，所以只在单子变了的时候重新读，并按 stamp 缓存，重开同一单零等待。
+  // 用普通信号而非挂起式异步 store，确保抽屉滑出和返回手势永远 0ms 响应，不被接口耗时阻塞。
   const version = createMemo(() => current()?.stamp)
-  const [opening] = createOptimisticStore<Read<Detail>>(async () => { const id = currentId(); version(); return id ? read(api.detail(id)) : {} }, {})
-  const needKey = createMemo(() => { const n = need(); return reading() === 'needs' && n ? [n.id, n.stamp].join('\n') : '' })
-  const [needing] = createOptimisticStore<Read<NeedDetail>>(async () => { const id = needKey().split('\n')[0]; return id ? read(api.need(id, nameOf)) : {} }, {})
+  const [detailState, setDetailState] = createSignal<Read<Detail>>({})
+  let detailSeq = 0
+  const loadDetail = (id: string | undefined, stamp: string | undefined, force = false) => {
+    if (!id) { detailSeq += 1; setDetailState({}); return }
+    const key = `${id}:${stamp ?? ''}`
+    const cached = force ? undefined : detailCache.get(key)
+    if (cached) { detailSeq += 1; setDetailState({ item: cached }); return }
+    if (!force && untrack(detailState).item?.id !== id) setDetailState({})
+    const seq = ++detailSeq
+    void read(api.detail(id)).then((res) => {
+      if (seq !== detailSeq) return
+      if (res.item) putCache(detailCache, key, res.item)
+      setDetailState(res)
+    })
+  }
+  createEffect(() => [currentId(), version()] as const, ([id, stamp]) => { loadDetail(id, stamp) })
+
+  const needKey = createMemo(() => { const n = need(); return place() === 'needs' && n ? `${n.id}\n${n.stamp}` : '' })
+  const [needState, setNeedState] = createSignal<Read<NeedDetail>>({})
+  let needSeq = 0
+  const loadNeed = (key: string, force = false) => {
+    if (!key) { needSeq += 1; setNeedState({}); return }
+    const cached = force ? undefined : needCache.get(key)
+    if (cached) { needSeq += 1; setNeedState({ item: cached }); return }
+    const id = key.split('\n')[0]!
+    if (!force && untrack(needState).item?.id !== id) setNeedState({})
+    const seq = ++needSeq
+    void read(api.need(id, nameOf)).then((res) => {
+      if (seq !== needSeq) return
+      if (res.item) putCache(needCache, key, res.item)
+      setNeedState(res)
+    })
+  }
+  createEffect(needKey, (key) => { loadNeed(key) })
+
   const working = createMemo(() => (current()?.live ? currentId() : undefined))
-  const [watching] = createOptimisticStore<Read<Live>>(async () => { const id = working(); return id ? read(api.live(id)) : {} }, {})
-  const [ruling, setRuling] = createOptimisticStore<Read<Rules>>(async () => { const where = app(); return reading() === 'flow' ? read(api.rules(where)) : {} }, {})
+  const [liveState, setLiveState] = createSignal<Read<Live>>({})
+  let liveSeq = 0
+  const loadLive = (id: string | undefined) => {
+    if (!id) { liveSeq += 1; setLiveState({}); return }
+    const seq = ++liveSeq
+    void read(api.live(id)).then((res) => {
+      if (seq !== liveSeq) return
+      setLiveState(res)
+    })
+  }
+  createEffect(working, (id) => { loadLive(id) })
   const [waiting] = createOptimisticStore<{ list: Lead[] }>(async () => ({ list: await api.leads() }), { list: [] })
   const leads = createMemo(() => mine(waiting.list))
-  /** 正在接入的项目，刷新页面后接着做。 */
-  const [setupApp, setSetupApp] = createSignal(localStorage.getItem('setup') ?? '')
-  const followSetup = (id: string) => { localStorage.setItem('setup', id); setSetupApp(id) }
+
+  createEffect(() => [place(), app()] as const, ([p, where]) => {
+    if (p === 'stats') loadStats(where)
+    else if (p === 'flow') loadRules(where)
+  })
+
+  const followSetup = (id: string) => {
+    localStorage.setItem('setup', id)
+    setSetupAppSignal(id)
+    if (untrack(place) === 'setup') router.replace({ ...untrack(route), setupApp: id })
+  }
   let fresh = false
   /** 打开页面时已有的项目。之后多出来的，是 Agent 或命令刚接入的，接着显示它的进度。 */
   let known: Set<string> | undefined
   const preparing = createMemo(async (): Promise<Read<SetupState>> => {
     const id = setupApp(), again = fresh
     fresh = false
-    if (reading() !== 'setup') return {}
+    if (place() !== 'setup') return {}
     const answer = await read(api.setup(id, again))
     if (id || !answer.item) return answer
     const added = known && answer.item.projects.find((p) => !known!.has(p.appId))
@@ -188,7 +305,25 @@ function createConsole() {
   const sorted = (list: Order[]) => {
     const all = [...list].sort((a, b) => urgency.indexOf(a.state) - urgency.indexOf(b.state) || (a.state === 'done' ? 0 : b.stage - a.stage) || b.at - a.at)
     const ids = new Set(all.map((o) => o.id))
-    return all.filter((o) => !o.parent || !ids.has(o.parent)).flatMap((o) => [o, ...all.filter((x) => x.parent === o.id).sort((a, b) => a.seq - b.seq)])
+    const byParent = new Map<string, Order[]>()
+    for (const o of all) {
+      if (o.parent && ids.has(o.parent)) {
+        let kids = byParent.get(o.parent)
+        if (!kids) { kids = []; byParent.set(o.parent, kids) }
+        kids.push(o)
+      }
+    }
+    const out: Order[] = []
+    for (const o of all) {
+      if (o.parent && ids.has(o.parent)) continue
+      out.push(o)
+      const kids = byParent.get(o.id)
+      if (kids) {
+        if (kids.length > 1) kids.sort((a, b) => a.seq - b.seq)
+        out.push(...kids)
+      }
+    }
+    return out
   }
 
   let timer = 0
@@ -200,7 +335,15 @@ function createConsole() {
     flush()
     if (!next.busy) timer = window.setTimeout(() => setNotice(undefined), next.fail ? 7000 : 4200)
   }
-  const reload = () => { void refresh(board); void refresh(opening); void refresh(needing) }
+  const reload = () => {
+    detailCache.clear()
+    needCache.clear()
+    void refresh(board)
+    loadDetail(untrack(currentId), untrack(version), true)
+    loadNeed(untrack(needKey), true)
+    if (untrack(place) === 'stats') loadStats(untrack(app))
+    if (untrack(place) === 'flow') loadRules(untrack(app), true)
+  }
   /** 执行一次写操作，点下去就说正在做，失败时说清原因。守护进程有话要说，就用它的话。 */
   async function attempt(work: () => Promise<unknown>, done?: Notice, doing = tr`处理中`) {
     if (done) say({ text: doing, busy: true })
@@ -255,7 +398,11 @@ function createConsole() {
     if (failed.length) throw new Error(tr`${failed.length} 个工单操作失败：${failed[0]}`)
   }, { text: tr`${ids.length} 个工单${verbs[name].said}` })
   const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: tr`已开始恢复` })
-  const start = (n: Need) => { const { id } = n; setNeedOpen(false); return attempt(() => api.act(id, 'develop'), { text: verbs.develop.said, follow: id }) }
+  const start = (n: Need) => {
+    const { id } = n
+    if (untrack(needOpen)) router.backToParent(true)
+    return attempt(() => api.act(id, 'develop'), { text: verbs.develop.said, follow: id })
+  }
   const create = async (where: string, kind: 'feedback' | 'requirement', text: string, files: File[]) => {
     say({ text: tr`提交中`, busy: true })
     try {
@@ -274,44 +421,118 @@ function createConsole() {
     return ok
   }
 
-  const save = action(function* (patch: Patch, where: string, was: Rules) {
-    setRuling((r) => { if (r.item) for (const key of ['on', 'pick', 'num', 'text'] as const) Object.assign(r.item[key], patch[key]) })
-    yield api.save(where, patch, was)
-    void refresh(ruling)
-  })
   const change = (patch: Patch, said = tr`已保存`) => {
-    const was = untrack(() => ruling.item)
-    return was ? attempt(() => save(patch, untrack(app), was).then(() => undefined), { text: said }) : Promise.resolve(false)
+    const was = untrack(() => rulesState().item)
+    if (!was) return Promise.resolve(false)
+    const where = untrack(app)
+    const optimistic: Rules = {
+      ...was,
+      on: { ...was.on, ...patch.on },
+      pick: { ...was.pick, ...patch.pick },
+      num: { ...was.num, ...patch.num },
+      text: { ...was.text, ...patch.text },
+    }
+    setRulesState({ item: optimistic })
+    return attempt(async () => {
+      try {
+        await api.save(where, patch, was)
+        loadRules(where, true)
+      } catch (error) {
+        setRulesState({ item: was })
+        throw error
+      }
+    }, { text: said })
   }
 
-  const pickApp = (name: string) => { chosen = undefined; setApp(name); setNeedId('') }
+  const pickApp = (name: string) => {
+    chosen = undefined
+    setFallbackNeedId('')
+    const cur = untrack(route)
+    router.replace({ ...cur, app: name, needId: '', needOpen: false })
+  }
   function visit(to: Place) {
     if (last.health.needsInbox) to = 'setup'
     if (to !== 'setup') localStorage.removeItem('setup')
-    if (to !== 'flow' && chosen !== undefined) pickApp(chosen)
-    setPlace(to)
-    flush()
-    setReading(to)
-    choose('')
-    setNodeOpen(false)
-    setNeedOpen(false)
-    setLiveSheet('')
-    setNeedId('')
+    const cur = untrack(route)
+    const nextApp = to !== 'flow' && chosen !== undefined ? chosen : cur.app
+    if (to !== 'flow' && chosen !== undefined) chosen = undefined
+    setFallbackNeedId('')
+    router.push({
+      ...cur,
+      place: to,
+      app: to === 'setup' ? '' : nextApp,
+      orderId: '',
+      liveSheet: '',
+      needId: '',
+      needOpen: false,
+      nodeOpen: false,
+      setupApp: to === 'setup' ? untrack(setupAppSignal) : '',
+    })
+  }
+  function setOrderView(next: string) {
+    const cur = untrack(route)
+    router.replace({ ...cur, orderView: next })
   }
   function openOrders(next = 'all') {
-    setOrderView(next)
-    visit('orders')
+    const cur = untrack(route)
+    const nextApp = chosen !== undefined ? chosen : cur.app
+    chosen = undefined
+    router.push({
+      ...cur,
+      place: 'orders',
+      app: nextApp,
+      orderView: next,
+      orderId: '',
+      liveSheet: '',
+      needId: '',
+      needOpen: false,
+      nodeOpen: false,
+    })
+  }
+  function setLiveSheet(next: LiveSheet) {
+    if (!next) { close(); return }
+    const cur = untrack(route)
+    router.push({ ...cur, place: 'live', liveSheet: next, orderId: '' })
   }
   /** 需求和工单共用编号，谁那里有就去谁那里。 */
   function open(id: string) {
-    if (last.needs.some((n) => n.id === id)) { visit('needs'); setNeedId(id); setNeedOpen(true) } else choose(id)
+    const cur = untrack(route)
+    if (last.needs.some((n) => n.id === id)) {
+      router.push({ ...cur, place: 'needs', needId: id, needOpen: true, orderId: '', liveSheet: '', nodeOpen: false })
+    } else {
+      router.push({ ...cur, orderId: id })
+    }
+  }
+  /** Toast「查看」直达目标工单或需求，只压入一次历史记录。 */
+  function follow(id: string) {
+    const cur = untrack(route)
+    if (last.needs.some((n) => n.id === id)) {
+      router.push({ ...cur, place: 'needs', needId: id, needOpen: true, orderId: '', liveSheet: '', nodeOpen: false })
+    } else {
+      router.push({ ...cur, place: 'orders', orderId: id, liveSheet: '', needOpen: false, nodeOpen: false })
+    }
   }
   /** 说得出是哪个项目，就打开那个项目的设置：它可能单独改过。 */
   function inspect(id: string, of: readonly string[] = []) {
-    if (untrack(place) !== 'flow') visit('flow')
-    if (new Set(of).size === 1 && of[0] !== untrack(app)) { chosen ??= untrack(app); setApp(of[0]!) }
-    setNode(id)
-    if (isPhoneLayout()) setNodeOpen(true)
+    const cur = untrack(route)
+    let nextApp = cur.app
+    if (new Set(of).size === 1 && of[0] !== cur.app) {
+      chosen ??= cur.app
+      nextApp = of[0]!
+    }
+    router.push({
+      ...cur,
+      place: 'flow',
+      app: nextApp,
+      node: id,
+      nodeOpen: true,
+      orderId: '',
+      liveSheet: '',
+      needOpen: false,
+    })
+  }
+  function close() {
+    router.backToParent(isPhoneLayout())
   }
 
   onSettled(() => {
@@ -323,30 +544,43 @@ function createConsole() {
         if (document.hidden || !alive) continue
         await refresh(board).catch(() => {})
         if (untrack(place) === 'setup' && !document.hidden) await refresh(preparing).catch(() => {})
-        if (untrack(working)) await refresh(watching).catch(() => {})
-        if (untrack(() => opening.item?.pendingDiscussion)) await refresh(opening).catch(() => {})
-        if (untrack(() => needing.item?.pendingDiscussion)) await refresh(needing).catch(() => {})
+        if (untrack(working)) loadLive(untrack(working))
+        if (untrack(() => detailState().item?.pendingDiscussion)) loadDetail(untrack(currentId), untrack(version), true)
+        if (untrack(() => needState().item?.pendingDiscussion)) loadNeed(untrack(needKey), true)
         if (turn % 20 === 0) void refresh(waiting)
       }
     }
     void poll()
-    const back = () => { if (!document.hidden) { setNow(Date.now()); void refresh(board) } }
+    const back = () => { if (!document.hidden) { const t = Date.now(); setNow(t); setMinute(t); void refresh(board) } }
     document.addEventListener('visibilitychange', back)
     const offer = (event: Event) => { event.preventDefault(); setInstaller(() => event as InstallPrompt) }
     const installed = () => setInstaller(undefined)
     window.addEventListener('beforeinstallprompt', offer)
     window.addEventListener('appinstalled', installed)
-    const tick = setInterval(() => document.hidden || setNow(Date.now()), 1000)
-    return () => { alive = false; clearInterval(tick); document.removeEventListener('visibilitychange', back); window.removeEventListener('beforeinstallprompt', offer); window.removeEventListener('appinstalled', installed) }
+    const tick = setInterval(() => {
+      if (document.hidden) return
+      const t = Date.now()
+      setNow(t)
+      if (t - untrack(minute) >= 15_000) setMinute(t)
+    }, 1000)
+    return () => {
+      alive = false
+      router.dispose()
+      clearInterval(tick)
+      document.removeEventListener('visibilitychange', back)
+      window.removeEventListener('beforeinstallprompt', offer)
+      window.removeEventListener('appinstalled', installed)
+    }
   })
 
   return {
     place, visit, app, setApp: pickApp, apps: () => board.apps, configuredApps: () => board.configuredApps, health: () => board.health, loaded, orders: () => board.orders, inApp, sorted, faults, needs, asking: () => board.orders.filter((o) => o.gate === 'owner').length, need, needOpen, start, create, leads, review,
-    needDetail: () => needing.item, needError: () => needing.error, current, currentId, opened, detail: () => opening.item, detailError: () => opening.error, live: () => watching.item,
+    needDetail: () => needState().item, needError: () => needState().error, current, currentId, opened, detail: () => detailState().item, detailError: () => detailState().error, live: () => liveState().item,
+    stats: () => statsState().item, statsError: () => statsState().error,
     setup: () => preparing().item, setupError: () => preparing().error, setupApp, setSetupApp: followSetup,
-    recheck: (again = false) => { fresh = again; void refresh(preparing) }, prepare: () => { known = undefined; setSetupApp(''); visit('setup') },
-    open, close: () => { if (untrack(opened)) { choose(''); return } setNodeOpen(false); setNeedOpen(false); setLiveSheet('') }, orderView, setOrderView, openOrders, liveSheet, setLiveSheet, node, inspect, nodeOpen, rules: () => ruling.item, rulesError: () => ruling.error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
-    busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, installer,
+    recheck: (again = false) => { fresh = again; void refresh(preparing) }, prepare: () => { known = undefined; setSetupAppSignal(''); localStorage.removeItem('setup'); visit('setup') },
+    open, follow, close, orderView, setOrderView, openOrders, liveSheet, setLiveSheet, node, inspect, nodeOpen, rules: () => rulesState().item, rulesError: () => rulesState().error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
+    busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, minute, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }
 }

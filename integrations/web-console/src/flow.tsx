@@ -135,9 +135,14 @@ function Chart(props: { rules: Rules }) {
   let box!: HTMLDivElement
   const [width, setWidth] = createSignal(0)
   onSettled(() => {
-    const watch = new ResizeObserver(([e]) => setWidth(Math.floor(e!.contentRect.width)))
+    let frame = 0
+    const watch = new ResizeObserver(([e]) => {
+      const next = Math.floor(e!.contentRect.width)
+      if (frame) cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => { frame = 0; setWidth((prev) => (prev === next ? prev : next)) })
+    })
     watch.observe(box)
-    return () => watch.disconnect()
+    return () => { if (frame) cancelAnimationFrame(frame); watch.disconnect() }
   })
   const map = createMemo(() => plan(width() || 1000, props.rules))
   const place = ([left, top, w, h]: Box) => ({ left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` })

@@ -96,10 +96,10 @@ export function Settings() {
   )
 }
 
-export function AppMenu() {
+export function AppMenu(props: { pill?: boolean }) {
   const c = useConsole()
   return (
-    <Menu label={tr`选择项目`} class="filter" trigger={<>{c.app() || tr`全部项目`}<Icon name="updown" size={13} /></>}>
+    <Menu label={tr`选择项目`} class={['filter', { 'app-pill': props.pill }]} trigger={<><Show when={props.pill}><i class={['app-pill-dot', { all: !c.app() }]} aria-hidden="true" /></Show><span class="app-pill-name">{c.app() || tr`全部项目`}</span><Icon name="updown" size={13} /></>}>
       <p class="menu-title">{tr`项目`}</p>
       <For each={['', ...c.apps()]}>
         {(name) => (
@@ -181,15 +181,30 @@ export function Create(props: { kind: 'feedback' | 'requirement' }) {
   )
 }
 
+export const BoardHeader = (props: { name: string; create?: boolean; createKind?: 'feedback' | 'requirement'; title: JSX.Element; meta?: JSX.Element }) => (
+  <header class="board-head">
+    <div class="head-top">
+      <h1><Loading fallback={props.name}>{props.title}</Loading></h1>
+      <Show when={props.meta}><div class="head-meta-wide wide-only"><Loading>{props.meta}</Loading></div></Show>
+      <div class="head-acts">
+        <Loading>
+          <span class="wide-only"><AppMenu /></span>
+          <Show when={props.create || props.createKind}><Create kind={props.createKind ?? 'feedback'} /></Show>
+        </Loading>
+        <span class="phone-only"><FeedbackMenu round /></span>
+        <SettingsButton />
+      </div>
+    </div>
+    <div class="head-sub phone-only">
+      <Loading><AppMenu pill /></Loading>
+      <Show when={props.meta}><Loading>{props.meta}</Loading></Show>
+    </div>
+  </header>
+)
+
 export const Board = (props: { name: string; class?: string; create?: boolean; title: JSX.Element; meta?: JSX.Element; children: JSX.Element }) => (
   <section class={['board', props.class]} aria-label={props.name}>
-    <header>
-      <h1><Loading fallback={props.name}>{props.title}</Loading></h1>
-      <Show when={props.meta}><Loading>{props.meta}</Loading></Show>
-      <Loading><AppMenu /><Show when={props.create}><Create kind="feedback" /></Show></Loading>
-      <span class="phone-only"><FeedbackMenu round /></span>
-      <SettingsButton />
-    </header>
+    <BoardHeader name={props.name} create={props.create} title={props.title} meta={props.meta} />
     <div class="scroll"><Loading fallback={<div class="empty slow">{tr`加载中`}</div>}>{props.children}</Loading></div>
   </section>
 )

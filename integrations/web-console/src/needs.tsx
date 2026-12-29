@@ -4,7 +4,7 @@ import { Discuss, Files, Message, PendingDiscuss } from './story'
 import { AttachButton, AttachedList, createAttachments } from './attach'
 import { clock, menuForNeed, money, since, useConsole } from './state'
 import { accept, verbs } from './words'
-import { AppMenu, Create, SettingsButton } from './shell'
+import { BoardHeader } from './shell'
 import type { Need, NeedDetail } from './types'
 import { agentLocator, copyText, Icon, Long, Menu, onSwitch, TerminalCommand } from './ui'
 import { tr } from './lang'
@@ -15,7 +15,7 @@ function List() {
   const c = useConsole()
   return (
     <section class="list" aria-label={tr`需求`}>
-      <header><h1>{tr`需求池`}</h1><Loading><AppMenu /><Create kind="requirement" /></Loading><SettingsButton /></header>
+      <BoardHeader name={tr`需求池`} title={tr`需求池`} createKind="requirement" />
       <div class="scroll">
         <Loading fallback={<div class="empty slow">{tr`加载中`}</div>}>
           <Show when={c.needs().length} fallback={<div class="empty"><Icon name="check" size={30} /><b>{tr`暂无需求`}</b></div>}>

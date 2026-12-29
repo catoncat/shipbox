@@ -58,8 +58,12 @@ export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: 
                   <button type="button">{o().title}</button>
                   <small>{o().app}</small>
                 </span>
-                <Show when={o().person}>
-                  {(who) => <span class="who-line"><Icon name="user" size={12} /><span>{who()}</span></span>}
+                <Show when={!c.app() || o().person}>
+                  <span class="who-line">
+                    <Show when={!c.app()}><span class="who-app">{o().app}</span></Show>
+                    <Show when={!c.app() && o().person}><span class="who-sep" aria-hidden="true">·</span></Show>
+                    <Show when={o().person}>{(who) => <span class="who-name"><Icon name="user" size={11} /><span>{who()}</span></span>}</Show>
+                  </span>
                 </Show>
               </td>
               <td class="state"><em class={toneOf(o())}><i class={o().live ? 'spin' : 'dot'} />{o().label}</em></td>

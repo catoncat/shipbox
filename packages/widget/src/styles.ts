@@ -610,7 +610,7 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
 }
 .sb-tooltip.show { opacity: 1; transform: translateY(0); }
 .sb-notif {
-  position: fixed; right: 20px; bottom: 68px; z-index: 2147483050;
+  position: fixed; right: 20px; bottom: var(--shipbox-notif-bottom, 68px); z-index: 2147483050;
   width: min(320px, calc(100vw - 28px));
   background: var(--sb-surface); color: var(--sb-ink);
   border: 1px solid var(--sb-line); border-radius: 12px;
@@ -620,7 +620,7 @@ export const WIDGET_STYLES = WIDGET_THEME_TOKENS + WIDGET_GUIDE_STYLES + `
   transition: opacity 0.2s var(--sb-ease), transform 0.2s var(--sb-ease), border-color 0.14s var(--sb-ease);
 }
 .sb-notif[data-position="bottom-left"] { right: auto; left: 20px; }
-.sb-notif[data-mode="menu"] { bottom: 20px; }
+.sb-notif[data-mode="menu"] { bottom: var(--shipbox-notif-bottom, 20px); }
 .sb-notif.show { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
 .sb-notif:hover { border-color: var(--sb-accent); }
 .sb-notif-head { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }

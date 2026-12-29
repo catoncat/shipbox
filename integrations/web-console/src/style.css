@@ -702,6 +702,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 @keyframes appear { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(24px) scale(0.92); } }
 @keyframes drop { from { opacity: 0; transform: translateY(-24px); } }
+@keyframes mobile-sheet-in { from { opacity: 0; translate: 0 -6px; } to { opacity: 1; translate: 0 0; } }
+@keyframes mobile-scrim-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* 窄窗口：侧栏收成图标 */
 @media (width < 74rem) {
@@ -880,7 +882,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .bar-title.phone-only { display: grid !important; flex: 1; min-width: 0; gap: 1px; padding-inline: 2px; }
   .bar-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15.5px; font-weight: 650; line-height: 1.25; }
   .bar-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--label-2); line-height: 1.2; }
-  .mobile-status.phone-only { display: flex !important; align-items: center; gap: 8px; flex: none; padding: 4px 14px 8px; box-shadow: 0 0.5px var(--sep); background: var(--ground); }
+  .mobile-status-wrap.phone-only { position: relative; z-index: 4; display: block !important; flex: none; background: var(--ground); }
+  .mobile-status { display: flex; align-items: center; gap: 8px; padding: 4px 14px 8px; box-shadow: 0 0.5px var(--sep); background: var(--ground); }
   .mobile-status .status-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 4px 10px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 0.5px var(--sep); text-align: left; }
   .mobile-status.wait .status-toggle { background: var(--amber-soft); }
   .mobile-status.wait .status-toggle strong { color: var(--amber); }
@@ -890,12 +893,42 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .mobile-status.done .status-toggle strong { color: var(--green); }
   .mobile-status .status-toggle strong { flex: none; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
   .mobile-status .status-toggle small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--label-2); }
-  .mobile-status .status-toggle .icon { flex: none; margin-left: auto; color: var(--label-2); transition: rotate 0.25s var(--spring); }
+  .mobile-status .status-toggle .icon { flex: none; margin-left: auto; color: var(--label-2); transition: rotate 0.18s cubic-bezier(0.2, 0, 0, 1); }
   .mobile-status[data-open] .status-toggle .icon { rotate: 180deg; }
   .mobile-status .compact-act { flex: none; height: 34px; padding: 0 12px; font-size: 13px; }
-  .top:not([data-open]) { display: none; }
-  .top[data-open] { max-height: 44dvh; padding: 10px 14px 12px; gap: 9px; background: var(--ground); box-shadow: 0 1px 0 var(--sep), 0 6px 18px light-dark(rgba(24, 26, 34, 0.06), rgba(0, 0, 0, 0.35)); }
-  .top h1 { font-size: 17px; line-height: 1.35; }
+  .mobile-sheet-scrim { position: absolute; top: 100%; left: 0; right: 0; height: 100dvh; background: var(--scrim); animation: mobile-scrim-in 0.12s ease-out both; }
+  .mobile-sheet { position: absolute; top: 100%; left: 0; right: 0; z-index: 1; display: grid; gap: 12px; max-height: min(64dvh, calc(100dvh - 132px)); padding: 12px 14px 14px; overflow: hidden auto; overscroll-behavior: contain; background: var(--ground); border-radius: 0 0 18px 18px; box-shadow: 0 1px 0 var(--sep), 0 12px 32px light-dark(rgba(24, 26, 34, 0.14), rgba(0, 0, 0, 0.48)); contain: layout style; animation: mobile-sheet-in 0.12s cubic-bezier(0.2, 0, 0, 1) both; }
+  .mobile-sheet .sheet-head { display: grid; gap: 4px; }
+  .mobile-sheet .sheet-head h2 { font-size: 16.5px; line-height: 1.35; font-weight: 650; color: var(--label); letter-spacing: -0.01em; }
+  .mobile-sheet .sheet-head .raw-title { margin-top: 2px; }
+  .mobile-sheet .sheet-parent { display: inline-flex; align-items: center; gap: 5px; justify-self: start; max-width: 100%; color: var(--tint); font-size: 12.5px; font-weight: 500; }
+  .mobile-sheet .sheet-parent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-sheet .sheet-meta { font-size: 12.5px; color: var(--label-2); }
+  .mobile-sheet .sheet-rail { padding: 8px 2px 2px; border-top: 0.5px solid var(--sep); }
+  .mobile-sheet .sheet-card { display: grid; gap: 9px; padding: 11px 13px; border-radius: 14px; background: var(--card); }
+  .mobile-sheet .sheet-card.wait { background: var(--amber-soft); }
+  .mobile-sheet .sheet-card.fail { background: var(--red-soft); }
+  .mobile-sheet .sheet-note { font-size: 13.5px; line-height: 1.5; color: var(--label); }
+  .mobile-sheet .sheet-card.wait .sheet-note { color: var(--amber); font-weight: 500; }
+  .mobile-sheet .sheet-card.fail .sheet-note { color: var(--red); font-weight: 500; }
+  .mobile-sheet .sheet-progress { display: grid; gap: 6px; }
+  .mobile-sheet .sheet-progress-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .mobile-sheet .sheet-progress-head strong { flex: none; font-size: 13px; color: var(--tint); }
+  .mobile-sheet .sheet-progress-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--label); }
+  .mobile-sheet .sheet-bar { height: 4px; border-radius: 99px; background: var(--press); overflow: hidden; }
+  .mobile-sheet .sheet-bar i { display: block; height: 100%; border-radius: inherit; background: var(--tint); }
+  .mobile-sheet .sheet-activity { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; line-height: 1.5; color: var(--label-2); }
+  .mobile-sheet .sheet-live-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .mobile-sheet .sheet-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .mobile-sheet .sheet-chips span { padding: 2px 8px; border-radius: 99px; background: var(--fill); font-size: 12px; color: var(--label-2); }
+  .mobile-sheet .sheet-link { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 13px; font-weight: 600; color: var(--tint); min-height: 28px; }
+  .mobile-sheet .sheet-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .mobile-sheet .sheet-acts button { min-height: 36px; padding-inline: 14px; font-size: 13.5px; }
+  .mobile-sheet .logs { box-shadow: none; padding: 0; }
+  .mobile-sheet .logs summary { justify-content: start; align-items: center; gap: 5px; }
+  .mobile-sheet .logs summary small { margin-left: auto; }
+  .mobile-sheet .logs[open] summary .icon { rotate: 180deg; }
+  .mobile-sheet .logs small { color: var(--label-2); }
   .detail > .scroll { padding: 12px 14px 16px; scrollbar-width: none; }
   .crumb { text-align: center; }
   .talk { gap: 16px !important; }

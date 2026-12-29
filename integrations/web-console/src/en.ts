@@ -125,6 +125,7 @@ export const en = {
   '回复 {0}': 'Reply to {0}', 输入返工要求: 'What needs rework', 输入决定: 'Your decision', 补充要求: 'Add instructions', 发送对象: 'Send to', 发送: 'Send', '拆分成多个子工单，先查看代码，不做修改，只给出拆分方案': 'Split this into child orders. Read the code first, change nothing, and only propose the plan',
   '已复制，可粘贴给 Agent': 'Copied. Paste it to your agent', 工单详情: 'Order details', 详情: 'Details', 更多操作: 'More actions', '复制给本地 Agent': 'Copy for a local agent', 生成拆分方案: 'Propose a split', 回到最新: 'Jump to latest', 展开状态和进度: 'Show status and progress', 收起状态和进度: 'Hide status and progress',
   '等待 Shipbox 重启后开始': 'Starts after Shipbox restarts', 等待提交人回复: 'Waiting for reporter', 待决策点: 'Decision needed', 可选回复: 'Quick replies', 写其他决定: 'Write another decision',
+  父工单: 'Parent order', '步骤 {0}/{1}': 'Step {0}/{1}', '已改 {0} 个文件': '{0} {0|file|files} changed', '{0} 个子代理': '{0} {0|subagent|subagents}', 查看实时进度: 'View live progress', 查看完整说明: 'View full details',
 
   // 接入项目
   '交给 Agent 接入': 'Let your agent do it', '在项目文件夹中打开 Agent 并发送这句话，进度显示在下方': 'Open your agent in the project folder and send this. Progress shows below', '运行 ~/.local/bin/shipbox setup --guide，按说明把当前项目接入 Shipbox': 'Set up Shipbox in this project. Run ~/.local/bin/shipbox setup --guide and follow it.', 复制提示词: 'Copy the prompt', 已复制提示词: 'Prompt copied', '步骤，也可手动完成': 'Steps, which you can also do by hand',

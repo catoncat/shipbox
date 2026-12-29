@@ -134,6 +134,7 @@ export function effect(name: WorkOrderAction): Partial<Order> | undefined {
     case 'handback':
     case 'develop': return ai(tr`排队中`);
     case 'ship': return ai(tr`正在上线`);
+    case 'undo': return { ...ai(tr`正在撤回`), undoFailed: undefined };
     case 'split': return ai(tr`正在拆分`);
     case 'takeover': return { ...idle, state: 'you', label: states.you.name, now: tr`人工处理中`, hand: { ended: false }, at };
     case 'to_requirement': return { ...done(tr`想法`), idea: true };

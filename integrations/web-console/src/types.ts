@@ -42,6 +42,8 @@ export interface Order {
   /** 停在七个环节里的哪一个，从 0 数起。只有流程图用。 */
   stage: number;
   resolution?: ResolutionKind | null;
+  /** 撤回没有完成，改动仍在线上。conflict：和之后的改动冲突，再试也一样。 */
+  undoFailed?: { error: string; conflict: boolean };
   /** 最近一次有动静的时刻。在跑的单是这一轮的开始。 */
   at: number;
   /** 最近更新时间。 */

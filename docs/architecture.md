@@ -52,7 +52,15 @@ The diagram shows the common path of one worker run. Auto-ship is off by default
 | [Run](../packages/daemon/src/work-order-history.ts) | An execution, its trigger, session and attributable costs. One order can require multiple runs. |
 | [Delivery](../packages/daemon/src/delivery-pipeline.ts) | A candidate commit, the checks for it, and separate outcomes for merge, push and deployment. A command already in flight can leave a receipt after takeover. |
 
-`shipped` is a closed order. Only `resolutionKind = deployed` counts as deployed. Other outcomes include `merged_only`, `answered_no_code`, `manual_closed` and `cloud_resolved`. A push can succeed while deployment fails. Shipbox can undo a local merge only while it still owns an unchanged checkout and has no successful push or deployment recorded.
+`shipped` is a closed order. Only `resolutionKind = deployed` counts as deployed. Other outcomes include `merged_only`, `answered_no_code`, `manual_closed` and `cloud_resolved`. A `dropped` order has one only when its live change was [undone](#undo). A push can succeed while deployment fails. Shipbox can undo a local merge only while it still owns an unchanged checkout and has no successful push or deployment recorded.
+
+### Undo
+
+`undo` takes the change of a deployed order off the live site without an agent. The daemon finds the merges of the order on main by their candidate commits, reverts them in a checkout of its own as one commit, runs `verifyCommand` and delivers the result like any other change. The order then becomes `dropped` with `resolutionKind = undone`, and the reporter is told that the change was undone. A message to the order starts it again.
+
+Undo restores code. It does not change stored data or run migrations backwards. It stops before anything is merged when later work changed the same lines, when the checks fail or when no deploy command is set. The order stays `deployed`, and an `undo_failed` event holds the reason. Conflicts only in `linguist-generated` files are settled by `generateCommand`. If the undo reached main but the deployment failed, the next try only deploys. A restart of the daemon waits for a running undo.
+
+The commit carries the trailer `Shipbox-Undo: <order>`. `shipbox release check` accepts it without a release note. Orders without a recorded merge and split orders cannot be undone this way.
 
 A repair that changes the candidate runs the relevant checks again. An unchanged UI can reuse valid screenshots from a release-note correction. The receipt keeps the original proof commit. A configured capture command must accept `--name` and write each PNG directly under `--out-dir` with that unique name as its filename prefix. Sandbox screenshots and diagnostics are internal references. Missing images, capture errors and failed page assertions do not pause delivery. An optional high-risk AI review blocks only on an explicit finding with a reason. A disconnected reviewer leaves an incomplete review record.
 

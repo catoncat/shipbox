@@ -15,6 +15,7 @@ export interface ActionContext {
   readonly draining: boolean;
   readonly workerActive: (id: string) => boolean;
   readonly discussionActive?: (id: string) => boolean;
+  readonly undoing?: (id: string) => boolean;
   readonly checkEnabled: (appId: string) => boolean;
 }
 
@@ -23,6 +24,17 @@ const manualControl = (wo: WorkOrderRecord) => wo.manualControl ? block('manual_
 
 export const drainBlocker = (draining: boolean) => draining
   ? block('daemon_draining', '守护进程正在等待进行中任务完成后自动重启，暂不接受新 ACP 任务') : null;
+
+/** Work that starts now would be based on code that is about to change, and would end the undo halfway. */
+export const UNDO_ACTIVE = block('undo_active', '正在撤回本次改动，请稍候。');
+
+function undoBlocker(ctx: ActionContext, wo: WorkOrderRecord) {
+  if (wo.status !== 'shipped' || wo.resolutionKind !== 'deployed') return block('not_deployed', '工单没有已上线的改动。');
+  if (wo.parentId) return block('child_order', '子工单的改动不能单独撤回');
+  if (isSplitParent(ctx.store, wo)) return block('split_parent', '拆分工单包含多处改动，不能自动撤回');
+  return drainBlocker(ctx.draining) ?? (ctx.store.deliveries.list(wo.id).some(d => d.merged) ? null
+    : block('no_delivery', '没有本工单的合并记录，不能自动撤回。'));
+}
 
 export function triageBlocker(wo: WorkOrderRecord) {
   if (wo.manualControl) return manualControl(wo);
@@ -62,6 +74,8 @@ const repeats = (wo: WorkOrderRecord, action: 'close' | 'drop') => wo.status ===
 /** Why the daemon would refuse this action now. Request handlers and the published action list share these rules. */
 export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrderAction): Blocker<string> | null {
   const { store } = ctx;
+  // Words are kept for later. The daemon starts them once the undo has ended.
+  if (!['note', 'reply', 'cancel', 'digest'].includes(action) && ctx.undoing?.(wo.id)) return UNDO_ACTIVE;
   switch (action) {
     case 'triage': return triageBlocker(wo) ?? drainBlocker(ctx.draining);
     case 'check':
@@ -101,6 +115,7 @@ export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: W
       return drainBlocker(ctx.draining)
         ?? splitBlocker(() => validateSplitApply(store, { workOrderId: wo.id, expectedPlanHash: wo.splitPlan?.planHash }));
     case 'unsplit': return splitBlocker(() => validateSplitRollback(store, wo.id));
+    case 'undo': return undoBlocker(ctx, wo);
     case 'cancel':
     case 'note':
     case 'digest': return null;
@@ -153,6 +168,7 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
     case 'triage': return at(action, { dispatch: true });
     case 'cancel':
     case 'ship':
+    case 'undo':
     case 'digest':
     case 'research': return at(action);
   }
@@ -160,7 +176,7 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
 
 const ACTIONS = Object.keys({
   triage: 1, check: 1, run: 1, handback: 1, cancel: 1, takeover: 1, follow_up: 1, ship: 1, reply: 1, note: 1, discuss: 1, close: 1, drop: 1,
-  to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1, split: 1, unsplit: 1,
+  to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1, split: 1, unsplit: 1, undo: 1,
 } satisfies Record<WorkOrderAction, 1>) as WorkOrderAction[];
 
 export function workOrderActions(ctx: ActionContext, wo: WorkOrderRecord): WorkOrderActionInfo[] {
@@ -189,10 +205,10 @@ const ERROR_CODES: ReadonlyArray<readonly [WorkOrderIssueCode, RegExp]> = [
   ['quota', new RegExp(QUOTA_ERR_RE.source + '|insufficient[_ ]?quota|rate[_ ]?limit', 'i')],
   ['takeover_closed', TAKEOVER_CLOSED],
   ['reverted', /改动已被回退/],
-  ['deploy_unknown', /上线待核实|交付过程中断|请先核对此前发布/],
+  ['deploy_unknown', /上线待核实|未确认上线|交付过程中断|请先核对此前发布/],
   ['network', /拉取 origin\/\S+ 失败/],
   ['review_incomplete', /高风险语义审查未完成/],
-  ['merge_conflict', /合并冲突|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i],
+  ['merge_conflict', /合并冲突|修改了相同的位置|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i],
   ['network', NETWORK_ERR_RE],
   ['timeout', /timed?\s*out(?:\s+after\s+\d+\s*ms)?|prompt\s+stalled/i],
   ['deploy_failed', /自动部署失败|部署命令.*执行失败|部署门禁拦截|推送被远端拒绝|deploy_failed/i],

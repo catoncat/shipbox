@@ -250,6 +250,17 @@ export function ensureWorktree(
   });
 }
 
+/** Removes a checkout that only the daemon writes to, whatever it holds. */
+export function discardWorktree(repoRoot: string, worktreePath: string, branchName: string, execCmd: ExecCmdFn) {
+  return withRepoWorktreeLock(repoRoot, async () => {
+    const repo = new Git(repoRoot, execCmd);
+    if (existsSync(worktreePath)) await repo.run('worktree', 'remove', '--force', worktreePath);
+    rmSync(worktreePath, { recursive: true, force: true });
+    await repo.run('worktree', 'prune');
+    if (await repo.rev(`refs/heads/${branchName}`)) await repo.run('branch', '-D', branchName);
+  });
+}
+
 export async function capturePartialWorktreeSummary(worktreePath: string, execCmd: ExecCmdFn) {
   const status = await new Git(worktreePath, execCmd).status();
   return status ? `[Partial worktree edits preserved at ${worktreePath}]\n\ngit status:\n${status.slice(0, 1000)}` : null;

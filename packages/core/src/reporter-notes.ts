@@ -35,6 +35,7 @@ const NOTES = {
   merged: ['修改已合入主分支，尚未部署。', 'The change is merged but not deployed yet.'],
   shippedTitle: ['「{title}」的修改已上线。', 'The change for "{title}" is live.'],
   shipped: ['本次修改已上线。', 'This change is live.'],
+  undone: ['此前的修改已撤回。', 'The earlier change was undone.'],
 } as const satisfies Record<string, readonly [string, string]>;
 
 /** Author names used when a message has no named author. */

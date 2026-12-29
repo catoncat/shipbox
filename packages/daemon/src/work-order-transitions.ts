@@ -141,7 +141,7 @@ function recordFact(
     : kind === 'needs_info' ? saved.pendingQuestion?.body || saved.triageReason
     : kind === 'reopened' || kind === 'followup_started' ? saved.triageReason : null;
   store.recordWorkOrderEvent({
-    runId: run?.runId, resolutionKind: kind === 'shipped' ? saved.resolutionKind : null,
+    runId: run?.runId, resolutionKind: kind === 'shipped' || kind === 'dropped' ? saved.resolutionKind : null,
     workOrderId: saved.id, kind, fromStatus: before?.status ?? null, toStatus: saved.status,
     model: run ? run.model : source.workerModel ?? source.triageModel,
     accountSlot: run ? run.accountSlot : source.accountSlot,
@@ -280,7 +280,10 @@ function validateTransition(
   if (status === 'shipped' && (!resolutionKind || !resolutions.has(resolutionKind))) {
     throw new Error('A shipped work order requires a valid resolutionKind');
   }
-  if (status !== 'shipped' && resolutionKind != null) throw new Error('Only shipped work orders have a resolutionKind');
+  if (status !== 'shipped' && resolutionKind != null && resolutionKind !== 'undone') throw new Error('Only shipped work orders have this resolutionKind');
+  if (resolutionKind === 'undone' && (status !== 'dropped' || current?.resolutionKind !== 'deployed')) {
+    throw new Error('Only a deployed change can be undone');
+  }
   const closed = current && isTerminalWorkOrderStatus(current.status);
   if (closed && isTerminalWorkOrderStatus(status) && options.correctClosure && current.status !== status) return;
   if (closed && current.status === 'shipped' && status === 'shipped' && options.verifyClosure

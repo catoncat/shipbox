@@ -136,7 +136,8 @@ export interface WorkOrderProofRecord {
   readonly verifiedAt: string;
 }
 
-export type ResolutionKind = 'deployed' | 'merged_only' | 'answered_no_code' | 'cloud_resolved' | 'manual_closed';
+/** All but `undone` belong to shipped orders. `undone` belongs to a dropped one: its change was live and is not any more. */
+export type ResolutionKind = 'deployed' | 'merged_only' | 'answered_no_code' | 'cloud_resolved' | 'manual_closed' | 'undone';
 export type RunOwnerKind = 'acp' | 'sidecar' | 'rex' | 'manual';
 
 export interface WorkOrderRun {
@@ -302,6 +303,8 @@ export type WorkOrderEventKind =
   | 'run_failed'
   | 'shipped'
   | 'dropped'
+  /** The change of the order is still live. `error` says why. */
+  | 'undo_failed'
   | 'rex_attached'
   /** A person asked to resume every order with the same fault. Any later event replaces it. */
   | 'resume_requested'

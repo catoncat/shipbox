@@ -82,6 +82,8 @@ type Standing = Pick<Order, 'state' | 'now'> & Partial<Pick<Order, 'label' | 'qu
 const asked = (question: string) => stripMarkdown(text(focusOf(question)));
 
 function finished(i: InboxItem): Standing {
+  if (i.resolutionKind === 'undone') return { state: 'done', label: resolutionOf('undone'), now: '' };
+  if (i.undo) return { state: 'done', label: tr`撤回失败`, now: causes[i.undo.code!], trouble: true };
   if (i.status === 'dropped') {
     const into = /^已合并至工单 \S+?「(.+)」$/.exec(i.workerSummary?.trim() ?? '')?.[1];
     return into ? { state: 'done', label: tr`已并入`, now: into } : { state: 'done', label: tr`已关闭`, now: unjudged(i.triageReason) ? '' : text(original(i.triageReason)) };
@@ -104,6 +106,7 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   if (at.state === 'ai') {
     switch (at.doing) {
       case 'restart': return ai(tr`等待 Shipbox 重启后开始`);
+      case 'undoing': return ai(tr`正在撤回`);
       case 'live': {
         const phase = live!.phase as Exclude<NonNullable<typeof live>['phase'], 'queued'>;
         return ai(phase === 'shipping' && i.stage !== 'check' ? tr`正在上线` : phases[phase], { doing: phase in { running: 1, resolving_conflict: 1, shipping: 1 } ? text(live!.lastActivity) || undefined : undefined });
@@ -151,7 +154,7 @@ function ideaNow(i: InboxItem): string {
   return asked(open || briefOf(i)) || tr`暂无讨论`;
 }
 
-const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.startsAfterRestart ? 1 : 0, i.recovery?.state, i.recovery?.action].join('|');
+const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.startsAfterRestart ? 1 : 0, i.recovery?.state, i.recovery?.action, i.undo?.at, i.undo?.state].join('|');
 
 export function toOrder(i: InboxItem, fault?: Fault): Order {
   const { state, label = states[state].name, trouble = false, ...where } = standing(i, fault);
@@ -162,6 +165,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   return {
     id: i.workOrderId, title, ...(title !== i.title ? { rawTitle: i.title } : {}), app: i.appId, source, person: isOwn(i) ? undefined : i.author ?? i.contributors[0], idea: isIdea(i),
     state, label, trouble, ...where, advised: where.gate === 'owner' && i.nextStep?.kind === 'owner', quickReplies, resolution: i.resolutionKind ?? null,
+    undoFailed: i.undo?.state === 'failed' ? { error: fromDaemon(i.undo.error ?? ''), conflict: i.undo.code === 'merge_conflict' } : undefined,
     stage: stageAt[i.stage], at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt: ms(i.updatedAt),
     round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: isStoppedByOwner(i) ? undefined : fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),

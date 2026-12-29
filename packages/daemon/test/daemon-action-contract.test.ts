@@ -24,6 +24,16 @@ function seedOrder(store: TestStore, id: string, status: WorkOrderRecord['status
     }))) }),
   });
   if (relation === 'open_child') store.seed(id + '-child', 'queued', { parentId: id });
+  if (status !== 'shipped') return;
+  const at = '2026-12-06T00:00:00Z';
+  store.runs.save({
+    runId: id, workOrderId: id, epoch: 0, ownerKind: 'acp', ownerRef: null, trigger: 'initial', status: 'shipped', startedAt: at, endedAt: at,
+    model: null, accountSlot: null, acpSessionId: null, costCny: null, error: null,
+  });
+  store.deliveries.save({
+    deliveryId: id, workOrderId: id, runId: id, candidateSha: id, baseRef: 'main', requiredChecks: [], proofCommitSha: null, proofOutcome: null,
+    merged: true, pushed: true, deployed: true, deployCommand: null, receipt: null, status: 'succeeded', error: null, startedAt: at, endedAt: at,
+  });
 }
 
 test('every published action gets the answer the order advertised', async () => {
@@ -45,6 +55,7 @@ test('every published action gets the answer the order advertised', async () => 
       ok: true, code: 'shipped', message: 'Shipped', workOrder: order(id), merged: true, deployed: true,
       deployCommand: null, worktreeCleaned: false, mainBranch: 'main', outputTail: null,
     }),
+    onUndoWorkOrder: () => {},
     onSplitWorkOrder: (id, opts) => splitWorkOrderAction({ ...opts, workOrderId: id, store, logger: silentLogger }),
     onDigestWorkOrder: async id => ({ workOrder: order(id), digest: null, costCny: null }),
     onResearchWorkOrder: async id => ({ workOrder: order(id), researchPath: null, summary: '', costCny: null }),

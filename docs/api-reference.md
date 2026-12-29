@@ -91,7 +91,7 @@ Runs over stdio supporting both newline-delimited JSON-RPC and LSP-style `Conten
 | `dev_cost_summary` | Calculate multi-agent (AGY / Claude Code / Codex) token & cost totals | `cwd?`, `sinceLast?`, `sinceDay?`, `untilDay?`, `convIds?`, `project?` |
 | `orders_list` | List work orders with the actions each allows now. Covers every app by default | `appId?`, `bucket?`, `q?`, `limit?` |
 | `order_get` | Read one work order, its notes, and why each blocked action is blocked | `id` |
-| `order_act` | Run any published action, including `ship` and `close`. There is no extra confirmation | `id`, `action`, `text?`, `idempotencyKey?` |
+| `order_act` | Run any published action, including `ship`, `undo` and `close`. There is no extra confirmation | `id`, `action`, `text?`, `idempotencyKey?` |
 | `faults_list` | List stopped work orders by cause | `appId?` |
 | `fault_resume` | Resume every work order with one cause | `id` |
 | `order_split` | Split one work order into child orders and start them | `id`, `items`, `mode?` |
@@ -147,6 +147,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `POST` | `/api/work-orders/:id/run-acp` | Start a worker. For `manualControl: true`, close the interactive session first and pass `{ "handback": true }` (CLI: `shipbox daemon run-acp <id> --handback`). Returns `409` if the takeover session is still open or unverifiable. |
 | `POST` | `/api/work-orders/:id/cancel` | Cancel a queued/in-progress worker |
 | `POST` | `/api/work-orders/:id/ship` | Check the chosen revision, merge it and run the configured delivery command. See `resolutionKind` for the outcome |
+| `POST` | `/api/work-orders/:id/undo` | Take a deployed change off the live site. Answers at once and runs in the background. `undo` on the order says `running` or `failed` with the reason. See [Undo](architecture.md#undo) |
 | `POST` | `/api/work-orders/:id/reply` | Reply to the primary thread with `{ body, assetIds?, status?, quickReplies?, expectedMessageId? }`. Retry with the same `Idempotency-Key` header. Replays leave the current work order and linked threads untouched |
 | `POST` | `/api/work-orders/:id/status` | Transition local/cloud work-order status |
 | `POST` | `/api/work-orders/:id/attach-rex` | Stop the worker and take manual control until explicit handback or closure. Without a terminal program, `terminal.command` in the response is the command a person runs. Reading the activity timeline does not take control. |

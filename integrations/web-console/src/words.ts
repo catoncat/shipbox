@@ -44,12 +44,13 @@ export const verbs = {
   cancel: { name: tr`停止处理`, said: tr`已停止处理` },
   split: { name: tr`按方案拆分`, said: tr`已拆分` },
   unsplit: { name: tr`撤销拆分`, said: tr`已撤销拆分` },
+  undo: { name: tr`撤回本次改动`, said: tr`已开始撤回` },
 } satisfies Partial<Record<WorkOrderAction, { name: string; said: string }>>;
 export type Verb = keyof typeof verbs;
 
 /** 按钮名，也是发给 AI 的原话。 */
 export const accept = tr`按推荐处理`;
-export const undo = { name: tr`撤回本次改动`, said: tr`撤回本次改动，恢复到改动前的状态` };
+export const undoByAi = { name: tr`由 AI 撤回`, said: tr`撤回本次改动，恢复到改动前的状态` };
 
 export const partKinds: Record<SplitProposalItem['action'], string> = { spawn_ticket: tr`立即处理`, route_to_backlog: tr`保存为想法`, link_existing: tr`关联已有工单`, drop: tr`不处理` };
 
@@ -73,7 +74,7 @@ export const gaveUp: Record<WorkOrderRecoveryStop, string> = {
 export const uncheckedBy = (stop: WorkOrderRecoveryStop) => stop === 'attempts' ? tr`自动核实失败` : stop === 'stale' ? tr`等待时间过长，未自动核实` : gaveUp[stop];
 export const recovering: Record<Exclude<PipelineFault['state'], 'stopped'>, string> = { trying: tr`正在重试`, resuming: tr`正在重试`, waiting: tr`稍后自动重试` };
 
-const resolutions: Record<ResolutionKind, string> = { deployed: tr`已上线`, merged_only: tr`已合并`, answered_no_code: tr`已回复`, cloud_resolved: tr`已解决`, manual_closed: tr`已解决` };
+const resolutions: Record<ResolutionKind, string> = { deployed: tr`已上线`, merged_only: tr`已合并`, answered_no_code: tr`已回复`, cloud_resolved: tr`已解决`, manual_closed: tr`已解决`, undone: tr`已撤回` };
 export const resolutionOf = (kind: ResolutionKind | null | undefined) => (kind && resolutions[kind]) || tr`已解决`;
 
 export const triggers: Record<WorkOrderRoundTrigger, string> = {
@@ -96,6 +97,7 @@ export function deliveryOf(d: RoundDelivery): string {
 const refusals: Record<string, string> = {
   manual_control: tr`工单正在人工处理，请关闭窗口后交还 AI`, daemon_draining: tr`Shipbox 即将重启，暂不接受新任务`,
   work_order_active: tr`AI 正在处理，请先停止`, worker_active: tr`AI 正在处理，请先停止`, work_order_closed: tr`工单已结束`, work_order_changed: tr`工单已更新，请重试`,
+  undo_active: tr`正在撤回，请稍候`, not_deployed: tr`没有已上线的改动`, no_delivery: tr`没有合并记录，无法自动撤回`,
   not_taken_over: tr`工单未转为人工处理`, not_applicable: tr`当前状态不支持此操作`, no_linked_thread: tr`工单没有关联反馈`,
   discussion_active: tr`正在等待 AI 回复，请稍候`, discuss_unavailable: tr`当前设置不支持问 AI`, discuss_failed: tr`AI 回复失败，请重试`,
   child_order: tr`请在父工单中操作`, split_parent: tr`已拆分的工单不支持此操作`, open_children: tr`子工单尚未全部完成`, parent_closed: tr`父工单已结束`,

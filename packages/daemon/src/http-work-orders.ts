@@ -287,6 +287,15 @@ export function registerWorkOrderActions(
     return c.json({ ok: false, error: message, code, workOrder, deployCommand, outputTail }, code === 'deploy_failed' ? 502 : 409);
   });
 
+  app.post('/api/work-orders/:id/undo', async c => {
+    if (!deps.onUndoWorkOrder) throw new HttpApiError(503, 'undo_unavailable', 'Undo is not configured');
+    const { wo } = await request(c);
+    assertAllowed(wo, 'undo');
+    // Checks and the deployment take minutes, longer than a phone keeps the page open.
+    deps.onUndoWorkOrder(wo.id);
+    return c.json({ ok: true, workOrder: wo });
+  });
+
   app.post('/api/work-orders/:id/reply', async c => {
     const { wo, body: payload } = await request(c, false);
     assertAllowed(wo, 'reply');

@@ -8,6 +8,7 @@ export { cleanAgentText, isIdea, isOwnOrder, isStoppedByOwner, isUnjudged, openS
 export { extractConciseResolution } from './work-order-overview';
 export { issueLabels } from './issue-labels';
 export type { TelegramStatus } from './telegram';
+export type { OrderUndo } from './undo';
 export type { ErrorFamily } from './error-families';
 export type {
   ErrorDeskStatus, ErrorIncident, ErrorIncidentLane, ErrorIncidentMember, ErrorMuteMode, MutedErrorItem,
@@ -27,6 +28,8 @@ export type {
 export type WorkOrderAction =
   | 'triage' | 'check' | 'run' | 'handback' | 'cancel' | 'takeover' | 'follow_up' | 'ship' | 'reply' | 'note' | 'discuss' | 'close' | 'drop'
   | 'to_requirement' | 'to_feedback' | 'develop' | 'digest' | 'research'
+  /** Take a deployed change off the live site. The answer comes at once, the result shows in `undo` of the order. */
+  | 'undo'
   /** Create the orders of the plan in `splitPlan`, or remove them again while none has started. */
   | 'split' | 'unsplit';
 

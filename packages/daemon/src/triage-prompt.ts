@@ -246,13 +246,14 @@ export function buildTriageUserPrompt(input: TriageUserPromptInput): string {
     if (existingWorkOrder.workerSummary) {
       lines.push(`- workerSummary: ${researchContext(existingWorkOrder.workerSummary, feedback)}`);
     }
-    if (existingWorkOrder.status === 'shipped') {
+    if (existingWorkOrder.status === 'shipped' || existingWorkOrder.resolutionKind) {
       const resolution = {
         deployed: 'Deployed. For usage questions explain where to find it. Dispatch only for new work or a defect.',
         merged_only: 'Merged, deployment unconfirmed. Do not say the change is live.',
         answered_no_code: 'Answered without a code change.',
         cloud_resolved: 'Marked resolved in the inbox. No deployment evidence.',
         manual_closed: 'Closed manually. No deployment evidence.',
+        undone: 'The change was live and the owner took it back. Do not say it is live.',
       };
       lines.push('- Resolution: ' + (existingWorkOrder.resolutionKind
         ? resolution[existingWorkOrder.resolutionKind] : 'Historical closure. Deployment unknown.'));

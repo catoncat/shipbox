@@ -75,7 +75,7 @@ export function extractErrorConclusion(wo: Pick<WorkOrderRecord, 'status' | 'tri
 
 function classifyPrecedent(wo: WorkOrderRecord): ErrorPrecedentOutcome | null {
   if (!isErrorOrder(wo)) return null;
-  if (wo.triageRoute === 'merge') return null;
+  if (wo.triageRoute === 'merge' || wo.resolutionKind === 'undone') return null;
   if (wo.status === 'shipped') {
     return wo.resolutionKind === 'answered_no_code' ? 'no_code' : 'fixed';
   }

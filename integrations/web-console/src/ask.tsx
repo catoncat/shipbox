@@ -15,7 +15,7 @@ export function Answers(props: { order: Order }) {
   const c = useConsole()
   const o = () => props.order
   const list = () => answersOf(o(), c.faultOf(o()))
-  const long = () => list().some((a) => 'text' in a && a.text !== accept)
+  const long = () => list().some((a) => 'text' in a && a.text === a.name && a.text !== accept)
   return (
     <Show when={list().length}>
       <div class={long() ? 'choices' : 'acts'}>

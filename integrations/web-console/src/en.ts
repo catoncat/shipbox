@@ -37,6 +37,7 @@ export const en = {
   // 操作
   已开始处理: 'Started', '发送给 AI': 'Send to AI', '已发送给 AI': 'Sent to AI', 发送给客户: 'Send to customer', 已发送给客户: 'Sent to the customer', 转为人工处理: 'Handle manually', 已转为人工处理: 'Now handled manually', 
   转为想法: 'Turn into an idea', 已转为想法: 'Now an idea', 停止处理: 'Stop', 已停止处理: 'Stopped', 撤回本次改动: 'Undo this change', '撤回本次改动，恢复到改动前的状态': 'Undo this change and restore the previous state',
+  已开始撤回: 'Undo started', '由 AI 撤回': 'Let AI undo it', 正在撤回: 'Undoing', 已撤回: 'Undone', 撤回: 'Undo', 撤回失败: 'Undo failed', '恢复到改动前并重新上线，已保存的数据不变': 'Restores and ships the previous code. Saved data stays as it is',
   立即处理: 'Start now', 保存为想法: 'Save as an idea', 关联已有工单: 'Link to an existing order', 推荐: 'Recommended', 查看全文: 'Read in full', '另有 {0} 个工单因相同原因停止': '{0} more {0|order|orders} stopped for the same reason', 立即重试: 'Retry now',
   '跳过回复，开始处理': 'Start without an answer', 重新打开窗口: 'Open the window again', 设为自动: 'Make it automatic', 关闭想法: 'Close idea', 打开: 'Open', 取消选中: 'Deselect',
   '交还 AI': 'Hand back to AI', '已交还 AI': 'Handed back to AI', 已上线: 'Live',
@@ -65,6 +66,7 @@ export const en = {
   已拆分的工单不支持合并: 'A split order cannot be combined', '部分工单正在处理，请稍后合并': 'AI is working on some of them. Combine them later', 仅支持合并同一项目的内容: 'Only items of one project can be combined', 请至少选择两项: 'Select at least two',
   '人工处理中的工单需先交还 AI': 'Hand manually handled orders back to AI first',
   'Shipbox 即将重启，暂不接受新任务': 'Shipbox is about to restart and takes no new work',
+  '正在撤回，请稍候': 'The change is being undone', 没有已上线的改动: 'No change of this order is live', '没有合并记录，无法自动撤回': 'No merge on record, so it cannot be undone automatically',
   工单已结束: 'The order is closed', '工单已更新，请重试': 'The order changed. Try again', 当前状态不支持此操作: 'Not available in this state',
   工单没有关联反馈: 'The order has no linked feedback', '正在等待 AI 回复，请稍候': 'Waiting for the AI to reply', 'AI 回复失败，请重试': 'The AI could not reply. Try again',
   请在父工单中操作: 'Use the parent order', 已拆分的工单不支持此操作: 'Not available for a split order', 子工单尚未全部完成: 'Some child orders are not finished', 父工单已结束: 'The parent order is closed', 前置子工单尚未完成: 'An earlier child order is not finished',

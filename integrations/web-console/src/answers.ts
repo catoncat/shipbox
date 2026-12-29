@@ -2,7 +2,7 @@
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { tr } from './lang'
 import type { Fault, Order } from './types'
-import { accept, verbs, type Verb } from './words'
+import { accept, undoByAi, verbs, type Verb } from './words'
 
 export type Answer = { name: string; main?: boolean } & (
   | { act: Verb; text?: string }
@@ -29,6 +29,11 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
   const pick = (act: Verb, name: string = verbs[act].name, more: { main?: boolean; text?: string } = {}): Answer[] => can(act) ? [{ name, act, ...more }] : []
   if (o.idea) return []
   if (fault && !fault.apart.some((a) => a.id === o.id)) return faultAnswers(fault)
+  if (o.undoFailed) {
+    const { conflict } = o.undoFailed
+    const again = pick('undo', tr`重试`, { main: !conflict }), ai = pick('note', undoByAi.name, { main: conflict, text: undoByAi.said })
+    return conflict ? [...ai, ...again] : [...again, ...ai]
+  }
   if (o.state === 'done') return o.resolution === 'merged_only' ? pick('ship', undefined, { main: true }) : []
   if (o.state === 'customer') return pick('run', tr`跳过回复，开始处理`)
   if (o.state !== 'you') return []

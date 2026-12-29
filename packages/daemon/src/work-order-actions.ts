@@ -21,6 +21,8 @@ import {
 import { resolveRepoRootForApp } from './repo';
 import { isRexContextBloated } from './prompt-cost';
 import { shipWorkOrder, type ShipWorkOrderOptions } from './ship';
+import { isUndoing, undoWorkOrder } from './undo';
+import { UNDO_ACTIVE } from './work-order-eligibility';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
 import type { AgentRunnerKind, DispatchPolicyConfig, DaemonLogger, DaemonStoreApi, WorkOrderRecord, WorkOrderRoundTrigger, WorkerTier } from './types';
 
@@ -76,7 +78,7 @@ function resolveOrderSkills(
 }
 
 function assertExecutionEligible(store: OrderAction['store'], wo: WorkOrderRecord) {
-  const blocker = splitExecutionBlocker(store, wo);
+  const blocker = isUndoing(wo.id) ? UNDO_ACTIVE : splitExecutionBlocker(store, wo);
   if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
 }
 
@@ -350,6 +352,16 @@ export async function shipWorkOrderAction(opts: ShipWorkOrderActionOptions) {
     deploymentCheckCommand: policy.dispatch.deploymentCheckCommand,
     commitDirty: opts.commitDirty, dryRun: opts.dryRun, waitForLock: opts.waitForLock, resolutionNote: opts.resolutionNote,
     inbox: opts.inbox ?? null, execCmd: opts.execCmd, trigger: opts.trigger, republish: opts.republish,
+  });
+}
+
+/** Refuses at once when the project is not set up. Everything after that is reported on the order. */
+export function undoWorkOrderAction(opts: OrderAction) {
+  const { wo, repoRoot, homeDir, policy: { dispatch } } = resolveWorkOrderRepo(opts);
+  return undoWorkOrder({
+    workOrder: wo, repoRoot, homeDir, store: opts.store, logger: opts.logger, inbox: opts.inbox ?? null, execCmd: opts.execCmd,
+    shipCommand: dispatch.shipCommand, verifyCommand: dispatch.verifyCommand, generateCommand: dispatch.generateCommand,
+    deploymentCheckCommand: dispatch.deploymentCheckCommand, bootstrapCommand: dispatch.bootstrapCommand,
   });
 }
 

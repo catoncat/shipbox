@@ -46,12 +46,12 @@ interface Entry { readonly head: string; readonly title: string; readonly app: s
 const words = {
   zh: {
     reply: '需要确认', question: '需要确认', ship: '开发完成，待上线', look: '开发完成，待确认', plan: '拆分方案待确认', unchecked: '未自动核实，需要确认', check: '待开始核实', judge: '收到新反馈', fix: '待开始开发',
-    stopped: '已停止，需要处理', live: '已上线', orders: (n: number) => `${n} 个工单`, more: (n: number) => `另有 ${n} 条`,
+    stopped: '已停止，需要处理', live: '已上线', undone: '已撤回', undo_failed: '撤回失败', orders: (n: number) => `${n} 个工单`, more: (n: number) => `另有 ${n} 条`,
     hello: (n: number) => `Shipbox 已连接${n ? `，当前有 ${n} 个工单需要处理` : ''}。工单需要确认或上线后会发送到这里。`, test: 'Shipbox 测试消息',
   },
   en: {
     reply: 'Needs your decision', question: 'Needs your decision', ship: 'Done, waiting for you to ship', look: 'Done, waiting for your review', plan: 'A split is waiting for you', unchecked: 'Not verified, waiting for you', check: 'Waiting for you to verify', judge: 'New feedback', fix: 'Waiting for you to start',
-    stopped: 'Stopped, needs you', live: 'Live', orders: (n: number) => `${n} orders`, more: (n: number) => `${n} more`,
+    stopped: 'Stopped, needs you', live: 'Live', undone: 'Undone', undo_failed: 'Undo failed', orders: (n: number) => `${n} orders`, more: (n: number) => `${n} more`,
     hello: (n: number) => `Shipbox is connected. ${n ? `Waiting for you now: ${n}. ` : ''}You get a message here when something needs you or goes live.`, test: 'Test message from Shipbox',
   },
 };
@@ -139,10 +139,10 @@ export function createTelegram(options: TelegramOptions) {
       const due = [...asks.keys()].filter(key => !sent.has(key) && before.has(key));
       before = new Set(asks.keys());
       const live = store.liveSince(Number(store.readValue(CURSOR) ?? 0));
-      const shipped = live.flatMap(({ workOrderId }): Entry[] => {
+      const shipped = live.flatMap(({ workOrderId, outcome }): Entry[] => {
         const wo = store.getWorkOrder(workOrderId);
         // The parent reports once for all parts of a split order.
-        return wo && !wo.parentId ? [{ head: words[telegram.language].live, title: wo.title, app: wo.appId, order: wo.id, text: extractConciseResolution(wo.workerSummary) ?? '' }] : [];
+        return wo && !wo.parentId ? [{ head: words[telegram.language][outcome], title: wo.title, app: wo.appId, order: wo.id, text: outcome === 'live' ? extractConciseResolution(wo.workerSummary) ?? '' : '' }] : [];
       });
       const entries = [...due.map(key => asks.get(key)!), ...shipped];
       if (entries.length) {

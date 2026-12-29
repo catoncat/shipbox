@@ -217,29 +217,35 @@ function isCommitAncestorOf(gitRoot: string, commit: string, target: string): bo
   return runGit(gitRoot, ['merge-base', '--is-ancestor', commit, target]) !== null;
 }
 
+/** `shipbox` ends the message of a commit that takes a change off the live site with this trailer. */
+const UNDO_TRAILER = 'Shipbox-Undo';
+const COMMIT_FORMAT = `--format=__COMMIT__%H%x09%(trailers:key=${UNDO_TRAILER},valueonly,separator=%x2C)%x09%s`;
+
+/** An undo takes away what an earlier note announced, so it needs no note of its own. */
 function collectUncoveredCommits(
   repoRoot: string,
   baseCommit: string | null,
   headCommit: string | null,
   watchPaths: readonly string[],
-): UncoveredCommit[] {
-  if (!headCommit) return [];
-  if (baseCommit && baseCommit === headCommit) return [];
+): { readonly commits: readonly UncoveredCommit[]; readonly undone: boolean } {
+  if (!headCommit || baseCommit === headCommit) return { commits: [], undone: false };
 
   const args = baseCommit
-    ? ['log', '--format=__COMMIT__%H%x09%s', '--name-only', `${baseCommit}..HEAD`]
-    : ['log', '-n', '1', '--format=__COMMIT__%H%x09%s', '--name-only', 'HEAD'];
+    ? ['log', COMMIT_FORMAT, '--name-only', `${baseCommit}..HEAD`]
+    : ['log', '-n', '1', COMMIT_FORMAT, '--name-only', 'HEAD'];
   const raw = runGit(repoRoot, args);
-  if (!raw) return [];
+  if (!raw) return { commits: [], undone: false };
 
   const uncovered: UncoveredCommit[] = [];
   const seen = new Set<string>();
-  let current: { sha: string; subject: string; matched: boolean } | null = null;
+  let undone = false;
+  let current: { sha: string; subject: string; undo: boolean; matched: boolean } | null = null;
 
   const flush = () => {
     if (current && current.matched && !seen.has(current.sha)) {
       seen.add(current.sha);
-      uncovered.push({ sha: current.sha, subject: current.subject });
+      if (current.undo) undone = true;
+      else uncovered.push({ sha: current.sha, subject: current.subject });
     }
   };
 
@@ -248,11 +254,8 @@ function collectUncoveredCommits(
     if (!trimmed) continue;
     if (trimmed.startsWith('__COMMIT__')) {
       flush();
-      const rest = trimmed.slice('__COMMIT__'.length);
-      const tabIdx = rest.indexOf('\t');
-      const sha = tabIdx >= 0 ? rest.slice(0, tabIdx).trim() : rest.trim();
-      const subject = tabIdx >= 0 ? rest.slice(tabIdx + 1).trim() : '';
-      current = sha ? { sha, subject, matched: false } : null;
+      const [sha = '', undo = '', ...subject] = trimmed.slice('__COMMIT__'.length).split('\t');
+      current = sha ? { sha, subject: subject.join('\t').trim(), undo: Boolean(undo.trim()), matched: false } : null;
       continue;
     }
     if (current && !current.matched && matchesWatchPath(trimmed, watchPaths)) {
@@ -260,7 +263,7 @@ function collectUncoveredCommits(
     }
   }
   flush();
-  return uncovered;
+  return { commits: uncovered, undone };
 }
 
 function collectRangeAndWorktreeFiles(
@@ -554,9 +557,11 @@ export async function runReleaseNoteGate(
   }
   const { gitRoot, absDir, relDir, baseCommit, headCommit, changedWatchedFiles, changedReleaseNotes } = scope;
 
-  const uncoveredCommits = !options.noNote && changedReleaseNotes.length === 0
+  const { commits: uncoveredCommits, undone } = !options.noNote && changedReleaseNotes.length === 0
     ? collectUncoveredCommits(gitRoot, baseCommit, headCommit, scope.effectiveWatchPaths)
-    : [];
+    : { commits: [], undone: false };
+  const undoneOnly = undone && uncoveredCommits.length === 0
+    && (options.committedOnly || ![...collectWorktreeFiles(gitRoot, headCommit)].some(f => matchesWatchPath(f, scope.effectiveWatchPaths)));
 
   const manifest = await readNotes(absDir);
   const allOverlaps = detectReleaseCostOverlaps(manifest.notes);
@@ -567,7 +572,7 @@ export async function runReleaseNoteGate(
     ? allOverlaps
     : allOverlaps.filter(o => changedNoteIds.has(o.noteA) || changedNoteIds.has(o.noteB));
 
-  const missingNote = !options.noNote && changedWatchedFiles.length > 0 && changedReleaseNotes.length === 0;
+  const missingNote = !options.noNote && changedWatchedFiles.length > 0 && changedReleaseNotes.length === 0 && !undoneOnly;
   const hasOverlaps = costOverlaps.length > 0;
   const skipMeta = options.noNote ? { skipped: true, ...(skipReason ? { skipReason } : {}) } : {};
 
@@ -617,7 +622,7 @@ export async function runReleaseNoteGate(
       reason: skipMessage,
     };
   }
-  if (changedWatchedFiles.length === 0) {
+  if (changedWatchedFiles.length === 0 || undoneOnly) {
     return {
       ok: true,
       baseCommit,
@@ -627,7 +632,7 @@ export async function runReleaseNoteGate(
       costOverlaps,
       requiredTier: 'L0',
       needsScreenshot: false,
-      reason: 'No watched user-facing paths changed.',
+      reason: undoneOnly ? 'Only undone changes since the last release note.' : 'No watched user-facing paths changed.',
     };
   }
 

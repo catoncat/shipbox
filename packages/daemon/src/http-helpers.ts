@@ -14,7 +14,7 @@ import { extractConciseResolution } from './work-order-overview';
 import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
 import { workOrderStage } from './work-order-stage';
 import { isErrorOrder } from './intake-sources';
-import type { WorkOrderActionInfo, WorkOrderRecovery } from './client';
+import type { OrderUndo, WorkOrderActionInfo, WorkOrderRecovery } from './client';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 
 const MAX_JSON_BODY_BYTES = 256 * 1024;
@@ -174,7 +174,7 @@ export function computeOwnCostCny(wo: WorkOrderRecord, runs?: readonly WorkOrder
 export function serializeWorkOrder(
   wo: WorkOrderRecord, cloud: CloudFeedbackSummaryLite | null, liveProgress: WorkerLiveProgress | null, metrics: WorkOrderMetrics,
   runs: readonly WorkOrderRun[] = [], deliveries: readonly WorkOrderDelivery[] = [], actions: readonly WorkOrderActionInfo[] = [],
-  recovery: WorkOrderRecovery | null = null, homeDir = resolveHomeDir(), verified = false,
+  recovery: WorkOrderRecovery | null = null, homeDir = resolveHomeDir(), verified = false, undo: OrderUndo | null = null,
 ) {
   const kind: FeedbackKind = wo.status === 'collected' ? 'requirement' : wo.kind ?? cloud?.kind ?? 'feedback';
   const digestUpdatedAt = nonEmpty(cloud?.digestUpdatedAt);
@@ -187,7 +187,7 @@ export function serializeWorkOrder(
   return {
     ...wo, kind, liveProgress, metrics, stage: recovery?.action === 'check' ? 'verify' as const : workOrderStage(wo, phase, issue?.code ?? null, runs, deliveries),
     verified,
-    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue, takeover: workOrderTakeover(wo), terminal: terminalTakeover(homeDir, wo.sessionRef), recovery,
+    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue, takeover: workOrderTakeover(wo), terminal: terminalTakeover(homeDir, wo.sessionRef), recovery, undo,
     ownCostCny: computeOwnCostCny(wo, runs),
     accountSlot: wo.accountSlot !== null && Number.isInteger(wo.accountSlot) && wo.accountSlot >= 0 ? wo.accountSlot : null,
     workerModel: nonEmpty(wo.workerModel),

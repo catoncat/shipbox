@@ -50,13 +50,13 @@ function Halt(props: { order: Order; detail: Detail }) {
   const why = () => fault()?.apart.find((a) => a.id === o().id)?.why
   const others = () => (c.together(o())?.orders.length ?? 1) - 1
   const due = () => fault()?.due
-  const text = () => (o().state === 'customer' ? tr`问题已发送给客户，回复后继续处理` : [o().now, due() && tr`${until(due()!, c.now())}自动重试`, why()].filter(Boolean).join(tr`，`))
+  const text = () => (o().state === 'customer' ? tr`问题已发送给客户，回复后继续处理` : [o().undoFailed && o().label, o().now, due() && tr`${until(due()!, c.now())}自动重试`, why()].filter(Boolean).join(tr`，`))
   return (
-    <Show when={!o().idea && !o().live && (o().state === 'you' || o().state === 'customer' || !!fault() || o().resolution === 'merged_only')}>
+    <Show when={!o().idea && !o().live && (o().state === 'you' || o().state === 'customer' || !!fault() || o().resolution === 'merged_only' || !!o().undoFailed)}>
       <article class="halt">
         <Show when={o().state === 'you' && o().question} fallback={<p class="ask-text">{text()}</p>}>{(question) => <div class="ask-text"><Markdown text={wholeOf(question())} /></div>}</Show>
         <Show when={others()}>{(n) => <p class="ask-more">{tr`另有 ${n()} 个工单因相同原因停止`}</p>}</Show>
-        <Show when={fault()?.error}>{(error) => <details class="work"><summary>{tr`报错原文`}<Icon name="down" size={13} /></summary><code class="error">{error()}</code></details>}</Show>
+        <Show when={fault()?.error ?? o().undoFailed?.error}>{(error) => <details class="work"><summary>{tr`报错原文`}<Icon name="down" size={13} /></summary><code class="error">{error()}</code></details>}</Show>
         <Show when={props.detail.plan.length}><Plan parts={props.detail.plan} /></Show>
         <TerminalCommand of={o().hand?.terminal} say={c.say} />
         <Answers order={o()} />

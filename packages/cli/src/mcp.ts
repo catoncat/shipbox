@@ -249,7 +249,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'order_act',
     description:
-      'Run an action on a work order, with the same effect as in the web console. Effects are real: run starts a paid agent, ship merges and deploys, reply messages the reporter, close and drop also close the report. ship can take minutes. When a call gets no answer, read the order before trying again.',
+      'Run an action on a work order, with the same effect as in the web console. Effects are real: run starts a paid agent, ship merges and deploys, undo takes a live change off again, reply messages the reporter, close and drop also close the report. ship can take minutes. undo answers at once, and the undo field of the order shows how it went. When a call gets no answer, read the order before trying again.',
     inputSchema: {
       type: 'object', required: ['id', 'action'],
       properties: {

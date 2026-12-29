@@ -19,7 +19,7 @@ export const system = {
 
   // 安装和检查
   '依赖安装失败（{0}，退出码 {1}）': 'Dependency install failed ({0}, exit code {1})', '（开工前': '(before the start: ', '项目验证失败（退出码 {0}）': 'Project checks failed (exit code {0})', 项目验证失败: 'Project checks failed',
-  '合并 {0} 失败：': 'Merging {0} failed: ', '同步 {0} 后重新生成失败（退出码 {1}）': 'Rebuilding after merging {0} failed (exit code {1})', '生成命令改动了没有标记 linguist-generated 的文件：': 'The build command changed files that are not marked linguist-generated: ', '提交同步结果失败：': 'Could not commit the merge: ',
+  '合并 {0} 失败：': 'Merging {0} failed: ', '重新生成失败（退出码 {0}）': 'Rebuilding the generated files failed (exit code {0})', '生成命令改动了没有标记 linguist-generated 的文件：': 'The build command changed files that are not marked linguist-generated: ', '提交同步结果失败：': 'Could not commit the merge: ',
   '高风险语义审查拦截，待人工复核：': 'The high-risk review blocked this change: ', '高风险语义审查未完成，已暂停自动交付：': 'The high-risk review did not finish, so automatic delivery paused: ', '审查执行失败：': 'review failed: ', 审查未给出明确结论: 'the review gave no clear verdict', 未给出原因: 'no reason given',
   '[高风险改动语义审查通过（{0}）]': '[High-risk review passed ({0})]', '[高风险改动语义审查拦截自动发布，待人工审阅后再合入：': '[The high-risk review blocked automatic delivery: ', '[高风险改动语义审查未完成（{0}），已暂停自动交付': '[The high-risk review did not finish ({0}), so automatic delivery paused', '｜命中：': ' | matched: ',
   '缺少基线提交，无法计算 diff': 'No base commit, so there is no diff', '缺少基线提交，无法确认变更范围': 'No base commit, so the change cannot be determined', 'git diff 失败：': 'git diff failed: ',
@@ -77,6 +77,10 @@ export const system = {
   '子工单进度：{0} 已结束（完成 {1}，忽略/转出 {2}）': 'Child orders: {0} finished ({1} done, {2} dropped or moved)', '子工单待人工处理：': 'Child orders need you: ', '子工单待补充信息：': 'Child orders wait for the reporter: ', '；已生成合并追问草稿': '; one combined question is drafted', '待处理：': 'Needs you: ', '子工单合并追问草稿（请核对后一次性回复提报人）：': 'Combined question for the reporter (check it, then send):', '可选回复：': 'Quick replies: ', '子工单汇总结单草稿：': 'Draft reply for all child orders:', '全部子工单已结束，等待汇总验收。': 'All child orders are finished. Review them together.', '忽略/转出': 'dropped or moved',
   '提报人回复：': 'Reporter: ', '提报人已回复子单追问，待人工启动子单继续执行': 'The reporter answered. Start the child order to continue', '提报人回复已路由到对应子单，等待子单继续执行': 'The reporter answered, and the child order will continue', '由 {0} 拆分：': 'Split from {0}: ', '由 {0} 拆出转入需求池': 'Saved as an idea from {0}', '来源：': 'Source: ',
   '拆分方案中存在同名项：': 'The split has two items with the same name: ', '子单依赖存在循环：': 'The child orders depend on each other in a circle: ', '子单 {0} 与 {1} 的 scopePaths 重叠，请合并或在 dependsOn 中声明顺序': 'Child orders {0} and {1} change the same files. Merge them or set an order', '单张子单且无其他分流项属于伪拆分，请直接在母单内执行': 'One child order is not a split. Do the work in this order',
+
+  // 撤回
+  '主分支上找不到本工单的全部合并提交，无法自动撤回。': 'Some merges of this order are not on main, so it cannot be undone automatically.', '撤回提交失败：': 'Could not commit the undo: ', '之后的改动修改了相同的位置，无法自动撤回：': 'Later work changed the same lines, so it cannot be undone automatically: ',
+  '未配置部署命令，无法撤回线上的改动。': 'There is no deploy command, so the live change cannot be undone.', '撤回已合并到主分支，未确认上线。': 'The undo is merged to main but not confirmed live.', '撤回期间工单有新的变化，请确认线上版本后重试。': 'The order changed during the undo. Check the live version, then try again.',
 
   // 操作被拒绝
   '工单已变化，请刷新后重试。': 'The order changed. Reload and try again.', '这个故障已经没有停着的工单，请刷新。': 'No order is stopped by this problem any more. Reload.', 未连接收件箱: 'Inbox not connected', 未找到待核实的线索: 'Finding not found', '线索已处理，请刷新': 'The finding was already handled. Reload', 未找到这条报错: 'Error not found', 反馈截图: 'Reported screenshot', 补充说明图片: 'Image from a note', 提问图片: 'Image from a question', 上传图片: 'Uploaded image', 验收实拍: 'result screenshot',

@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { money, tr } from './lang'
 import { Markdown } from './markdown'
@@ -6,8 +6,8 @@ import { Gallery } from './shots'
 import { useConsole } from './state'
 import { about, clock, span } from './time'
 import type { Delivery, Detail, Entry, Order, SayFrom } from './types'
-import { Icon } from './ui'
-import { undo } from './words'
+import { Icon, onSwitch } from './ui'
+import { verbs } from './words'
 
 type Of<K extends Entry['kind']> = Extract<Entry, { kind: K }>
 
@@ -72,6 +72,26 @@ const Asked = (props: { question: string; files?: string[]; at: number; answer?:
   </>
 )
 
+/** 会改动线上版本，所以多问一步。失败以后的选择在 Halt 里。 */
+function Undo(props: { order: Order }) {
+  const c = useConsole()
+  const [sure, setSure] = createSignal(false)
+  onSwitch(() => props.order.id, () => setSure(false))
+  return (
+    <Show when={props.order.can.includes('undo') && !props.order.undoFailed}>
+      <Show when={sure()} fallback={<button type="button" class="undo" onClick={() => setSure(true)}>{verbs.undo.name}</button>}>
+        <article class="halt">
+          <p class="ask-text">{tr`恢复到改动前并重新上线，已保存的数据不变`}</p>
+          <div class="acts">
+            <button type="button" class="primary" disabled={!!c.busy()[props.order.id]} onClick={() => { setSure(false); void c.run(props.order.id, 'undo') }}>{tr`撤回`}</button>
+            <button type="button" class="plain" onClick={() => setSure(false)}>{tr`取消`}</button>
+          </div>
+        </article>
+      </Show>
+    </Show>
+  )
+}
+
 /** 新消息插进来时，展开的那一条还是那一条。 */
 const keyOf = (e: Entry) => [e.kind, e.at, 'n' in e ? e.n : 'text' in e ? e.text : ''].join(' ')
 
@@ -87,9 +107,6 @@ export function Story(props: { order: Order; detail: Detail; pending?: { questio
   const proofs = () => props.detail.shots.filter((s) => s.proof)
   const shots = () => props.detail.shots.filter((s) => !s.proof)
   const foot = (m: Of<'say'>) => m.seen ?? (m.channel === 'thread' && m.from !== 'reporter' ? tr`已发送给客户` : undefined)
-  /** 刚上线的改动才能撤回，已经撤回的不再问。 */
-  const asked = () => list().slice(0, last()).filter((e): e is Of<'say'> => e.kind === 'say' && e.from === 'owner').at(-1)?.text
-  const canUndo = () => o().state === 'done' && o().resolution === 'deployed' && last() >= 0 && !props.detail.children.length && asked() !== undo.said
   return (
     <section class="talk" aria-label={tr`对话`}>
       <Show when={shots().length}><Gallery shots={shots()} /></Show>
@@ -117,7 +134,7 @@ export function Story(props: { order: Order; detail: Detail; pending?: { questio
       <Show when={o().live && going() < 0}>{props.progress}</Show>
       <Show when={going() >= 0 && going() < list().length - 1}><p class="thinking" role="status"><i class="spin" />{tr`AI 处理中`}</p></Show>
       <Show when={props.detail.decided}><Message from="ai" name="AI"><strong>{tr`以下内容由 AI 决定`}</strong><Markdown text={props.detail.decided!} /></Message></Show>
-      <Show when={canUndo()}><button type="button" class="undo" disabled={!!c.busy()[o().id]} onClick={() => c.run(o().id, 'note', undo.said)}>{undo.name}</button></Show>
+      <Undo order={o()} />
       <Show when={props.pending}>{(p) => <Asked question={p().question} files={p().files} at={p().at} />}</Show>
     </section>
   )

@@ -10,7 +10,11 @@
 
 **Notifications**
 
-- Shipbox can write to you on Telegram when an order needs you or goes live, also while the console is closed. Connect your own bot under Notifications in the settings. Each thing is sent once. Messages link to the order when the console has a remote link.
+- Shipbox can write to you on Telegram when an order needs you, goes live or is undone, also while the console is closed. Connect your own bot under Notifications in the settings. Each thing is sent once. Messages link to the order when the console has a remote link.
+
+**Undo**
+
+- One tap takes a live change off again. Shipbox reverts exactly the change of that order, runs the checks and ships the result, without an AI. If later work changed the same lines, nothing is touched and you can let the AI do it. Undo restores code, not stored data.
 
 **Feedback box**
 

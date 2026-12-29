@@ -13,6 +13,39 @@ import type { WorkOrderRecord } from './types';
 import { ExecutionOwnershipError } from './work-order-transitions';
 import { Git, sanitizeWorktreeBranch } from './worktree';
 
+/** Runs the deployment for main as it is. `expectedSha` names a commit that has to be part of it. */
+export function deployMain(
+  plan: ShipPlan, opts: Pick<ShipWorkOrderOptions, 'workOrder' | 'deployRecoveryTiming' | 'logger'>, homeDir: string,
+  cmd: string, probe: string | undefined, expectedSha: string | null, assertOwner: () => void,
+) {
+  const { repo, main, isolated } = plan;
+  return onMainline(plan, homeDir, isolated, assertOwner, async ({ git, start }) => {
+    if (expectedSha && !await git.contains(expectedSha, start)) {
+      throw new ShipFailure('deploy_failed', `未在 ${isolated ? `origin/${main}` : main} 上找到合入提交 ${expectedSha.slice(0, 7)}，已停止上线。`);
+    }
+    let outputFile: string | undefined;
+    const { exitCode, outputTail } = await runDeployWithRecovery(git, git !== repo, opts.deployRecoveryTiming, assertOwner, async () => {
+      const res = await git.exec('sh', ['-lc', cmd], { cwd: git.cwd })
+        .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
+      const saved = saveFailedOutput(homeDir, opts.workOrder.id, res);
+      outputFile = saved.outputFile;
+      return { exitCode: res.exitCode, outputTail: saved.output.slice(-1000) || null };
+    });
+    if (exitCode !== 0) {
+      throw new ShipFailure('deploy_failed', summarizeDeployFailure(cmd, exitCode, outputTail ?? ''), { outputTail, outputFile });
+    }
+    if (probe) {
+      const observedSha = await observeDeployment(repo.exec, probe, homeDir);
+      const match = observedSha ? await liveRevisionMatch(repo, expectedSha ?? start, observedSha) : false;
+      if (match !== 'exact' && match !== 'descendant') {
+        const detail = !observedSha ? '目标版本不可读取' : `目标仍报告 ${observedSha.slice(0, 7)}`;
+        throw new ShipFailure('deployment_unknown', `发布 ${(expectedSha ?? start).slice(0, 7)} 上线待核实：${detail}。`, { outputTail });
+      }
+    }
+    return { head: start, isolated: git !== repo, outputTail };
+  }, opts.logger);
+}
+
 /** Manually deploy a work order that is already merged on mainline (`resolutionKind === 'merged_only'`). */
 export async function shipMergedOnly(opts: ShipWorkOrderOptions): Promise<ShipWorkOrderResult> {
   const { repoRoot, store, workOrder: initial } = opts;
@@ -75,31 +108,7 @@ export async function shipMergedOnly(opts: ShipWorkOrderOptions): Promise<ShipWo
       isolated, worker: null, changes: '', base: isolated ? `origin/${main}` : main,
     };
 
-    const result = await onMainline(plan, homeDir, isolated, assertMergedOwner, async ({ git, start }) => {
-      if (expectedSha && !await git.contains(expectedSha, start)) {
-        throw new ShipFailure('deploy_failed', `未在 ${isolated ? `origin/${main}` : main} 上找到合入提交 ${expectedSha.slice(0, 7)}，已停止上线。`);
-      }
-      let outputFile: string | undefined;
-      const { exitCode, outputTail } = await runDeployWithRecovery(git, git !== repo, opts.deployRecoveryTiming, assertMergedOwner, async () => {
-        const res = await git.exec('sh', ['-lc', cmd], { cwd: git.cwd })
-          .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
-        const saved = saveFailedOutput(homeDir, id, res);
-        outputFile = saved.outputFile;
-        return { exitCode: res.exitCode, outputTail: saved.output.slice(-1000) || null };
-      });
-      if (exitCode !== 0) {
-        throw new ShipFailure('deploy_failed', summarizeDeployFailure(cmd, exitCode, outputTail ?? ''), { outputTail, outputFile });
-      }
-      if (probe) {
-        const observedSha = await observeDeployment(repo.exec, probe, homeDir);
-        const match = observedSha ? await liveRevisionMatch(repo, expectedSha ?? start, observedSha) : false;
-        if (match !== 'exact' && match !== 'descendant') {
-          const detail = !observedSha ? '目标版本不可读取' : `目标仍报告 ${observedSha.slice(0, 7)}`;
-          throw new ShipFailure('deployment_unknown', `发布 ${(expectedSha ?? start).slice(0, 7)} 上线待核实：${detail}。`, { outputTail });
-        }
-      }
-      return { head: start, isolated: git !== repo, outputTail };
-    }, opts.logger);
+    const result = await deployMain(plan, opts, homeDir, cmd, probe, expectedSha, assertMergedOwner);
 
     const updated = await upgradeMergedOnlyOrder({
       store, target: assertMergedOwner(), head: result.head,

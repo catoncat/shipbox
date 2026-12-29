@@ -542,10 +542,12 @@ export class DaemonStore {
     return this.db.query<{ id: number | null }, []>('SELECT MAX(id) AS id FROM work_order_events').get()?.id ?? 0;
   }
 
-  /** Orders confirmed live after this event. */
-  liveSince(eventId: number): { readonly id: number; readonly workOrderId: string }[] {
-    return this.db.query<{ id: number; workOrderId: string }, [number]>(
-      "SELECT id, work_order_id AS workOrderId FROM work_order_events WHERE id > ? AND resolution_kind = 'deployed' ORDER BY id",
+  /** Changes that went live or were undone after this event, and those that could not be undone. */
+  liveSince(eventId: number): { readonly id: number; readonly workOrderId: string; readonly outcome: 'live' | 'undone' | 'undo_failed' }[] {
+    return this.db.query<{ id: number; workOrderId: string; outcome: 'live' | 'undone' | 'undo_failed' }, [number]>(
+      `SELECT id, work_order_id AS workOrderId,
+         CASE WHEN kind = 'undo_failed' THEN kind WHEN resolution_kind = 'undone' THEN 'undone' ELSE 'live' END AS outcome
+       FROM work_order_events WHERE id > ? AND (resolution_kind IN ('deployed', 'undone') OR kind = 'undo_failed') ORDER BY id`,
     ).all(eventId);
   }
 

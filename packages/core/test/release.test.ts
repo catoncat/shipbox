@@ -126,6 +126,23 @@ test('README edits, deletion and unstaged notes cannot bypass the audit of watch
   expect((await check()).ok).toBe(false);
 });
 
+test('a commit that undoes a live change needs no note, and hides no other change', async () => {
+  using fx = sandbox();
+  const { check, entry } = project(fx);
+  fx.write(entry, 'export const a = 2;\n');
+  fx.write(noteFile('change'), entryData('change'));
+  fx.commit('change');
+  unlinkSync(fx.file(noteFile('change')));
+  fx.write(entry, 'export const a = 1;\n');
+  fx.commit('undo(shipbox): change (wo_1)\n\nShipbox-Undo: wo_1');
+  expect(await check()).toMatchObject({ ok: true, uncoveredCommits: [] });
+  fx.write(entry, 'export const a = 3;\n');
+  expect((await check()).ok).toBe(false);
+  expect((await check({ committedOnly: true })).ok).toBe(true);
+  const later = fx.commit('Shipbox-Undo is only named in the subject');
+  expect(await check()).toMatchObject({ ok: false, uncoveredCommits: [{ sha: later }] });
+});
+
 test('monorepo watch paths and release directories stay inside the app even with sibling changes', async () => {
   using fx = sandbox();
   const { entry, check } = project(fx, 'apps/web/');

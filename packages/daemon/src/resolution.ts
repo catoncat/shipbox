@@ -9,6 +9,7 @@ const labels: Record<ResolutionKind, string> = {
   answered_no_code: '已回复，无需改代码',
   cloud_resolved: '云端已结单',
   manual_closed: '人工已结单',
+  undone: '已撤回',
 };
 
 export function resolutionLabel(kind?: ResolutionKind | null): string {

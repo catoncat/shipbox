@@ -47,7 +47,9 @@ import {
 import { getPendingDiscussion, hasActiveDiscussions, isDiscussionActive } from './investigate';
 import {
   attachWorkOrderRex, forwardOperatorNoteToRex, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, startAnsweredOrders, triggerWorkOrderAcpWorker,
+  undoWorkOrderAction,
 } from './work-order-actions';
+import { hasActiveUndos } from './undo';
 
 export {
   analyzeBacklogInRex, analyzeRequirementsInRex, digestWorkOrderRequirement, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
@@ -348,6 +350,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       onCancelAcpWorker: id => workerManager.cancelWorkOrder(id, store),
       onAttachRex: (workOrderId, opts) => attachWorkOrderRex({ ...actions, ...opts, workOrderId }),
       onShipWorkOrder: (workOrderId, opts) => shipWorkOrderAction({ ...actions, ...opts, workOrderId }),
+      onUndoWorkOrder: workOrderId => void undoWorkOrderAction({ ...local, inbox, workOrderId }),
       onSplitWorkOrder: (workOrderId, opts) => splitWorkOrderAction({ ...actions, ...opts, workOrderId }),
       onSyncInbox: opts => syncCloudFeedbacksToStore({ ...cloud, ...opts, appId: opts?.appId ?? appId }),
       onAnalyzeBacklogRex: opts => analyzeBacklogInRex({ ...local, appId: opts?.appId ?? appId }),
@@ -425,7 +428,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     while (!stopping) {
       if (restart) {
         const active = workerManager.getActiveWorkOrderIds();
-        if (!hasActiveDiscussions() && (!active.length || (restart.hot && canPreserve(active)))) break;
+        if (!hasActiveDiscussions() && !hasActiveUndos() && (!active.length || (restart.hot && canPreserve(active)))) break;
         await Bun.sleep(250);
         continue;
       }

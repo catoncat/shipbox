@@ -118,6 +118,10 @@ test('each thing that waits for the owner is sent once, again only when it comes
   expect(live).toHaveLength(1);
   expect(live[0]).toContain('已上线');
   expect(live[0]).not.toContain('wo-2');
+
+  transitionWorkOrder(store, { id: 'wo-1', appId: 'shop-web', title: 'wo-1', track: 'A', status: 'dropped', resolutionKind: 'undone' }, { correctClosure: true });
+  await at.pass(); await at.pass();
+  expect(texts()).toEqual([expect.stringContaining('已撤回')]);
 }, 15_000);
 
 test('orders that stopped for one cause are one entry, and a takeover is no news', async () => {

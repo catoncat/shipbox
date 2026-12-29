@@ -44,6 +44,7 @@ import { registerTelegram, type ReadBoard, type Telegram } from './telegram';
 import { registerWebConsole } from './web-console';
 import type { ConsoleWidget } from './console-feedback';
 import { computeInboxOverviewStats } from './work-order-history';
+import { isUndoing, orderUndo } from './undo';
 import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
   WORK_ORDER_STATUSES, type DaemonLocalConfig, type DaemonLogger, type DaemonStoreApi,
@@ -153,6 +154,7 @@ export interface DaemonHttpServerDeps {
   readonly onCancelAcpWorker?: (workOrderId: string) => Promise<{ readonly cancelled: boolean; readonly workOrder: WorkOrderRecord | null; readonly message?: string }>;
   readonly onAttachRex: (id: string, opts?: AttachOptions) => Promise<AttachWorkOrderInRexResult>;
   readonly onShipWorkOrder?: (id: string, opts?: ShipOptions) => Promise<ShipWorkOrderResult>;
+  readonly onUndoWorkOrder?: (id: string) => void;
   readonly onSplitWorkOrder?: (id: string, opts: {
     action: 'propose' | 'apply' | 'rollback'; plan?: import('./types').SplitProposal;
     mode?: import('./types').SplitMode; idempotencyKey?: string; expectedPlanHash?: string; dispatch?: boolean;
@@ -199,6 +201,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       store: deps.store, draining,
       workerActive: deps.isWorkerActive ?? (id => activeWorkers?.includes(id) ?? false),
       discussionActive: deps.isDiscussionActive ?? (id => Boolean(deps.getPendingDiscussion?.(id))),
+      undoing: isUndoing,
       checkEnabled: appId => intakeEnabled(resolvePolicyForApp(deps.loadConfig(), appId)),
     };
   };
@@ -262,7 +265,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
       const workOrder = serializeWorkOrder(
         wo, cloud, live ?? null, metrics, history.runs.get(wo.id), history.deliveries.get(wo.id), workOrderActions(actions, wo), recoveryOf(wo), deps.homeDir,
-        history.events.get(wo.id)?.some(e => e.kind === 'check_completed') ?? false,
+        history.events.get(wo.id)?.some(e => e.kind === 'check_completed') ?? false, orderUndo(wo.id, history.events.get(wo.id)),
       );
       return { workOrder, cloud, metrics };
     });
@@ -451,7 +454,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({
       ok: true, workOrder: serializeWorkOrder(
         wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deps.store.deliveries.list(wo.id), available, recoveryOf(wo), deps.homeDir,
-        events.some(e => e.kind === 'check_completed'),
+        events.some(e => e.kind === 'check_completed'), orderUndo(wo.id, events),
       ),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),

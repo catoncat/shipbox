@@ -9,6 +9,7 @@ import {
 } from '../../src/work-order-transitions';
 
 const resolutions = ['deployed', 'merged_only', 'answered_no_code', 'cloud_resolved', 'manual_closed'] as const satisfies readonly ResolutionKind[];
+const isShippedAs = (kind: ResolutionKind) => (resolutions as readonly ResolutionKind[]).includes(kind);
 const step = fc.oneof(
   fc.record({ op: fc.constant('claim' as const), ownerKind: fc.constantFrom(...['acp', 'sidecar', 'rex', 'manual'] as const), queued: fc.boolean() }),
   fc.record({ op: fc.constant('finish' as const), status: fc.constantFrom(...['needs_human', 'ready_review', 'needs_info', 'dropped', 'shipped'] as const),
@@ -18,6 +19,7 @@ const step = fc.oneof(
   fc.record({ op: fc.constant('cloud' as const), status: fc.constantFrom(...['open', 'needs_info', 'resolved', 'wontfix'] as const),
     kind: fc.constantFrom(...['feedback', 'requirement'] as const), pending: fc.boolean() }),
   fc.record({ op: fc.constant('deliver' as const), sameTimestamp: fc.boolean() }),
+  fc.record({ op: fc.constant('undo' as const) }),
   fc.record({ op: fc.constant('bill' as const), cents: fc.integer({ min: 1, max: 400 }) }),
   fc.record({ op: fc.constant('stale' as const), status: fc.constantFrom(...WORK_ORDER_STATUSES) }),
 );
@@ -36,6 +38,7 @@ export async function checkOwnership({ runs, seed }: { runs: number; seed: numbe
     const costs = new Map<string, number>();
     const cycle = new Set<string>(), prior = new Set<string>();
     const stamp = new Date().toISOString();
+    let undone = false;
     const current = () => store.getWorkOrder(id)!;
     const claim = () => claimWorkOrderExecution(store, id, {
       expectedEpoch: current().executionEpoch, ownerKind: 'acp', trigger: 'initial', status: 'in_progress', manualControl: false,
@@ -71,6 +74,14 @@ export async function checkOwnership({ runs, seed }: { runs: number; seed: numbe
             eventKind: action.failed && action.status === 'ready_review' ? 'ship_failed' : undefined });
           if (closed) assert.throws(finish, /terminal/);
           else finish();
+        } else if (action.op === 'undo') {
+          const undo = () => transitionWorkOrder(store, { ...order, status: 'dropped', resolutionKind: 'undone' }, { expectedEpoch, correctClosure: true });
+          if (before.status === 'shipped' && before.resolutionKind === 'deployed') undo();
+          else {
+            const original = snapshot(store);
+            assert.throws(undo, /Only a deployed change/);
+            assert.deepEqual(snapshot(store), original);
+          }
         } else if (action.op === 'reported') {
           const report = () => applyReportedStatus(store, before, action.status, action.source, 'note');
           if (closed && action.status !== before.status && isTerminalWorkOrderStatus(action.status) && action.source === 'cloud_resolved') {
@@ -114,6 +125,9 @@ export async function checkOwnership({ runs, seed }: { runs: number; seed: numbe
           }
         }
         const wo = current();
+        // Only an undo leaves this mark, and it stays until the order is opened again.
+        if (wo.status !== 'dropped') undone = false;
+        else if (action.op === 'undo' && before.status === 'shipped') undone = true;
         if (closed && !isTerminalWorkOrderStatus(wo.status)) {
           for (const sha of cycle) prior.add(sha);
           cycle.clear();
@@ -129,8 +143,8 @@ export async function checkOwnership({ runs, seed }: { runs: number; seed: numbe
           assert.equal(open[0].epoch, wo.executionEpoch);
           assert(!isTerminalWorkOrderStatus(wo.status) && wo.status !== 'coordinating');
         }
-        if (wo.status === 'shipped') assert(wo.resolutionKind && resolutions.includes(wo.resolutionKind));
-        else assert.equal(wo.resolutionKind, null);
+        if (wo.status === 'shipped') assert(wo.resolutionKind && isShippedAs(wo.resolutionKind));
+        else assert.equal(wo.resolutionKind, wo.status === 'dropped' && undone ? 'undone' : null);
         if (isTerminalWorkOrderStatus(wo.status)) assert(!wo.manualControl);
         for (const run of records) assert.equal(Math.round((run.costCny ?? 0) * 100), costs.get(run.runId) ?? 0);
         assert.equal(Math.round((wo.workerCostCny ?? 0) * 100), [...costs.values()].reduce((a, b) => a + b, 0));

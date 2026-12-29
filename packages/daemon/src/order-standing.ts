@@ -11,7 +11,7 @@ export type OrderStanding =
   | { readonly state: 'customer'; readonly question: string }
   | {
     readonly state: 'ai';
-    readonly doing: 'restart' | 'live' | 'children' | 'triaging' | 'working' | 'queued' | 'fault' | 'retry' | 'checking' | 'check_later' | 'starting' | 'splitting' | 'new_message';
+    readonly doing: 'restart' | 'undoing' | 'live' | 'children' | 'triaging' | 'working' | 'queued' | 'fault' | 'retry' | 'checking' | 'check_later' | 'starting' | 'splitting' | 'new_message';
   }
   /** `reply` answers a question of a worker, `question` decides something. `hand` and `resume` follow from what the owner did. */
   | { readonly state: 'you'; readonly why: 'reply' | 'question'; readonly question: string }
@@ -38,6 +38,7 @@ export function orderStanding(i: InboxItem, fault?: Pick<PipelineFault, 'state'>
   const live = i.liveProgress, next = i.recovery;
   if (i.startsAfterRestart) return { state: 'ai', doing: 'restart' };
   if (isIdea(i)) return { state: 'idea' };
+  if (i.undo?.state === 'running') return { state: 'ai', doing: 'undoing' };
   if (i.status === 'shipped' || i.status === 'dropped') return { state: 'done' };
   if (i.manualControl || i.takeover === 'open') return { state: 'you', why: 'hand' };
   if (live && live.phase !== 'queued') return { state: 'ai', doing: 'live' };

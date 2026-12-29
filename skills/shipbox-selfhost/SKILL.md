@@ -41,6 +41,8 @@ HOST=user@your-server.example.com ./scripts/deploy-server.sh
 
 When only the widget changed, `HOST=user@your-server.example.com ./scripts/deploy-widget.sh` replaces that one file without a restart. Pages load it within five minutes. The old file stays next to it as `widget.iife.js.previous`.
 
+When the checkout also runs `shipboxd`, set `git config shipbox.inboxHost user@your-server.example.com` once and release with `bun scripts/ship.ts`. It pushes to `main`, updates the server and the widget when they are behind, and restarts the daemon when its code changed.
+
 ## Move an inbox to the server
 
 An inbox that ran on someone's computer keeps its reports, project keys and numbering when its data directory moves along. Stop it first with `shipbox daemon stop`, then copy `~/.local/state/shipbox/inbox` to the server as `inbox`. Do this before the server receives its first report, because it replaces the data there. The server must run the same Shipbox version or a newer one.

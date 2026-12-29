@@ -1,0 +1,10 @@
+#!/bin/sh
+# A plain push to main leaves the inbox server and shipboxd on the old code. Turn this on in a clone
+# that releases Shipbox: git config core.hooksPath .githooks
+[ -n "${SHIPBOX_SHIP:-}" ] && exit 0
+while read -r _ _ remote_ref _; do
+  if [ "$remote_ref" = refs/heads/main ]; then
+    echo 'Release with: bun scripts/ship.ts   It pushes to main and updates every place that runs Shipbox.' >&2
+    exit 1
+  fi
+done

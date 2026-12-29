@@ -50,6 +50,11 @@ test('the built page can be installed and never keeps answers of the API', async
   // Without a build version the page cannot tell that it is out of date.
   expect(await (await read('index.html')).text()).toMatch(/<meta name="build" content="\w{12}">/);
   expect((await read('widget.js')).status).toBe(200);
+  const widgetJs = await (await read('widget.js')).text();
+  // Hidden widget overlays (especially the full-viewport .sb-backdrop) must never emit no-drag regions over a PWA titlebar.
+  expect(widgetJs).not.toMatch(/\*, \*::before, \*::after \{ box-sizing: border-box;[^}]*app-region: no-drag/);
+  expect(widgetJs).toMatch(/\.sb-backdrop \{[^}]*visibility: hidden;/);
+  expect(widgetJs).toMatch(/:is\([^}]*\.sb-backdrop\.show[^}]*\)[^{]*\{[^}]*app-region: no-drag/);
 
   const handlers: Record<string, (event: unknown) => void> = {};
   const scope = 'http://127.0.0.1:4195/console/';

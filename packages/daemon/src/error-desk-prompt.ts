@@ -18,7 +18,6 @@ import type { WorkOrderRecord } from './types';
 import { PLACEHOLDER, readModelJson } from './worker-protocol';
 
 export const DESK_COOLDOWN_MS = 5 * 60_000;
-export const UNCOVERED_DESK_COOLDOWN_MS = 30_000;
 export const MAX_DESK_FAMILIES = 60;
 const MAX_DESK_OPEN_ORDERS = 30;
 
@@ -83,15 +82,11 @@ export function shouldRunErrorDesk(
     snapshot?.generatedAt ? Date.parse(snapshot.generatedAt) || 0 : 0,
     snapshot?.errorAt ? Date.parse(snapshot.errorAt) || 0 : 0,
   );
-  if (!snapshot || !snapshot.triggerSignature) {
-    return lastAttemptMs === 0 || nowMs - lastAttemptMs >= Math.min(cooldownMs, UNCOVERED_DESK_COOLDOWN_MS);
-  }
-  const covered = new Set(snapshot.incidents.flatMap(inc => inc.familyIds));
-  const hasUncovered = families.some(f => !covered.has(f.id));
-  const effectiveCooldown = hasUncovered ? Math.min(cooldownMs, UNCOVERED_DESK_COOLDOWN_MS) : cooldownMs;
-  if (lastAttemptMs > 0 && nowMs - lastAttemptMs < effectiveCooldown) return false;
-  if (hasUncovered) return true;
+  if (lastAttemptMs > 0 && nowMs - lastAttemptMs < cooldownMs) return false;
+  if (!snapshot || !snapshot.triggerSignature) return true;
 
+  const covered = new Set(snapshot.incidents.flatMap(inc => inc.familyIds));
+  if (families.some(f => !covered.has(f.id))) return true;
   const currentSig = computeDeskTriggerSignature(families, openOrders, opts.precedents);
   return currentSig !== snapshot.triggerSignature;
 }

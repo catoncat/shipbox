@@ -8,7 +8,7 @@ import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, resolveErrorFamily,
 import {
   buildErrorDeskPrompt, computeDeskTriggerSignature, countActionableIncidents, DESK_COOLDOWN_MS,
   ERROR_DESK_INSTRUCTIONS, hydrateAppIncidents, MAX_DESK_FAMILIES, parseErrorDeskOutput, shouldRunErrorDesk,
-  sortIncidents, UNCOVERED_DESK_COOLDOWN_MS,
+  sortIncidents,
 } from './error-desk-prompt';
 import type { ErrorDeskStatus, ErrorIncident, ErrorIncidentLane, MutedErrorItem } from './error-desk-types';
 import { listErrorPrecedents, type ErrorPrecedentSet } from './error-precedents';
@@ -247,8 +247,7 @@ export class ErrorDesk {
         snap?.errorAt ? Date.parse(snap.errorAt) || 0 : 0,
       );
       const cooldownMs = this.opts.cooldownMs ?? DESK_COOLDOWN_MS;
-      const minCooldown = Math.min(cooldownMs, UNCOVERED_DESK_COOLDOWN_MS);
-      if (lastAttempt > 0 && nowMs - lastAttempt < minCooldown) continue;
+      if (lastAttempt > 0 && nowMs - lastAttempt < cooldownMs) continue;
 
       let families: ErrorFamily[];
       try {

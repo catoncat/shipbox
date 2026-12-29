@@ -146,11 +146,13 @@ export class FeedbackNotifierController {
       this.hide();
       if (tid) this.opts.onOpenThread(tid);
     });
-    this.el.addEventListener('pointerenter', () => {
+    this.el.addEventListener('pointerenter', (e) => {
+      if (e.pointerType !== 'mouse') return;
       this.hovered = true;
       this.clearHideTimer();
     });
-    this.el.addEventListener('pointerleave', () => {
+    this.el.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse') return;
       this.hovered = false;
       if (this.activeThreadId) this.scheduleHide(this.activeDurationMs);
     });

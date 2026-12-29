@@ -46,6 +46,7 @@
 
 *, ::before, ::after { box-sizing: border-box; min-width: 0; }
 html, body, #app { height: 100%; margin: 0; }
+html { overflow: clip; }
 body {
   overflow: clip; background: var(--ground); color: var(--label);
   font: var(--body) / 1.45 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -74,7 +75,7 @@ input[type='search']::-webkit-search-cancel-button { appearance: none; }
 .hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--press) transparent; }
 /* 侧栏浮在左边，页面占满剩下的宽度，工单详情从右边滑进来 */
-.app { position: relative; display: grid; grid-template: minmax(0, 1fr) / 212px minmax(0, 1fr); height: 100dvh; overflow: clip; }
+.app { position: relative; display: grid; grid-template: minmax(0, 1fr) / 212px minmax(0, 1fr); height: 100%; overflow: clip; }
 .sidebar { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 10px 10px; padding: 14px 8px 8px; border-radius: 18px; background: var(--side); }
 .brand { display: flex; align-items: center; gap: 9px; padding: 0 8px 16px; font-size: 15px; }
 .brand small { margin-left: auto; }
@@ -861,7 +862,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .person-opt small { color: var(--label-2); font-weight: 400; }
   .bulk { display: none; }
 
-  .tabs { position: absolute; z-index: 3; bottom: var(--bottom); left: 50%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: min(23.5rem, 100% - 24px); padding: 4px; border-radius: 32px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); translate: -50%; transition: translate 0.5s var(--spring); }
+  .tabs { position: fixed; z-index: 3; bottom: var(--bottom); left: 50%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: min(23.5rem, 100% - 24px); padding: 4px; border-radius: 32px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); translate: -50%; transition: translate 0.5s var(--spring); }
   [data-open] > .tabs { translate: -50% 160%; }
   .tabs::before { content: ''; position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / 5); border-radius: 28px; background: var(--press); translate: calc(var(--i) * 100%); transition: translate 0.5s var(--spring); }
   .tabs:not(:has([aria-current]))::before { display: none; }

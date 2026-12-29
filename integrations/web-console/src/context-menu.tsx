@@ -15,13 +15,9 @@ const CLICK_SUPPRESS_MS = 500
 let suppressClickUntil = 0
 let lastLongPressAt = 0
 
-export function hasActiveSelection(): boolean {
-  return (window.getSelection()?.toString() ?? '').trim().length > 0
-}
-
-/** 刚触发过长按菜单，或用户正在拖选文字时，忽略本次行点击，避免误打开详情。 */
+/** 刚触发过长按菜单时忽略本次行点击，避免松手后误打开详情。 */
 export function shouldIgnoreRowClick(): boolean {
-  return Date.now() < suppressClickUntil || hasActiveSelection()
+  return Date.now() < suppressClickUntil
 }
 
 interface MenuState {
@@ -87,6 +83,7 @@ export function bindContextMenu(el: HTMLElement, getSpec: () => ContextMenuSpec 
   let startX = 0
   let startY = 0
   let tracking = false
+  let longPressTriggered = false
 
   const clearTimers = () => {
     if (pressTimer) { window.clearTimeout(pressTimer); pressTimer = 0 }
@@ -96,9 +93,10 @@ export function bindContextMenu(el: HTMLElement, getSpec: () => ContextMenuSpec 
   }
 
   const onTouchStart = (e: TouchEvent) => {
+    longPressTriggered = false
     if (e.touches.length !== 1) { clearTimers(); return }
     const target = e.target instanceof Element ? e.target : null
-    if (shouldIgnoreContextTrigger(target, '', 'longpress')) return
+    if (shouldIgnoreContextTrigger(target, 'longpress')) return
     const touch = e.touches[0]!
     startX = touch.clientX
     startY = touch.clientY
@@ -111,6 +109,7 @@ export function bindContextMenu(el: HTMLElement, getSpec: () => ContextMenuSpec 
       clearTimers()
       if (!spec || !spec.items.length) return
       const now = Date.now()
+      longPressTriggered = true
       lastLongPressAt = now
       suppressClickUntil = now + CLICK_SUPPRESS_MS
       navigator.vibrate?.(12)
@@ -124,15 +123,18 @@ export function bindContextMenu(el: HTMLElement, getSpec: () => ContextMenuSpec 
     if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > MOVE_TOLERANCE_PX) clearTimers()
   }
 
-  const onTouchEnd = () => clearTimers()
+  const onTouchEnd = () => {
+    clearTimers()
+    if (longPressTriggered) {
+      suppressClickUntil = Date.now() + CLICK_SUPPRESS_MS
+      longPressTriggered = false
+    }
+  }
 
   const onContextMenu = (e: MouseEvent) => {
     const target = e.target instanceof Element ? e.target : null
-    const selection = window.getSelection()
-    const selectedText = selection?.toString() ?? ''
-    const containsTarget = Boolean(target && selection && selection.rangeCount > 0 && selection.containsNode(target, true))
-    if (shouldIgnoreContextTrigger(target, selectedText, 'contextmenu', containsTarget)) return
-    if (Date.now() - lastLongPressAt < 700) {
+    if (shouldIgnoreContextTrigger(target, 'contextmenu')) return
+    if (longPressTriggered || Date.now() - lastLongPressAt < 700) {
       e.preventDefault()
       e.stopPropagation()
       return

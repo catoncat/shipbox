@@ -156,7 +156,7 @@ function Children(props: { kids: Child[]; parallel: boolean }) {
                 onKeyDown={(e) => onRowKeyDown(e, () => c.open(kid().id))}
               >
                 <i class="no"><Show when={kid().state === 'done'} fallback={kid().seq}><Icon name="check" size={12} /></Show></i>
-                <span><strong data-selectable-text>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
+                <span><strong>{kid().title}</strong><small class="paths"><For each={kid().paths}>{(p) => <code>{p}</code>}</For></small></span>
                 <em>{c.orders().find((o) => o.id === kid().id)?.label ?? kid().label}</em>
               </div>
             </li>

@@ -236,26 +236,57 @@ function storyOf(r: OrderResponse): Entry[] {
   const said = messagesOf(r.primaryThread);
   // 刚收到、还没派出去的那一轮不算处理过。
   const done = r.rounds.filter(x => x.dispatchedAt);
+  const finishedEnds = done.map(x => ms(x.endedAt)).filter(Boolean);
+  const lastFinishedEnd = finishedEnds.length ? Math.max(...finishedEnds) : 0;
   const judged = original(wo.triageSummary) || (unjudged(wo.triageReason) ? '' : original(wo.triageReason));
-  const entries: Entry[] = [
-    ...said,
-    ...r.notes.map((n): Entry => ({ at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: tr`负责人`, text: n.body, files: noteFiles(n) })),
-    ...(r.discussions ?? []).map((d): Entry => ({
-      at: ms(d.createdAt), kind: 'discuss', question: d.question, files: noteFiles(d), answer: d.answer,
-      model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,
-    })),
-    ...done.map((x): Entry => ({
-      at: ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
-      outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: original(x.resultNote) || undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
-    })),
+  const items: { entry: Entry; sortAt: number }[] = [
+    ...said.map((entry) => ({ entry, sortAt: entry.at })),
+    ...r.notes.map((n) => {
+      const createdAt = ms(n.createdAt);
+      const deliveredAt = ms(n.deliveredAt);
+      // 尚未投递给任何一轮的补充，或是在上一轮结束后才投递给下一轮的补充，排在未处理它的轮次之后。
+      let sortAt = createdAt;
+      if (!deliveredAt) {
+        if (lastFinishedEnd) sortAt = Math.max(sortAt, lastFinishedEnd + 1);
+      } else {
+        for (const end of finishedEnds) {
+          if (end >= createdAt && end < deliveredAt) sortAt = Math.max(sortAt, end + 1);
+        }
+      }
+      const entry: Entry = { at: createdAt, kind: 'say', from: 'owner', channel: 'note', name: tr`负责人`, text: n.body, files: noteFiles(n) };
+      return { entry, sortAt };
+    }),
+    ...(r.discussions ?? []).map((d) => {
+      const at = ms(d.createdAt);
+      const entry: Entry = {
+        at, kind: 'discuss', question: d.question, files: noteFiles(d), answer: d.answer,
+        model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,
+      };
+      return { entry, sortAt: at };
+    }),
+    ...done.map((x) => {
+      const startedAt = ms(x.startedAt);
+      const endedAt = ms(x.endedAt);
+      const entry: Entry = {
+        at: startedAt, kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
+        outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: original(x.resultNote) || undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
+      };
+      // 一轮卡片展示的是本轮最终结果，按结束时刻排序，避免进行中追加的说明落到本轮结果下方。
+      return { entry, sortAt: endedAt ? Math.max(startedAt, endedAt) : Number.MAX_SAFE_INTEGER };
+    }),
   ];
-  if (judged) entries.push({
+  if (judged) {
     // 分诊在第一轮处理之前，记录里没有单独的时刻。
-    at: Math.min(ms(done[0]?.startedAt) || Infinity, Math.max(ms(wo.createdAt), said[0]?.at ?? 0) + 1) - (done.length ? 1 : 0),
-    kind: 'judge', text: judged, accept: (wo.acceptance ?? '').split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.)、])\s*/, '').trim()).filter(Boolean),
-    model: wo.triageModel ?? '', cost: wo.triageCostCny ?? 0,
-  });
-  return entries.sort((a, b) => a.at - b.at);
+    const at = Math.min(ms(done[0]?.startedAt) || Infinity, Math.max(ms(wo.createdAt), said[0]?.at ?? 0) + 1) - (done.length ? 1 : 0);
+    items.push({
+      entry: {
+        at, kind: 'judge', text: judged, accept: (wo.acceptance ?? '').split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.)、])\s*/, '').trim()).filter(Boolean),
+        model: wo.triageModel ?? '', cost: wo.triageCostCny ?? 0,
+      },
+      sortAt: at,
+    });
+  }
+  return items.sort((a, b) => a.sortAt - b.sortAt).map((x) => x.entry);
 }
 
 const childState = (c: OrderResponse['splitChildren'][number]): [Stage, string] =>

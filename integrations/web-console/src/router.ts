@@ -1,6 +1,6 @@
 import type { Place } from './types'
 
-export type LiveSheet = '' | 'leads' | 'shipped'
+export type LiveSheet = '' | 'leads'
 
 export interface Route {
   place: Place
@@ -17,7 +17,7 @@ export interface Route {
 
 const VALID_PLACES = new Set<Place>(['live', 'orders', 'needs', 'stats', 'flow', 'setup'])
 const VALID_VIEWS = new Set(['all', 'going', 'broken', 'held', 'reply', 'later', 'done'])
-const VALID_SHEETS = new Set<LiveSheet>(['leads', 'shipped'])
+const VALID_SHEETS = new Set<LiveSheet>(['leads'])
 const VALID_NODES = new Set(['in', 'check', 'judge', 'fix', 'test', 'merge', 'ship', 'need', 'split', 'reply', 'close', 'tell', 'heal'])
 
 const safeDecode = (segment: string): string => {
@@ -71,6 +71,10 @@ export function parseHash(rawHash: string): Route {
     const second = parts[1]
     if (second === 'order' && parts[2]) {
       route.orderId = parts[2]
+    } else if (second === 'shipped') {
+      route.place = 'orders'
+      route.orderView = 'done'
+      if (parts[2] === 'order' && parts[3]) route.orderId = parts[3]
     } else if (second && VALID_SHEETS.has(second as LiveSheet)) {
       route.liveSheet = second as LiveSheet
       if (parts[2] === 'order' && parts[3]) route.orderId = parts[3]

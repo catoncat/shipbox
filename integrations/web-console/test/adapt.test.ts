@@ -164,3 +164,37 @@ test('a closed order with pending notes shows queued while Shipbox is draining, 
   const asked = toOrder(item({ status: 'needs_info', pendingQuestion: { body: question, quickReplies: ['包含', '不包含'] } }));
   expect(asked).toMatchObject({ state: 'reply', label: '待补充', note: question, quickReplies: ['包含', '不包含'] });
 });
+
+test('story places live mid-round notes before the round result and undelivered notes after finished rounds', () => {
+  const detail = toDetail({
+    workOrder: item({ createdAt: '2026-12-29T00:44:33.000Z' }),
+    actions: [], metrics: {}, primaryThread: null, linkedThreads: [], splitChildren: [], screenshotUrls: [],
+    notes: [
+      { id: 1, workOrderId: 'wo', body: '按推荐处理', createdAt: '2026-12-29T00:50:53.000Z', deliveredAt: '2026-12-29T00:57:26.000Z', delivery: 'next_round' },
+      { id: 2, workOrderId: 'wo', body: '进行中追加的说明', createdAt: '2026-12-29T00:59:01.000Z', deliveredAt: '2026-12-29T01:00:37.000Z', delivery: 'live' },
+      { id: 3, workOrderId: 'wo', body: '结单尾声发送但未投递', createdAt: '2026-12-29T01:00:50.000Z', deliveredAt: null, delivery: null },
+    ],
+    rounds: [
+      {
+        round: 1, trigger: 'manual', outcome: 'shipped', resolutionKind: 'deployed',
+        startedAt: '2026-12-29T00:50:53.500Z', dispatchedAt: '2026-12-29T00:50:53.500Z', endedAt: '2026-12-29T01:00:57.000Z',
+        resultNote: '已包含追加说明',
+      },
+      {
+        round: 2, trigger: 'rework', outcome: 'running',
+        startedAt: '2026-12-29T01:05:00.000Z', dispatchedAt: '2026-12-29T01:05:00.000Z', endedAt: null,
+      },
+    ],
+  } as unknown as OrderResponse);
+
+  expect(detail.story.map((e) => e.kind === 'say' ? `note:${e.text}` : e.kind === 'round' ? `round:${e.n}` : e.kind)).toEqual([
+    'note:按推荐处理',
+    'note:进行中追加的说明',
+    'round:1',
+    'note:结单尾声发送但未投递',
+    'round:2',
+  ]);
+  // The round card still displays its start time.
+  const round1 = detail.story.find((e) => e.kind === 'round' && e.n === 1);
+  expect(round1?.at).toBe(Date.parse('2026-12-29T00:50:53.500Z'));
+});

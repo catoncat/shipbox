@@ -20,6 +20,7 @@
 
 - Customers no longer miss a reply. The card with a question or a result stays until they open or close it, also after a reload, and a reply that arrives while the feedback box is open shows once it closes. The card shows the reply itself. On phones it leaves room for a tab bar.
 - Customers can mark all their feedback as read in one tap.
+- `data-notifications="false"` on the script turns the reply cards off.
 
 **Console**
 
@@ -30,6 +31,8 @@
 - Ideas replace requirements. Talk an idea through with the AI and press Start when you want it done. The AI gets the whole conversation.
 - Select several orders and ideas, finished ones too, and combine them into one order.
 - Only what a person wrote has a bubble. Answers, progress and results of the AI are plain text in one column.
+- While the AI works, the order shows its own short notes in your language, without commands and file names. What the AI decided by itself stands with the run that decided it.
+- The console no longer shows reply cards of the feedback box in the corner. The first page and Telegram already say what is new.
 - A question that the AI could not answer stays in the order and can be asked again with one tap.
 - Setting an order aside is gone. Turn it into an idea or close it. A message reopens a closed order. Orders that were set aside become ideas.
 
@@ -39,7 +42,8 @@
 - New feedback about a page that an order is already changing goes to that order.
 - An order that the daily limit for automatic work holds back says so, and you can start it at once. Otherwise it goes on by itself when there is room.
 - A restart waits until the AI has answered the question you asked.
-- A message in a finished order always starts the work again. Sometimes the order closed again within seconds, before the AI had read the message.
+- A question in a finished order gets an answer without starting the work again. A request for a change, a complaint or anything that needs live data starts the next round. Sometimes the order closed again within seconds, before the AI had read the message.
+- AI answers describe the latest main branch. They described the checkout on your computer, which could be days behind.
 
 **Removed**
 

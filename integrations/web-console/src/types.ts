@@ -51,9 +51,8 @@ export interface Order {
   round: number;
   /** 按用量估算。没有记录时不填，和 0 不同。 */
   cost?: number;
-  /** 有 Agent 正在干活。doing 是它最近的动作，只在详情里显示。 */
+  /** 有 Agent 正在干活。 */
   live: boolean;
-  doing?: string;
   /** 停下的原因，多张单可以共用一个。 */
   fault?: string;
   parent?: string;
@@ -94,7 +93,7 @@ export type Entry = { at: number } & (
   | { kind: 'say'; from: SayFrom; channel: SayChannel; name: string; text: string; files: string[]; /** 补充说明有没有被 AI 读到。 */ seen?: string }
   | { kind: 'discuss'; question: string; files?: string[]; /** AI 没答上来时是空的。 */ answer: string; model: string; cost?: number; sha?: string }
   | { kind: 'judge'; text: string; accept: string[]; model: string; cost: number }
-  | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; billed?: number; unknownCost: boolean; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
+  | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; billed?: number; unknownCost: boolean; outcome: string; tone: Tone; note?: string; /** 没说清的地方，AI 在这一轮选了哪种做法。 */ decided?: string; error?: string; deliveries: Delivery[] }
   | { kind: 'start'; n: number }
   | { kind: 'gap'; text: string }
   /** 从别的工单和想法合过来的内容。 */
@@ -120,8 +119,6 @@ export interface Detail {
   spent: { total?: number; work?: number; wait?: number };
   story: Entry[];
   pendingDiscussion?: { question: string; files?: string[]; at: number };
-  /** 需求没说清的地方，AI 最后选了哪种做法。 */
-  decided?: string;
   children: Child[];
   /** 子工单同时处理，不依次处理。 */
   parallel: boolean;
@@ -140,8 +137,8 @@ export interface Detail {
 export interface Live {
   id: string;
   steps: { title: string; state: Stage }[];
-  helpers: { id: string; active: boolean; steps: number; sec: number; last: string }[];
   files: { mark: string; path: string }[];
+  /** AI 自己写的最近一句进展。 */
   said?: string;
 }
 

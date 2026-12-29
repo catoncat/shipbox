@@ -240,6 +240,7 @@ export function buildWorkerPrompt(opts: {
       ? '- Heavy-tier budget: avoid open-ended exploration or repeated full-suite loops; keep the change tightly scoped, converge within ~30 turns, and commit once acceptance is verified.'
       : '- Turn budget: avoid open-ended exploration or repeated full-suite loops; keep scoped changes within ~35 turns, and commit once acceptance is verified.',
     '- Verify visible UI changes via real path/role; skip launching heavy preview servers for pure copy/column/non-layout tweaks, and stop all previews/children before returning. If a local verification harness or DB fails on an unrelated pre-existing environment error (e.g., migration checksum mismatch), confirm it once and record it as unverified rather than hacking around it with ad-hoc mocks.',
+    '- PROGRESS NOTES: the owner watches while you work. When you start a different part of the work or wait for a check, say in one short plain sentence what you are checking or changing in the product, next to your tool call. Leave out commands, file names and commit ids.',
     '- Finish synchronously (never spawn async invoke_subagent or swarm workers). Commit verified changes on the assigned branch.',
     opts.allowAutoShip
       ? '- Auto-ship mode (direct-to-main, no PR): daemon handles merge, deployment and worktree cleanup. For release notes use shipbox release write --title <title> --item <change> [--conv "$PI_SESSION_ID"] (never pass fb_... as --conv; for L1/L2 add --why/--usage/--unchanged).'

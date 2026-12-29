@@ -44,12 +44,13 @@ const escapeAttr = (value: string) => value
 /**
  * Everyone who can open the console already sees every order, so all its browsers share one reporter.
  * The `all` scope also shows feedback sent before that, under each browser's own anonymous token.
+ * Its first page and Telegram already say what is new, so reply cards would only cover the page.
  */
 export function consoleWidgetScript(widget: ConsoleWidget): string {
   const assertion = signReporterAssertion(widget.reporterSecret, {
     appId: widget.appId, sub: 'console', viewScope: 'all', ttlSeconds: ASSERTION_TTL_SECONDS,
   });
-  return `<script defer id="shipbox-console-widget" src="/console/widget.js" data-app="${escapeAttr(widget.appId)}" data-key="${escapeAttr(widget.ingestKey)}" data-endpoint="${escapeAttr(widget.baseUrl)}" data-assertion="${escapeAttr(assertion)}" data-mode="menu" data-locale="auto" data-error-reporting="false"></script>`;
+  return `<script defer id="shipbox-console-widget" src="/console/widget.js" data-app="${escapeAttr(widget.appId)}" data-key="${escapeAttr(widget.ingestKey)}" data-endpoint="${escapeAttr(widget.baseUrl)}" data-assertion="${escapeAttr(assertion)}" data-mode="menu" data-locale="auto" data-error-reporting="false" data-notifications="false"></script>`;
 }
 
 /**

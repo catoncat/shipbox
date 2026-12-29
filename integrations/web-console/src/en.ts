@@ -99,7 +99,7 @@ export const en = {
   工单已创建: 'Order created', 已创建工单: 'Order created', 已保存: 'Saved',
 
   // 处理记录
-  '第 {0} 轮{1}': 'Run {0}: {1}', 分诊结论: 'Triage result', '正在查看代码，不做修改': 'Reading the code, changing nothing', 对话: 'Conversation',
+  '第 {0} 轮{1}': 'Run {0}: {1}', 分诊结论: 'Triage result', '正在查看代码，不做修改': 'Reading the code, changing nothing', 'AI 正在查看消息': 'AI is reading your message', 对话: 'Conversation',
   '已并入 {0} 项，保留对话和截图': '{0} merged in, with their messages and screenshots', 'AI 开始第 {0} 轮处理': 'AI started run {0}', 'AI 开始处理': 'AI started', '以下内容由 AI 决定': 'Decided by AI', 
   想法开始处理: 'Work on the idea started', '{0}：{1}': '{0}: {1}', '包含 {0} 项独立内容，已拆分处理': 'Contains {0} separate items, now split', '如需调整拆分，请发送消息': 'Send a message to change the split',
   '已发送给 AI · 第 {0} 轮': 'Sent to AI · run {0}', '开始处理时发送给 AI': 'Sent to AI when work starts',
@@ -150,7 +150,7 @@ export const en = {
 
   // 详情
   标题: 'Title', '待客户回复 {0}': 'waiting for customer {0}', 关联反馈: 'Linked feedback', '已拆分为 {0} 个子工单': 'Split into {0} {0|order|orders}', '问题已发送给客户，回复后继续处理': 'The question was sent to the customer. Work continues after the reply',
-  相关工单: 'Related orders', 回复客户: 'Reply to the customer', 输入修改要求: 'Describe what to change', 输入补充说明: 'Add instructions', 发送对象: 'Send to', 更多: 'More', 发送消息可继续处理: 'Send a message to continue',
+  相关工单: 'Related orders', 回复客户: 'Reply to the customer', 提问或输入修改要求: 'Ask or describe what to change', 输入补充说明: 'Add instructions', 发送对象: 'Send to', 更多: 'More', 发送消息可继续处理: 'Send a message to continue',
   '将通知客户，之后可发送消息继续处理': 'Notifies the customer. A message continues it later', 之后可发送消息继续处理: 'A message continues it later', '费用、用时和编号': 'Cost, time and IDs', '拆分自「{0}」': 'Split from “{0}”',
   切换到窗口: 'Go to window', '{0}重试': 'Retries {0}', 报错原文: 'Original error',
   新增: 'Added', 删除: 'Deleted', 修改: 'Modified', '」「': '”, “', '「{0}」完成后开始': 'Starts after “{0}”', 同时处理: 'In parallel', 依次处理: 'One after another',

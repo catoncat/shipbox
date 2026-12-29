@@ -149,7 +149,7 @@ test('discussWorkOrder persists answers, charges triageCostCny, enforces concurr
   const out = await first;
   expect(isDiscussionActive(wo.id)).toBe(false);
   expect(getPendingDiscussion(wo.id)).toBeNull();
-  expect(out.discussion.answer).toBe('在 src/orders.ts:1。');
+  expect(out.discussion?.answer).toBe('在 src/orders.ts:1。');
   expect(out.workOrder.status).toBe('needs_human');
   expect(out.workOrder.triageCostCny).toBe(0.8);
   expect(store.discussions.list(wo.id)).toHaveLength(1);
@@ -187,6 +187,34 @@ test('what the owner said stays in the order when the AI fails to answer, and as
   expect(saved()).toEqual([['全面开放排名', '好的。', ['/tmp/七列.png']]]);
   await ask('全面开放排名', '已经说过。');
   expect(saved()).toHaveLength(2);
+});
+
+test('a message in a finished order is answered when it only asks, and starts the work when it asks for more or gets no answer', async () => {
+  using store = new TestStore();
+  const repo = makeRepo(), prompts: string[] = [], started: string[] = [];
+  store.seed('wo-done', 'shipped', { workerSummary: '排名改为按总分排序。', triageCostCny: 1 });
+  let reply = '';
+  using api = controlApi(store, {
+    onRunAcpWorker: async id => { started.push(id); return { started: true, workOrder: store.getWorkOrder(id)! }; },
+    onDiscussWorkOrder: (id, opts) => discussWorkOrder({
+      ...opts, workOrder: store.getWorkOrder(id)!, question: opts.body, repoRoot: repo, store, dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
+      investigateFn: async ({ model, index, blocks }) => {
+        prompts.push(JSON.stringify(blocks));
+        return { ok: !!reply, text: reply, rawText: reply, model, accountSlot: null, costCny: 0.1, headSha: index!.sha, mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] } };
+      },
+    }),
+  });
+  const send = (body: string, answer: string) => { reply = answer; return api.post('work-orders/wo-done/discuss', { body, mayStart: true }); };
+  const kept = () => ({ asked: store.discussions.list('wo-done').map(d => [d.question, d.answer]), notes: store.operatorNotes.list('wo-done').map(n => n.body), started: started.length });
+
+  expect((await send('现在按什么排？', '按总分排。')).data).toMatchObject({ discussion: { answer: '按总分排。' }, workOrder: { status: 'shipped' } });
+  expect(prompts[0]).toContain('排名改为按总分排序。');
+  expect(kept()).toEqual({ asked: [['现在按什么排？', '按总分排。']], notes: [], started: 0 });
+
+  expect((await send('改成按均单排', 'START_WORK')).data).toMatchObject({ dispatched: true, note: { body: '改成按均单排' } });
+  expect((await send('还是不对', '')).data).toMatchObject({ dispatched: true });
+  expect(kept()).toEqual({ asked: [['现在按什么排？', '按总分排。']], notes: ['改成按均单排', '还是不对'], started: 2 });
+  expect(store.getWorkOrder('wo-done')!.triageCostCny).toBeCloseTo(1.3);
 });
 
 test('a question and its follow-up reach the AI with readable copies of the attached files', async () => {

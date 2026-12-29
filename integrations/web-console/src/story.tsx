@@ -49,6 +49,7 @@ function Round(props: { entry: Of<'round'> }) {
         <small>{[tr`${clock(e().at)} 结束`, e().trigger, e().model, e().billed !== undefined && tr`Amp 实扣 $${e().billed!.toFixed(2)}`].filter(Boolean).join(' · ')}</small>
       </Work>
       <Show when={e().note}>{(note) => <Message from="ai" name="AI" at={e().at}><Markdown text={note()} /></Message>}</Show>
+      <Show when={e().decided}>{(decided) => <Message from="ai" name="AI"><strong>{tr`以下内容由 AI 决定`}</strong><Markdown text={decided()} /></Message>}</Show>
     </>
   )
 }
@@ -62,12 +63,12 @@ const Judge = (props: { entry: Of<'judge'> }) => (
   </Work>
 )
 
-/** 你问了一句，AI 只看代码、不动手。没有答案又不在回答时，可以原样再问一次。 */
-const Asked = (props: { question: string; files?: string[]; at: number; answer?: string; cost?: number; again?: () => void }) => (
+/** 你问了一句，AI 只看代码、不动手。没有答案又不在回答时，可以原样再问一次。已完成的工单里也可能是要求，这时先不说做不做修改。 */
+const Asked = (props: { idea: boolean; question: string; files?: string[]; at: number; answer?: string; cost?: number; again?: () => void }) => (
   <>
     <Message from="owner" name={tr`你`} at={props.at} files={props.files}><p class="lines">{props.question}</p></Message>
     <Message from="ai" name="AI" foot={props.cost ? about(props.cost) : undefined}>
-      <Show when={props.answer} fallback={<Show when={props.again} fallback={<p class="thinking" role="status"><i class="spin" />{tr`正在查看代码，不做修改`}</p>}>{(again) => <p class="thinking">{tr`AI 未回答`}<button type="button" class="plain" onClick={() => again()()}>{tr`重试`}</button></p>}</Show>}>{(text) => <Markdown text={text()} />}</Show>
+      <Show when={props.answer} fallback={<Show when={props.again} fallback={<p class="thinking" role="status"><i class="spin" />{props.idea ? tr`正在查看代码，不做修改` : tr`AI 正在查看消息`}</p>}>{(again) => <p class="thinking">{tr`AI 未回答`}<button type="button" class="plain" onClick={() => again()()}>{tr`重试`}</button></p>}</Show>}>{(text) => <Markdown text={text()} />}</Show>
     </Message>
   </>
 )
@@ -120,7 +121,7 @@ export function Story(props: { order: Order; detail: Detail; pending?: { questio
                 </Message>
               )}
             </Show>
-            <Show when={e().kind === 'discuss' && (e() as Of<'discuss'>)}>{(m) => <Asked question={m().question} files={m().files} at={m().at} answer={m().answer} cost={m().cost} again={() => { if (!props.pending) void c.ask(o().id, m().question) }} />}</Show>
+            <Show when={e().kind === 'discuss' && (e() as Of<'discuss'>)}>{(m) => <Asked idea={o().idea} question={m().question} files={m().files} at={m().at} answer={m().answer} cost={m().cost} again={() => { if (!props.pending) void c.ask(o().id, m().question) }} />}</Show>
             <Show when={e().kind === 'judge' && (e() as Of<'judge'>)}>{(m) => <Judge entry={m()} />}</Show>
             <Show when={e().kind === 'round' && (e() as Of<'round'>)}>{(m) => <Round entry={m()} />}</Show>
             <Show when={e().kind === 'merged' && (e() as Of<'merged'>)}>{(m) => <Work text={tr`已并入 ${m().count} 项，保留对话和截图`}><Markdown text={m().text} /></Work>}</Show>
@@ -133,9 +134,8 @@ export function Story(props: { order: Order; detail: Detail; pending?: { questio
       </For>
       <Show when={o().live && going() < 0}>{props.progress}</Show>
       <Show when={going() >= 0 && going() < list().length - 1}><p class="thinking" role="status"><i class="spin" />{tr`AI 处理中`}</p></Show>
-      <Show when={props.detail.decided}><Message from="ai" name="AI"><strong>{tr`以下内容由 AI 决定`}</strong><Markdown text={props.detail.decided!} /></Message></Show>
       <Undo order={o()} />
-      <Show when={props.pending}>{(p) => <Asked question={p().question} files={p().files} at={p().at} />}</Show>
+      <Show when={props.pending}>{(p) => <Asked idea={o().idea} question={p().question} files={p().files} at={p().at} />}</Show>
     </section>
   )
 }

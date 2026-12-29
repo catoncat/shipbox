@@ -245,6 +245,7 @@ if (typeof window !== 'undefined') {
       ingestKey,
       ...(release ? { release } : {}),
       errorReporting,
+      notifications: currentScript.dataset.notifications !== 'false',
       ...(currentScript.dataset.assertion ? { reporterAssertion: currentScript.dataset.assertion } : {}),
       mode,
       ...(currentScript.dataset.label ? { label: currentScript.dataset.label } : {}),

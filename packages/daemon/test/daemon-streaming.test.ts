@@ -214,7 +214,7 @@ test('a restart waits until the AI has answered the question that a person asked
     expect(restart.ok).toBe(true);
     expect(await Promise.race([daemonPromise.then(() => 'stopped'), Bun.sleep(1000).then(() => 'waiting')])).toBe('waiting');
     answered.resolve();
-    expect((await asked).discussion.answer).toBe('现在不包含。');
+    expect((await asked).discussion?.answer).toBe('现在不包含。');
     await daemonPromise;
   } finally {
     answered.resolve();

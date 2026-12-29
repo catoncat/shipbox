@@ -215,10 +215,8 @@ h2 { display: flex; align-items: center; justify-content: space-between; gap: 12
 .latest { position: absolute; bottom: calc(100% + 6px); left: 50%; padding: 6px 14px; border-radius: 99px; background: var(--pop); backdrop-filter: var(--blur); box-shadow: var(--float); font-size: var(--note); translate: -50%; }
 .running { gap: 10px !important; }
 .running-now { display: flex; align-items: center; gap: 10px; } .running-now strong { flex: 1; font-weight: 500; }
-.running .plan li, .helpers li, .files li { display: flex; align-items: center; gap: 10px; min-height: 27px; }
-.running .files li, .helpers li { align-items: baseline; }
-.helpers span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.helpers i { translate: 0 2px; }
+.running .plan li, .files li { display: flex; align-items: center; gap: 10px; min-height: 27px; }
+.running .files li { align-items: baseline; }
 .files b { flex: none; font-size: var(--note); font-weight: 500; color: var(--label-2); }
 .files code { flex: 1; }
 .spin { display: block; flex: none; width: 14px; height: 14px; border-radius: 50%; }

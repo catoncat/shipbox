@@ -12,14 +12,12 @@ const added = (mark: string) => mark === 'A' || mark === '??'
 /** AI 正在做的这一轮：做到哪一步，最近说了什么。改了哪些文件收起来。 */
 export function Running(props: { order: Order }) {
   const c = useConsole()
-  const live = (): Live => { const l = c.live(); return l?.id === props.order.id ? l : { id: '', steps: [], helpers: [], files: [] } }
-  const active = () => live().helpers.filter((h) => h.active)
+  const live = (): Live => { const l = c.live(); return l?.id === props.order.id ? l : { id: '', steps: [], files: [] } }
   return (
     <section class="running">
       <p class="running-now" role="status"><i class="spin" /><strong>{props.order.now}</strong><time>{span((c.now() - props.order.at) / 1000)}</time></p>
       <Show when={live().steps.length}><ul class="plan"><For each={live().steps} keyed={false}>{(step) => <li class={step().state}><i><Show when={step().state === 'done'}><Icon name="check" size={14} /></Show></i>{step().title}</li>}</For></ul></Show>
-      <Show when={live().said ?? props.order.doing}>{(said) => <Long text={said()} />}</Show>
-      <Show when={active().length}><ul class="helpers"><For each={active()} keyed={(h) => h.id}>{(h) => <li><i class="spin" /><span>{h().last}</span><small>{span(h().sec)}</small></li>}</For></ul></Show>
+      <Show when={live().said}>{(said) => <Long text={said()} />}</Show>
       <Show when={live().files.length}>
         <details class="work"><summary>{tr`已改 ${live().files.length} 个文件`}<Icon name="down" size={13} /></summary>
           <ul class="files"><For each={live().files} keyed={false}>{(f) => <li><b class={added(f().mark) ? 'add' : ''}>{added(f().mark) ? tr`新增` : f().mark === 'D' ? tr`删除` : tr`修改`}</b><code>{f().path}</code></li>}</For></ul>

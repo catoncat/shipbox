@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AcpRpcClient, resolveAgyBinary, type AcpContentBlock } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
 import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
+import { defaultExecCmd } from './exec';
 import {
   AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution, sumCostCny,
   type ExecutionResolverFn,
@@ -15,11 +16,12 @@ import { HttpApiError } from './http-helpers';
 import type { InboxAdminClient } from './inbox-client';
 import { formatErrorPrecedentsBlock, listErrorPrecedents } from './error-precedents';
 import { isErrorOrder } from './intake-sources';
-import { noteText } from './operator-notes';
+import { noteText, type OperatorNote } from './operator-notes';
 import { projectIndex, type ProjectIndex } from './project-evidence';
 import { startReadOnlyRepoMcp, verifyFileCitations } from './repo-readonly-mcp';
 import { formatDiscussionContext } from './work-order-discussions';
-import { updateWorkOrderMetadata } from './work-order-transitions';
+import { isTerminalWorkOrderStatus, updateWorkOrderMetadata } from './work-order-transitions';
+import { Git, resolveLatestMainTarget } from './worktree';
 import type { FeedbackDetail } from './triage-prompt';
 import type {
   AgentRunnerKind, DaemonLogger, DaemonStoreApi, DispatchPolicyConfig, PendingWorkOrderDiscussion, WorkOrderDiscussion, WorkOrderRecord,
@@ -235,6 +237,9 @@ export async function runReadOnlyInvestigation(
   };
 }
 
+/** The reply of the AI when a message in a finished order asks for more than an answer. */
+const START_WORK = /^\W*START_WORK\b/;
+
 export interface DiscussWorkOrderOptions {
   readonly workOrder: WorkOrderRecord;
   readonly question: string;
@@ -245,6 +250,8 @@ export interface DiscussWorkOrderOptions {
   readonly dispatch: DispatchPolicyConfig;
   readonly triageModel?: string;
   readonly includeScreenshot?: boolean;
+  /** A message that needs more than an answer, or that got none, becomes a note for the next round. */
+  readonly mayStart?: boolean;
   readonly model?: string;
   readonly homeDir?: string;
   readonly agyBin?: string;
@@ -254,12 +261,18 @@ export interface DiscussWorkOrderOptions {
   readonly investigateFn?: (opts: RunReadOnlyInvestigationOptions) => Promise<RunReadOnlyInvestigationResult>;
 }
 
+export type DiscussWorkOrderResult = { readonly workOrder: WorkOrderRecord } & (
+  | { readonly discussion: WorkOrderDiscussion; readonly note?: undefined }
+  | { readonly note: OperatorNote; readonly discussion?: undefined });
+
 function buildDiscussPrompt(
   wo: WorkOrderRecord,
   question: string,
   index: ProjectIndex,
   feedback: FeedbackDetail | null,
   priorDiscussions: readonly WorkOrderDiscussion[],
+  notes: readonly OperatorNote[],
+  mayStart: boolean,
   priorErrorHandling?: string,
 ): string {
   const lines = [
@@ -268,6 +281,8 @@ function buildDiscussPrompt(
     wo.triageReason ? `已有分诊简报：\n${wo.triageReason.slice(0, 1200)}` : '',
     wo.triageSummary && wo.triageSummary !== wo.triageReason ? `已有摘要：\n${wo.triageSummary.slice(0, 1200)}` : '',
     wo.acceptance ? `验收条件：${wo.acceptance}` : '',
+    notes.length ? `负责人之前发的消息：\n${notes.map(note => `- ${noteText(note).slice(0, 600)}`).join('\n')}` : '',
+    isTerminalWorkOrderStatus(wo.status) && wo.workerSummary ? `最近一轮的处理结果：\n${wo.workerSummary.slice(0, 6000)}` : '',
     priorErrorHandling ?? '',
     formatDiscussionContext(priorDiscussions) ?? '',
   ].filter(Boolean);
@@ -284,6 +299,12 @@ function buildDiscussPrompt(
     '【负责人这次说的话（仅负责人可见，不会发给提交人，不会改代码）】',
     question,
     '',
+    ...(mayStart ? [
+      '这张工单已经结束。先判断他要的是一个回答，还是要有人再做事：',
+      '- 他只想知道或弄懂一件事，而且上面的资料和代码足够回答：按下面的要求回答。',
+      '- 他要求改动、调研或处理，说哪里不对、没做好、没解决，叫你去查 ERP 或数据库，或者要查线上数据、日志、正在运行的配置才能回答：不要回答，整个回复只写一行 START_WORK。他的原话会交给能改代码、能查数据的 AI。拿不准时也这样写。',
+      '',
+    ] : []),
     '用负责人的语言回答，写给不看代码的人，在手机上一屏能读完。先用一两句话给结论，再说使用的人会看到什么变化。他在补充想法时，用几句话写出现在完整的想法是什么。',
     '还需要他决定的事，或者要查线上数据才知道的事，单独列出，每件附上你的推荐。',
     '最后一行写「依据：」，用 `相对路径:行号` 列出你通过 repo_ro 亲眼核实到的代码。',
@@ -291,11 +312,8 @@ function buildDiscussPrompt(
   return lines.join('\n');
 }
 
-export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
-  readonly discussion: WorkOrderDiscussion;
-  readonly workOrder: WorkOrderRecord;
-}> {
-  const { workOrder: wo, store, inbox, logger } = opts;
+export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<DiscussWorkOrderResult> {
+  const { workOrder: wo, store, inbox, logger, mayStart = false } = opts;
   if (activeDiscussions.has(wo.id)) {
     throw new HttpApiError(409, 'discussion_active', '当前工单正在问 AI，请稍候。');
   }
@@ -305,7 +323,9 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
   const asked = store.discussions.ask({ workOrderId: wo.id, question: opts.question, files: opts.files });
   activeDiscussions.set(wo.id, { question: asked.question, files: asked.files, startedAt: asked.createdAt });
   try {
-    const index = await projectIndex(opts.repoRoot);
+    // The checkout may be behind or on another branch. The answer has to describe what was shipped.
+    const repo = new Git(opts.repoRoot, defaultExecCmd);
+    const index = await projectIndex(opts.repoRoot, (await resolveLatestMainTarget(repo, await repo.main(await repo.branch() ?? '')))?.sha);
     const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? null;
     const feedback = threadId && inbox ? await inbox.getFeedback(threadId).catch(() => null) : null;
     const prior = store.discussions.recent(wo.id, 20).filter(d => d.id !== asked.id);
@@ -322,7 +342,8 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
         }),
       )
       : '';
-    const promptText = buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior, priorErrorHandling || undefined);
+    const promptText = buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior,
+      store.operatorNotes.list(wo.id).slice(-6), mayStart, priorErrorHandling || undefined);
     const blocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
     const model = opts.model?.trim() || selectInvestigateModel(opts.dispatch, opts.triageModel);
 
@@ -341,7 +362,19 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
       resolveExecution: opts.resolveExecution,
       logger,
     });
-    if (!res.ok || !res.text.trim()) {
+    const charge = () => {
+      const latest = store.getWorkOrder(wo.id) ?? wo;
+      return updateWorkOrderMetadata(store, latest.id, {
+        triageCostCny: sumCostCny(latest.triageCostCny, res.costCny),
+        updatedAt: new Date().toISOString(),
+      }, latest.executionEpoch);
+    };
+    const answered = res.ok && !!res.text.trim();
+    if (mayStart && (!answered || START_WORK.test(res.text))) return store.atomic(() => {
+      store.discussions.withdraw(asked.id);
+      return { note: store.operatorNotes.add(wo.id, asked.question, asked.createdAt, undefined, asked.files), workOrder: charge() };
+    });
+    if (!answered) {
       throw new HttpApiError(502, 'discuss_failed', res.error || 'AI 只读调查未返回有效内容');
     }
     const answer = res.text.trim().length > MAX_ANSWER_CHARS
@@ -349,7 +382,6 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
       : res.text.trim();
 
     return store.atomic(() => {
-      const latest = store.getWorkOrder(wo.id) ?? wo;
       const discussion = store.discussions.answer(asked.id, {
         answer,
         model: res.model || model || null,
@@ -357,15 +389,12 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
         costCny: res.costCny,
         headSha: res.headSha,
       });
-      const updated = updateWorkOrderMetadata(store, latest.id, {
-        triageCostCny: sumCostCny(latest.triageCostCny, res.costCny),
-        updatedAt: new Date().toISOString(),
-      }, latest.executionEpoch);
+      const updated = charge();
       store.recordWorkOrderEvent({
-        workOrderId: latest.id,
+        workOrderId: updated.id,
         kind: 'discussion_completed',
-        fromStatus: latest.status,
-        toStatus: latest.status,
+        fromStatus: updated.status,
+        toStatus: updated.status,
         model: res.model || model || null,
         accountSlot: res.accountSlot,
         costCny: res.costCny,

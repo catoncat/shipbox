@@ -177,6 +177,7 @@ export async function discussWorkOrderQuestion(opts: CloudActionBaseOptions & {
   readonly body: string;
   readonly files?: readonly string[];
   readonly model?: string;
+  readonly mayStart?: boolean;
   readonly workerActive?: (id: string) => boolean;
 }) {
   const wo = opts.store.getWorkOrder(opts.workOrderId);
@@ -200,6 +201,7 @@ export async function discussWorkOrderQuestion(opts: CloudActionBaseOptions & {
     triageModel: triage.model,
     includeScreenshot: triage.includeScreenshot,
     model: opts.model,
+    mayStart: opts.mayStart,
     homeDir: ctx.homeDir,
     workerActive: opts.workerActive,
     resolveExecution: execCtx => resolveHooksExecution(cfgPath, execCtx.appId, execCtx, opts.logger),

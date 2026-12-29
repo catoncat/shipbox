@@ -90,7 +90,7 @@ Use `data-mode="menu"` to open the widget from your app's own controls. Keep vie
 
 A reply appears as a card in the corner of the page, with no code in your app. A question or a result stays until the reporter opens it, closes it or opens the list of their feedback, also across page loads. A progress update leaves after 8 seconds. The widget checks for replies about once a minute while a report is open and whenever the page gets focus again.
 
-On phones the card of `data-mode="menu"` keeps 72px free at the bottom for a tab bar. Set `--shipbox-notif-bottom` on the page to move it. Pass `notifications: false` to `mount()` to turn cards off, and use `unreadCount` from `subscribe(listener)` for your own badge.
+On phones the card of `data-mode="menu"` keeps 72px free at the bottom for a tab bar. Set `--shipbox-notif-bottom` on the page to move it. Set `data-notifications="false"` on the script, or pass `notifications: false` to `mount()`, to turn cards off, and use `unreadCount` from `subscribe(listener)` for your own badge.
 
 ## Diagnostic content
 

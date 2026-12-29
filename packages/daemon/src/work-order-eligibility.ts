@@ -104,7 +104,6 @@ export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: W
     case 'research':
       return ctx.workerActive(wo.id) ? block('worker_active', '该工单正在后台执行，不能同时发起预研') : null;
     case 'discuss':
-      if (isTerminalWorkOrderStatus(wo.status)) return block('work_order_closed', '工单已结束，不能继续问 AI。');
       if (wo.manualControl) return manualControl(wo);
       if (wo.activeRunId || ctx.workerActive(wo.id) || ['in_progress', 'verifying', 'queued', 'triaging'].includes(wo.status)) {
         return block('worker_active', '工单正在处理中，暂不能同时问 AI。');

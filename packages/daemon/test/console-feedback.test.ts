@@ -135,6 +135,7 @@ test('the served console page loads the local widget and allows only its origin 
     expect(consoleWidgetScript(widget)).toContain('data-endpoint="https://inbox.example/shipbox"');
     expect(consoleWidgetScript(widget)).toContain('data-mode="menu"');
     expect(consoleWidgetScript(widget)).toContain('data-error-reporting="false"');
+    expect(consoleWidgetScript(widget)).toContain('data-notifications="false"');
     const csp = page.headers.get('content-security-policy') ?? '';
     expect(csp).toContain("default-src 'self'");
     expect(csp).not.toContain("script-src 'self' https://inbox.example");

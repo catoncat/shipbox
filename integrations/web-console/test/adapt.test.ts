@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { CANCELLED_ERROR_TEXT, type InboxItem, type PipelineFault } from '@shipbox/daemon/client';
-import { formatErrorTitle, isActionableLead, toDetail, toFault, toLeads, toOrder, type OrderResponse } from '../src/adapt';
+import { CANCELLED_ERROR_TEXT, type InboxItem, type PipelineFault, type WorkOrderActivityTimeline } from '@shipbox/daemon/client';
+import { formatErrorTitle, isActionableLead, toDetail, toFault, toLeads, toLive, toOrder, type OrderResponse } from '../src/adapt';
 import { answersOf } from '../src/answers';
 
 const item = (more: Partial<InboxItem>) => ({
@@ -216,7 +216,7 @@ test('a note written during a run sits between its start and its result, and say
       {
         round: 1, trigger: 'manual', outcome: 'shipped', resolutionKind: 'deployed',
         startedAt: '2026-12-29T00:50:53.500Z', dispatchedAt: '2026-12-29T00:50:53.500Z', endedAt: '2026-12-29T01:00:57.000Z',
-        resultNote: '已包含追加说明',
+        resultNote: '已包含追加说明', decided: '按总分排名',
       },
       {
         round: 2, trigger: 'rework', outcome: 'running',
@@ -234,6 +234,14 @@ test('a note written during a run sits between its start and its result, and say
     '开始第 2 轮',
     '第二轮进行中补发（AI 未读）',
   ]);
+  // A later run does not carry the choice that an earlier one made.
+  expect(detail.story.filter(e => e.kind === 'round').map(e => [e.n, e.decided])).toEqual([[1, '按总分排名']]);
+});
+
+test('progress shows the last note in Chinese, not what the agent wrote to itself', () => {
+  const said = (...notes: string[]) => toLive({ workOrderId: 'wo', steps: [], changedFiles: [], milestones: notes.map(summary => ({ summary })) } as unknown as WorkOrderActivityTimeline).said;
+  expect(said('正在核对排名的算法', 'Waiting for the typecheck to finish.')).toBe('正在核对排名的算法');
+  expect(said('Waiting for the typecheck to finish.')).toBeUndefined();
 });
 
 test('toLeads preserves prior error work order reference for Error Desk incidents', () => {

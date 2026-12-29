@@ -44,11 +44,12 @@ import { registerTelegram, type ReadBoard, type Telegram } from './telegram';
 import { registerWebConsole } from './web-console';
 import type { ConsoleWidget } from './console-feedback';
 import { computeInboxOverviewStats } from './work-order-history';
+import type { DiscussWorkOrderResult } from './investigate';
 import { isUndoing, orderUndo } from './undo';
 import { readWorkOrderActivityTimeline } from './worker-timeline';
 import {
   WORK_ORDER_STATUSES, type DaemonLocalConfig, type DaemonLogger, type DaemonStoreApi,
-  type PendingWorkOrderDiscussion, type TriageDecision, type WorkerLiveProgress, type WorkOrderDiscussion, type WorkOrderRecord,
+  type PendingWorkOrderDiscussion, type TriageDecision, type WorkerLiveProgress, type WorkOrderRecord,
 } from './types';
 
 export type { WorkerLiveProgress } from './types';
@@ -163,7 +164,7 @@ export interface DaemonHttpServerDeps {
   readonly onAnalyzeBacklogRex?: (opts?: { appId?: string }) => Promise<OpenBacklogAnalysisResult>;
   readonly onDigestWorkOrder?: (id: string) => Promise<Omit<RunRequirementDigestResult, 'ok'>>;
   readonly onResearchWorkOrder?: (id: string, opts?: { readonly model?: string; readonly prompt?: string }) => Promise<Omit<RunRequirementResearchResult, 'ok'>>;
-  readonly onDiscussWorkOrder?: (id: string, opts: { readonly body: string; readonly files?: readonly string[]; readonly model?: string }) => Promise<{ readonly discussion: WorkOrderDiscussion; readonly workOrder: WorkOrderRecord }>;
+  readonly onDiscussWorkOrder?: (id: string, opts: { readonly body: string; readonly files?: readonly string[]; readonly model?: string; readonly mayStart?: boolean }) => Promise<DiscussWorkOrderResult>;
   readonly onAnalyzeRequirementsRex?: (opts?: { appId?: string; workOrderId?: string; forceNew?: boolean }) => Promise<AnalyzeRequirementsRexResult>;
   readonly onWorkOrderClosed?: (wo: WorkOrderRecord) => Promise<WorkOrderRecord | void>;
   readonly resolveRepoRoot?: (appId: string) => string | null;

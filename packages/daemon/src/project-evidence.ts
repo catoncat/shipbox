@@ -32,9 +32,9 @@ export async function gitGrep(repoRoot: string, args: readonly string[]): Promis
   }
 }
 
-export async function projectIndex(repoRoot: string) {
+export async function projectIndex(repoRoot: string, ref = 'HEAD') {
   if ((await git(repoRoot, 'rev-parse', '--show-prefix')).trim()) throw new Error('Expected a project root');
-  const sha = (await git(repoRoot, 'rev-parse', '--verify', 'HEAD^{commit}')).trim();
+  const sha = (await git(repoRoot, 'rev-parse', '--verify', `${ref}^{commit}`)).trim();
   const tree = await git(repoRoot, 'ls-tree', '-rlz', sha);
   const files = new Set<string>();
   const groups = new Set<string>();

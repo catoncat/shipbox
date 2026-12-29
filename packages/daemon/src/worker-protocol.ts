@@ -21,7 +21,7 @@ export const OWNER_QUESTION_CHECK = [
 /** People read what the agent writes, so each text follows its reader. `auto` has no fixed owner language. */
 export const languageRule = (language: OwnerLanguage) => [
   'LANGUAGE: Write what the reporter reads (userSummary, replies, questions and quick replies for the reporter, a personal app plan) in the language of the reporter\'s own latest message.',
-  `Write what the owner reads (titles, reasons, acceptance, decisions, summaries, reports) in ${language === 'zh' ? 'Chinese' : language === 'en' ? 'English' : 'that language too'}.`,
+  `Write what the owner reads (titles, reasons, acceptance, decisions, progress notes, summaries, reports) in ${language === 'zh' ? 'Chinese' : language === 'en' ? 'English' : 'that language too'}.`,
   `Without a message from a reporter, use ${language === 'zh' ? 'Chinese' : language === 'en' ? 'English' : 'the language of the project\'s own docs'} for both.`,
   'The language of these instructions does not matter. Keep JSON keys, enum values and quoted markers exactly as given.',
 ].join(' ');

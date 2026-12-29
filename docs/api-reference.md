@@ -156,7 +156,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `POST` | `/api/work-orders/:id/note-assets` | Save a file for a note or a question with `{ name, data }`, where `data` is base64 of up to 5 MiB. It stays on this computer. Pass the returned `assetId` to `notes` or `discuss` |
 | `GET` | `/api/work-orders/:id/note-assets/:hash/:name` | Read a file of a saved note or question |
 | `POST` | `/api/work-orders/:id/notes` | Save an operator note from `{ body, assetIds? }` and start or steer the worker when the order can run. Otherwise it stays `queued` and `message` says why |
-| `POST` | `/api/work-orders/:id/discuss` | Ask a read-only question against the committed snapshot (`{ body, assetIds?, model? }`). The AI can open the attached files and those of the last three questions. Never modifies files, status or the cloud thread |
+| `POST` | `/api/work-orders/:id/discuss` | Ask a read-only question about the latest main branch (`{ body, assetIds?, model?, mayStart? }`). The AI can open the attached files and those of the last three questions. It changes no files and does not write to the cloud thread. With `mayStart: true`, which the console sends for finished orders, a message that asks for a change or gets no answer becomes a note and starts the next round. The response is then that of `notes` |
 | `POST` | `/api/work-orders/:id/kind` | Change work order type |
 | `POST` | `/api/work-orders/:id/digest` | Edit the requirement digest |
 | `POST` | `/api/work-orders/:id/research` | Start requirement research |

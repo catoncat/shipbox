@@ -167,20 +167,22 @@ function createConsole() {
   const version = createMemo(() => current()?.stamp)
   const [detailState, setDetailState] = createSignal<Read<Detail>>({})
   let detailSeq = 0
-  const loadDetail = (id: string | undefined, stamp: string | undefined, force = false) => {
+  let newest: Promise<void> | undefined
+  /** 读完才算完。中途又读了一次，就等到新的那次读完。 */
+  const loadDetail = (id: string | undefined, stamp: string | undefined, force = false) => (newest = readDetail(id, stamp, force))
+  const readDetail = async (id: string | undefined, stamp: string | undefined, force: boolean): Promise<void> => {
     if (!id) { detailSeq += 1; setDetailState({}); return }
     const key = `${id}:${stamp ?? ''}`
     const cached = force ? undefined : detailCache.get(key)
     if (cached) { detailSeq += 1; setDetailState({ item: cached }); return }
     if (!force && untrack(detailState).item?.id !== id) setDetailState({})
     const seq = ++detailSeq
-    void read(api.detail(id)).then((res) => {
-      if (seq !== detailSeq) return
-      if (res.item) putCache(detailCache, key, res.item)
-      setDetailState(res)
-    })
+    const res = await read(api.detail(id))
+    if (seq !== detailSeq) return newest
+    if (res.item) putCache(detailCache, key, res.item)
+    setDetailState(res)
   }
-  createEffect(() => [currentId(), version()] as const, ([id, stamp]) => { loadDetail(id, stamp) })
+  createEffect(() => [currentId(), version()] as const, ([id, stamp]) => { void loadDetail(id, stamp) })
   // 想法开始做就到了工单页，改成想法就回到想法页，旧链接也一样。
   createEffect(() => { const o = current(), at = place(); return o && (at === 'orders' || at === 'ideas') && (o.idea ? 'ideas' : 'orders') }, (to) => {
     if (to && to !== untrack(place)) router.replace({ ...untrack(route), place: to, leads: false })
@@ -267,9 +269,10 @@ function createConsole() {
   const reload = () => {
     detailCache.clear()
     void refresh(board)
-    loadDetail(untrack(currentId), untrack(version), true)
+    const detail = loadDetail(untrack(currentId), untrack(version), true)
     if (untrack(place) === 'stats') loadStats(untrack(app))
     if (untrack(place) === 'flow') loadRules(untrack(app), true)
+    return detail
   }
   /** 执行一次写操作，点下去就说正在做，失败时说清原因。守护进程有话要说，就用它的话。 */
   async function attempt(work: () => Promise<unknown>, done?: Notice, doing = tr`处理中`) {
@@ -301,25 +304,28 @@ function createConsole() {
     setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }
-  /** 想法里说的话只让 AI 看代码、回答，不开工。 */
+  /** 想法里说的话只让 AI 看代码、回答，不开工。已完成的工单里，AI 先看这句话是提问还是要求，是要求就开工。 */
   async function ask(id: string, body: string, files: File[] = []) {
+    const order = untrack(() => board.orders.find((o) => o.id === id))
     setAskingMap((m) => ({ ...m, [id]: { question: body, files: files.map((f) => f.name), at: Date.now() } }))
     try {
-      await api.act(id, 'discuss', body, files)
-      if (untrack(currentId) !== id) say({ text: tr`AI 已回复`, follow: id })
+      const started = await api.act(id, 'discuss', body, files, { mayStart: order?.state === 'done' && !order.idea })
+      if (started) say({ text: started })
+      else if (untrack(currentId) !== id) say({ text: tr`AI 已回复`, follow: id })
       return true
     } catch (error) {
       say({ text: messageOf(error), fail: true })
       return false
     } finally {
+      // 先读到回答再收起等待中的那句话，对话才不会先变短再变长。
+      await reload()
       setAskingMap((m) => ({ ...m, [id]: undefined }))
-      reload()
     }
   }
   /** 点菜单里的一项。正在处理的要先停下，才能改成想法。 */
   const press = async (o: Order, name: Verb) => (name !== 'to_requirement' || o.can.includes(name) || await run(o.id, 'cancel')) && run(o.id, name)
-  /** 你接手以后窗口已经关了，再说话就是交还给 AI。 */
-  const tell = async (o: Order, body: string, files: File[]) => await run(o.id, 'note', body, files) && (!o.hand?.ended || !o.can.includes('handback') || run(o.id, 'handback'))
+  /** 没在处理的先问 AI。你接手以后窗口已经关了，再说话就是交还给 AI。 */
+  const tell = async (o: Order, body: string, files: File[]) => o.idea || o.state === 'done' ? ask(o.id, body, files) : await run(o.id, 'note', body, files) && (!o.hand?.ended || !o.can.includes('handback') || run(o.id, 'handback'))
   const answer = (o: Order, to: Answer) => 'resume' in to ? recover(to.resume) : 'node' in to ? Promise.resolve(inspect(to.node, to.apps)) : run(o.id, to.act, to.text)
   const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: tr`已开始恢复` })
   /** 合起来以后直接打开那一单。 */
@@ -481,7 +487,7 @@ function createConsole() {
         await refresh(board).catch(() => {})
         if (untrack(place) === 'setup' && !document.hidden) await refresh(preparing).catch(() => {})
         if (untrack(working)) loadLive(untrack(working))
-        if (untrack(() => detailState().item?.pendingDiscussion)) loadDetail(untrack(currentId), untrack(version), true)
+        if (untrack(() => detailState().item?.pendingDiscussion)) void loadDetail(untrack(currentId), untrack(version), true)
         if (turn % 20 === 0) void refresh(waiting)
       }
     }

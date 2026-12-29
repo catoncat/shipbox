@@ -61,6 +61,11 @@ export class WorkOrderDiscussionsRepo {
     ).get(answer, model ?? null, accountSlot ?? null, costCny ?? null, headSha ?? null, id)!);
   }
 
+  /** The message turned out to be work and goes on as a note. */
+  withdraw(id: number): void {
+    this.db.run('DELETE FROM work_order_discussions WHERE id = ?', [id]);
+  }
+
   list(workOrderId: string): WorkOrderDiscussion[] {
     return this.db.query<DiscussionRow, [string]>(
       'SELECT * FROM work_order_discussions WHERE work_order_id = ? ORDER BY id ASC',

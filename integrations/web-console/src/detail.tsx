@@ -92,7 +92,7 @@ function Body(props: { order: Order; detail?: Detail }) {
   )
 }
 
-/** 说给 AI 还是客户。想法里只跟 AI 聊，不开工。 */
+/** 说给 AI 还是客户。 */
 function Talk(props: { order: Order; asking: boolean; onSend: () => void }) {
   const c = useConsole()
   const o = () => props.order
@@ -102,9 +102,9 @@ function Talk(props: { order: Order; asking: boolean; onSend: () => void }) {
   const customer = () => both() && to() === 'customer'
   return (
     <Composer
-      of={o().id} busy={o().idea && props.asking}
-      hint={o().idea ? tr`补充内容或问 AI` : customer() ? tr`回复客户` : o().state === 'done' ? tr`输入修改要求` : tr`输入补充说明`}
-      send={(text, files) => { props.onSend(); return o().idea ? c.ask(o().id, text, files) : customer() ? c.run(o().id, 'reply', text, files) : c.tell(o(), text, files) }}
+      of={o().id} busy={o().state === 'done' && props.asking}
+      hint={o().idea ? tr`补充内容或问 AI` : customer() ? tr`回复客户` : o().state === 'done' ? tr`提问或输入修改要求` : tr`输入补充说明`}
+      send={(text, files) => { props.onSend(); return customer() ? c.run(o().id, 'reply', text, files) : c.tell(o(), text, files) }}
       tools={<Show when={both()}><Segments label={tr`发送对象`} value={to()} options={[['ai', tr`发送给 AI`], ['customer', tr`发送给客户`]]} onPick={setTo} /></Show>}
     />
   )

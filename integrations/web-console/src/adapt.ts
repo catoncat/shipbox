@@ -6,7 +6,7 @@ import {
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Order, Part, SayFrom, Shot, Source, Stage, Tone } from './types';
 import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, stageAt, states, triggers, uncheckedBy } from './words';
-import { authorName, fromDaemon, tr } from './lang';
+import { authorName, fromDaemon, lang, tr } from './lang';
 
 /** GET /api/work-orders/:id 里用到的部分。 */
 export interface OrderResponse {
@@ -77,7 +77,7 @@ function sourceOf(i: InboxItem): Source {
   return i.source === 'agent' || i.source === 'external' || i.source === 'audit' ? '线索' : '反馈';
 }
 
-type Standing = Pick<Order, 'state' | 'now'> & Partial<Pick<Order, 'label' | 'question' | 'gate' | 'stop' | 'trouble' | 'hand' | 'doing'>>;
+type Standing = Pick<Order, 'state' | 'now'> & Partial<Pick<Order, 'label' | 'question' | 'gate' | 'stop' | 'trouble' | 'hand'>>;
 /** 长问题最后一段才是要回答的，列表里只放那一段。 */
 const asked = (question: string) => stripMarkdown(text(focusOf(question)));
 
@@ -109,7 +109,7 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
       case 'undoing': return ai(tr`正在撤回`);
       case 'live': {
         const phase = live!.phase as Exclude<NonNullable<typeof live>['phase'], 'queued'>;
-        return ai(phase === 'shipping' && i.stage !== 'check' ? tr`正在上线` : phases[phase], { doing: phase in { running: 1, resolving_conflict: 1, shipping: 1 } ? text(live!.lastActivity) || undefined : undefined });
+        return ai(phase === 'shipping' && i.stage !== 'check' ? tr`正在上线` : phases[phase]);
       }
       case 'children': return ai(tr`子工单处理中`);
       case 'triaging': return ai(tr`正在分诊`);
@@ -289,7 +289,7 @@ function storyOf(r: OrderResponse): Entry[] {
     }),
     ...done.filter(x => x.endedAt || (x.outcome !== 'running' && x.outcome !== 'queued')).map((x): Entry => ({
       at: ms(x.endedAt) || ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
-      outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: told(x.resultNote) ? undefined : original(x.resultNote) || undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
+      outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: told(x.resultNote) ? undefined : original(x.resultNote) || undefined, decided: x.decided ?? undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
     })),
     // 问题和那一轮的结束几乎同时记下，排在结束的后面。
     ...(r.questions ?? []).filter(q => start(original(q.body)) !== waiting).map((q): Entry => {
@@ -331,7 +331,6 @@ export function toDetail(r: OrderResponse): Detail {
     story: storyOf(r),
     pendingDiscussion: r.pendingDiscussion ? { question: r.pendingDiscussion.question, files: noteFiles(r.pendingDiscussion), at: ms(r.pendingDiscussion.startedAt) || Date.now() } : undefined,
     blocked: r.actions.flatMap(a => a.blocked && a.blocked.code !== 'not_applicable' ? [{ name: a.action, why: refusalOf(a.blocked), busy: a.blocked.code === 'discussion_active' }] : []),
-    decided: r.rounds.findLast(x => x.decided)?.decided ?? undefined,
     children: r.splitChildren.map((c): Child => { const [state, label] = childState(c); return { id: c.id, seq: c.childSeq ?? 0, title: c.title, state, label, paths: [...c.scopePaths ?? []] }; }).sort((a, b) => a.seq - b.seq),
     parallel: wo.splitMode === 'parallel', plan: partsOf(wo),
     facts: [
@@ -346,11 +345,12 @@ export function toDetail(r: OrderResponse): Detail {
   };
 }
 
+/** 进展是一句短话。最后那份给 AI 自己看的长报告会被截断，不在这里显示。 */
+const readable = (note: string) => !note.endsWith('…') && (lang === 'en' || /\p{Script=Han}/u.test(note));
 const stepState = { pending: 'todo', in_progress: 'now', done: 'done', skipped: 'skip', failed: 'fail' } as const;
 export const toLive = (t: WorkOrderActivityTimeline): Live => ({
   id: t.workOrderId, steps: t.steps.map(s => ({ title: s.title, state: stepState[s.status] })),
-  helpers: t.subagents.map(s => ({ id: s.sessionId, active: s.active, steps: s.steps, sec: s.durationSec ?? 0, last: s.lastAction })),
-  files: t.changedFiles.map(line => { const [, mark = '', path = line] = /^(\S+)\s+(.*)$/.exec(line) ?? []; return { mark, path }; }), said: t.milestones.at(-1)?.summary,
+  files: t.changedFiles.map(line => { const [, mark = '', path = line] = /^(\S+)\s+(.*)$/.exec(line) ?? []; return { mark, path }; }), said: t.milestones.findLast(m => readable(m.summary))?.summary,
 });
 
 type Observation = Pick<CloudFeedbackDetailLite, 'id' | 'title' | 'appId' | 'createdAt'>;

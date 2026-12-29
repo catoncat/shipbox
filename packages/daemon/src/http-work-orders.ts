@@ -1,6 +1,6 @@
 import type { DaemonHttpServerDeps } from './http-api';
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
-import { MAX_OPERATOR_NOTE_LEN, noteFilePath, noteText, saveNoteFile } from './operator-notes';
+import { MAX_OPERATOR_NOTE_LEN, noteFilePath, noteText, saveNoteFile, type OperatorNote } from './operator-notes';
 import { BoundaryValidationError, FEEDBACK_STATUSES, type FeedbackStatus, mimeForAssetExt, normalizeAssetExt, reporterNote } from '@shipbox/core';
 import { statSync } from 'node:fs';
 import type { Context, Hono } from 'hono';
@@ -157,15 +157,10 @@ export function registerWorkOrderActions(
     });
   });
 
-  // Operator note: delivered live into a running ACP worker or live Rex block, or auto-dispatches rework on idle feedback orders.
-  app.post('/api/work-orders/:id/notes', async c => {
-    const { wo, body: payload } = await request(c, false);
-    const body = requiredBody(payload.body, 'invalid_note_body', MAX_OPERATOR_NOTE_LEN);
-    const dispatch = optBool(payload.dispatch, 'dispatch');
-    const files = noteFiles(wo.id, payload.assetIds);
-    const note = store.operatorNotes.add(wo.id, body, undefined, undefined, files);
+  /** A saved note goes live into a running ACP worker or Rex block, or starts the next round of an idle order. */
+  const deliverNote = async (wo: WorkOrderRecord, note: OperatorNote, dispatch = true) => {
     const queued = { ok: true, note, running: false, dispatched: false, delivery: 'queued', workOrder: wo };
-    if (actionContext().workerActive(wo.id)) return c.json({ ...queued, running: true });
+    if (actionContext().workerActive(wo.id)) return { ...queued, running: true };
     if (wo.sessionRef?.startsWith('block:') && deps.onForwardOperatorNoteToRex) {
       const forwarded = await deps.onForwardOperatorNoteToRex(wo.id, noteText(note)).catch(err => {
         deps.logger?.warn('Failed forwarding operator note to live Rex block', { workOrderId: wo.id, error: errMsg(err) });
@@ -174,29 +169,37 @@ export function registerWorkOrderActions(
       if (forwarded.delivered) {
         store.operatorNotes.markDelivered(note.id, 'live');
         const deliveredNote = store.operatorNotes.list(wo.id).find(n => n.id === note.id) ?? note;
-        return c.json({
+        return {
           ...queued, note: deliveredNote, running: true, delivery: 'rex',
           workOrder: forwarded.workOrder ?? store.getWorkOrder(wo.id) ?? wo,
-        });
+        };
       }
     }
-    if (wo.manualControl || dispatch === false) return c.json(queued);
+    if (wo.manualControl || !dispatch) return queued;
     // The note is already saved. An error here would invite a duplicate.
     const waiting = holdNote(wo);
-    if (waiting) return c.json({ ...queued, ...waiting });
+    if (waiting) return { ...queued, ...waiting };
     const { started, workOrder } = await deps.onRunAcpWorker(wo.id);
-    return c.json({ ok: true, note, running: !started, dispatched: started, delivery: started ? 'dispatched' : 'queued', workOrder });
+    return { ok: true, note, running: !started, dispatched: started, delivery: started ? 'dispatched' : 'queued', workOrder };
+  };
+
+  app.post('/api/work-orders/:id/notes', async c => {
+    const { wo, body: payload } = await request(c, false);
+    const body = requiredBody(payload.body, 'invalid_note_body', MAX_OPERATOR_NOTE_LEN);
+    const dispatch = optBool(payload.dispatch, 'dispatch');
+    const files = noteFiles(wo.id, payload.assetIds);
+    return c.json(await deliverNote(wo, store.operatorNotes.add(wo.id, body, undefined, undefined, files), dispatch));
   });
 
   app.post('/api/work-orders/:id/discuss', async c => {
     const { wo, body: payload } = await request(c, false);
     const body = requiredBody(payload.body, 'invalid_discuss_body', MAX_OPERATOR_NOTE_LEN);
-    const model = optString(payload.model, 'model');
+    const model = optString(payload.model, 'model'), mayStart = optBool(payload.mayStart, 'mayStart');
     const files = noteFiles(wo.id, payload.assetIds);
     assertAllowed(wo, 'discuss');
     if (!deps.onDiscussWorkOrder) throw new HttpApiError(503, 'discuss_unavailable', 'Read-only discussion is not configured');
-    const result = await deps.onDiscussWorkOrder(wo.id, { body, files, model });
-    return c.json({ ok: true, ...result });
+    const result = await deps.onDiscussWorkOrder(wo.id, { body, files, model, mayStart });
+    return c.json(result.note ? await deliverNote(result.workOrder, result.note) : { ok: true, ...result });
   });
 
   app.post('/api/work-orders/:id/cancel', async c => {

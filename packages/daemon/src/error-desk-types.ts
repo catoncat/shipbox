@@ -15,6 +15,7 @@ export interface StoredDeskIncident {
   readonly priority: number;
   readonly familyIds: readonly string[];
   readonly linkedWorkOrderId: string | null;
+  readonly priorWorkOrderId?: string | null;
 }
 
 export interface ErrorIncidentMember {
@@ -52,6 +53,8 @@ export interface ErrorIncident {
   readonly familyIds: readonly string[];
   readonly linkedWorkOrderId: string | null;
   readonly linkedWorkOrderTitle: string | null;
+  readonly priorWorkOrderId?: string | null;
+  readonly priorWorkOrderTitle?: string | null;
   readonly members: readonly ErrorIncidentMember[];
 }
 

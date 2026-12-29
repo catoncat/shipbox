@@ -4,6 +4,7 @@ import type { WorkOrderRecovery } from './client';
 import { closeWorkOrderAndSyncCloud } from './cloud-outbox';
 import { errMsg } from './env';
 import { listErrorFamilies, type ErrorFamily } from './error-families';
+import { extractErrorConclusion, formatErrorPrecedentsBlock, listErrorPrecedents } from './error-precedents';
 import { defaultExecCmd } from './exec';
 import { AgentResponseFailureError, sumCostCny, type ExecutionResolverFn } from './execution';
 import { cleanOneLine, fetchThreadImageBlocks } from './feedback-media';
@@ -270,10 +271,21 @@ export class IntakeCheck {
         return null;
       }
       const previous = errorOrders(store, familyId).filter(o => o.id !== order.id).slice(-3);
+      const priorSet = listErrorPrecedents(store, order.appId, {
+        excludeWorkOrderId: order.id,
+        excludeFamilyId: familyId,
+        query: [order.title, family.title, family.errorName, ...family.routes].filter(Boolean).join(' '),
+        maxPrecedents: 10,
+        maxMutes: 8,
+      });
+      const priorErrorCases = formatErrorPrecedentsBlock(priorSet, {
+        heading: '同类报错的既往处理记录（同项目其他报错，代码可能已变，请先对照再看码核实）：',
+      });
       return {
         ...shared, feedback: null, error: { family, detail: await inbox.errors!.getError(family.fingerprint) },
         otherErrors: this.uncheckedErrors(order.appId, items.filter(item => item.id !== familyId)),
-        earlier: previous.map(o => [o.status, o.triageSummary, o.workerSummary?.slice(0, 200)].filter(Boolean).join(' · ')),
+        earlier: previous.map(o => [o.status, extractErrorConclusion(o) || o.triageSummary].filter(Boolean).join(' · ')),
+        priorErrorCases: priorErrorCases || undefined,
       };
     }
     const feedback = threadId ? await inbox.getFeedback(threadId) : null;

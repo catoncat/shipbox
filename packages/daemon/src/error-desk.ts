@@ -10,6 +10,7 @@ import {
   ERROR_DESK_INSTRUCTIONS, hydrateAppIncidents, MAX_DESK_FAMILIES, parseErrorDeskOutput, shouldRunErrorDesk, sortIncidents,
 } from './error-desk-prompt';
 import type { ErrorDeskStatus, ErrorIncident, ErrorIncidentLane, MutedErrorItem } from './error-desk-types';
+import { listErrorPrecedents, type ErrorPrecedentSet } from './error-precedents';
 import {
   AgentResponseFailureError, defaultExecution, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution,
   type ExecutionResolverFn,
@@ -244,9 +245,10 @@ export class ErrorDesk {
         continue;
       }
       const openOrders = this.opts.store.listOpenWorkOrders(appId);
-      if (!shouldRunErrorDesk(snap, families, openOrders, nowMs, { cooldownMs })) continue;
+      const precedents = listErrorPrecedents(this.opts.store, appId, { nowMs });
+      if (!shouldRunErrorDesk(snap, families, openOrders, nowMs, { cooldownMs, precedents })) continue;
 
-      const done = this.organizeApp(appId, families, openOrders, snap).catch(error => {
+      const done = this.organizeApp(appId, families, openOrders, snap, precedents).catch(error => {
         this.opts.logger.warn('Error desk run failed', { appId, error: errMsg(error) });
       }).finally(() => {
         if (this.job?.appId === appId) this.job = null;
@@ -271,7 +273,8 @@ export class ErrorDesk {
       if (!families.length) continue;
       const openOrders = this.opts.store.listOpenWorkOrders(target);
       const snap = this.opts.store.errorDesk.getSnapshot(target);
-      await this.organizeApp(target, families, openOrders, snap);
+      const precedents = listErrorPrecedents(this.opts.store, target, { nowMs });
+      await this.organizeApp(target, families, openOrders, snap, precedents);
       organized.push(target);
     }
     return organized;
@@ -282,6 +285,7 @@ export class ErrorDesk {
     families: readonly ErrorFamily[],
     openOrders: readonly ReturnType<DaemonStoreApi['listOpenWorkOrders']>[number][],
     previous: ReturnType<DaemonStoreApi['errorDesk']['getSnapshot']>,
+    precedents: ErrorPrecedentSet,
   ): Promise<void> {
     const { store, homeDir, logger } = this.opts;
     const policy = this.opts.resolvePolicy(appId);
@@ -295,6 +299,7 @@ export class ErrorDesk {
       families: batch,
       openOrders,
       previousIncidents: previous?.incidents,
+      precedents,
     });
     const systemPrompt = `${ERROR_DESK_INSTRUCTIONS}\n${languageRule(policy.dispatch.language)}`;
     let replyModel = model;
@@ -318,8 +323,9 @@ export class ErrorDesk {
       costCny = res.costCny;
       const validFamilies = new Set(batch.map(f => f.id));
       const validOrders = new Set(openOrders.map(o => o.id));
-      const incidents = parseErrorDeskOutput(res.text, validFamilies, validOrders);
-      const signature = computeDeskTriggerSignature(families, openOrders);
+      const validPriorOrders = new Set(precedents.precedents.map(p => p.workOrderId));
+      const incidents = parseErrorDeskOutput(res.text, validFamilies, validOrders, validPriorOrders);
+      const signature = computeDeskTriggerSignature(families, openOrders, precedents);
       store.errorDesk.saveSnapshot({
         appId,
         triggerSignature: signature,
@@ -375,7 +381,13 @@ export class ErrorDesk {
     for (const [appId, families] of byApp.entries()) {
       const openOrders = store.listOpenWorkOrders(appId);
       const ordersById = new Map(openOrders.map(o => [o.id, o]));
-      const hydrated = hydrateAppIncidents(appId, families, snapshotByApp.get(appId) ?? null, ordersById);
+      const hydrated = hydrateAppIncidents(
+        appId,
+        families,
+        snapshotByApp.get(appId) ?? null,
+        ordersById,
+        id => store.getWorkOrder(id),
+      );
       allIncidents.push(...hydrated);
     }
 

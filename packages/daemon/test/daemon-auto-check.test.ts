@@ -452,6 +452,9 @@ test('errors with one cause share one order, and an unrelated error keeps its ow
   expect(await p.step(0)).toBe(old);
   expect(p.store.getWorkOrder(old)!.status).toBe('shipped');
   expect(await p.step()).toBe('wo_err_' + id('合计失败'));
+  const nextCheckPrompt = readFileSync(path.join(p.box, 'prompt' + (p.asked() - 1)), 'utf8');
+  expect(nextCheckPrompt).toContain('同类报错的既往处理记录');
+  expect(nextCheckPrompt).toContain(old);
   await p.step();
   await p.step();
   expect(p.store.listWorkOrders()).toHaveLength(3);

@@ -48,6 +48,9 @@ function LeadRow(props: { lead: Lead; quiet?: boolean }) {
           <Show when={l().cause}>{(cause) => <p class="lead-note">{cause()}</p>}</Show>
           <Show when={l().recommendation}>{(rec) => <p class="lead-rec">{rec()}</p>}</Show>
           <small>{leadFacts(l(), c.minute())}</small>
+          <Show when={isError() && l().priorWorkOrderId && l().lane !== 'linked'}>
+            <button type="button" class="lead-prior" title={l().priorWorkOrderTitle} onClick={() => c.open(l().priorWorkOrderId!)}>{tr`查看相关工单`}</button>
+          </Show>
           <Show when={isError() && hasDetail()}>
             <details class="lead-details">
               <summary>{tr`查看原文`}</summary>

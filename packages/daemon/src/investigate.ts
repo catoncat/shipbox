@@ -13,6 +13,8 @@ import {
 } from './feedback-media';
 import { HttpApiError } from './http-helpers';
 import type { InboxAdminClient } from './inbox-client';
+import { formatErrorPrecedentsBlock, listErrorPrecedents } from './error-precedents';
+import { isErrorOrder } from './intake-sources';
 import { noteText } from './operator-notes';
 import { projectIndex, type ProjectIndex } from './project-evidence';
 import { startReadOnlyRepoMcp, verifyFileCitations } from './repo-readonly-mcp';
@@ -258,6 +260,7 @@ function buildDiscussPrompt(
   index: ProjectIndex,
   feedback: FeedbackDetail | null,
   priorDiscussions: readonly WorkOrderDiscussion[],
+  priorErrorHandling?: string,
 ): string {
   const lines = [
     `工单：${wo.id} | 应用：${wo.appId} | 状态：${wo.status} | 标题：${wo.title}`,
@@ -265,6 +268,7 @@ function buildDiscussPrompt(
     wo.triageReason ? `已有分诊简报：\n${wo.triageReason.slice(0, 1200)}` : '',
     wo.triageSummary && wo.triageSummary !== wo.triageReason ? `已有摘要：\n${wo.triageSummary.slice(0, 1200)}` : '',
     wo.acceptance ? `验收条件：${wo.acceptance}` : '',
+    priorErrorHandling ?? '',
     formatDiscussionContext(priorDiscussions) ?? '',
   ].filter(Boolean);
   if (feedback) {
@@ -308,7 +312,17 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
     const media = opts.includeScreenshot !== false && threadId && feedback && inbox
       ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger, { maxImages: 4, maxSingleBytes: 3_145_728, maxTotalBytes: 6_291_456 }).catch(() => null)
       : null;
-    const promptText = buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior);
+    const priorErrorHandling = isErrorOrder(wo)
+      ? formatErrorPrecedentsBlock(
+        listErrorPrecedents(store, wo.appId, {
+          excludeWorkOrderId: wo.id,
+          query: `${wo.title} ${asked.question}`,
+          maxPrecedents: 10,
+          maxMutes: 8,
+        }),
+      )
+      : '';
+    const promptText = buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior, priorErrorHandling || undefined);
     const blocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
     const model = opts.model?.trim() || selectInvestigateModel(opts.dispatch, opts.triageModel);
 

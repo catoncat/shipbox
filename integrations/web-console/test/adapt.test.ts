@@ -235,3 +235,22 @@ test('a note written during a run sits between its start and its result, and say
     '第二轮进行中补发（AI 未读）',
   ]);
 });
+
+test('toLeads preserves prior error work order reference for Error Desk incidents', () => {
+  const leads = toLeads([], [], [{
+    id: 'inc_1', appId: 'lanli-hub', lane: 'noise', title: '旧版页面加载过期分片失败',
+    cause: '与此前排查确认的旧版缓存过期同类', recommendation: '自动收纳', priority: 85,
+    ongoing: false, aiOrganized: true, count: 1, count15m: 0, uniqueSessions15m: 0,
+    firstSeenAt: '2026-12-29T06:00:00Z', lastSeenAt: '2026-12-29T06:00:00Z', lastRelease: 'v1',
+    routes: ['/reports'], primaryFingerprint: 'fp_1', familyIds: ['fam_1'],
+    linkedWorkOrderId: null, linkedWorkOrderTitle: null,
+    priorWorkOrderId: 'wo_err_oldchunk11111111', priorWorkOrderTitle: '旧版页面按需加载分片失败',
+    members: [],
+  }]);
+  expect(leads[0]).toMatchObject({
+    id: 'fp_1',
+    lane: 'noise',
+    priorWorkOrderId: 'wo_err_oldchunk11111111',
+    priorWorkOrderTitle: '旧版页面按需加载分片失败',
+  });
+});

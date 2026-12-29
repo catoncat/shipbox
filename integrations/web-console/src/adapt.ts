@@ -384,6 +384,8 @@ export const toLeads = (
         familyIds: [...inc.familyIds],
         linkedWorkOrderId: inc.linkedWorkOrderId ?? undefined,
         linkedWorkOrderTitle: inc.linkedWorkOrderTitle ?? undefined,
+        priorWorkOrderId: inc.priorWorkOrderId ?? undefined,
+        priorWorkOrderTitle: inc.priorWorkOrderTitle ?? undefined,
         members: inc.members.map(m => {
           const pretty = formatErrorTitle(m.title);
           return {

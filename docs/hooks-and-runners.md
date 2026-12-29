@@ -29,9 +29,9 @@ Shipbox prepares dependencies before the agent starts. The first match applies:
 2. A `pnpm-lock.yaml` in the project root: `pnpm install --frozen-lockfile`.
 3. The project's own `scripts/ensure-worktree.ts`.
 4. A `bun.lock` or `package-lock.json` in the project root: `bun install --frozen-lockfile` or `npm ci`.
-5. Otherwise Git-ignored `node_modules` folders are linked from the main checkout.
+5. Otherwise Git-ignored `node_modules` folders (including sub-packages such as `server/node_modules`) are copy-on-write cloned from the main checkout when the filesystem supports block sharing, or linked on other filesystems.
 
-For pnpm and Bun, Shipbox first copies `node_modules` from the main checkout if the filesystem can share disk blocks, such as APFS, Btrfs or XFS with reflinks. The installer then only corrects differences. On other filesystems it installs from the package cache. Set `bootstrapCommand` for projects in other languages or with several lockfiles.
+For pnpm and Bun, Shipbox first copies `node_modules` from the main checkout if the filesystem can share disk blocks, such as APFS, Btrfs or XFS with reflinks. The installer then only corrects differences. On other filesystems it installs from the package cache. When a project uses `scripts/ensure-worktree.ts` without a root lockfile, Shipbox clones any Git-ignored `node_modules` folders before running the hook so parallel worktrees and isolated publish checkouts do not share mutable caches inside `node_modules`. Set `bootstrapCommand` for projects in other languages or with several lockfiles.
 
 The agent decides which checks its change needs. Set `dispatch.verifyCommand` to the command that must pass before every merge, and keep it short, because it runs for each order. If your machine cannot run many heavy checks at once, lower `maxConcurrentWorkers` or let the check command take a lock, so small orders keep running.
 

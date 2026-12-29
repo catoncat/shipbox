@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { defaultExecCmd } from '../src/exec';
@@ -104,5 +104,59 @@ describe('multi-project daemon generalization', () => {
     writeFileSync(path.join(wt, 'node_modules/added-by-agent'), '');
     expect(existsSync(path.join(repo, 'node_modules/added-by-agent'))).toBe(false);
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: wt, encoding: 'utf8' })).toBe('');
+  });
+
+  test('sub-package node_modules are CoW-cloned before ensure-worktree.ts even under trailing-slash ignore rules', async () => {
+    const repo = realpathSync(makeTmp('shipbox-wt-sub-repo-'));
+    const checkout = realpathSync(makeTmp('shipbox-wt-sub-iso-'));
+    const probeSrc = path.join(repo, '.cow-probe-src');
+    const probeDst = path.join(checkout, '.cow-probe-dst');
+    writeFileSync(probeSrc, 'probe');
+    let supportsCow = false;
+    try {
+      copyFileSync(probeSrc, probeDst, constants.COPYFILE_FICLONE_FORCE);
+      supportsCow = true;
+    } catch { /* Non-CoW filesystem falls back to hook/link. */ }
+    rmSync(probeSrc, { force: true });
+    rmSync(probeDst, { force: true });
+
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+    for (const dir of [repo, checkout]) {
+      mkdirSync(path.join(dir, 'server'), { recursive: true });
+      mkdirSync(path.join(dir, 'web'), { recursive: true });
+      mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+      writeFileSync(path.join(dir, '.gitignore'), 'node_modules/\n**/node_modules/\n/web/node_modules\ndata/\n');
+      writeFileSync(path.join(dir, 'server/index.ts'), 'export {};\n');
+      writeFileSync(path.join(dir, 'web/index.ts'), 'export {};\n');
+      writeFileSync(path.join(dir, 'scripts/ensure-worktree.ts'), [
+        "import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';",
+        "mkdirSync('data', { recursive: true });",
+        "writeFileSync('data/hook-ran.txt', 'ok');",
+        `if (!existsSync('server/node_modules')) symlinkSync(${JSON.stringify(path.join(repo, 'server/node_modules'))}, 'server/node_modules', 'dir');`,
+      ].join('\n'));
+      git(dir, 'init', '-b', 'main');
+      git(dir, 'add', '-A');
+      git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-m', 'init');
+    }
+    mkdirSync(path.join(repo, 'server/node_modules/pkg'), { recursive: true });
+    mkdirSync(path.join(repo, 'web/node_modules/vite'), { recursive: true });
+    mkdirSync(path.join(repo, 'ghost/node_modules/pkg'), { recursive: true });
+    writeFileSync(path.join(repo, 'server/node_modules/pkg/index.js'), 'module.exports = 1;\n');
+    writeFileSync(path.join(repo, 'web/node_modules/vite/index.js'), 'module.exports = 2;\n');
+
+    const err = await bootstrapWorktreeDependencies(repo, checkout, defaultExecCmd);
+
+    expect(err).toBeNull();
+    expect(existsSync(path.join(checkout, 'data/hook-ran.txt'))).toBe(true);
+    expect(existsSync(path.join(checkout, 'ghost'))).toBe(false);
+    if (supportsCow) {
+      expect(lstatSync(path.join(checkout, 'server/node_modules')).isDirectory()).toBe(true);
+      expect(lstatSync(path.join(checkout, 'server/node_modules')).isSymbolicLink()).toBe(false);
+      expect(lstatSync(path.join(checkout, 'web/node_modules')).isDirectory()).toBe(true);
+      expect(lstatSync(path.join(checkout, 'web/node_modules')).isSymbolicLink()).toBe(false);
+      writeFileSync(path.join(checkout, 'web/node_modules/vite-cache'), 'isolated');
+      expect(existsSync(path.join(repo, 'web/node_modules/vite-cache'))).toBe(false);
+      expect(execFileSync('git', ['status', '--porcelain'], { cwd: checkout, encoding: 'utf8' })).toBe('');
+    }
   });
 });

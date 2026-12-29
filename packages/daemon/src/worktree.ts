@@ -150,10 +150,32 @@ async function shareInstalled(from: string, to: string) {
     .catch(() => rmSync(to, { recursive: true, force: true }));
 }
 
+/** Clone ignored dependency folders with copy-on-write so each checkout keeps its own caches even under trailing-slash ignore rules. */
+async function cloneIgnoredDirectories(repoRoot: string, git: Git, dirs: readonly string[]) {
+  const root = realpathSync(repoRoot);
+  const tree = realpathSync(git.cwd);
+  for (const rel of new Set(dirs)) {
+    const src = path.resolve(root, rel);
+    const dst = path.resolve(tree, rel);
+    if (!src.startsWith(root + path.sep) || !dst.startsWith(tree + path.sep)) continue;
+    if (!lstatSync(src, { throwIfNoEntry: false })?.isDirectory() || lstatSync(dst, { throwIfNoEntry: false })) continue;
+    const parent = path.dirname(dst);
+    if (!existsSync(parent)) continue;
+    const actual = realpathSync(parent);
+    if (actual !== tree && !actual.startsWith(tree + path.sep)) continue;
+    // A real directory matches trailing-slash .gitignore rules such as `**/node_modules/` before `dst` exists.
+    if ((await git.run('check-ignore', '-q', '--', `${rel.replace(/\/+$/, '')}/`)).exitCode !== 0) continue;
+    const target = realpathSync(src);
+    if (!target.startsWith(root + path.sep)) continue;
+    await shareInstalled(target, dst);
+  }
+}
+
 /** Returns what went wrong, or null. The caller decides whether that matters, because a setup script can be optional. */
 export async function bootstrapWorktreeDependencies(
   repoRoot: string, cwd: string, exec: ExecCmdFn, logger?: DaemonLogger, opts?: BootstrapWorktreeOptions,
 ): Promise<string | null> {
+  const git = new Git(cwd, exec);
   const links = ['.env', '.env.local', ...trustedLinks(repoRoot)];
   const configured = opts?.bootstrapCommand?.trim();
   const run = (cmd: string, ...args: string[]) => exec(cmd, args, { cwd })
@@ -183,16 +205,18 @@ export async function bootstrapWorktreeDependencies(
       else if (existsSync(modules)) writeFileSync(incomplete, '');
     }
   } else {
+    const modules = globSync(['node_modules', '*/node_modules', '{apps,packages,services}/*/node_modules'], { cwd: repoRoot });
+    await cloneIgnoredDirectories(repoRoot, git, modules);
     if (hasHook) {
       const bun = /bun/i.test(path.basename(process.execPath)) ? process.execPath : Bun.which('bun') ?? 'bun';
       step = hook;
       result = await run(bun, hook);
     }
-    links.push(...globSync(['node_modules', '*/node_modules', '{apps,packages,services}/*/node_modules'], { cwd: repoRoot }));
+    links.push(...modules);
   }
   const failure = result?.exitCode ? describeInstallFailure(step, result) : null;
   if (failure) logger?.warn('Worktree bootstrap failed', { cwd, detail: failure });
-  await linkIgnoredPaths(repoRoot, new Git(cwd, exec), links);
+  await linkIgnoredPaths(repoRoot, git, links);
   return failure;
 }
 

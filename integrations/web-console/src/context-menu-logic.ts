@@ -56,18 +56,14 @@ export function clampMenuPosition(
 }
 
 const NATIVE_INPUT_SELECTOR = 'input, textarea, select, [contenteditable="true"], a[href], [popover]'
-const LONG_PRESS_IGNORE_SELECTOR = `${NATIVE_INPUT_SELECTOR}, button, label, [data-selectable-text]`
+const LONG_PRESS_IGNORE_SELECTOR = `${NATIVE_INPUT_SELECTOR}, button, label`
 
-/** 判断当前目标是否应保留原生交互（输入、链接、标题选字等），不触发快捷菜单。 */
+/** 判断当前目标是否应保留原生交互（输入框、链接、内联按钮等），不触发快捷菜单。 */
 export function shouldIgnoreContextTrigger(
   target: Element | null,
-  selectionText: string,
   mode: 'contextmenu' | 'longpress',
-  selectionContainsTarget = true,
 ): boolean {
   if (!target) return false
   if (mode === 'longpress') return Boolean(target.closest(LONG_PRESS_IGNORE_SELECTOR))
-  if (target.closest(NATIVE_INPUT_SELECTOR)) return true
-  if (selectionText.trim().length > 0 && selectionContainsTarget && target.closest('[data-selectable-text]')) return true
-  return false
+  return Boolean(target.closest(NATIVE_INPUT_SELECTOR))
 }

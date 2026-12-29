@@ -233,8 +233,8 @@ function Leads() {
             <span class="lead-main">
               <span class="src" title={tr(l().kind)}><Icon name={sourceIcon[l().kind]} size={15} /></span>
               <span>
-                <strong data-selectable-text>{l().title}</strong>
-                <Show when={l().rawTitle}>{(raw) => <code class="lead-raw" data-selectable-text>{raw()}</code>}</Show>
+                <strong>{l().title}</strong>
+                <Show when={l().rawTitle}>{(raw) => <code class="lead-raw">{raw()}</code>}</Show>
                 <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small>
               </span>
             </span>

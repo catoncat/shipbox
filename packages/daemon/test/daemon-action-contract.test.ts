@@ -49,7 +49,7 @@ test('every published action gets the answer the order advertised', async () => 
     onDigestWorkOrder: async id => ({ workOrder: order(id), digest: null, costCny: null }),
     onResearchWorkOrder: async id => ({ workOrder: order(id), researchPath: null, summary: '', costCny: null }),
     onDiscussWorkOrder: async (id, opts) => ({
-      discussion: store.discussions.add({ workOrderId: id, question: opts.body, answer: 'ok' }),
+      discussion: store.discussions.answer(store.discussions.ask({ workOrderId: id, question: opts.body }).id, { answer: 'ok' }),
       workOrder: order(id),
     }),
     replyCloudFeedback: async () => true, updateCloudFeedbackStatus: async () => true,

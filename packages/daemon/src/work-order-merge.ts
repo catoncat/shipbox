@@ -135,7 +135,7 @@ export function mergeWorkOrders(
         if (note.files?.length) copiedFiles.push(...note.files);
       }
       for (const { question, answer, files } of store.discussions.recent(src.id, 2)) {
-        itemParts.push(`  问过 AI：${question.trim().slice(0, 300)}\n  AI 回答：${answer.trim().slice(0, 700)}`);
+        itemParts.push([`  问过 AI：${question.trim().slice(0, 300)}`, answer && `  AI 回答：${answer.trim().slice(0, 700)}`].filter(Boolean).join('\n'));
         if (files?.length) copiedFiles.push(...files);
       }
       noteLines.push(itemParts.join('\n'));

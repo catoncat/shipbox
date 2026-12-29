@@ -32,7 +32,7 @@ const MAX_ANSWER_CHARS = 8_000;
 
 const activeDiscussions = new Map<string, PendingWorkOrderDiscussion>();
 export const isDiscussionActive = (workOrderId: string): boolean => activeDiscussions.has(workOrderId);
-/** The answer lives in this process only until it is complete, so a restart waits for it. */
+/** A restart waits for the answer. It lives in this process until it is complete. */
 export const hasActiveDiscussions = (): boolean => activeDiscussions.size > 0;
 export const getPendingDiscussion = (workOrderId: string): PendingWorkOrderDiscussion | null =>
   activeDiscussions.get(workOrderId) ?? null;
@@ -298,16 +298,17 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
   if (opts.workerActive?.(wo.id) || wo.activeRunId) {
     throw new HttpApiError(409, 'worker_active', '工单正在处理中，暂不能同时问 AI。');
   }
-  activeDiscussions.set(wo.id, { question: opts.question, files: opts.files, startedAt: new Date().toISOString() });
+  const asked = store.discussions.ask({ workOrderId: wo.id, question: opts.question, files: opts.files });
+  activeDiscussions.set(wo.id, { question: asked.question, files: asked.files, startedAt: asked.createdAt });
   try {
     const index = await projectIndex(opts.repoRoot);
     const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? null;
     const feedback = threadId && inbox ? await inbox.getFeedback(threadId).catch(() => null) : null;
-    const prior = store.discussions.recent(wo.id, 20);
+    const prior = store.discussions.recent(wo.id, 20).filter(d => d.id !== asked.id);
     const media = opts.includeScreenshot !== false && threadId && feedback && inbox
       ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger, { maxImages: 4, maxSingleBytes: 3_145_728, maxTotalBytes: 6_291_456 }).catch(() => null)
       : null;
-    const promptText = buildDiscussPrompt(wo, noteText({ body: opts.question, files: opts.files }), index, feedback, prior);
+    const promptText = buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior);
     const blocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
     const model = opts.model?.trim() || selectInvestigateModel(opts.dispatch, opts.triageModel);
 
@@ -320,7 +321,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
       runner: opts.dispatch.runner,
       runnerCommand: opts.dispatch.runnerCommand,
       blocks,
-      files: [...prior.flatMap(d => d.files ?? []), ...opts.files ?? []],
+      files: [...prior.flatMap(d => d.files ?? []), ...asked.files ?? []],
       homeDir: opts.homeDir,
       agyBin: opts.agyBin,
       resolveExecution: opts.resolveExecution,
@@ -335,10 +336,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<{
 
     return store.atomic(() => {
       const latest = store.getWorkOrder(wo.id) ?? wo;
-      const discussion = store.discussions.add({
-        workOrderId: latest.id,
-        question: opts.question,
-        files: opts.files,
+      const discussion = store.discussions.answer(asked.id, {
         answer,
         model: res.model || model || null,
         accountSlot: res.accountSlot,

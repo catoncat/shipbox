@@ -164,6 +164,31 @@ test('discussWorkOrder persists answers, charges triageCostCny, enforces concurr
   expect(selectInvestigateModel({ ...DEFAULT_DISPATCH_POLICY, investigateModel: 'custom-inv', economyWorkerModel: 'eco' }, 'triage')).toBe('custom-inv');
 });
 
+test('what the owner said stays in the order when the AI fails to answer, and asking again answers it', async () => {
+  using store = new TestStore();
+  const repo = makeRepo(), wo = store.seed('wo-lost', 'needs_human');
+  const saved = () => store.discussions.list(wo.id).map(d => [d.question, d.answer, d.files ?? []]);
+  let during: unknown;
+  const ask = (question: string, answer: string, files?: string[]) => discussWorkOrder({
+    workOrder: wo, question, files, repoRoot: repo, store, dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
+    investigateFn: async ({ model, index }) => {
+      during = saved();
+      return { ok: !!answer, text: answer, rawText: answer, model, accountSlot: null, costCny: 0, headSha: index!.sha, mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] }, error: 'quota' };
+    },
+  });
+
+  await expect(ask('全面开放排名', '', ['/tmp/七列.png'])).rejects.toMatchObject({ code: 'discuss_failed' });
+  expect(during).toEqual([['全面开放排名', '', ['/tmp/七列.png']]]);
+  expect(saved()).toEqual([['全面开放排名', '', ['/tmp/七列.png']]]);
+  // A worker that starts now still learns what the owner decided.
+  expect(formatDiscussionContext(store.discussions.recent(wo.id))).toContain('全面开放排名');
+
+  await ask('全面开放排名', '好的。');
+  expect(saved()).toEqual([['全面开放排名', '好的。', ['/tmp/七列.png']]]);
+  await ask('全面开放排名', '已经说过。');
+  expect(saved()).toHaveLength(2);
+});
+
 test('a question and its follow-up reach the AI with readable copies of the attached files', async () => {
   using store = new TestStore();
   const repo = makeRepo(), homeDir = harness.makeTempDir('ask files');

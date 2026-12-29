@@ -28,30 +28,37 @@ const toDiscussion = (r: DiscussionRow): WorkOrderDiscussion => ({
   createdAt: r.created_at,
 });
 
-export interface AddDiscussionInput {
+export interface AskInput {
   readonly workOrderId: string;
   readonly question: string;
   readonly files?: readonly string[];
-  readonly answer: string;
-  readonly model?: string | null;
-  readonly accountSlot?: number | null;
-  readonly costCny?: number | null;
-  readonly headSha?: string | null;
-  readonly createdAt?: string;
 }
+
+export type DiscussionAnswer = Pick<WorkOrderDiscussion, 'answer'> & Partial<Pick<WorkOrderDiscussion, 'model' | 'accountSlot' | 'costCny' | 'headSha'>>;
 
 export class WorkOrderDiscussionsRepo {
   constructor(private readonly db: Database) {}
 
-  add(input: AddDiscussionInput): WorkOrderDiscussion {
-    const createdAt = input.createdAt ?? new Date().toISOString();
-    const cost = input.costCny != null && Number.isFinite(input.costCny) ? input.costCny : null;
-    const slot = input.accountSlot != null && Number.isInteger(input.accountSlot) && input.accountSlot > 0 ? input.accountSlot : null;
-    const row = this.db.query<DiscussionRow, [string, string, string, string | null, number | null, number | null, string | null, string, string | null]>(
-      `INSERT INTO work_order_discussions (work_order_id, question, answer, model, account_slot, cost_cny, head_sha, created_at, files_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    ).get(input.workOrderId, input.question, input.answer, input.model ?? null, slot, cost, input.headSha ?? null, createdAt, input.files?.length ? JSON.stringify(input.files) : null)!;
+  /** Saved before the AI starts, so a crash or a failed answer never loses what the owner said. Asking the same thing again after a failure is the same question. */
+  ask({ workOrderId, question, files }: AskInput): WorkOrderDiscussion {
+    const last = this.recent(workOrderId, 1)[0];
+    const again = last && !last.answer && last.question === question ? last : undefined;
+    const now = new Date().toISOString();
+    const attached = files?.length ? JSON.stringify(files) : null;
+    const row = again
+      ? this.db.query<DiscussionRow, [string, string | null, number]>(
+        'UPDATE work_order_discussions SET created_at = ?, files_json = COALESCE(?, files_json) WHERE id = ? RETURNING *',
+      ).get(now, attached, again.id)!
+      : this.db.query<DiscussionRow, [string, string, string, string | null]>(
+        "INSERT INTO work_order_discussions (work_order_id, question, answer, created_at, files_json) VALUES (?, ?, '', ?, ?) RETURNING *",
+      ).get(workOrderId, question, now, attached)!;
     return toDiscussion(row);
+  }
+
+  answer(id: number, { answer, model, accountSlot, costCny, headSha }: DiscussionAnswer): WorkOrderDiscussion {
+    return toDiscussion(this.db.query<DiscussionRow, [string, string | null, number | null, number | null, string | null, number]>(
+      'UPDATE work_order_discussions SET answer = ?, model = ?, account_slot = ?, cost_cny = ?, head_sha = ? WHERE id = ? RETURNING *',
+    ).get(answer, model ?? null, accountSlot ?? null, costCny ?? null, headSha ?? null, id)!);
   }
 
   list(workOrderId: string): WorkOrderDiscussion[] {
@@ -74,7 +81,7 @@ export function formatDiscussionContext(discussions: readonly WorkOrderDiscussio
   let left = maxChars;
   const blocks = discussions.toReversed().map(d => {
     const q = noteText({ body: d.question.trim(), files: d.files });
-    const answer = d.answer.trim();
+    const answer = d.answer.trim() || '（没有得到回答）';
     const a = answer.length > left ? `${answer.slice(0, Math.max(0, left))}…` : answer;
     left -= q.length + a.length;
     return `问${d.headSha ? ` @ ${d.headSha.slice(0, 10)}` : ''}：${q}\n答：${a}`;

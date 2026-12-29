@@ -115,7 +115,7 @@ test('takes ideas along and only quotes finished orders', async () => {
   const open = store.seed('wo_open', 'needs_human', { appId: 'app-a', title: '翻页后筛选没了', primaryThreadId: 'fb_o', threadIds: ['fb_o'] });
   const idea = store.seed('wo_idea', 'collected', { appId: 'app-a', kind: 'requirement', title: '回访记录导出表格', primaryThreadId: 'fb_i', threadIds: ['fb_i'] });
   const done = store.seed('wo_done', 'shipped', { appId: 'app-a', title: '回访记录按日期查', resolutionKind: 'deployed', primaryThreadId: 'fb_d', threadIds: ['fb_d'] });
-  store.discussions.add({ workOrderId: idea.id, question: '能导出哪些列？', answer: '页面上的列都能导出。' });
+  store.discussions.answer(store.discussions.ask({ workOrderId: idea.id, question: '能导出哪些列？' }).id, { answer: '页面上的列都能导出。' });
   const before = store.getWorkOrder(done.id);
   const cloud: Array<{ threadId: string; kind?: string; status?: string }> = [];
   using api = controlApi(store, {

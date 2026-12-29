@@ -277,11 +277,13 @@ export interface WorkOrderDiscussion {
   readonly question: string;
   /** Paths on this computer, like the files of a note. */
   readonly files?: readonly string[];
+  /** Empty until the AI has answered, and when it could not answer. */
   readonly answer: string;
   readonly model: string | null;
   readonly accountSlot: number | null;
   readonly costCny: number | null;
   readonly headSha: string | null;
+  /** When the owner asked. */
   readonly createdAt: string;
 }
 

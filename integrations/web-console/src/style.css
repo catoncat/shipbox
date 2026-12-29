@@ -74,7 +74,8 @@ input[type='search']::-webkit-search-cancel-button { appearance: none; }
 .wide-only { display: contents; }
 .scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--press) transparent; }
 /* 侧栏浮在左边，页面占满剩下的宽度，工单详情从右边滑进来 */
-.app { --page: 54rem; position: relative; display: grid; grid-template: minmax(0, 1fr) / 212px minmax(0, 1fr); height: 100%; overflow: clip; }
+.app { --page: 62rem; position: relative; display: grid; grid-template: minmax(0, 1fr) / 212px minmax(0, 1fr); height: 100%; overflow: clip; }
+.titlebar-drag { display: none; }
 .tab-pane { display: contents; }
 .tab-pane[hidden] { display: none !important; }
 .sidebar { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 10px 10px; padding: 14px 8px 8px; border-radius: 18px; background: var(--side); }
@@ -503,7 +504,9 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .detail { width: var(--detail); }
 @media (width >= 44rem) {
   .app:has(> .detail[data-open]) { --page: calc(100vw - 212px - var(--detail) - 74px); }
-  .board:has(.page) > :is(header, footer) { max-width: calc(var(--page) + 64px); }
+  .app:has(> .detail[data-open]) .board:has(.page) > :is(header, footer) { max-width: calc(var(--page) + 64px); }
+  .app:not(:has(> .detail[data-open])) :is(.page, .report, .flow-page, .setup) { margin-inline: auto; }
+  .app:not(:has(> .detail[data-open])) .board > footer > .composer { max-width: var(--page); margin-inline: auto; }
 }
 
 /* 窄窗口：侧栏收成图标 */
@@ -518,7 +521,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     .brand { justify-content: center; padding: 0 0 16px; }
     .link small.hot { position: absolute; top: -2px; right: 0; min-width: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; }
     .app { --detail: min(46rem, 100vw - 24rem); }
-    .app:has(> .detail[data-open]) { --page: calc(100vw - 62px - var(--detail) - 58px); } .board:has(.page) > :is(header, footer) { max-width: calc(var(--page) + 48px); }
+    .app:has(> .detail[data-open]) { --page: calc(100vw - 62px - var(--detail) - 58px); }
+    .app:has(> .detail[data-open]) .board:has(.page) > :is(header, footer) { max-width: calc(var(--page) + 48px); }
     .pick-bar { left: calc(50% + 31px); }
   }
 }
@@ -677,9 +681,9 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 }
 
 @media (display-mode: window-controls-overlay) and (width >= 44rem) {
-  /* 全宽顶栏底色与 meta[name=theme-color]（var(--ground)）完全一致，消除左上角原生窗口控制区色差 */
-  .app::before {
-    content: '';
+  /* 全宽真实标题栏容器，底色与 meta[name=theme-color]（var(--ground)）完全一致，承担整条顶栏拖拽 */
+  .titlebar-drag {
+    display: block;
     position: fixed;
     z-index: 0;
     top: var(--wco-y);
@@ -699,7 +703,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     -webkit-app-region: drag;
     app-region: drag;
   }
-  .sidebar :is(button, a, input, select, textarea, [popover]) {
+  .sidebar :is(button, a, input, select, textarea, [popover], button *, a *, [popover] *) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
@@ -725,7 +729,10 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     height: 24px;
   }
 
-  /* 各页面顶栏直接融入统一标题栏带，空白区宽裕可拖，操作按钮避让右侧系统控制按钮且不再被详情抽屉裁切 */
+  /* 各页面顶栏直接融入统一全宽标题栏带（即使展开详情也位于其上方），空白区宽裕可拖，操作按钮贴右避让系统控制按钮 */
+  .app:has(> .detail[data-open]) .board:has(.page) > header {
+    max-width: none;
+  }
   .board > header {
     position: relative;
     z-index: 1;
@@ -733,11 +740,11 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     flex-wrap: nowrap;
     height: var(--wco-bar);
     min-height: var(--wco-bar);
-    padding: var(--wco-y) max(20px, calc(var(--wco-right) + 12px)) 0 24px;
+    padding: var(--wco-y) max(20px, calc(var(--wco-right) + 12px)) 0 32px;
     -webkit-app-region: drag;
     app-region: drag;
   }
-  .board > header :is(button, a, input, select, textarea, [popover]) {
+  .board > header :is(button, a, input, select, textarea, [popover], button *, a *, [popover] *) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
@@ -786,6 +793,9 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 }
 
 @media (display-mode: window-controls-overlay) and (44rem <= width < 74rem) {
+  :root:not([data-desktop]) .app:has(> .detail[data-open]) .board:has(.page) > header {
+    max-width: none;
+  }
   :root:not([data-desktop]) .sidebar .brand {
     left: max(24px, calc(var(--wco-x) + 10px));
     padding: 0;
@@ -796,8 +806,8 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 }
 
 @media (display-mode: window-controls-overlay) and (width < 44rem) {
-  .app::before {
-    content: '';
+  .titlebar-drag {
+    display: block;
     position: fixed;
     z-index: 6;
     top: var(--wco-y);
@@ -807,18 +817,22 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     -webkit-app-region: drag;
     app-region: drag;
   }
-  .board, .detail, .inspector, .subpage {
+  :root:not([data-desktop]) .board,
+  :root:not([data-desktop]) .detail,
+  :root:not([data-desktop]) .inspector,
+  :root:not([data-desktop]) .subpage {
     padding-top: max(env(safe-area-inset-top), var(--wco-top));
   }
-  .detail, .subpage {
+  :root:not([data-desktop]) .detail,
+  :root:not([data-desktop]) .subpage {
     top: 0;
   }
-  .board > header {
+  :root:not([data-desktop]) .board > header {
     padding: 10px 16px 8px 20px;
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
-  .offline {
+  :root:not([data-desktop]) .offline {
     top: auto;
   }
 }

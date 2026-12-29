@@ -49,6 +49,7 @@ function App() {
   })
   return (
     <div class={['app', { frozen: !!c.offline() }]} data-open={(c.opened() && c.currentId()) || c.nodeOpen() || c.leadsOpen() ? '' : undefined}>
+      <div class="titlebar-drag" aria-hidden="true" />
       <Sidebar />
       <Guard>
         <Show when={visited().orders}><div class="tab-pane" hidden={c.place() !== 'orders'}><OrdersPage /></div></Show>

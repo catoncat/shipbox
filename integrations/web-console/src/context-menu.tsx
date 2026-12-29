@@ -14,6 +14,7 @@ const CLICK_SUPPRESS_MS = 500
 
 let suppressClickUntil = 0
 let lastLongPressAt = 0
+let swallowOutsideClickUntil = 0
 
 /** 刚触发过长按菜单时忽略本次行点击，避免松手后误打开详情。 */
 export function shouldIgnoreRowClick(): boolean {
@@ -94,6 +95,7 @@ export function bindContextMenu(el: HTMLElement, getSpec: () => ContextMenuSpec 
 
   const onTouchStart = (e: TouchEvent) => {
     longPressTriggered = false
+    if (document.querySelector('[popover]:popover-open')) { clearTimers(); return }
     if (e.touches.length !== 1) { clearTimers(); return }
     const target = e.target instanceof Element ? e.target : null
     if (shouldIgnoreContextTrigger(target, 'longpress')) return
@@ -187,13 +189,39 @@ export function ContextMenuHost() {
         closeContextMenu()
       }
     }
+    const onPointerDownOutside = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      const open = [...document.querySelectorAll<HTMLElement>('[popover]:popover-open')]
+      if (!open.length) return
+      const target = e.target instanceof Node ? e.target : null
+      if (target && open.some((el) => el.contains(target))) return
+      e.preventDefault()
+      e.stopPropagation()
+      swallowOutsideClickUntil = Date.now() + 450
+      for (const el of open) el.hidePopover()
+      if (hostPanel && open.includes(hostPanel)) {
+        clearActiveTarget()
+        setMenuState(undefined)
+      }
+    }
+    const onClickOutside = (e: MouseEvent) => {
+      if (Date.now() >= swallowOutsideClickUntil) return
+      swallowOutsideClickUntil = 0
+      e.preventDefault()
+      e.stopPropagation()
+      e.stopImmediatePropagation()
+    }
     window.addEventListener('resize', onResize)
     window.addEventListener('scroll', onScroll, true)
     document.addEventListener('keydown', onKey, true)
+    document.addEventListener('pointerdown', onPointerDownOutside, true)
+    document.addEventListener('click', onClickOutside, true)
     return () => {
       window.removeEventListener('resize', onResize)
       window.removeEventListener('scroll', onScroll, true)
       document.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('pointerdown', onPointerDownOutside, true)
+      document.removeEventListener('click', onClickOutside, true)
     }
   })
 

@@ -33,6 +33,7 @@ export const en = {
   重新整理: 'Summarize again', 整理完成: 'Summary done', 方案调研: 'Research', 调研完成: 'Research done', 补充说明: 'Add a note', '已发送给 AI': 'Sent to AI', '问 AI': 'Ask AI', 'AI 已回复': 'AI replied', 回复: 'Reply', 已回复: 'Replied',
   人工接管: 'Take over', 已转为人工处理: 'You have taken over', 打开对话: 'Open a conversation', 对话已就绪: 'Conversation ready', 移至需求池: 'Move to backlog', 已移至需求池: 'Moved to backlog', 移至工单: 'Move to orders',
   已移至工单: 'Moved to orders', 取消搁置: 'Undo defer', 已取消搁置: 'No longer deferred', 标为已结单: 'Mark as closed', 已标为已结单: 'Marked as closed', 搁置: 'Defer', 中止: 'Stop', 已中止: 'Stopped', 按方案拆分: 'Split as proposed',
+  关闭工单: 'Close order', 关闭需求: 'Close requirement', 关闭线索: 'Dismiss finding', 关闭报错: 'Dismiss error',
   已拆分: 'Split', 撤销拆分: 'Undo split', 已撤销拆分: 'Split undone', 按推荐处理: 'Go with the recommendation', 子工单: 'Child order', 关联已有工单: 'Link to an existing order', 准备中: 'Preparing', 解决冲突: 'Resolving conflicts', 检查中: 'Checking',
   待确认: 'Needs a decision', 需要负责人决定: 'The owner decides', 待分诊: 'Waiting for triage', 未自动分诊: 'Automatic triage is off', 待核实: 'Waiting for verification', 未自动核实: 'Automatic verification is off', 待开始: 'Ready to start',
   未自动开发: 'Automatic development is off', 需手动上线: 'Ship by hand',

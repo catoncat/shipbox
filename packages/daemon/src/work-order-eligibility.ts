@@ -119,11 +119,12 @@ function notApplicable(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrde
     case 'run': return Boolean(wo.activeRunId) || ctx.workerActive(wo.id);
     case 'cancel': return wo.manualControl || !ctx.workerActive(wo.id);
     case 'close':
-    case 'drop': return repeats(wo, action);
+    case 'drop': return repeats(wo, action) || isTerminalWorkOrderStatus(wo.status);
     case 'defer': return repeats(wo, action) || isTerminalWorkOrderStatus(wo.status);
     case 'wake': return wo.status !== 'deferred';
     case 'split': return Boolean(wo.splitPlan?.appliedKey);
-    case 'to_requirement': return isRequirement(wo);
+    case 'to_requirement': return isRequirement(wo) || wo.status === 'shipped';
+    case 'takeover': return isTerminalWorkOrderStatus(wo.status);
     case 'ship': return !wo.worktreePath && !ctx.store.deliveries.list(wo.id).length
       && !(wo.status === 'shipped' && wo.resolutionKind === 'merged_only');
     case 'check':

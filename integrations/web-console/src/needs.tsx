@@ -6,7 +6,7 @@ import { Discuss, Files, Message, PendingDiscuss } from './story'
 import { AttachButton, AttachedList, createAttachments } from './attach'
 import { splitPromptContent } from './decision-card'
 import { Markdown } from './markdown'
-import { clock, menuForNeed, money, since, useConsole } from './state'
+import { clock, menuForNeed, money, needVerbFor, since, useConsole } from './state'
 import { accept, verbs } from './words'
 import { BoardHeader } from './shell'
 import type { Need, NeedDetail } from './types'
@@ -187,7 +187,7 @@ function Desk(props: { need: Need }) {
         <Menu label={tr`更多操作`} class="round" trigger={<Icon name="more" size={20} />}>
           <button type="button" class="item" data-close onClick={() => void copyLocator(props.need)}><Icon name="copy" size={17} /><span>{tr`复制给本地 Agent`}</span></button>
           <For each={menuForNeed(props.need)}>
-            {(name) => <button type="button" class={['item', { danger: name === 'drop' }]} data-close onClick={() => c.run(props.need.id, name)}><Icon name={verbs[name].icon} size={17} /><span>{verbs[name].name}</span></button>}
+            {(name) => <button type="button" class={['item', { danger: name === 'drop' }]} data-close onClick={() => c.run(props.need.id, name)}><Icon name={verbs[name].icon} size={17} /><span>{needVerbFor(name)}</span></button>}
           </For>
         </Menu>
         <Show when={props.need.state !== 'ask'}><button type="button" class="primary" disabled={!ready()} onClick={() => c.start(props.need)}>{verbs.develop.name}</button></Show>

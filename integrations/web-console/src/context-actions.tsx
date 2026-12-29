@@ -1,6 +1,6 @@
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import type { ContextAction, ContextMenuSpec } from './context-menu'
-import { menuFor, menuForNeed, verbFor, type ConsoleStore } from './state'
+import { menuFor, menuForNeed, needVerbFor, verbFor, type ConsoleStore } from './state'
 import { accept, askToSplit, verbs } from './words'
 import type { Fault, Lead, Need, Order } from './types'
 import { agentLocator, copyText } from './ui'
@@ -161,7 +161,7 @@ export function needContextMenu(c: ConsoleStore, need: Need): ContextMenuSpec {
   normal.forEach((name, idx) => {
     items.push({
       id: `act:${name}`,
-      label: verbs[name].name,
+      label: needVerbFor(name),
       icon: verbs[name].icon,
       disabled: busy,
       apart: idx === 0 && items.length > 0 && need.state === 'raw',
@@ -188,7 +188,7 @@ export function needContextMenu(c: ConsoleStore, need: Need): ContextMenuSpec {
   danger.forEach((name, idx) => {
     items.push({
       id: `act:${name}`,
-      label: verbs[name].name,
+      label: needVerbFor(name),
       icon: verbs[name].icon,
       danger: true,
       disabled: busy,
@@ -275,7 +275,7 @@ export function leadContextMenu(c: ConsoleStore, lead: Lead): ContextMenuSpec {
   }
   items.push({
     id: 'drop',
-    label: tr`关闭`,
+    label: lead.kind === '报错' ? tr`关闭报错` : tr`关闭线索`,
     icon: 'ban',
     danger: true,
     apart: true,

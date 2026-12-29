@@ -21,7 +21,21 @@ function hasUnsentDraft(): boolean {
   return false
 }
 
-const isSafeToReload = () => autoReloadGuard() && !hasUnsentDraft()
+export function hasOpenOverlay(doc: Pick<Document, 'querySelector'> = document): boolean {
+  return Boolean(doc.querySelector('[popover]:popover-open, dialog[open], [data-shipbox-root][data-sheet-open]'))
+}
+
+export function closeOpenOverlays(doc: Pick<Document, 'querySelectorAll'> = document): void {
+  for (const el of doc.querySelectorAll<HTMLElement>('[popover]:popover-open')) {
+    try { el.hidePopover?.() } catch { /* ignore */ }
+  }
+  for (const el of doc.querySelectorAll<HTMLDialogElement>('dialog[open]')) {
+    try { el.close?.() } catch { /* ignore */ }
+  }
+}
+
+export const isSafeToReload = (doc: Pick<Document, 'hidden' | 'querySelector'> = document) =>
+  !doc.hidden && autoReloadGuard() && !hasUnsentDraft() && !hasOpenOverlay(doc)
 
 function tryAutoReload(latest: string): boolean {
   if (!latest || !isSafeToReload()) return false
@@ -53,6 +67,7 @@ export async function checkUpdate() {
 
 export function applyUpdate() {
   setUpdate('busy')
+  closeOpenOverlays()
   location.reload()
 }
 
@@ -64,13 +79,24 @@ export function tintBar() {
 
 export function startPwa() {
   void navigator.serviceWorker?.register('sw.js').catch(() => {})
-  // 装在主屏幕上的应用切回来不会重新载入，要自己问。
-  document.addEventListener('visibilitychange', () => void checkUpdate())
+  // 装在主屏幕上的应用切回来不会重新载入，要自己问；同时校正顶栏配色与根滚动。
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      tintBar()
+      window.scrollTo?.(0, 0)
+      void checkUpdate()
+    }
+  })
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) closeOpenOverlays()
+    tintBar()
+    window.scrollTo?.(0, 0)
+  })
   window.addEventListener('focus', () => void checkUpdate())
   setInterval(() => void checkUpdate(), 15_000)
-  // 若因正在输入而暂缓自动刷新，空闲后立刻换上新版本。
+  // 若因正在输入或弹层打开而暂缓自动刷新，空闲且页面可见后立刻换上新版本。
   setInterval(() => {
-    if (update() === 'ready' && pendingBuild) tryAutoReload(pendingBuild)
+    if (!document.hidden && update() === 'ready' && pendingBuild) tryAutoReload(pendingBuild)
   }, 3_000)
 }
 // 手机、电脑和无边框窗口的底色或标题栏可能变化，都要同步更新。

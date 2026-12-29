@@ -61,5 +61,11 @@ export function setDesktopView(on: boolean): void {
   setDesktopViewSignal(on)
 }
 
-// 刷新页面时在首次渲染前套用已保存的桌面视图，避免先闪出手机排版。
-if (hasDom && desktopView()) applyDesktopView(true)
+// 刷新页面时在首次渲染前套用已保存的桌面视图，避免先闪出手机排版；同时禁止浏览器恢复根滚动偏移。
+if (hasDom) {
+  try {
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
+  } catch { /* ignore */ }
+  if (desktopView()) applyDesktopView(true)
+  else window.scrollTo?.(0, 0)
+}

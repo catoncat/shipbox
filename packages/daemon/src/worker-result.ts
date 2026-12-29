@@ -134,7 +134,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
       const workOrder = await parkForOwner({
         store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
         workerSummary: rawSummary + (ownerOnly ? '\n\n[等待负责人决定，未发送给提交人]' : '\n\n[业务追问未能送达用户，等待负责人决定]'),
-      }, requirementFrom({ question, defer: null })!);
+      }, requirementFrom({ question, defer: null })!, homeDir);
       return workerResult(workOrder, 'completed', costCny);
     }
     return park('needs_info', rawSummary + '\n\n[Worker 提出业务追问，已暂停发布并发送给用户：' + question.body + ']', {
@@ -149,7 +149,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     const workOrder = await parkForOwner({
       store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
       workerSummary: rawSummary + '\n\n[需要负责人决定 · 分支上的提交已保留]',
-    }, defer);
+    }, defer, homeDir);
     return workerResult(workOrder, 'completed', costCny);
   }
   const requiresEmpty = protocol.kind === 'valid' && (defer || noCode);
@@ -187,7 +187,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   if (defer && empty) {
     const workOrder = await parkForOwner({
       ...close, workerSummary: rawSummary + '\n\n[需要负责人决定 · 0 提交]',
-    }, defer);
+    }, defer, homeDir);
     return workerResult(workOrder, 'completed', costCny);
   }
 

@@ -13,7 +13,7 @@ import type { DaemonLogger, WorkOrderRecord } from './types';
 import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
 import { createSidecarSpec, getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
 import { prepareWorkerPromptContext } from './worker-prompt';
-import { parseWorkerProtocol } from './worker-protocol';
+import { OWNER_QUESTION_CHECK, parseWorkerProtocol, stopsForOwner } from './worker-protocol';
 import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
 import {
   workerResult, WorkOrderCancelledError, WorkOrderHandedOffError, type AcpWorkerRunResult,
@@ -209,7 +209,8 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     // A failed launch must leave the original notes available for the next worker.
     for (const noteId of noteIds) store.operatorNotes.markDelivered(noteId, 'next_round');
     const pending = store.operatorNotes.pending(id);
-    if (pending.length && session.sid && session.canResume && (runner === 'agy-acp' || runner === 'claude' || runner === 'pi')) {
+    const canContinue = Boolean(session.sid && session.canResume && (runner === 'agy-acp' || runner === 'claude' || runner === 'pi'));
+    if (pending.length && canContinue) {
       progress.update({ lastActivity: '正在核对新增的反馈或要求' });
       const followup = await session.prompt({
         ...timeouts, blocks: [{ type: 'text', text: formatLiveNotes(pending) }], phase: 'repair',
@@ -218,24 +219,22 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       for (const note of pending) store.operatorNotes.markDelivered(note.id, 'live');
       modelText = followup.text;
     }
-    const protocolCheck = parseWorkerProtocol(modelText);
-    if (protocolCheck.kind === 'invalid' && session.sid && session.canResume && (runner === 'agy-acp' || runner === 'claude' || runner === 'pi')) {
-      progress.update({ lastActivity: '正在修正结果格式' });
+    /** The first result stands when the same session gives no valid one. */
+    const reconsider = async (activity: string, text: string) => {
+      progress.update({ lastActivity: activity });
       try {
-        const repaired = await session.prompt({
-          ...timeouts,
-          blocks: [{
-            type: 'text',
-            text: `Your final \`\`\`shipbox-worker JSON block failed validation (${protocolCheck.reason}). Do not redo your work; reply with only a valid \`\`\`shipbox-worker JSON block that fixes this error.`,
-          }],
-          phase: 'repair',
-        });
+        const { text: revised } = await session!.prompt({ ...timeouts, blocks: [{ type: 'text', text }], phase: 'repair' });
         check();
-        if (parseWorkerProtocol(repaired.text).kind === 'valid') modelText = repaired.text;
+        if (parseWorkerProtocol(revised).kind === 'valid') modelText = revised;
       } catch (err) {
-        logger.warn('In-session worker protocol repair failed', { workOrderId: id, error: String(err) });
+        logger.warn('The worker did not revise its result', { workOrderId: id, activity, error: String(err) });
       }
+    };
+    const protocolCheck = parseWorkerProtocol(modelText);
+    if (protocolCheck.kind === 'invalid' && canContinue) {
+      await reconsider('正在修正结果格式', `Your final \`\`\`shipbox-worker JSON block failed validation (${protocolCheck.reason}). Do not redo your work; reply with only a valid \`\`\`shipbox-worker JSON block that fixes this error.`);
     }
+    if (stopsForOwner(modelText) && canContinue) await reconsider('正在核对是否需要负责人决定', OWNER_QUESTION_CHECK);
     if (runner === 'amp-orb') await pullAmpOrbBranch(worktreePath, branchName, guardedExec, logger);
     releaseSlot?.();
     releaseSlot = undefined;

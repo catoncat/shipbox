@@ -218,7 +218,7 @@ export async function runDeliveryPipeline(
     return complete(await parkForOwner({
       store, workOrder: persist(), worktreePath, inbox, flushNow: Boolean(inbox), logger,
       workerSummary: [rawSummary, ...repairs, '[需要负责人决定 · 分支上的提交已保留]'].join('\n\n'),
-    }, update.need));
+    }, update.need, homeDir));
   };
   owner();
   if (!input.allowAutoShip || !input.canAutoShipNow) return park('自动交付已暂停');

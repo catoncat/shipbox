@@ -171,7 +171,7 @@ export type CloseWorkOrderAndSyncCloudOptions = CloudSyncOptions & (
   readonly updateStatusSecondaryOnly?: boolean;
   readonly beforeClose?: () => void;
 } & Partial<Pick<TransitionWorkOrderInput,
-  'nextStep' | 'triageRoute' | 'worktreePath' | 'sessionRef' | 'acpSessionId' | 'accountSlot' | 'workerModel'
+  'nextStep' | 'pendingQuestion' | 'triageRoute' | 'worktreePath' | 'sessionRef' | 'acpSessionId' | 'accountSlot' | 'workerModel'
   | 'runCostCny' | 'triageSummary' | 'workerSummary' | 'deliveryGit' | 'workerError' | 'updatedAt'>>;
 
 // Persist the terminal fact and every linked thread's outbox entry together. Network I/O follows commit.
@@ -190,7 +190,7 @@ function recordClosure(opts: CloseWorkOrderAndSyncCloudOptions, answeredRun?: Wo
     opts.beforeClose?.();
     const workOrder = transitionWorkOrder(store, {
       id: workOrderId, appId: current.appId, title: current.title, track: current.track,
-      status: opts.status, nextStep: opts.nextStep, triageRoute: opts.triageRoute, updatedAt: opts.updatedAt,
+      status: opts.status, nextStep: opts.nextStep, pendingQuestion: opts.pendingQuestion, triageRoute: opts.triageRoute, updatedAt: opts.updatedAt,
       resolutionKind: opts.resolutionKind,
       worktreePath: opts.worktreePath, sessionRef: opts.sessionRef, acpSessionId: opts.acpSessionId,
       accountSlot: opts.accountSlot, workerModel: opts.workerModel, runCostCny: opts.runCostCny,

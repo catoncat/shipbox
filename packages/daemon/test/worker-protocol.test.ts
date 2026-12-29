@@ -33,6 +33,7 @@ describe('worker protocol', () => {
     { action: 'no_code', userSummary: '<说明>' },
     { action: 'needs_info', needsInfo: { body: '想在哪个页面查看？', quickReplies: '排档' } },
     { action: 'defer', userSummary: '已记录这个想法。', deferReason: ' ' },
+    { action: 'deliver', userSummary: '已改好。', quickReplies: ['开放本店'] },
   ])('rejects invalid action fields %j', fields => {
     expect(parse({ version: 1, ...fields })).toMatchObject({ kind: 'invalid' });
   });

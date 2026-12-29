@@ -125,11 +125,13 @@ export function registerWorkOrderActions(
     return c.json({ ok: true, started, workOrder });
   });
 
-  const noteFiles = (workOrderId: string, assetIds: unknown) => (optStringList(assetIds, 'assetIds') ?? []).map(id => {
+  const storedFile = (workOrderId: string, id: string) => {
     const file = noteFilePath(homeDir, workOrderId, id);
-    if (!/^[0-9a-f]{12}\/[^/]+$/.test(id) || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
-      throw new HttpApiError(400, 'asset_not_found', 'Upload the file to this work order first');
-    }
+    return /^[0-9a-f]{12}\/[^/]+$/.test(id) && statSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
+  };
+  const noteFiles = (workOrderId: string, assetIds: unknown) => (optStringList(assetIds, 'assetIds') ?? []).map(id => {
+    const file = storedFile(workOrderId, id);
+    if (!file) throw new HttpApiError(400, 'asset_not_found', 'Upload the file to this work order first');
     return file;
   });
 
@@ -145,7 +147,9 @@ export function registerWorkOrderActions(
 
   app.get('/api/work-orders/:id/note-assets/:hash/:name', async c => {
     const { id, hash, name } = c.req.param();
-    const file = [...store.operatorNotes.list(id), ...store.discussions.list(id)].flatMap(note => note.files ?? []).find(file => file.endsWith(`/${hash}/${name}`));
+    // A merged order also lists files that its sources keep.
+    const file = storedFile(requireWorkOrder(id).id, `${hash}/${name}`)
+      ?? [...store.operatorNotes.list(id), ...store.discussions.list(id)].flatMap(note => note.files ?? []).find(file => file.endsWith(`/${hash}/${name}`));
     const ext = file && normalizeAssetExt(file.split('.').at(-1)!);
     if (!ext || !await Bun.file(file).exists()) throw new HttpApiError(404, 'not_found', 'Note file not found');
     return new Response(Bun.file(file), {

@@ -11,7 +11,7 @@ export function readWorkerDirectives(modelText: string) {
     question: result?.action === 'needs_info' ? result.needsInfo : null,
     noCode: result?.action === 'no_code' ? result.userSummary : null,
     defer: result?.action === 'defer'
-      ? { brief: result.deferReason, userSummary: result.userSummary, ...(result.topic ? { topic: result.topic } : {}) }
+      ? { brief: result.deferReason, userSummary: result.userSummary, quickReplies: result.quickReplies, ...(result.topic ? { topic: result.topic } : {}) }
       : null,
   };
 }

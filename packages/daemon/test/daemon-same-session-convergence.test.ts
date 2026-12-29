@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { defaultExecCmd } from '../src/exec';
 import { QuotaExhaustedError } from '../src/execution';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { createTestHarness } from './helpers';
 import { mockAcp } from './mock-acp';
-import { git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
+import { controlApi, git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
 
 const { makeTempDir, cleanupAll } = createTestHarness();
 afterEach(cleanupAll);
@@ -72,6 +72,45 @@ test.each(['local', 'isolated', 'unresolved'])('one session owns conflict and re
   expect(git(isolated ? origin : repoRoot, 'show', 'main:index.ts')).toBe('resolved');
   if (isolated) expect(readFileSync(path.join(repoRoot, 'wip'), 'utf8')).toBe('human draft');
   else expect(git(repoRoot, 'show', 'main:release-note.ok')).toBe('ok');
+});
+
+test('a worker reconsiders a question before the owner sees it, and the owner gets its pictures and answers', async () => {
+  using store = new TestStore();
+  const homeDir = makeTempDir('owner-question-');
+  const repoRoot = path.join(homeDir, 'repo');
+  initGitRepo(repoRoot);
+  const picture = path.join(homeDir, 'one.png');
+  writeFileSync(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+  const ask = (body: string, quickReplies: string[]) => ['```shipbox-worker', JSON.stringify({
+    version: 1, action: 'needs_info', needsInfo: { audience: 'owner', body, quickReplies },
+  }), '```'].join('\n');
+  const fake = mockAcp(({ cwd, turn }) => {
+    if (turn === 1) return { text: ask('主干有个旧文档挡住上线，要一并删掉吗？', []) };
+    if (turn === 2) {
+      commit(cwd, 'index.ts', 'done');
+      return { text: deliver('已改好。') };
+    }
+    return { text: ask(`先看方案，代码没动。\n![方案一](${picture})`, ['用方案一', '用方案二']) };
+  });
+  const mgr = new AcpWorkerManager({
+    homeDir, logger: silentLogger, execCmd: defaultExecCmd, spawnImpl: fake.spawnImpl, executionResolver, highRiskReview: false, shipCommand: 'true',
+  });
+  const run = async (id: string) => (await mgr.runWorkOrder(
+    store.seed(id, 'queued', { triageRoute: 'auto_acp' }), { repoRoot, store, logger: silentLogger, allowAutoShip: true },
+  )).workOrder;
+
+  expect(await run('wo_blocked')).toMatchObject({ status: 'shipped' });
+  expect(store.listWorkOrderEvents('wo_blocked').some(e => e.kind === 'owner_asked')).toBeFalse();
+
+  const design = await run('wo_design');
+  expect(design).toMatchObject({ status: 'needs_human', nextStep: { kind: 'owner' }, pendingQuestion: { quickReplies: ['用方案一', '用方案二'] } });
+  expect(fake.prompts).toHaveLength(4);
+  rmSync(picture);
+  const url = /!\[方案一\]\((\/api\/work-orders\/wo_design\/note-assets\/[^)]+)\)/.exec(design.nextStep!.issue)?.[1];
+  using api = controlApi(store, { homeDir });
+  const shown = await fetch(api.url + url);
+  expect([shown.status, shown.headers.get('content-type')]).toEqual([200, 'image/png']);
+  expect((await fetch(`${api.url}/api/work-orders/wo_design/note-assets/..%2F..%2F..%2Frepo/index.ts`)).status).toBe(404);
 });
 
 test('raising the worker cap wakes queued jobs but never allows concurrent deployments', async () => {

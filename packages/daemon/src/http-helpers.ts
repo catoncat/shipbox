@@ -8,6 +8,7 @@ import {
   type WorkOrderDelivery, type WorkOrderMetrics, type WorkOrderRecord, type WorkOrderRun, type WorkOrderStatus,
 } from './types';
 import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServerDeps, WorkerLiveProgress } from './http-api';
+import { noteFileUrl } from './operator-notes';
 import { buildWorkOrderHistory } from './work-order-history';
 import { extractConciseResolution } from './work-order-overview';
 import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
@@ -369,7 +370,7 @@ export const buildNoteShots = (baseUrl: string, workOrderId: string, label: stri
   .filter(file => IMAGE_SHOT_EXTS.has(file.split('.').at(-1)!.toLowerCase()))
   .map((file, i) => ({
     label: `${label} #${i + 1}`, note: null, route: null,
-    url: `${baseUrl}/api/work-orders/${encodeURIComponent(workOrderId)}/note-assets/${file.split('/').slice(-2).map(encodeURIComponent).join('/')}`,
+    url: baseUrl + noteFileUrl(workOrderId, file),
   }));
 
 export function buildProofShots(baseUrl: string, wo: WorkOrderRecord) {

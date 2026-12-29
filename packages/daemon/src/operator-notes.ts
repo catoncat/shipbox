@@ -6,7 +6,7 @@
  */
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { BoundaryValidationError, normalizeAssetExt, sanitizeOriginalFilename, verifyAssetBytes } from '@shipbox/core';
 
@@ -116,6 +116,18 @@ export function saveNoteFile(homeDir: string, workOrderId: string, name: string,
   writeFileSync(file, bytes, { mode: 0o600 });
   return id;
 }
+
+/** An agent leaves its pictures in a worktree that goes away. The order keeps a copy, and the text links to it. */
+export const keepPictures = (homeDir: string, workOrderId: string, text: string): string =>
+  text.replace(/!\[([^\]\n]*)\]\(<?(?:file:\/\/)?(\/[^()<>\n]+\.(?:png|jpe?g|webp))>?\)/gi, (link, alt: string, file: string) => {
+    try {
+      const id = saveNoteFile(homeDir, workOrderId, path.basename(file), readFileSync(file));
+      return `![${alt}](${noteFileUrl(workOrderId, id)})`;
+    } catch { return link; }
+  });
+
+export const noteFileUrl = (workOrderId: string, id: string) =>
+  `/api/work-orders/${encodeURIComponent(workOrderId)}/note-assets/${id.split('/').slice(-2).map(encodeURIComponent).join('/')}`;
 
 export const noteFilePath = (homeDir: string, workOrderId: string, id: string) =>
   path.join(homeDir, '.local', 'state', 'shipbox', 'note-files', workOrderId, id);

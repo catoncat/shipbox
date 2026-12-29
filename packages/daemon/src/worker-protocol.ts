@@ -9,6 +9,15 @@ export const OWNER_DECISION_RULE = [
   'Before defer, finish the investigation and commit the parts that need no decision. Then ask one question.',
 ].join('\n');
 
+/** Sent once in the worker's own session when its result would stop the order for the owner. */
+export const OWNER_QUESTION_CHECK = [
+  'Check this question before the owner sees it. It may go out only if one of these is true:',
+  '(a) the request itself needs an owner decision under the defer rule: wider data access, real payments or pay, or an operation on real data that cannot be undone;',
+  '(b) the owner or the reporter asked to see a plan, a design or an answer before you build.',
+  'If one is true, reply with the same shipbox-worker block again.',
+  'Otherwise the decision is yours, including how to get past a failing check or an unrelated file that blocks the merge: take the option you would recommend, finish and commit the work, and deliver with the choice in "decided".',
+].join('\n');
+
 /** People read what the agent writes, so each text follows its reader. `auto` has no fixed owner language. */
 export const languageRule = (language: OwnerLanguage) => [
   'LANGUAGE: Write what the reporter reads (userSummary, replies, questions and quick replies for the reporter, a personal app plan) in the language of the reporter\'s own latest message.',
@@ -23,12 +32,12 @@ export const WORKER_PROTOCOL_PROMPT = [
   '{"version":1,"action":"deliver","userSummary":"<1–2 plain sentences for the reporter>"}',
   '```',
   'Pick one action. deliver and no_code require userSummary (1–2 plain sentences for the reporter, without internal details). no_code requires zero commits. deliver takes an optional "decided": one plain sentence for the owner with what the request left open and what you chose. Omit it when nothing was open or the owner already answered it.',
-  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"],"standard":"<only for UNSTATED STANDARD: its name>"}. "reporter" is sent to the external submitter (plain words, zero internal discussion, max 4000 chars). "owner" is shown only to the owner: use it to answer or clarify operatorInstructions (up to 16000 chars, supports Markdown). A decision for the owner uses defer. Leave the change unshipped.',
-  'defer requires userSummary and deferReason (up to 16000 chars, supports Markdown). The owner answers deferReason in one line: state the request, then start a line with the marker 待决策点： (keep it in every language) and give one question, the option you recommend and why, and what the other option changes for the people who use the product. Put file names, field names, commit ids and how you investigated before the block instead.',
+  'needs_info requires needsInfo: {"audience":"reporter"|"owner","body":"<question>","quickReplies":["<optional short answer>"],"standard":"<only for UNSTATED STANDARD: its name>"}. "reporter" is sent to the external submitter (plain words, zero internal discussion, max 4000 chars). "owner" is shown only to the owner: use it to answer or clarify operatorInstructions, or to show a design (up to 16000 chars, supports Markdown). A decision for the owner uses defer. Leave the change unshipped.',
+  'defer requires userSummary and deferReason (up to 16000 chars, supports Markdown), and takes "quickReplies":["<short answer>"] with up to 4 answers the owner can pick, your recommendation first. The owner answers deferReason in one line: state the request, then start a line with the marker 待决策点： (keep it in every language) and give one question, the option you recommend and why, and what the other option changes for the people who use the product. Put file names, field names, commit ids and how you investigated before the block instead.',
   'For deliver, if the actual changes introduce a material risk (e.g. relaxing a lookup limit), include reviewRisk with one sentence naming the changed behavior and its consequence for independent review. Otherwise omit it.',
   'Default: keep all related work in this single work order and implement it here; do not split small UI/style items or checklist entries into separate orders.',
   'Decide whether to split before editing. With existing commits or local edits, keep the work and never split or reset. For independent delivery units in an untouched worktree, immediately return action split_proposal with userSummary and splitItems: [{localKey, action, title, acceptance, scopePaths, mergeRejectionReason, dependsOn?, dedupeKey?, acceptanceSource?, targetWorkOrderId?, brief?}].',
-  'Actions: spawn_ticket (max 3; every item needs non-empty acceptance, non-overlapping scopePaths and mergeRejectionReason), route_to_backlog (aggregate policy/decision items by theme, max 2), link_existing (targetWorkOrderId required), drop (audit only). Parallel is allowed only when scopePaths do not overlap and dependsOn is empty. Make zero code changes; the operator confirms before orders are created.',
+  'Actions: spawn_ticket (max 3; every item needs non-empty acceptance, non-overlapping scopePaths and mergeRejectionReason), route_to_backlog (aggregate policy/decision items by theme, max 2), link_existing (targetWorkOrderId required), drop (audit only). Parallel is allowed only when scopePaths do not overlap and dependsOn is empty. Make zero code changes; Shipbox creates the orders from splitItems.',
 ].join('\n');
 
 export const WORKER_DELIVER_BLOCK = [
@@ -63,7 +72,7 @@ export type WorkerProtocolResult = WorkerProtocolBase & (
   | { readonly action: 'deliver'; readonly userSummary: string; readonly reviewRisk?: string; readonly decided?: string }
   | { readonly action: 'no_code'; readonly userSummary: string }
   | { readonly action: 'needs_info'; readonly needsInfo: WorkerNeedsInfo; readonly userSummary?: string }
-  | { readonly action: 'defer'; readonly userSummary: string; readonly deferReason: string }
+  | { readonly action: 'defer'; readonly userSummary: string; readonly deferReason: string; readonly quickReplies: readonly string[] }
   | { readonly action: 'split_proposal'; readonly userSummary: string; readonly splitItems: readonly SplitProposalItem[] }
 );
 
@@ -119,6 +128,9 @@ function readProofTarget(value: unknown): Partial<ProofTarget> | undefined {
   };
 }
 
+const readQuickReplies = (record: Record<string, unknown>, field: string) =>
+  Object.hasOwn(record, 'quickReplies') ? readTextList(record.quickReplies, field, 60, 4) : [];
+
 function readNeedsInfo(value: unknown): WorkerNeedsInfo {
   const info = readObject(value, 'needsInfo', ['audience', 'body', 'quickReplies', 'standard']);
   let audience: 'reporter' | 'owner' | undefined;
@@ -132,7 +144,7 @@ function readNeedsInfo(value: unknown): WorkerNeedsInfo {
     ...(audience ? { audience } : {}),
     ...(info.standard != null && audience === 'reporter' ? { standard: readMeaningfulText(info.standard, 'needsInfo.standard', 80) } : {}),
     body: readMeaningfulText(info.body, 'needsInfo.body', audience === 'reporter' ? 4000 : 16000),
-    quickReplies: Object.hasOwn(info, 'quickReplies') ? readTextList(info.quickReplies, 'needsInfo.quickReplies', 60, 4) : [],
+    quickReplies: readQuickReplies(info, 'needsInfo.quickReplies'),
   };
 }
 
@@ -208,10 +220,10 @@ export function parseReviewDecision(text: string): { verdict: 'pass' | 'block'; 
   return decisions.at(-1)!;
 }
 
-const NULLABLE_OPTIONAL_FIELDS = new Set(['needsInfo', 'deferReason', 'reviewRisk', 'decided', 'topic', 'splitItems', 'proofTarget']);
+const NULLABLE_OPTIONAL_FIELDS = new Set(['needsInfo', 'deferReason', 'quickReplies', 'reviewRisk', 'decided', 'topic', 'splitItems', 'proofTarget']);
 
 function readWorkerResult(value: unknown): WorkerProtocolResult {
-  const raw = readObject(value, 'Worker result', ['version', 'action', 'userSummary', 'reviewRisk', 'decided', 'proofTarget', 'needsInfo', 'deferReason', 'topic', 'splitItems']);
+  const raw = readObject(value, 'Worker result', ['version', 'action', 'userSummary', 'reviewRisk', 'decided', 'proofTarget', 'needsInfo', 'deferReason', 'quickReplies', 'topic', 'splitItems']);
   const record: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(raw)) {
     if (val === null && (NULLABLE_OPTIONAL_FIELDS.has(key) || (key === 'userSummary' && raw.action === 'needs_info'))) continue;
@@ -223,7 +235,9 @@ function readWorkerResult(value: unknown): WorkerProtocolResult {
     throw new Error('Unknown worker action');
   }
   if (action !== 'needs_info' && Object.hasOwn(record, 'needsInfo')) throw new Error('needsInfo requires the needs_info action');
-  if (action !== 'defer' && Object.hasOwn(record, 'deferReason')) throw new Error('deferReason requires the defer action');
+  if (action !== 'defer' && (Object.hasOwn(record, 'deferReason') || Object.hasOwn(record, 'quickReplies'))) {
+    throw new Error('deferReason and a top-level quickReplies require the defer action');
+  }
   if (action !== 'split_proposal' && Object.hasOwn(record, 'splitItems')) throw new Error('splitItems requires the split_proposal action');
   const topic = record.topic === undefined ? undefined : readText(record.topic, 'topic', 60);
   // Discard invalid capture hints without relaxing validation of the delivery itself.
@@ -244,7 +258,10 @@ function readWorkerResult(value: unknown): WorkerProtocolResult {
     const plan = parseSplitProposal({ version: 1, items: record.splitItems });
     return { ...base, action, userSummary, splitItems: plan.items };
   }
-  if (action === 'defer') return { ...base, action, userSummary, deferReason: readMeaningfulText(record.deferReason, 'deferReason', 16000) };
+  if (action === 'defer') return {
+    ...base, action, userSummary, deferReason: readMeaningfulText(record.deferReason, 'deferReason', 16000),
+    quickReplies: readQuickReplies(record, 'quickReplies'),
+  };
   if (action === 'no_code') return { ...base, action, userSummary };
   const optional = (name: 'reviewRisk' | 'decided') => {
     const line = cleanOneLine(record[name], 400);
@@ -272,4 +289,12 @@ export function parseWorkerProtocol(text: string): WorkerProtocolParseResult {
     const reason = error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Worker result is not valid JSON';
     return { kind: 'invalid', reason };
   }
+}
+
+/** A question for the reporter goes to the reporter. Every other question stops the order for the owner. */
+export function stopsForOwner(text: string): boolean {
+  const parsed = parseWorkerProtocol(text);
+  if (parsed.kind !== 'valid') return false;
+  const { result } = parsed;
+  return result.action === 'defer' || (result.action === 'needs_info' && result.needsInfo.audience !== 'reporter');
 }

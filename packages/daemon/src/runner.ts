@@ -42,7 +42,7 @@ import {
   analyzeBacklogInRex, analyzeRequirementsInRex, applyTriageOverride, digestWorkOrderRequirement,
   discussWorkOrderQuestion, researchWorkOrderRequirement, resolveEngineOverride, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
 } from './inbox-actions';
-import { getPendingDiscussion, isDiscussionActive } from './investigate';
+import { getPendingDiscussion, hasActiveDiscussions, isDiscussionActive } from './investigate';
 import {
   attachWorkOrderRex, forwardOperatorNoteToRex, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, startAnsweredOrders, triggerWorkOrderAcpWorker,
 } from './work-order-actions';
@@ -411,7 +411,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     while (!stopping) {
       if (restart) {
         const active = workerManager.getActiveWorkOrderIds();
-        if (!active.length || (restart.hot && canPreserve(active))) break;
+        if (!hasActiveDiscussions() && (!active.length || (restart.hot && canPreserve(active)))) break;
         await Bun.sleep(250);
         continue;
       }

@@ -6,6 +6,8 @@ import {
   AcpWorkerManager, bindDaemonRepo, loadDaemonLocalConfig, resolveDaemonConfigPath,
   listLiveSidecarWorkers, resolveDaemonDbPath, runShipboxDaemon, saveDaemonLocalConfig, triggerWorkOrderAcpWorker, type DaemonEvent,
 } from '../src/index';
+import { discussWorkOrder } from '../src/investigate';
+import { DEFAULT_DISPATCH_POLICY } from '../src/policy';
 import { ADMIN_TOKEN, createTestHarness, REAL_PNG_BYTES, runBin, SHIPBOX_BIN } from './helpers';
 import { attachment, initGitRepo, makeEvent, makeFeedback, report, silentLogger, TestStore } from './worker-fixture';
 import type { FeedbackSummaryItem } from '@shipbox/core';
@@ -185,6 +187,40 @@ test('the streaming daemon accepts a live event, syncs backlog once and persists
   expect(store.getWorkOrder('wo_fb_backlog_1')?.status).toBe('needs_human');
   expect(store.getWorkOrder('wo_fb_waiting_1')?.status).toBe('needs_info');
   expect(store.getWorkOrder('wo_fb_closed_1')).toBeNull();
+});
+
+test('a restart waits until the AI has answered the question that a person asked', async () => {
+  const homeDir = harness.makeTempDir('e2e-restart-question');
+  initGitRepo(path.join(homeDir, 'repo'));
+  using store = new TestStore(resolveDaemonDbPath(homeDir));
+  const workOrder = store.seed('wo_idea', 'collected', { kind: 'requirement' });
+  const { apiBase, ac, daemonPromise } = startDaemon(homeDir, startMockCloudServer([], []).baseUrl);
+  const answered = Promise.withResolvers<void>();
+  try {
+    await waitFor(async () => (await fetch(`${apiBase}/api/health`)).ok || null);
+    const asked = discussWorkOrder({
+      workOrder, question: '导出要包含停用账号吗？', repoRoot: path.join(homeDir, 'repo'), store, dispatch: DEFAULT_DISPATCH_POLICY,
+      investigateFn: async ({ model, index }) => {
+        await answered.promise;
+        return {
+          ok: true, text: '现在不包含。', rawText: '现在不包含。', model, accountSlot: null, costCny: 0, headSha: index!.sha,
+          mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] },
+        };
+      },
+    });
+    const restart = await fetch(`${apiBase}/api/daemon/restart`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ drain: true }),
+    });
+    expect(restart.ok).toBe(true);
+    expect(await Promise.race([daemonPromise.then(() => 'stopped'), Bun.sleep(1000).then(() => 'waiting')])).toBe('waiting');
+    answered.resolve();
+    expect((await asked).discussion.answer).toBe('现在不包含。');
+    await daemonPromise;
+  } finally {
+    answered.resolve();
+    ac.abort();
+    await daemonPromise;
+  }
 });
 
 test('restart parks orphaned workers but preserves Rex ownership and deduplicates background retries', async () => {

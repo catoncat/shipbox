@@ -32,6 +32,8 @@ const MAX_ANSWER_CHARS = 8_000;
 
 const activeDiscussions = new Map<string, PendingWorkOrderDiscussion>();
 export const isDiscussionActive = (workOrderId: string): boolean => activeDiscussions.has(workOrderId);
+/** The answer lives in this process only until it is complete, so a restart waits for it. */
+export const hasActiveDiscussions = (): boolean => activeDiscussions.size > 0;
 export const getPendingDiscussion = (workOrderId: string): PendingWorkOrderDiscussion | null =>
   activeDiscussions.get(workOrderId) ?? null;
 

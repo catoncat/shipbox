@@ -129,6 +129,10 @@ test('an answer given while the daemon drains starts the order once afterwards, 
   store.seed('answered', 'collected', { kind: 'requirement', track: 'C', threadIds: ['fb'], primaryThreadId: 'fb' });
   store.seed('silent', 'needs_human');
   store.seed('fault', 'needs_human', { workerError: '上线待核实' });
+  for (const id of ['follow_up', 'closed', 'old_note']) store.seed(id, 'shipped', { resolutionKind: 'deployed' });
+  store.operatorNotes.add('old_note', '之前没读到的说明');
+  for (const id of ['follow_up', 'closed']) await api.post(`work-orders/${id}/notes`, { body: '还有一处要改' });
+  expect((await api.post('work-orders/closed/status', { status: 'dropped' })).data).toMatchObject({ workOrder: { status: 'dropped' } });
   expect((await api.post('work-orders/answered/notes', { body: '按推荐处理' })).data).toMatchObject({ dispatched: false, startsAfterRestart: true });
   store.operatorNotes.add('silent', '先记一笔');
   // The owner resumed this fault together with others. Recovery has to check the deployment before anything runs.
@@ -137,7 +141,11 @@ test('an answer given while the daemon drains starts the order once afterwards, 
     workOrderId: 'fault', kind: 'resume_requested', fromStatus: 'needs_human', toStatus: 'needs_human',
     model: null, accountSlot: null, costCny: null, acpSessionId: null, summary: null, error: null,
   });
+  const promised = async () => ((await api.get('inbox')).data.items as { workOrderId: string; startsAfterRestart: boolean }[])
+    .filter(i => i.startsAfterRestart).map(i => i.workOrderId).sort();
+  expect(await promised()).toEqual(['answered', 'follow_up']);
   draining = false;
+  expect(await promised()).toEqual([]);
 
   const changes: InboxStatusUpdateInput[] = [];
   const workerManager = {
@@ -148,7 +156,7 @@ test('an answer given while the daemon drains starts the order once afterwards, 
     store, homeDir, workerManager, logger: silentLogger,
     inbox: inbox({ updateFeedbackStatus: async (_, input) => { changes.push(input); return true; } }),
   };
-  expect(await startAnsweredOrders(opts)).toEqual(['answered']);
+  expect((await startAnsweredOrders(opts)).toSorted()).toEqual(['answered', 'follow_up']);
   expect(store.getWorkOrder('answered')).toMatchObject({ kind: 'feedback', track: 'B' });
   expect(changes).toContainEqual({ kind: 'feedback' });
   expect(await startAnsweredOrders(opts)).toEqual([]);

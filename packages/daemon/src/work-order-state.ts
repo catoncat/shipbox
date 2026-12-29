@@ -168,6 +168,16 @@ export function applyReportedStatus(
   });
 }
 
+/** A person wrote to this order while the daemon drained, and nothing has run, closed or shelved it since. */
+export function awaitsRestart(store: DaemonStoreApi, wo: WorkOrderRecord): boolean {
+  if (wo.activeRunId || wo.manualControl) return false;
+  for (const { kind, summary, fromStatus, toStatus } of store.listWorkOrderEvents(wo.id).toReversed()) {
+    if (kind === 'resume_requested' && summary === 'note') return true;
+    if (kind === 'run_started' || (fromStatus !== toStatus && ['shipped', 'dropped', 'deferred'].includes(toStatus!))) return false;
+  }
+  return false;
+}
+
 export interface WorkOrderCycleHistory {
   readonly lastReopenedAt: string | null;
   readonly currentCycleDeliveries: readonly WorkOrderDelivery[];

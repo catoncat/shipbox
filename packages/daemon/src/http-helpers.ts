@@ -410,7 +410,7 @@ export function jsonWithEtag(c: Context, payload: unknown): Response {
   return new Response(body, { status: 200, headers: { ...headers, 'Content-Type': 'application/json; charset=UTF-8' } });
 }
 
-export function toInboxItem(wo: ProjectedOrder, cloud: CloudFeedbackSummaryLite | null, baseUrl: string, pendingNotes = 0) {
+export function toInboxItem(wo: ProjectedOrder, cloud: CloudFeedbackSummaryLite | null, baseUrl: string, pendingNotes = 0, startsAfterRestart = false) {
   const {
     id, proof, executionEpoch: _epoch, activeRunId: _run, summaryCommitSha: _sha, workerTier: _tier, ...item
   } = wo;
@@ -424,7 +424,7 @@ export function toInboxItem(wo: ProjectedOrder, cloud: CloudFeedbackSummaryLite 
       acceptance: null,
       ...(wo.status === 'shipped' ? { triageReason: null, workerSummary: compactArchivedWorkerSummary(wo.workerSummary) } : {}),
     } : {}),
-    workOrderId: id, primaryThreadId, pendingNotes, proofCount: proof?.screenshots.length ?? 0, workerCostCny: wo.workerCostCny ?? null,
+    workOrderId: id, primaryThreadId, pendingNotes, startsAfterRestart, proofCount: proof?.screenshots.length ?? 0, workerCostCny: wo.workerCostCny ?? null,
     route: cloud?.route ?? null, author: cloud?.author ?? null, hasScreenshot,
     screenshotUrl: buildShotUrl(baseUrl, cloud?.primaryAssetId, hasScreenshot, primaryThreadId), consoleErrorCount: 0,
   };

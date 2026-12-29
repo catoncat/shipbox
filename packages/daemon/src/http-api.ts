@@ -21,7 +21,7 @@ import { promoteErrorFamily } from './intake-sources';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from './policy';
 import { listConfiguredApps } from './repo';
 import { cleanOneLine } from './triage-prompt';
-import { collectWorkOrderThreadIds, importCloudFeedback, syncUntrackedFeedback } from './work-order-state';
+import { awaitsRestart, collectWorkOrderThreadIds, importCloudFeedback, syncUntrackedFeedback } from './work-order-state';
 import type { RunRequirementDigestResult } from './requirement-digest';
 import type { RunRequirementResearchResult } from './requirement-research';
 import type { RunSingleFeedbackTriageResult } from './plugin-acp-triage';
@@ -371,6 +371,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     };
     const baseUrl = localBaseUrl();
     const notes = deps.store.operatorNotes.waiting();
+    const { draining } = deps.getRuntimeState();
     const items = page
       .filter(({ workOrder, cloud }) => {
         if (bucket === 'actionable' && pending.has(workOrder.id)) return false;
@@ -386,7 +387,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
         }
         return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(needle));
       })
-      .map(({ workOrder, cloud }) => toInboxItem(workOrder, cloud, baseUrl, notes.get(workOrder.id)));
+      .map(({ workOrder, cloud }) => toInboxItem(
+        workOrder, cloud, baseUrl, notes.get(workOrder.id), Boolean(draining) && notes.has(workOrder.id) && awaitsRestart(deps.store, workOrder),
+      ));
     return jsonWithEtag(c, { ok: true, items, ...counts, configuredApps, overview });
   });
 

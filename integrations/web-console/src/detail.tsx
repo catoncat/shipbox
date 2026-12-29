@@ -355,8 +355,12 @@ export function DetailPane() {
   const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 60
   const settle = () => { if (!scroller) return; if (follow) scroller.scrollTop = scroller.scrollHeight; setAway(!atEnd(scroller)) }
   const scrollBottom = () => { follow = true; requestAnimationFrame(settle) }
-  const sizes = new ResizeObserver(settle)
-  onSettled(() => () => sizes.disconnect())
+  let settleFrame = 0
+  const sizes = new ResizeObserver(() => {
+    if (settleFrame) return
+    settleFrame = requestAnimationFrame(() => { settleFrame = 0; settle() })
+  })
+  onSettled(() => () => { if (settleFrame) cancelAnimationFrame(settleFrame); sizes.disconnect() })
   onSwitch(() => c.currentId(), scrollBottom)
   createEffect(() => c.currentId(), (id) => {
     setTopOpen(Boolean(id && c.current()?.gate === 'owner'))

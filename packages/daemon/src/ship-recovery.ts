@@ -1,14 +1,17 @@
 import { isPidAlive } from './process-lock';
 import { existsSync } from 'node:fs';
 import { readDeliveryGit } from './delivery-git';
+import { readDeploymentReceipt } from './deployment-receipt';
 import { detectDeployLockContention, isRetryableDeployFailure } from './deploy-classifier';
 import { isHandoffRef } from './handoff-window';
+import type { InboxAdminClient } from './inbox-client';
 import type { ShipWorkOrderOptions } from './ship';
 import { extractUserFacingResolutionNote, ShipFailure } from './ship-command';
-import type { WorkOrderRecord } from './types';
-import { closeWorkOrderAndSyncCloud } from './cloud-outbox';
-import { ExecutionOwnershipError, updateWorkOrderMetadata } from './work-order-transitions';
-import { cleanupWorktreeIfSafe, Git, sanitizeWorktreeBranch } from './worktree';
+import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
+import { closeWorkOrderAndSyncCloud, enqueueCloudSync } from './cloud-outbox';
+import { collectWorkOrderThreadIds } from './work-order-state';
+import { ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
+import { cleanupWorktreeIfSafe, Git, liveRevisionMatch, sanitizeWorktreeBranch } from './worktree';
 
 export { detectDeployLockContention, isRetryableDeployFailure };
 
@@ -61,6 +64,84 @@ export async function runDeployWithRecovery(
     if (!isolated && await git.status() !== '') return result;
     retried = true;
   }
+}
+
+export function mergedCommitSha(store: DaemonStoreApi, wo: WorkOrderRecord): string | null {
+  const deliveries = store.deliveries.list(wo.id);
+  const delivery = deliveries.findLast(d => d.deployed) ?? deliveries.findLast(d => d.merged);
+  if (delivery) {
+    const parsed = readDeploymentReceipt(delivery.receipt);
+    if (parsed?.head) return parsed.head;
+    const headMatch = /\bhead=([0-9a-f]{7,40})\b/i.exec(delivery.receipt ?? '');
+    if (headMatch) return headMatch[1]!;
+    if (delivery.candidateSha) return delivery.candidateSha;
+  }
+  const gitMatch = /\b(?:merge|commit)=([0-9a-f]{7,40})\b/i.exec(store.getDeliveryGit(wo.appId, wo.id) ?? '');
+  if (gitMatch) return gitMatch[1]!;
+  return wo.summaryCommitSha?.trim() || null;
+}
+
+export async function upgradeMergedOnlyOrder(opts: {
+  readonly store: DaemonStoreApi;
+  readonly target: WorkOrderRecord;
+  readonly head: string;
+  readonly badge: string;
+  readonly resolutionNote?: string | null;
+  readonly preserveUpdatedAt?: boolean;
+  readonly inbox?: InboxAdminClient | null;
+  readonly logger?: DaemonLogger;
+}): Promise<WorkOrderRecord> {
+  const { store, target, head, badge, inbox, logger } = opts;
+  const note = opts.resolutionNote?.trim()
+    || extractUserFacingResolutionNote(target.workerSummary, target.title, true);
+  const cleanedSummary = (target.workerSummary ?? '').replace(/\n*\[已合入主分支（未配置部署命令）\]\s*$/, '').trim();
+  const updated = transitionWorkOrder(store, {
+    id: target.id, appId: target.appId, title: target.title, track: target.track,
+    status: 'shipped', resolutionKind: 'deployed',
+    workerSummary: [cleanedSummary, badge].filter(Boolean).join('\n\n'),
+    workerError: null,
+    ...(opts.preserveUpdatedAt ? { updatedAt: target.updatedAt } : {}),
+  }, { expectedEpoch: target.executionEpoch, verifyClosure: true, resolutionNote: note });
+  const threadIds = collectWorkOrderThreadIds(updated);
+  if (!updated.parentId && threadIds.length) {
+    await enqueueCloudSync({
+      store, inbox: inbox ?? null, workOrderId: updated.id, threadIds,
+      action: 'update_status', flushNow: Boolean(inbox), logger,
+      payload: { status: 'resolved', resolutionNote: note, resolvedCommit: head.slice(0, 8) },
+    });
+  }
+  return updated;
+}
+
+/** Upgrade already-closed `merged_only` orders whose merged commit is live in `head`. */
+export async function upgradeMergedOnlySiblings(opts: {
+  readonly store: DaemonStoreApi;
+  readonly repo: Git;
+  readonly appId: string;
+  readonly head: string;
+  readonly excludeId?: string;
+  readonly badge: string;
+  readonly inbox?: InboxAdminClient | null;
+  readonly logger?: DaemonLogger;
+}): Promise<string[]> {
+  const { store, repo, appId, head, excludeId, badge, inbox, logger } = opts;
+  const converged: string[] = [];
+  for (const sibling of store.listWorkOrders({ appId, status: 'shipped' })) {
+    if (sibling.id === excludeId || sibling.resolutionKind !== 'merged_only' || sibling.activeRunId || sibling.manualControl) continue;
+    const siblingSha = mergedCommitSha(store, sibling);
+    if (!siblingSha) continue;
+    const match = await liveRevisionMatch(repo, siblingSha, head);
+    if (match !== 'exact' && match !== 'descendant' && match !== 'overwritten') continue;
+    try {
+      const fresh = store.getWorkOrder(sibling.id);
+      if (!fresh || fresh.executionEpoch !== sibling.executionEpoch || fresh.status !== 'shipped' || fresh.resolutionKind !== 'merged_only') continue;
+      await upgradeMergedOnlyOrder({ store, target: fresh, head, badge, preserveUpdatedAt: true, inbox, logger });
+      converged.push(sibling.id);
+    } catch (error) {
+      logger?.warn('Could not upgrade sibling merged_only work order', { workOrderId: sibling.id, error: String(error) });
+    }
+  }
+  return converged;
 }
 
 function available(order: WorkOrderRecord) {
@@ -198,6 +279,13 @@ export async function finishShipment(
     } catch (error) {
       logger?.warn('Could not close previously merged work order', { workOrderId: order.id, error: String(error) });
     }
+  }
+  if (deployed) {
+    convergedWorkOrderIds.push(...await upgradeMergedOnlySiblings({
+      store, repo, appId, head, excludeId: id,
+      badge: `[已随同仓后续部署（${id}）一并上线]`,
+      inbox, logger,
+    }));
   }
   return { ...primary, modeNote, ...(convergedWorkOrderIds.length ? { convergedWorkOrderIds } : {}) };
 }

@@ -1,33 +1,17 @@
 import path from 'node:path';
-import { enqueueCloudSync } from './cloud-outbox';
 import { saveFailedOutput } from './delivery-checks';
-import { observeDeployment, readDeploymentReceipt } from './deployment-receipt';
+import { observeDeployment } from './deployment-receipt';
 import { resolveHomeDir } from './env';
 import { defaultExecCmd } from './exec';
 import type { ShipWorkOrderOptions, ShipWorkOrderResult } from './ship';
-import { extractUserFacingResolutionNote, resolveShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
+import { resolveShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
 import { liveRevisionMatch } from './ship-execute';
 import { acquireCrossProcessRepoShipLock } from './ship-isolated';
 import { onMainline, type ShipPlan } from './ship-main';
-import { runDeployWithRecovery } from './ship-recovery';
-import type { DaemonStoreApi, WorkOrderRecord } from './types';
-import { collectWorkOrderThreadIds } from './work-order-state';
-import { ExecutionOwnershipError, transitionWorkOrder } from './work-order-transitions';
+import { mergedCommitSha, runDeployWithRecovery, upgradeMergedOnlyOrder, upgradeMergedOnlySiblings } from './ship-recovery';
+import type { WorkOrderRecord } from './types';
+import { ExecutionOwnershipError } from './work-order-transitions';
 import { Git, sanitizeWorktreeBranch } from './worktree';
-
-function mergedCommitSha(store: DaemonStoreApi, wo: WorkOrderRecord): string | null {
-  const delivery = store.deliveries.list(wo.id).findLast(d => d.merged);
-  if (delivery) {
-    const parsed = readDeploymentReceipt(delivery.receipt);
-    if (parsed?.head) return parsed.head;
-    const headMatch = /\bhead=([0-9a-f]{7,40})\b/i.exec(delivery.receipt ?? '');
-    if (headMatch) return headMatch[1]!;
-    if (delivery.candidateSha) return delivery.candidateSha;
-  }
-  const gitMatch = /\b(?:merge|commit)=([0-9a-f]{7,40})\b/i.exec(store.getDeliveryGit(wo.appId, wo.id) ?? '');
-  if (gitMatch) return gitMatch[1]!;
-  return wo.summaryCommitSha?.trim() || null;
-}
 
 /** Manually deploy a work order that is already merged on mainline (`resolutionKind === 'merged_only'`). */
 export async function shipMergedOnly(opts: ShipWorkOrderOptions): Promise<ShipWorkOrderResult> {
@@ -117,43 +101,16 @@ export async function shipMergedOnly(opts: ShipWorkOrderOptions): Promise<ShipWo
       return { head: start, isolated: git !== repo, outputTail };
     }, opts.logger);
 
-    const upgradeOrder = async (target: WorkOrderRecord, primary: boolean): Promise<WorkOrderRecord> => {
-      const note = (primary && opts.resolutionNote?.trim())
-        || extractUserFacingResolutionNote(target.workerSummary, target.title, true);
-      const badge = primary ? `[已手动部署上线：${cmd}]` : `[已随同仓手动上线（${id}）一并上线]`;
-      const cleanedSummary = (target.workerSummary ?? '').replace(/\n*\[已合入主分支（未配置部署命令）\]\s*$/, '').trim();
-      const updated = transitionWorkOrder(store, {
-        id: target.id, appId: target.appId, title: target.title, track: target.track,
-        status: 'shipped', resolutionKind: 'deployed',
-        workerSummary: [cleanedSummary, badge].filter(Boolean).join('\n\n'),
-        workerError: null,
-      }, { expectedEpoch: target.executionEpoch, verifyClosure: true, resolutionNote: note });
-      const threadIds = collectWorkOrderThreadIds(updated);
-      if (!updated.parentId && threadIds.length) {
-        await enqueueCloudSync({
-          store, inbox: opts.inbox ?? null, workOrderId: updated.id, threadIds,
-          action: 'update_status', flushNow: Boolean(opts.inbox), logger: opts.logger,
-          payload: { status: 'resolved', resolutionNote: note, resolvedCommit: result.head.slice(0, 8) },
-        });
-      }
-      return updated;
-    };
-
-    const updated = await upgradeOrder(assertMergedOwner(), true);
-    const convergedWorkOrderIds: string[] = [];
-    for (const sibling of store.listWorkOrders({ appId, status: 'shipped' })) {
-      if (sibling.id === id || sibling.resolutionKind !== 'merged_only' || sibling.activeRunId || sibling.manualControl) continue;
-      const siblingSha = mergedCommitSha(store, sibling);
-      if (!siblingSha || !await repo.contains(siblingSha, result.head)) continue;
-      try {
-        const fresh = store.getWorkOrder(sibling.id);
-        if (!fresh || fresh.executionEpoch !== sibling.executionEpoch || fresh.status !== 'shipped' || fresh.resolutionKind !== 'merged_only') continue;
-        await upgradeOrder(fresh, false);
-        convergedWorkOrderIds.push(sibling.id);
-      } catch (error) {
-        opts.logger?.warn('Could not upgrade sibling merged_only work order', { workOrderId: sibling.id, error: String(error) });
-      }
-    }
+    const updated = await upgradeMergedOnlyOrder({
+      store, target: assertMergedOwner(), head: result.head,
+      badge: `[已手动部署上线：${cmd}]`, resolutionNote: opts.resolutionNote,
+      inbox: opts.inbox, logger: opts.logger,
+    });
+    const convergedWorkOrderIds = await upgradeMergedOnlySiblings({
+      store, repo, appId, head: result.head, excludeId: id,
+      badge: `[已随同仓手动上线（${id}）一并上线]`,
+      inbox: opts.inbox, logger: opts.logger,
+    });
     return {
       ok: true, code: 'shipped', workOrder: updated, merged: true, deployed: true, deployCommand: cmd,
       mainBranch: main, worktreeCleaned: false, outputTail: result.outputTail,

@@ -11,7 +11,6 @@ Shipbox uses a **dual-scope licensing** model so commercial and closed-source we
 | `packages/server/` | `@shipbox/server` | **AGPL-3.0-only** ([LICENSE](LICENSE)) | Self-hosted Hono + SQLite inbox API & SSE event stream. |
 | `packages/daemon/` | `@shipbox/daemon` | **AGPL-3.0-only** ([LICENSE](LICENSE)) | Local `shipboxd` SSE consumer, triage engine, isolated git-worktree worker runner, and loopback HTTP control API. |
 | `packages/cli/` | `@shipbox/cli` | **AGPL-3.0-only** ([LICENSE](LICENSE)) | `shipbox` and `dev-cost` CLIs plus the local MCP stdio server. |
-| `integrations/metrix-bar/` | `@shipbox/metrix-bar` | **AGPL-3.0-only** ([LICENSE](LICENSE)) | Optional macOS menu bar & notch console for Metrix.Bar. |
 | `skills/`, `docs/`, `scripts/` | Repository root | **AGPL-3.0-only** ([LICENSE](LICENSE)) | Built-in Agent Skills, deployment helpers, and documentation. |
 
 ## Practical Summary

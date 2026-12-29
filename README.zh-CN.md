@@ -64,7 +64,6 @@ bun run demo
 | 让编码助手读取和回复反馈 | [CLI 和 MCP](docs/getting-started.zh-CN.md#查看反馈) · [接口参考](docs/api-reference.md) |
 | 让编码助手在独立 Git 工作区处理工单 | [执行器、钩子和权限](docs/hooks-and-runners.md) · [自动核查](docs/auto-check.md) · [自动恢复](docs/auto-recovery.md) · [拆分工单](docs/split-merge-design.md) |
 | 在浏览器里看进度、恢复停下的工单 | [网页控制台](integrations/web-console/README.md)，地址是 `http://127.0.0.1:4195/console/` |
-| 在 Mac 上审核助手发现的问题、查看交付情况 | [Metrix.Bar 安装说明](dashboards/README.md) · [看板文件](dashboards/shipbox-inbox.bar) |
 | 让助手协助接入、部署或配置 | [按任务选择 Skill](skills/README.md) |
 
 守护进程默认只通知，自动修复和自动发布均关闭。助手主动发现的问题要经审核才进入常规队列。工单关闭可能表示已答复、已合并或已部署，具体看[交付记录](docs/architecture.md#what-a-result-means)。

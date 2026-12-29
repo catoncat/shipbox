@@ -1,6 +1,6 @@
 # Shipbox Design Baseline
 
-Cross-repo visual contract for every Shipbox surface (feedback widget, error inbox views, Metrix.Bar panel).
+Cross-repo visual contract for every Shipbox surface (feedback widget, error inbox views, web console).
 Source of truth in code: `packages/widget/src/styles-tokens.ts` (tokens) and `styles.ts` (layout). Keep this file in sync, not ahead.
 
 ## Character

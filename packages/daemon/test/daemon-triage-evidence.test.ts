@@ -2,7 +2,6 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDefaultGlobalConfig, type CorrelatedErrorSummary } from '@shipbox/core';
-import { DiagnosticsSection } from '../../../integrations/metrix-bar/src/views-detail-cards';
 import { fetchThreadImageBlocks } from '../src/feedback-media';
 import { appId, adminToken, json, openInbox, origin } from '../../server/test/helpers';
 import { flushCloudOutbox } from '../src/cloud-outbox';
@@ -168,9 +167,6 @@ test('triage, worker and human handoff see the same evidence without counting ca
     title: '排档与选片反馈', message, messagePreview: message, messages: [report('m1', message)],
     diagnostics: { consoleErrors: [], failedRequests: [cacheHit, failure], correlatedErrors: [backend] },
   });
-  expect(DiagnosticsSection({ id: 'fb_cache', diagnostics: { consoleErrors: [], failedRequests: [cacheHit] } })).toBeNull();
-  const section = DiagnosticsSection({ id: feedback.id, diagnostics: feedback.diagnostics });
-  expect(section?.props.label).toContain('1 失败请求');
 
   const workOrder = store.seed('bug', 'needs_human', { primaryThreadId: feedback.id, threadIds: [feedback.id] });
   const triage = buildTriageUserPrompt({ event: makeEvent(1), feedback, repoRoot: homeDir });

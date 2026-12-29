@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Removed**
+
+- The Metrix.Bar dashboard for the macOS menu bar. Use the web console at `http://127.0.0.1:4195/console/`. To change model prices, edit the file that `dev-cost pricing --path` prints.
+
 ## 0.7.0 (2026-12-29)
 
 **Set up**

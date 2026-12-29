@@ -47,9 +47,6 @@ fi
 if [[ -f "${REPO_ROOT}/packages/daemon/package.json" ]]; then
   INCLUDE_PATHS+=("packages/daemon/package.json")
 fi
-if [[ -f "${REPO_ROOT}/integrations/metrix-bar/package.json" ]]; then
-  INCLUDE_PATHS+=("integrations/metrix-bar/package.json")
-fi
 if [[ -f "${REPO_ROOT}/packages/widget/package.json" ]]; then
   INCLUDE_PATHS+=("packages/widget/package.json")
 fi

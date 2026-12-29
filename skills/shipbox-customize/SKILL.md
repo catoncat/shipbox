@@ -1,6 +1,6 @@
 ---
 name: shipbox-customize
-description: Configure Shipbox daemon policy, project bindings, worker models, local hooks and optional Metrix.Bar monitoring. Use when connecting or changing automation for a repository.
+description: Configure Shipbox daemon policy, project bindings, worker models and local hooks. Use when connecting or changing automation for a repository.
 ---
 
 # Configure a Shipbox worker
@@ -38,4 +38,4 @@ shipbox daemon policy --app demo-web --mode acp-triage \
 - `--auto-check true` lets an agent decide whether findings, captured errors and parked orders are real, and start or close them without asking. It needs `--mode acp-triage`. Explain [its limits and side effects](../../docs/auto-check.md) before enabling it.
 - For a service installation, store inbox credentials privately in `~/.config/shipbox/config.json` with mode `0600`. Without an inbox the daemon serves only its setup page. Preview `shipbox daemon install --dry-run`. It creates a LaunchAgent on macOS and a systemd user service on Linux, with the `PATH` of the installing shell. For a managed restart use `shipbox daemon restart --drain` and verify the stream and active workers afterward. `shipbox doctor` checks the daemon, inbox, agent and projects together.
 
-Report the app, effective policy, observed test result and any work still awaiting approval. Omit private paths, account identifiers, prompts and credentials. [Optional dashboard](../../dashboards/README.md).
+Report the app, effective policy, observed test result and any work still awaiting approval. Omit private paths, account identifiers, prompts and credentials. Follow the work in the [web console](../../integrations/web-console/README.md).

@@ -21,7 +21,7 @@ flowchart LR
   subgraph L3["Layer 3: Autonomous Worktree Daemon (Optional)"]
     S -->|SSE /v1/admin/events| D["@shipbox/daemon (AGPL-3.0)<br/>shipboxd + SQLite + 127.0.0.1:4195"]
     D -->|hooks.ts + AgentRunner| WT["Isolated Git Worktree<br/>Fix · Verify · Risk Review · Ship"]
-    D <-->|Loopback HTTP| CONSOLE["integrations/ (AGPL-3.0)<br/>metrix-bar: macOS Menu Bar Console<br/>web-console: Browser Console<br/>example-console: Terminal Console"]
+    D <-->|Loopback HTTP| CONSOLE["integrations/ (AGPL-3.0)<br/>web-console: Browser Console<br/>example-console: Terminal Console"]
   end
 ```
 
@@ -38,7 +38,7 @@ flowchart LR
 
 ### Layer 3 — Autonomous Local Daemon (`packages/daemon`) & Optional Consoles (`integrations/`)
 
-The inbox accepts signed employee submissions and keeps unsolicited assistant observations separately until review. The daemon consumes the event stream and commits its cursor behind pending work. It can replay interrupted reads and retry unsent replies. The [control API](api-reference.md) also powers the optional Metrix.Bar console and a small [example console](../integrations/example-console/src/index.ts). Both reach the daemon only through the public contract in `@shipbox/daemon/client`.
+The inbox accepts signed employee submissions and keeps unsolicited assistant observations separately until review. The daemon consumes the event stream and commits its cursor behind pending work. It can replay interrupted reads and retry unsent replies. The [control API](api-reference.md) also powers the [web console](../integrations/web-console/README.md) and a small [example console](../integrations/example-console/src/index.ts). Both reach the daemon only through the public contract in `@shipbox/daemon/client`.
 
 ### What a result means
 

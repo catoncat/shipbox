@@ -64,7 +64,6 @@ Open [the demo](http://127.0.0.1:4199), simulate a failed request, then open the
 | Let your coding agent read and answer feedback | [CLI and MCP](docs/getting-started.md#inspect-a-report) · [API reference](docs/api-reference.md) |
 | Run a coding agent in a separate Git worktree | [Workers, hooks and permissions](docs/hooks-and-runners.md) · [Automatic checks](docs/auto-check.md) · [Automatic recovery](docs/auto-recovery.md) · [Split a work order](docs/split-merge-design.md) |
 | Watch the pipeline and resume stopped orders in a browser | [Web console](integrations/web-console/README.md) at `http://127.0.0.1:4195/console/` |
-| Review findings and monitor delivery on macOS | [Metrix.Bar setup](dashboards/README.md) · [Dashboard file](dashboards/shipbox-inbox.bar) |
 | Ask an agent to set up Shipbox | [Task-specific skills](skills/README.md) |
 
 The optional daemon starts in notification mode. Automatic bug fixes and shipping are off. An assistant finding waits for review before it enters the normal queue. A closed order can mean an answer, a merge or a deployment. [How delivery receipts work](docs/architecture.md#what-a-result-means).

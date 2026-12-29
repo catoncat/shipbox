@@ -1,3 +1,2 @@
 # Built from integrations/ and committed so Shipbox works without a build step.
 dashboards/web/** linguist-generated
-dashboards/shipbox-inbox.bar linguist-generated

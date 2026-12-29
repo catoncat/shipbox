@@ -52,8 +52,6 @@ If you modified `packages/widget/src/capture.ts` or upgraded `modern-screenshot`
 bun run build:widget && bun run test:widget:chrome
 ```
 
-If you modified `integrations/metrix-bar/`, regenerate `dashboards/shipbox-inbox.bar` via `bun run build:bar` and verify `bun run test packages/cli/test/metrix-bar-dashboard.test.ts`.
-
 If you changed `scripts/install.sh`, the background service or the upgrade, run `bun run verify:install`. It builds packages of your code, installs one as a real service under another name, upgrades it and forces two failed upgrades. It takes about four minutes. On Linux it needs a user without Shipbox data.
 
 ## Release a version

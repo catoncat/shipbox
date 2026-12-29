@@ -92,12 +92,13 @@ export interface Fault {
 export type Points = [name: string, state: Stage][];
 export interface Delivery { sha: string; label: string; tone: Tone; stages: Points }
 export type SayFrom = 'reporter' | 'owner' | 'shipbox' | 'ai';
-export type SayChannel = 'report' | 'thread' | 'note' | 'discuss' | 'answer';
+export type SayChannel = 'report' | 'thread' | 'note' | 'discuss' | 'answer' | 'result';
 export type Entry = { at: number } & (
-  | { kind: 'say'; from: SayFrom; channel: SayChannel; name: string; text: string; files: string[] }
+  | { kind: 'say'; from: SayFrom; channel: SayChannel; name: string; text: string; files: string[]; /** 补充说明有没有被 AI 读到。 */ seen?: string }
   | { kind: 'discuss'; question: string; files?: string[]; answer: string; model: string; cost?: number; sha?: string }
   | { kind: 'judge'; text: string; accept: string[]; model: string; cost: number }
   | { kind: 'round'; n: number; trigger: string; model: string; sec?: number; cost?: number; billed?: number; unknownCost: boolean; outcome: string; tone: Tone; note?: string; error?: string; deliveries: Delivery[] }
+  | { kind: 'start'; n: number }
   | { kind: 'gap'; text: string }
 );
 export interface Child { id: string; seq: number; title: string; state: Stage; label: string; paths: string[] }

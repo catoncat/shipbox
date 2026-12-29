@@ -220,11 +220,10 @@ function Body(props: { order: Order; onFocusInput?: () => void }) {
       {(d) => (
         <div class="story">
           <Show when={d().shots.length}><Gallery shots={d().shots} /></Show>
-          <Show when={d().story.length || pending()}><Story entries={d().story} pending={pending()} /></Show>
+          <Show when={d().story.length || pending() || props.order.live}><Story entries={d().story} pending={pending()} live={props.order.live} progress={<Running order={props.order} />} /></Show>
           <Show when={d().decided}><section><h2>{tr`AI 的取舍`}</h2><Markdown text={d().decided!} /></section></Show>
           <Show when={d().plan.length}><Plan parts={d().plan} /></Show>
           <Show when={hasDecisionCard(props.order)}><DecisionCard order={props.order} onFocusInput={props.onFocusInput} /></Show>
-          <Show when={props.order.live}><Running order={props.order} /></Show>
         </div>
       )}
     </Show>
@@ -356,8 +355,8 @@ export function DetailPane() {
     }
   }
   const phone = () => !c.desktopView() && c.narrow()
-  const scrollToDecision = () => {
-    const target = scroller?.querySelector('.decision-card')
+  const scrollToPart = (part: string) => {
+    const target = scroller?.querySelector(part)
     if (target instanceof HTMLElement) {
       follow = false
       target.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -426,8 +425,8 @@ export function DetailPane() {
                   open={topOpen()}
                   onToggle={() => setTopOpen((v) => !v)}
                   onClose={() => setTopOpen(false)}
-                  onJumpLive={scrollBottom}
-                  onJumpDecision={scrollToDecision}
+                  onJumpLive={() => scrollToPart('.running')}
+                  onJumpDecision={() => scrollToPart('.decision-card')}
                 />
               </Show>
               <div class="scroll" ref={(el) => { sizes.disconnect(); scroller = el; sizes.observe(el) }} onScroll={(e) => { follow = atEnd(e.currentTarget); setAway(!follow) }}

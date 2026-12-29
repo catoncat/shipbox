@@ -165,14 +165,14 @@ test('a closed order shows queued only when Shipbox will start it after the rest
   expect(asked).toMatchObject({ state: 'reply', label: '待补充', note: question, quickReplies: ['包含', '不包含'] });
 });
 
-test('story orders messages and rounds strictly chronologically so mid-round notes appear after the round start', () => {
+test('a note written during a run sits between its start and its result, and says which run read it', () => {
   const detail = toDetail({
     workOrder: item({ createdAt: '2026-12-29T00:44:33.000Z' }),
     actions: [], metrics: {}, primaryThread: null, linkedThreads: [], splitChildren: [], screenshotUrls: [],
     notes: [
       { id: 1, workOrderId: 'wo', body: '按推荐处理', createdAt: '2026-12-29T00:50:53.000Z', deliveredAt: '2026-12-29T00:57:26.000Z', delivery: 'next_round' },
       { id: 2, workOrderId: 'wo', body: '进行中追加的说明', createdAt: '2026-12-29T00:59:01.000Z', deliveredAt: '2026-12-29T01:00:37.000Z', delivery: 'live' },
-      { id: 3, workOrderId: 'wo', body: '结单尾声发送但未投递', createdAt: '2026-12-29T01:00:50.000Z', deliveredAt: null, delivery: null },
+      { id: 3, workOrderId: 'wo', body: '结单尾声发送但未投递', createdAt: '2026-12-29T01:00:50.000Z', deliveredAt: '2026-12-29T01:05:01.000Z', delivery: 'next_round' },
       { id: 4, workOrderId: 'wo', body: '第二轮进行中补发', createdAt: '2026-12-29T01:06:00.000Z', deliveredAt: null, delivery: null },
     ],
     rounds: [
@@ -188,14 +188,13 @@ test('story orders messages and rounds strictly chronologically so mid-round not
     ],
   } as unknown as OrderResponse);
 
-  expect(detail.story.map((e) => e.kind === 'say' ? `note:${e.text}` : e.kind === 'round' ? `round:${e.n}` : e.kind)).toEqual([
-    'note:按推荐处理',
-    'round:1',
-    'note:进行中追加的说明',
-    'note:结单尾声发送但未投递',
-    'round:2',
-    'note:第二轮进行中补发',
+  expect(detail.story.map((e) => e.kind === 'say' ? `${e.text}（${e.seen}）` : e.kind === 'round' ? `第 ${e.n} 轮结果` : e.kind === 'start' ? `开始第 ${e.n} 轮` : e.kind)).toEqual([
+    '按推荐处理（AI 已读 · 第 1 轮）',
+    '开始第 1 轮',
+    '进行中追加的说明（AI 已读 · 第 1 轮）',
+    '结单尾声发送但未投递（AI 已读 · 第 2 轮）',
+    '第 1 轮结果',
+    '开始第 2 轮',
+    '第二轮进行中补发（AI 未读）',
   ]);
-  const round1 = detail.story.find((e) => e.kind === 'round' && e.n === 1);
-  expect(round1?.at).toBe(Date.parse('2026-12-29T00:50:53.500Z'));
 });

@@ -81,7 +81,7 @@ export const en = {
   需求已创建: 'Requirement created', 工单已创建: 'Order created', 已创建工单: 'Order created', 已保存: 'Saved',
 
   // 处理记录
-  '第 {0} 轮': 'Run {0}', 'Amp 实扣 ${0}': 'Amp charged ${0}', 费用未记录: 'Cost not recorded', '{0} 开始': 'Started {0}', 验收标准: 'Acceptance criteria', '新建内容 · 仅负责人可见': 'Original request · only the owner sees this', 自动回复提交人: 'Automatic reply to the reporter',
+  '第 {0} 轮': 'Run {0}', 'Amp 实扣 ${0}': 'Amp charged ${0}', 费用未记录: 'Cost not recorded', '{0} 结束': 'Ended {0}', '开始第 {0} 轮处理': 'Run {0} started', 处理结果: 'Result', 'AI 已读 · 第 {0} 轮': 'Read by AI · run {0}', 'AI 已读': 'Read by AI', 'AI 未读': 'Not read by AI yet', 验收标准: 'Acceptance criteria', '新建内容 · 仅负责人可见': 'Original request · only the owner sees this', 自动回复提交人: 'Automatic reply to the reporter',
   回复提交人: 'Reply to the reporter', '补充说明 · 仅负责人可见': 'Note · only the owner sees this', '问 AI · 仅负责人可见': 'Ask AI · only the owner sees this', 仅负责人可见: 'Only the owner sees this', 'AI 正在查看代码': 'AI is reading the code', 处理记录: 'History',
   选择: 'Select', 状态: 'Status', 说明: 'Note', 时间: 'Time', 轮次: 'Runs', 费用: 'Cost', '选中 {0}': 'Select {0}',
 

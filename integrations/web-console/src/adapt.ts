@@ -235,18 +235,27 @@ function storyOf(r: OrderResponse): Entry[] {
   // 刚收到、还没派出去的那一轮不算处理过。
   const done = r.rounds.filter(x => x.dispatchedAt);
   const judged = original(wo.triageSummary) || (unjudged(wo.triageReason) ? '' : original(wo.triageReason));
+  const start = (s: string) => s.replace(/\s+/g, '').slice(0, 60);
+  /** 结果已经原样回复给提交人时，不再写第二遍。 */
+  const told = (note: string | null) => !!note && said.some(m => m.kind === 'say' && m.from === 'shipbox' && start(original(m.text)) === start(original(note)));
   const items: Entry[] = [
     ...said,
-    ...r.notes.map((n): Entry => ({
-      at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: tr`负责人`, text: n.body, files: noteFiles(n),
-    })),
+    ...r.notes.map((n): Entry => {
+      const reader = n.deliveredAt ? done.findLast(x => x.ownerKind !== 'manual' && x.startedAt <= n.deliveredAt!) : undefined;
+      return {
+        at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'note', name: tr`负责人`, text: n.body, files: noteFiles(n),
+        seen: reader ? tr`AI 已读 · 第 ${reader.round} 轮` : n.deliveredAt ? tr`AI 已读` : tr`AI 未读`,
+      };
+    }),
     ...(r.discussions ?? []).map((d): Entry => ({
       at: ms(d.createdAt), kind: 'discuss', question: d.question, files: noteFiles(d), answer: d.answer,
       model: d.model ?? '', cost: d.costCny ?? undefined, sha: d.headSha ?? undefined,
     })),
-    ...done.map((x): Entry => ({
-      at: ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
-      outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: original(x.resultNote) || undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
+    // 一轮有开始和结束两个时刻，中间可以插话，所以分成两条。手动上线几秒就结束，只写结果。
+    ...done.filter(x => x.ownerKind !== 'manual').map((x): Entry => ({ at: ms(x.startedAt), kind: 'start', n: x.round })),
+    ...done.filter(x => x.endedAt || x.outcome !== 'running').map((x): Entry => ({
+      at: ms(x.endedAt) || ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
+      outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: told(x.resultNote) ? undefined : original(x.resultNote) || undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
     })),
   ];
   if (judged) {

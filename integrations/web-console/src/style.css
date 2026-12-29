@@ -446,6 +446,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .msg:is([data-channel='note'], [data-channel='discuss'], [data-channel='answer']) .bubble { border: 0.5px dashed var(--sep); }
 .msg .bubble > small { display: block; padding-top: 7px; font-size: var(--note); color: var(--label-2); }
 .msg .file { justify-self: start; }
+.msg .seen { justify-self: end; font-size: var(--note); color: var(--label-2); }
 .msg[data-from='owner'] .file { justify-self: end; }
 .thinking { display: flex; align-items: center; gap: 8px; font-size: var(--read); color: var(--label-2); }
 .md { display: grid; gap: 10px; font-size: var(--read); line-height: 1.65; color: var(--label); min-width: 0; overflow-wrap: anywhere; }
@@ -996,7 +997,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .msg .body { display: contents; }
   .msg header { grid-column: 2; align-self: center; gap: 6px; }
   .msg .bubble { grid-column: 1 / -1; max-width: 100%; padding: 11px 14px; border-radius: 16px; font-size: 15.5px; line-height: 1.6; }
-  .msg .file { grid-column: 1 / -1; }
+  .msg :is(.file, .seen) { grid-column: 1 / -1; }
   .msg[data-from='owner'] { grid-template-columns: minmax(0, 1fr); }
   .msg[data-from='owner'] .avatar { display: none; }
   .msg[data-from='owner'] header { grid-column: 1; justify-content: flex-end; }

@@ -129,8 +129,10 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
       return data.app;
     },
     errors: {
-      listErrors: async ({ appId, source, limit }) => {
-        const res = await authed('/v1/admin/errors?' + new URLSearchParams({ appId, source, status: 'open', limit: String(limit) }));
+      listErrors: async ({ appId, source, limit, sinceIso }) => {
+        const params = new URLSearchParams({ appId, source, status: 'open', limit: String(limit) });
+        if (sinceIso) params.set('since', sinceIso);
+        const res = await authed('/v1/admin/errors?' + params);
         if (!res.ok) throw new Error('List errors failed with HTTP ' + res.status);
         return (await res.json() as { items: ErrorGroupSummary[] }).items;
       },

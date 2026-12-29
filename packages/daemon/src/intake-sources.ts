@@ -58,6 +58,28 @@ export function errorOrders(store: DaemonStoreApi, familyId: string): WorkOrderR
   return [...own.filter(order => order.triageRoute !== 'merge'), covering].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+/**
+ * True when an error family is already covered by an open work order OR by a recently finished
+ * terminal order whose post-closure quiet window (`24h * 2^(n-1)`) still covers `lastSeenAt`.
+ * Prevents shipped / answered_no_code / rejected errors from resurrecting into "未创建工单".
+ */
+export function isCoveredByErrorOrder(
+  store: DaemonStoreApi,
+  family: Pick<ErrorFamily, 'id' | 'lastSeenAt'>,
+): { readonly covered: boolean; readonly settleOrder: WorkOrderRecord | null } {
+  const orders = errorOrders(store, family.id);
+  const last = orders.at(-1);
+  if (!last) return { covered: false, settleOrder: null };
+  if (!isTerminalWorkOrderStatus(last.status)) return { covered: true, settleOrder: null };
+  const seenAt = Date.parse(family.lastSeenAt);
+  const endedAt = Date.parse(last.updatedAt);
+  const quietUntil = endedAt + DAY * 2 ** (orders.length - 1);
+  if (!Number.isFinite(seenAt) || !Number.isFinite(endedAt) || seenAt <= quietUntil) {
+    return { covered: true, settleOrder: seenAt <= endedAt ? last : null };
+  }
+  return { covered: false, settleOrder: null };
+}
+
 async function findings({ store, inbox, listCloudFeedback }: IntakeSourcesOptions, appId: string, now: number): Promise<NewInput[]> {
   const found: NewInput[] = [];
   for (const observation of await listCloudFeedback({ appId, source: 'observations', status: 'open', limit: PAGE_SIZE })) {

@@ -4,10 +4,11 @@ import path from 'node:path';
 import { AcpRpcClient, type AcpContentBlock } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
 import { errMsg, loadDaemonGlobalConfig } from './env';
-import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, type ErrorFamily, type ErrorInbox } from './error-families';
+import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, resolveErrorFamily, type ErrorFamily, type ErrorInbox } from './error-families';
 import {
   buildErrorDeskPrompt, computeDeskTriggerSignature, countActionableIncidents, DESK_COOLDOWN_MS,
-  ERROR_DESK_INSTRUCTIONS, hydrateAppIncidents, MAX_DESK_FAMILIES, parseErrorDeskOutput, shouldRunErrorDesk, sortIncidents,
+  ERROR_DESK_INSTRUCTIONS, hydrateAppIncidents, MAX_DESK_FAMILIES, parseErrorDeskOutput, shouldRunErrorDesk,
+  sortIncidents, UNCOVERED_DESK_COOLDOWN_MS,
 } from './error-desk-prompt';
 import type { ErrorDeskStatus, ErrorIncident, ErrorIncidentLane, MutedErrorItem } from './error-desk-types';
 import { listErrorPrecedents, type ErrorPrecedentSet } from './error-precedents';
@@ -16,7 +17,7 @@ import {
   type ExecutionResolverFn,
 } from './execution';
 import { CHECK_BUDGET_SHARE, DAY } from './intake-check-plan';
-import { errorOrders } from './intake-sources';
+import { errorOrders, isCoveredByErrorOrder } from './intake-sources';
 import { isModelCompatibleWithRunner, normalizeRunnerModel } from './policy';
 import { DAILY_BUDGET_FACTOR } from './recovery-plan';
 import type { AgentRunnerKind, DaemonLogger, DaemonStoreApi, DispatchPolicyConfig, ResolvedDaemonPolicy } from './types';
@@ -214,7 +215,19 @@ export class ErrorDesk {
 
   private filterActiveUnmuted(families: readonly ErrorFamily[], nowMs = Date.now()): ErrorFamily[] {
     const { store } = this.opts;
-    return families.filter(f => !hasActiveErrorOrder(store, f.id) && !store.errorDesk.isMuted(f, nowMs));
+    return families.filter(f => !isCoveredByErrorOrder(store, f).covered && !store.errorDesk.isMuted(f, nowMs));
+  }
+
+  /** Closes inbox rows for families whose terminal work order already ended at or after their last occurrence. */
+  private async settleFinishedOrders(families: readonly ErrorFamily[]): Promise<void> {
+    const { store, inbox, logger } = this.opts;
+    for (const fam of families) {
+      const { settleOrder } = isCoveredByErrorOrder(store, fam);
+      if (!settleOrder) continue;
+      const rejected = settleOrder.status === 'dropped' && settleOrder.triageRoute === 'ignore';
+      await resolveErrorFamily(inbox, fam.fingerprint, { keepForRelease: rejected })
+        .catch(error => logger.warn('Could not settle finished error in inbox', { workOrderId: settleOrder.id, error: errMsg(error) }));
+    }
   }
 
   /** Runs Error Desk for at most one due app in the background (non-blocking, called by reconciler). */
@@ -234,11 +247,13 @@ export class ErrorDesk {
         snap?.errorAt ? Date.parse(snap.errorAt) || 0 : 0,
       );
       const cooldownMs = this.opts.cooldownMs ?? DESK_COOLDOWN_MS;
-      if (lastAttempt > 0 && nowMs - lastAttempt < cooldownMs) continue;
+      const minCooldown = Math.min(cooldownMs, UNCOVERED_DESK_COOLDOWN_MS);
+      if (lastAttempt > 0 && nowMs - lastAttempt < minCooldown) continue;
 
       let families: ErrorFamily[];
       try {
         const listed = await listErrorFamilies(this.opts.inbox, [appId], { maxAgeMs, nowMs });
+        await this.settleFinishedOrders(listed.items);
         families = this.filterActiveUnmuted(listed.items, nowMs);
       } catch (error) {
         this.opts.logger.warn('Error desk could not list inbox errors', { appId, error: errMsg(error) });
@@ -366,7 +381,7 @@ export class ErrorDesk {
     const activeItems: ErrorFamily[] = [];
     const byApp = new Map<string, ErrorFamily[]>();
     for (const fam of rawItems) {
-      if (hasActiveErrorOrder(store, fam.id)) continue;
+      if (isCoveredByErrorOrder(store, fam).covered) continue;
       if (store.errorDesk.isMuted(fam, nowMs)) continue;
       activeItems.push(fam);
       const list = byApp.get(fam.appId) ?? [];
@@ -387,6 +402,7 @@ export class ErrorDesk {
         snapshotByApp.get(appId) ?? null,
         ordersById,
         id => store.getWorkOrder(id),
+        { deskEnabled: this.isEnabled(appId) },
       );
       allIncidents.push(...hydrated);
     }

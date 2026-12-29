@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { normalizeMessageTemplate, parseErrorEventIngest } from '@shipbox/core';
+import { canonicalizeErrorTemplate, normalizeMessageTemplate, parseErrorEventIngest } from '@shipbox/core';
 import { createInboxApp } from '../../server/src/app';
 import { ErrorDesk, selectErrorDeskModel } from '../src/error-desk';
 import { hydrateAppIncidents, parseErrorDeskOutput, shouldRunErrorDesk } from '../src/error-desk-prompt';
 import type { ErrorDeskStatus, ErrorIncident, MutedErrorItem } from '../src/error-desk-types';
-import { listErrorFamilies, type ErrorFamily } from '../src/error-families';
+import { DEFAULT_BOARD_ERROR_WINDOW_DAYS, listErrorFamilies, type ErrorFamily } from '../src/error-families';
 import { extractErrorConclusion, formatErrorPrecedentsBlock, listErrorPrecedents } from '../src/error-precedents';
 import { createInboxAdminClient } from '../src/inbox-client';
 import { buildCheckPrompt } from '../src/intake-check-protocol';
@@ -54,6 +54,14 @@ test('Layer 0 source fingerprinting collapses request ids & build hashes while p
   expect(a).toContain('invalid_input_fidelity_model');
   expect(normalizeMessageTemplate('Failed to fetch module: /assets/Cart-C5wasU3c.js'))
     .toBe(normalizeMessageTemplate('Failed to fetch module: /assets/Cart-Dk29sLq1.js'));
+
+  // Regression: digit-heavy request IDs like req_2847392a (or legacy DB rows already stored as req_<num>a) must collapse identically.
+  const liveJob = normalizeMessageTemplate('gemini-nano-banana-3 req_2847392a #1 z1-5 (2)_晴雪生欢: 上游请求超时');
+  const legacyJob = canonicalizeErrorTemplate('gemini-nano-banana-<num> req_<num>a #<num> z1-<num> (<num>)_晴雪生欢: 上游请求超时');
+  expect(liveJob).toBe('gemini-nano-banana-<num> <id>: 上游请求超时');
+  expect(legacyJob).toBe(liveJob);
+  // Real semantic identifiers like http_5xx stay untouched.
+  expect(canonicalizeErrorTemplate('http_<num>xx error_v<num>')).toBe('http_<num>xx error_v<num>');
 });
 
 test('selectErrorDeskModel prefers explicit economy model, then cheap fast catalog model', () => {
@@ -438,6 +446,85 @@ test('prior error handling memory feeds Error Desk, IntakeCheck, and Worker acro
     expect(workerCtx.promptText).toContain('wo_err_gateway22222222');
     expect(workerCtx.promptText).toContain('priorMutedErrors');
     expect(workerCtx.promptText).toContain('页面切换主动取消旧请求');
+  } finally {
+    cloud.store.close();
+    rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
+test('finished error orders stay settled (no zombie resurrection), quiet unorganized errors stay out of fix/badge, and board window pushes since to inbox', async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), 'errdesk-settle-'));
+  const origin = 'https://example.test', adminToken = 'local-errdesk-settle';
+  const cloud = createInboxApp({
+    dataDir: homeDir, adminToken,
+    initialApps: [{ appId: 'kada', name: 'kada', allowedOrigins: [origin] }],
+  });
+  const inbox = createInboxAdminClient(origin, adminToken, ((url: string, init?: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
+  using store = new TestStore();
+  const now = Date.now();
+  const DAY = 24 * 60 * 60_000;
+
+  try {
+    expect(DEFAULT_BOARD_ERROR_WINDOW_DAYS).toBe(3);
+
+    // 1. Ingest: one 5-day-old stale error (must be excluded by 3-day since filter), one error just fixed 1 min ago, one quiet brand-new error, one surging brand-new error.
+    cloud.store.ingestErrorEvent(parseErrorEventIngest({
+      appId: 'kada', source: 'backend', kind: 'http_5xx', errorName: 'HTTP 502', route: '/api/old',
+      release: 'v1', ts: new Date(now - 5 * DAY).toISOString(), message: 'old stale 502',
+    }));
+    cloud.store.ingestErrorEvent(parseErrorEventIngest({
+      appId: 'kada', source: 'backend', kind: 'http_5xx', errorName: 'InvalidParamError', route: '/api/gen',
+      release: 'v1', ts: new Date(now - 2 * 60_000).toISOString(), message: 'invalid_input_fidelity_model',
+    }));
+    cloud.store.ingestErrorEvent(parseErrorEventIngest({
+      appId: 'kada', source: 'frontend', kind: 'unhandled_rejection', errorName: 'AbortError', route: '/studio',
+      release: 'v1', ts: new Date(now - 60_000).toISOString(), message: 'quiet new abort',
+    }));
+    for (let i = 0; i < 3; i++) {
+      cloud.store.ingestErrorEvent(parseErrorEventIngest({
+        appId: 'kada', source: 'backend', kind: 'http_5xx', errorName: 'TypeError', route: '/api/boom',
+        release: 'v1', ts: new Date(now - 30_000).toISOString(), sessionHash: 's' + i, message: 'live crash',
+      }));
+    }
+
+    const { items } = await listErrorFamilies(inbox.errors!, ['kada'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
+    // 5-day-old error is excluded at server `since` query level.
+    expect(items.some(f => f.title.includes('old stale 502'))).toBe(false);
+
+    const fixedFam = items.find(f => f.title.includes('invalid_input_fidelity_model'))!;
+    // Simulate that wo_err_<fixedFam.id> just shipped 1 minute ago (after the error's lastSeenAt).
+    store.seed(`wo_err_${fixedFam.id}`, 'shipped', {
+      appId: 'kada', title: '已修保真度参数', resolutionKind: 'deployed',
+      updatedAt: new Date(now - 60_000).toISOString(),
+    });
+
+    const desk = new ErrorDesk({
+      store, inbox: inbox.errors!, homeDir, listApps: () => ['kada'],
+      resolvePolicy: appId => resolvePolicyForApp({
+        mode: 'acp-triage', triage: { enabled: true, engine: 'runner', autoCheck: true },
+        dispatch: { runner: 'pi', economyWorkerModel: 'google/gemini-2.5-flash' },
+      }, appId),
+      spawnImpl: () => fakeSpawn(JSON.stringify({ incidents: [] })).spawnImpl(),
+      logger: silentLogger,
+    });
+
+    // Before Error Desk has organized:
+    // - fixedFam does NOT resurrect into the board!
+    // - quiet new abort (count15m=1) stays out of "fix" & badge while Error Desk is enabled!
+    // - surging live crash (count15m=3, sessions=3) immediately surfaces in "fix" & badge!
+    const view = await desk.buildBoardView(['kada'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
+    expect(view.incidents.some(i => i.familyIds.includes(fixedFam.id))).toBe(false);
+    const quietInc = view.incidents.find(i => i.title.includes('quiet new abort'));
+    const liveInc = view.incidents.find(i => i.title.includes('live crash'));
+    expect(quietInc?.lane).toBe('noise');
+    expect(liveInc?.lane).toBe('fix');
+    expect(view.badgeCount).toBe(1);
+
+    // Running Error Desk once settles fixedFam in the inbox so it stops occupying open rows.
+    await desk.runOnce();
+    await desk.settle();
+    const afterSettle = await listErrorFamilies(inbox.errors!, ['kada'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
+    expect(afterSettle.items.some(f => f.id === fixedFam.id)).toBe(false);
   } finally {
     cloud.store.close();
     rmSync(homeDir, { recursive: true, force: true });

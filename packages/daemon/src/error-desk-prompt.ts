@@ -18,6 +18,7 @@ import type { WorkOrderRecord } from './types';
 import { PLACEHOLDER, readModelJson } from './worker-protocol';
 
 export const DESK_COOLDOWN_MS = 5 * 60_000;
+export const UNCOVERED_DESK_COOLDOWN_MS = 30_000;
 export const MAX_DESK_FAMILIES = 60;
 const MAX_DESK_OPEN_ORDERS = 30;
 
@@ -82,16 +83,17 @@ export function shouldRunErrorDesk(
     snapshot?.generatedAt ? Date.parse(snapshot.generatedAt) || 0 : 0,
     snapshot?.errorAt ? Date.parse(snapshot.errorAt) || 0 : 0,
   );
-  if (lastAttemptMs > 0 && nowMs - lastAttemptMs < cooldownMs) return false;
-  if (!snapshot || !snapshot.triggerSignature) return true;
+  if (!snapshot || !snapshot.triggerSignature) {
+    return lastAttemptMs === 0 || nowMs - lastAttemptMs >= Math.min(cooldownMs, UNCOVERED_DESK_COOLDOWN_MS);
+  }
+  const covered = new Set(snapshot.incidents.flatMap(inc => inc.familyIds));
+  const hasUncovered = families.some(f => !covered.has(f.id));
+  const effectiveCooldown = hasUncovered ? Math.min(cooldownMs, UNCOVERED_DESK_COOLDOWN_MS) : cooldownMs;
+  if (lastAttemptMs > 0 && nowMs - lastAttemptMs < effectiveCooldown) return false;
+  if (hasUncovered) return true;
 
   const currentSig = computeDeskTriggerSignature(families, openOrders, opts.precedents);
-  if (currentSig === snapshot.triggerSignature) return false;
-
-  // Check whether any open family is uncovered, crossed a magnitude tier, surged after quiet/noise, open orders changed, or new precedents arrived.
-  const covered = new Set(snapshot.incidents.flatMap(inc => inc.familyIds));
-  if (families.some(f => !covered.has(f.id))) return true;
-  return true;
+  return currentSig !== snapshot.triggerSignature;
 }
 
 export function buildErrorDeskPrompt(input: {
@@ -267,6 +269,7 @@ export function hydrateAppIncidents(
   snapshot: ErrorDeskSnapshot | null,
   openOrdersById: ReadonlyMap<string, Pick<WorkOrderRecord, 'id' | 'title'>>,
   resolveOrder?: (id: string) => Pick<WorkOrderRecord, 'id' | 'title'> | null,
+  opts: { readonly deskEnabled?: boolean } = {},
 ): ErrorIncident[] {
   const byId = new Map(liveFamilies.map(f => [f.id, f]));
   const claimed = new Set<string>();
@@ -327,14 +330,18 @@ export function hydrateAppIncidents(
   }
 
   // Any open family not yet covered by a cached snapshot gets an honest fallback incident.
+  // When Error Desk is enabled and healthy, keep quiet unclassified errors folded out of "建议修复" & badge
+  // until Error Desk classifies them, while actively surging errors still surface immediately.
+  const holdQuietForDesk = Boolean(opts.deskEnabled && !snapshot?.error);
   for (const f of liveFamilies) {
     if (claimed.has(f.id)) continue;
     const count15m = f.count15m ?? 0;
     const uniqueSessions15m = f.uniqueSessions15m ?? 0;
+    const surging = count15m >= 3 || uniqueSessions15m >= 2;
     incidents.push({
       id: stableIncidentId([f.id]),
       appId,
-      lane: 'fix',
+      lane: holdQuietForDesk && !surging ? 'noise' : 'fix',
       title: f.title,
       cause: '',
       recommendation: '',

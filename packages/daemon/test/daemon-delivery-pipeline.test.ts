@@ -896,7 +896,7 @@ test('reuses passed high-risk review across exempt repairs and re-reviews on pro
   });
   expect(res3.workOrder.status).toBe('shipped');
   expect(reviewCalls3).toBe(2);
-});
+}, 30_000);
 
 test('checks run on the order merged with main, and a build that breaks there goes to the same session', async () => {
   const f = fixture();

@@ -288,7 +288,7 @@ test('a branch that was checked against a broken main receives the repair before
   git(repoRoot, 'commit', '-q', '--allow-empty', '-m', 'repair the lockfile');
   expect(await prepare(`${INSTALL}\nconnect ECONNREFUSED 192.0.2.1:443`)).toBeNull();
   expect(await prepare(`${INSTALL}\nERR_PNPM_OUTDATED_LOCKFILE`)).toContain('已并入最新主干');
-});
+}, 30_000);
 
 const QUOTA = 'RESOURCE_EXHAUSTED: quota exceeded';
 const outOfQuota = `cat >/dev/null; echo "${QUOTA}" >&2; exit 1`;

@@ -2,6 +2,7 @@
 import { BoundaryValidationError } from '@shipbox/core';
 import { runCostCommand } from './cmd-cost';
 import { runDaemonCommand } from './cmd-daemon';
+import { runDataCommand } from './cmd-data';
 import { runDoctorCommand } from './cmd-doctor';
 import { runErrorsCommand } from './cmd-errors';
 import { runFeedbackCommand, runHookHintCommand } from './cmd-feedback';
@@ -34,6 +35,7 @@ function printMainHelp(): void {
       '  init        Write .shipbox.json (no secrets) and register repo in global config',
       '  serve       Start the self-hosted Shipbox feedback inbox HTTP server',
       '  daemon      Run local shipboxd SSE consumer, background service, and WorkOrder store',
+      '  data        Back up and restore, set how long feedback stays, export or delete the data of one person',
       '  setup       Connect the project in this folder without questions, for a person or a coding agent',
       '  doctor      Check what Shipbox needs on this computer and how to fix what is missing',
       '  upgrade     Install the latest version, and go back if it does not work',
@@ -69,6 +71,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     if (cmd === 'init') return runInitCommand(rest);
     if (cmd === 'serve') return await runServeCommand(rest);
     if (cmd === 'daemon') return await runDaemonCommand(rest);
+    if (cmd === 'data') return await runDataCommand(rest);
     if (cmd === 'setup') return await runSetupCommand(rest);
     if (cmd === 'doctor') return await runDoctorCommand(rest);
     if (cmd === 'upgrade') return await runUpgradeCommand(rest);

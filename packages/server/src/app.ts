@@ -15,7 +15,9 @@ import {
   parseAllowedOrigins,
 } from './http-helpers';
 import { SlidingWindowRateLimiter } from './rate-limit';
+import type { InboxBackup, InboxBackups } from './backup';
 import { mountAdminRoutes } from './routes-admin';
+import { mountDataRoutes } from './routes-data';
 import { mountPublicRoutes } from './routes-public';
 
 export { isOriginAllowed, isValidOriginPattern };
@@ -27,6 +29,9 @@ export interface InboxAppOptions {
   readonly rateLimitMax?: number;
   readonly rateLimitWindowMs?: number;
   readonly initialApps?: readonly UpsertAppInput[];
+  readonly backups?: InboxBackups;
+  /** Replaces the data with a backup and returns where the current data was saved. Only the process that owns the inbox can do it. */
+  readonly restore?: (name: string) => InboxBackup;
 }
 
 export interface InboxAppInstance {
@@ -150,6 +155,7 @@ export function createInboxApp(options: InboxAppOptions): InboxAppInstance {
 
   mountPublicRoutes(app, store, rateLimiter);
   mountAdminRoutes(app, store, adminToken);
+  if (options.backups && options.restore) mountDataRoutes(app, store, options.backups, options.restore);
 
   return {
     app,

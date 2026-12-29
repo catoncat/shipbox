@@ -129,6 +129,8 @@ export interface Detail {
   facts: { name: string; value: string; short?: string; copy?: boolean }[];
   logs: string[];
   linked: { name: string; at: number; text: string }[];
+  /** 客户提交的那条反馈在收件箱里的编号。 */
+  feedback?: string;
   /** 相关的工单和想法。 */
   related: string[];
 }

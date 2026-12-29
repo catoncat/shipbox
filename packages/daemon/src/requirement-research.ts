@@ -142,6 +142,7 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
   let costCny: number | null = null;
   let effectiveModel = model;
   let accountSlot: number | null = null;
+  let sessionId: string | null = null;
   try {
     let rawText = '';
     if (opts.runPrompt) {
@@ -170,6 +171,7 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
         const res = await client.prompt(blocks, { timeoutMs: RESEARCH_TIMEOUT_MS, idleTimeoutMs: RESEARCH_IDLE_MS });
         rawText = res.text;
         costCny = res.costCny;
+        sessionId = res.sessionId;
       } finally {
         await client.dispose();
       }
@@ -183,6 +185,7 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
       });
       rawText = res.text;
       costCny = res.costCny;
+      sessionId = res.sessionId;
     }
 
     const softError = detectAcpSoftFailure(rawText);
@@ -207,7 +210,7 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
       toStatus: latest.status,
       model: effectiveModel,
       accountSlot,
-      acpSessionId: null,
+      acpSessionId: sessionId,
       costCny,
       summary: `需求预研完成：${researchPath}`,
       error: null,

@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 
-export type InboxEventType = 'feedback.created' | 'feedback.replied' | 'feedback.updated';
+export type InboxEventType = 'feedback.created' | 'feedback.replied' | 'feedback.updated' | 'feedback.deleted';
 
 export interface InboxEventRecord {
   readonly id: number;
@@ -35,7 +35,7 @@ interface EventRow {
 
 export const DEFAULT_KEEP_MAX_EVENTS = 5000;
 const AUTO_PRUNE_EVERY = 500;
-const VALID_EVENT_TYPES = new Set<string>(['feedback.created', 'feedback.replied', 'feedback.updated']);
+const VALID_EVENT_TYPES = new Set<string>(['feedback.created', 'feedback.replied', 'feedback.updated', 'feedback.deleted']);
 
 function parsePayload(raw: string): Record<string, unknown> {
   try {
@@ -64,7 +64,7 @@ function rowToEvent(row: EventRow): InboxEventRecord {
 }
 
 export class EventRepo {
-  private readonly listeners = new Set<(ev: InboxEventRecord) => void>();
+  private readonly listeners = new Map<(ev: InboxEventRecord) => void, (() => void) | undefined>();
   private readonly txFrames: InboxEventRecord[][] = [];
 
   constructor(private readonly db: Database) {}
@@ -151,7 +151,7 @@ export class EventRepo {
   }
 
   publish(event: InboxEventRecord): void {
-    for (const listener of [...this.listeners]) {
+    for (const listener of [...this.listeners.keys()]) {
       try {
         listener(event);
       } catch {
@@ -183,8 +183,9 @@ export class EventRepo {
     return rows.map(rowToEvent);
   }
 
-  subscribe(listener: (ev: InboxEventRecord) => void): () => void {
-    this.listeners.add(listener);
+  /** `onClose` runs when the store closes, so that a client reconnects to the one that replaces it. */
+  subscribe(listener: (ev: InboxEventRecord) => void, onClose?: () => void): () => void {
+    this.listeners.set(listener, onClose);
     let active = true;
     return () => {
       if (!active) return;
@@ -198,6 +199,7 @@ export class EventRepo {
   }
 
   clearSubscribers(): void {
+    for (const onClose of [...this.listeners.values()]) onClose?.();
     this.listeners.clear();
   }
 

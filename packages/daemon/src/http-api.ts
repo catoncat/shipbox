@@ -38,6 +38,7 @@ import { releaseInstall } from './release-install';
 import { discoverInstalledSkills } from './skills';
 import { createRemoteUrlReader } from './remote-url';
 import type { AvailableModelsSnapshot } from './model-discovery';
+import { registerData } from './http-data';
 import { registerSetup } from './http-setup';
 import type { Setup } from './setup';
 import { registerTelegram, type ReadBoard, type Telegram } from './telegram';
@@ -131,6 +132,7 @@ export interface DaemonHttpServerDeps {
   readonly getPendingDiscussion?: (workOrderId: string) => PendingWorkOrderDiscussion | null;
   readonly getRemoteUrl?: () => string | null;
   readonly setup?: Setup;
+  readonly requestInbox?: InboxAdminClient['request'];
   readonly createTelegram?: (readBoard: ReadBoard) => Telegram;
   readonly getConsoleWidget?: () => Promise<ConsoleWidget | null>;
   readonly getRecovery?: (wo: WorkOrderRecord) => WorkOrderRecovery | null;
@@ -310,6 +312,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   app.use('*', (c, next) => isRemoteRequest(c) ? compressed(c, next) : next());
   registerWebConsole(app, undefined, { widget: deps.getConsoleWidget });
   if (deps.setup) registerSetup(app, deps.setup);
+  if (deps.requestInbox) registerData(app, deps.requestInbox, resolveHomeDir(deps.homeDir));
   const telegram = deps.createTelegram?.(readBoard);
   if (telegram) registerTelegram(app, telegram);
 

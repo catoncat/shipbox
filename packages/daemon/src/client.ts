@@ -7,7 +7,9 @@ export { CANCELLED_ERROR_TEXT, resolutionLabel } from './resolution';
 export { cleanAgentText, isIdea, isOwnOrder, isStoppedByOwner, isUnjudged, openSplitPlan, orderStanding, stripMarkdown, type OrderStanding } from './order-standing';
 export { extractConciseResolution } from './work-order-overview';
 export { issueLabels } from './issue-labels';
+export { ERASED_TITLE } from './store-erase';
 export type { TelegramStatus } from './telegram';
+export type { DataStatus, PersonData } from './http-data';
 export type { OrderUndo } from './undo';
 export type { ErrorFamily } from './error-families';
 export type {

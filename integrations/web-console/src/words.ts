@@ -107,7 +107,7 @@ const refusals: Record<string, string> = {
   not_pending: tr`线索已处理`, unknown_app: tr`项目未在收件箱登记`, placeholder_message: tr`请写明具体内容`, unsupported_file_type: tr`不支持此文件类型`, asset_size_invalid: tr`附件不能超过 5 MB`, payload_too_large: tr`附件不能超过 5 MB`, invalid_asset_magic: tr`附件内容与文件类型不符`, too_many_items: tr`附件不能超过 20 个`, body_too_long: tr`内容不能超过 4000 字`, cloud_create_failed: tr`提交失败，请重试`, cloud_unavailable: tr`收件箱未连接`, cloud_reply_failed: tr`回复发送失败，请重试`, feedback_changed: tr`反馈有新消息，请查看后重试`,
   folder_missing: setupProblems.folder_missing, not_git: setupProblems.not_git, empty_repo: setupProblems.empty_repo, app_taken: tr`项目名已用于另一个文件夹`, invalid_site: tr`网址格式不正确`, invalid_app_id: tr`项目名格式不正确`,
   telegram_token: tr`Token 不正确`, telegram_unreachable: tr`无法连接 Telegram`, telegram_blocked: tr`机器人已被停用，在 Telegram 重新开始后恢复`, telegram_in_use: tr`其他程序正在使用这个机器人`, telegram_missing: tr`Telegram 未连接`,
-  inbox_missing: tr`收件箱未连接`, inbox_configured: tr`收件箱已连接`, inbox_unreachable: tr`无法连接收件箱`, inbox_refused: tr`管理密钥不正确`,
+  inbox_missing: tr`收件箱未连接`, inbox_configured: tr`收件箱已连接`, inbox_unreachable: tr`无法连接收件箱`, inbox_refused: tr`管理密钥不正确`, inbox_outdated: tr`收件箱版本过旧，更新后可用`, person_not_found: tr`收件箱中没有此反馈`, backup_not_found: tr`找不到此备份`,
   local_only_setting: tr`命令和路径仅支持在本机修改`, forbidden_user: tr`当前账号无访问权限`, forbidden_device: tr`当前设备无访问权限`, no_active_self_heal: tr`自检已结束`,
   merge_conflict: causes.merge_conflict, deploy_failed: causes.deploy_failed, deployment_unknown: causes.deploy_unknown,
   unverifiable: gaveUp.unverifiable, reverted: tr`改动已撤回，请单独处理`, edited: tr`停止后代码有改动，请单独处理`, checking: tr`正在确认上线结果`, no_repository: tr`项目未配置代码仓库`,

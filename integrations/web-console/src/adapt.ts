@@ -1,6 +1,6 @@
 // 把守护进程的事实换成页面要显示的内容。用词在 words.ts，能不能做什么由守护进程决定。
 import {
-  cleanAgentText as clean, extractConciseResolution, isIdea, isOwnOrder as isOwn, isStoppedByOwner, isUnjudged as unjudged, openSplitPlan as planOf, orderStanding, OWNER_REPLY_AUTHOR,
+  cleanAgentText as clean, ERASED_TITLE, extractConciseResolution, isIdea, isOwnOrder as isOwn, isStoppedByOwner, isUnjudged as unjudged, openSplitPlan as planOf, orderStanding, OWNER_REPLY_AUTHOR,
   readRequirementBrief, stripMarkdown, type CloudFeedbackDetailLite, type ErrorFamily, type ErrorIncident, type InboxItem, type OperatorNote, type PipelineFault,
   type WorkOrderActionInfo, type WorkOrderActivityTimeline, type PendingWorkOrderDiscussion, type WorkOrderDiscussion, type WorkOrderRound,
 } from '@shipbox/daemon/client';
@@ -160,10 +160,10 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   const { state, label = states[state].name, trouble = false, ...where } = standing(i, fault);
   const live = !!i.liveProgress && i.liveProgress.phase !== 'queued';
   const source = sourceOf(i);
-  const title = source === '报错' ? formatErrorTitle(i.title) : i.title;
+  const title = source === '报错' ? formatErrorTitle(i.title) : i.title === ERASED_TITLE ? tr`已删除的反馈` : i.title;
   const quickReplies = i.pendingQuestion?.quickReplies?.length ? [...i.pendingQuestion.quickReplies] : undefined;
   return {
-    id: i.workOrderId, title, ...(title !== i.title ? { rawTitle: i.title } : {}), app: i.appId, source, person: isOwn(i) ? undefined : i.author ?? i.contributors[0], idea: isIdea(i),
+    id: i.workOrderId, title, ...(title !== i.title && source === '报错' ? { rawTitle: i.title } : {}), app: i.appId, source, person: isOwn(i) ? undefined : i.author ?? i.contributors[0], idea: isIdea(i),
     state, label, trouble, ...where, advised: where.gate === 'owner' && i.nextStep?.kind === 'owner', quickReplies, resolution: i.resolutionKind ?? null,
     undoFailed: i.undo?.state === 'failed' ? { error: fromDaemon(i.undo.error ?? ''), conflict: i.undo.code === 'merge_conflict' } : undefined,
     stage: stageAt[i.stage], at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt: ms(i.updatedAt),
@@ -340,6 +340,7 @@ export function toDetail(r: OrderResponse): Detail {
       ...(wo.worktreePath ? [{ name: tr`代码目录`, value: wo.worktreePath, short: '…/' + wo.worktreePath.split('/').slice(-2).join('/'), copy: true }] : []), ...(wo.acpSessionId ? [{ name: tr`会话编号`, value: wo.acpSessionId, copy: true }] : []),
     ],
     logs: [...(thread?.diagnostics?.consoleErrors ?? []).map(e => e.message), ...(thread?.diagnostics?.failedRequests ?? []).map(q => `${q.method} ${q.path} ${q.status}`)],
+    feedback: isOwn(wo) ? undefined : thread?.id,
     linked: r.linkedThreads.map(t => ({ name: t.author ?? tr`客户`, at: ms(t.createdAt), text: t.message || t.title })),
     related: [...wo.relatedIds, ...(wo.splitPlan?.applied ?? []).map(a => a.workOrderId).filter(to => !r.splitChildren.some(c => c.id === to))],
   };

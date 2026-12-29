@@ -112,6 +112,21 @@ shipbox daemon status
 shipbox upgrade
 ```
 
-升级时不接新工单，等进行中的工单结束，再把 `daemon.db`、`daemon.json` 和 `config.json` 备份到 `~/.local/state/shipbox/backups`。新版启动后连续检查五秒，确认能响应、能连上收件箱，否则重新启动旧版。只有旧版用不了现有数据时才恢复备份。还在等工单时按 Ctrl+C 可以放弃。备份保留最近五份。`shipbox upgrade 0.6.0` 安装指定版本。
+升级时不接新工单，等进行中的工单结束，再把 `daemon.db`、`daemon.json` 和 `config.json` 备份到 `~/.local/state/shipbox/backups`。新版启动后连续检查五秒，确认能响应、能连上收件箱，否则重新启动旧版。只有旧版用不了现有数据时才恢复备份。还在等工单时按 Ctrl+C 可以放弃。备份和[每天的备份](#备份恢复和删除)一起保留最近七份。`shipbox upgrade 0.6.0` 安装指定版本。
+
+## 备份、恢复和删除
+
+收件箱和工单每天自动备份，各保留最近七份。在控制台打开「流程」里的「接收」，可以立即备份、恢复到某份备份，或设置已结束的反馈保留多久，默认永久保留。一位客户的全部数据在他的工单菜单里，可以导出或删除。在终端里也能做，也可以交给 Agent：
+
+```sh
+shipbox data          # 列出备份
+shipbox data --help   # 恢复、保留时间、导出和删除
+```
+
+工单和设置只能在终端恢复，因为要先停下后台服务。备份和数据在同一块硬盘上，要防硬盘损坏，请再复制一份到别处。
+
+删除一位客户时，收件箱里他的反馈、消息和附件都会删掉，本机上相关工单的文字、Agent 会话、代码目录和所有备份里的副本也会删掉。工单还在为别的客户处理时，等它结束再清除。以下内容不会删除：项目里的提交、已经发到 Telegram 的消息、你复制到别处的备份，以及 0.8 之前他在别人反馈里的留言和你问 AI 的会话。
+
+## 卸载
 
 卸载时运行 `shipbox daemon uninstall`，再删除 `~/.local/share/shipbox`、`~/.local/bin/shipbox` 和 `~/.local/bin/dev-cost`。工单、设置和本机收件箱在 `~/.config/shipbox` 和 `~/.local/state/shipbox`。

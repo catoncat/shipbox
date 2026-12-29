@@ -9,6 +9,13 @@
 - `scripts/deploy-widget.sh` puts a new version of the feedback widget on a server that runs the inbox, without a restart.
 - `bun scripts/ship.ts` releases a change to Shipbox itself: it pushes to `main` and updates the inbox server, the widget and the local daemon, whichever is behind. It replaces `scripts/deploy-local.ts`.
 
+**Backup and deletion**
+
+- The inbox backs up its database and uploads every day and before each new version, and keeps seven. Before, it saved only the database, and only for a new version. `SHIPBOX_BACKUP_DIR` puts them on another disk. The daemon does the same for orders and settings.
+- Restore a backup from the console or with `shipbox data restore`. What it replaces is backed up first.
+- Choose how long closed feedback stays. By default it stays forever.
+- Export or delete everything one customer sent to a project. Deleting also removes it from the backups, the orders, the agent sessions and the working folders on this computer. Costs and deliveries stay. Update every daemon before you use this, because an older one keeps its copies.
+
 **Notifications**
 
 - Shipbox can write to you on Telegram when an order needs you, goes live or is undone, also while the console is closed. Connect your own bot under Notifications in the settings. Each thing is sent once. Messages link to the order when the console has a remote link.

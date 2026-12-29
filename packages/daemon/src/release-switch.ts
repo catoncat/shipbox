@@ -1,11 +1,9 @@
-import { Database } from 'bun:sqlite';
 import {
-  chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { errMsg, resolveGlobalConfigPath } from './env';
-import { resolveLaunchAgentPaths } from './launchd';
-import { resolveDaemonConfigPath } from './policy';
+import { backUpDaemon, pruneDaemonBackups, restoreDaemon } from './daemon-backup';
+import { errMsg } from './env';
 import { acquireProcessLock } from './process-lock';
 import type { DaemonService } from './service';
 import { resolveDaemonDbPath } from './store';
@@ -13,7 +11,6 @@ import { resolveDaemonDbPath } from './store';
 const SECOND = 1_000;
 const START_LIMIT_MS = 60 * SECOND;
 const STEADY_CHECKS = 5;
-const KEPT_BACKUPS = 5;
 const COMMANDS = { shipbox: 'packages/cli/src/main.ts', 'dev-cost': 'packages/cli/src/dev-cost-bin.ts' };
 
 export interface SwitchHealth {
@@ -57,35 +54,8 @@ function writeCommands(homeDir: string, prefix: string) {
   }
 }
 
-const dataFiles = (homeDir: string) => [resolveDaemonDbPath(homeDir), resolveDaemonConfigPath(homeDir), resolveGlobalConfigPath(homeDir)];
-
-/** Copy the orders and settings while no daemon writes to them. */
-function backUp(homeDir: string, from: string): string {
-  const root = path.join(resolveLaunchAgentPaths(homeDir).stateDir, 'backups');
-  const dir = path.join(root, `${new Date().toISOString().replaceAll(/[:.]/g, '-')}-${from}`);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const file of dataFiles(homeDir)) {
-    if (!existsSync(file)) continue;
-    const copy = path.join(dir, path.basename(file));
-    if (!file.endsWith('.db')) { copyFileSync(file, copy); continue; }
-    const db = new Database(file);
-    try { db.run('PRAGMA busy_timeout = 10000'); db.run('VACUUM INTO ?', [copy]); } finally { db.close(); }
-  }
-  for (const old of readdirSync(root).sort().slice(0, -KEPT_BACKUPS)) rmSync(path.join(root, old), { recursive: true, force: true });
-  return dir;
-}
-
-function restore(homeDir: string, backup: string) {
-  for (const file of dataFiles(homeDir)) {
-    const copy = path.join(backup, path.basename(file));
-    if (!existsSync(copy)) continue;
-    if (file.endsWith('.db')) for (const suffix of ['-wal', '-shm']) rmSync(file + suffix, { force: true });
-    copyFileSync(copy, file);
-  }
-}
-
 /** Launchd returns before the process is gone, and until then it still holds the database and the port. */
-async function stop({ service, sleep = Bun.sleep }: SwitchOptions) {
+export async function stopDaemon({ service, sleep = Bun.sleep }: Pick<SwitchOptions, 'service' | 'sleep'>) {
   await service.stop();
   for (let waited = 0; (await service.status()).running; waited += SECOND) {
     if (waited >= 30 * SECOND) throw new Error('The daemon did not stop within 30 seconds.');
@@ -111,7 +81,7 @@ async function stopWhenIdle(opts: SwitchOptions) {
       shown = waiting;
       await sleep(SECOND);
     }
-    await stop(opts);
+    await stopDaemon(opts);
     if (!liveWorkers().length) return;
     await service.start();
   }
@@ -156,9 +126,14 @@ async function change(opts: SwitchOptions): Promise<SwitchResult> {
     }
   };
 
+  const backUp = (from: string) => {
+    const dir = backUpDaemon(homeDir, from);
+    pruneDaemonBackups(homeDir);
+    return dir;
+  };
   const definition = service.installed() ? readFileSync(service.file, 'utf8') : null;
   if (!definition || !(await service.status()).running) {
-    const backup = existsSync(resolveDaemonDbPath(homeDir)) && previous !== version ? backUp(homeDir, previous ?? 'source') : undefined;
+    const backup = existsSync(resolveDaemonDbPath(homeDir)) && previous !== version ? backUp(previous ?? 'source') : undefined;
     replaceLink(current, target);
     if (definition) await service.write(service.define({ noRex: definition.includes('--no-rex') }));
     finish();
@@ -174,7 +149,7 @@ async function change(opts: SwitchOptions): Promise<SwitchResult> {
   let backup: string | undefined;
   let reason: string | null;
   try {
-    backup = backUp(homeDir, before.version);
+    backup = backUp(before.version);
     log(`Backed up orders and settings to ${backup}`);
     replaceLink(current, target);
     await service.write(service.define({ noRex: definition.includes('--no-rex') }));
@@ -188,7 +163,7 @@ async function change(opts: SwitchOptions): Promise<SwitchResult> {
   }
 
   log(`${version} did not start: ${reason}. Going back to ${before.version}`);
-  await stop(opts).catch(() => {});
+  await stopDaemon(opts).catch(() => {});
   if (old) replaceLink(current, old);
   else rmSync(current, { force: true });
   await service.write(definition);
@@ -197,8 +172,8 @@ async function change(opts: SwitchOptions): Promise<SwitchResult> {
   let recovered = await settle(opts, before.version, false) === null;
   if (!recovered && backup) {
     log(`${before.version} cannot use the changed data, restoring the backup`);
-    await stop(opts).catch(() => {});
-    restore(homeDir, backup);
+    await stopDaemon(opts).catch(() => {});
+    restoreDaemon(homeDir, backup);
     await service.start();
     recovered = await settle(opts, before.version, false) === null;
   }

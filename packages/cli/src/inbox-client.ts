@@ -130,6 +130,8 @@ export interface UpdateErrorPatch {
 }
 
 export interface InboxClient {
+  /** Throws unless the inbox accepts it. */
+  request(endpoint: string, init?: RequestInit): Promise<Response>;
   listFeedback(query?: ListFeedbackQuery): Promise<FeedbackSummaryItem[]>;
   countFeedback(query?: CountFeedbackQuery): Promise<number>;
   getFeedback(id: string): Promise<FeedbackDetailRecord>;
@@ -233,6 +235,8 @@ export function createInboxClient(options: InboxClientOptions): InboxClient {
   }
 
   return {
+    request,
+
     async listFeedback(query: ListFeedbackQuery = {}): Promise<FeedbackSummaryItem[]> {
       const params = new URLSearchParams();
       if (query.appId) params.set('appId', query.appId);

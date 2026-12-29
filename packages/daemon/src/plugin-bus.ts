@@ -3,6 +3,7 @@ import { isClosedFeedbackStatus, isUnconfirmedObservation } from '@shipbox/core'
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { isSplitParent } from './work-order-split-schedule';
 import { DAEMON_REPLY_AUTHOR, OWNER_REPLY_AUTHOR, type InboxAdminClient } from './inbox-client';
+import { rememberDeletion } from './forget';
 import { reopenForAnswer } from './requirement-handoff';
 import { emitSelfHealIncident } from './self-heal';
 import { applyReportedStatus, canCloudStatusOverwriteLocal, collectWorkOrderThreadIds, isPendingInitialIntake, resolveCloudClosure, resolveCloudClosureCommit, sameExecution } from './work-order-state';
@@ -189,6 +190,10 @@ export class PluginBus {
     const { eventType, payload, appId, threadId } = ev;
     const { store, logger, dryRun } = this.ctx;
     const { plugins, inbox } = this.opts;
+    if (eventType === 'feedback.deleted') {
+      if (!dryRun) rememberDeletion(store, ev);
+      return 'deleted';
+    }
     if (eventType === 'feedback.updated' || (eventType === 'feedback.replied' && payload.role !== 'reporter')) {
       return this.syncStatus(ev);
     }

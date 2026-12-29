@@ -59,8 +59,15 @@ Browser credentials follow. Backend events use a separate signature.
 | `PATCH` | `/v1/admin/errors/:fingerprint` | Update error group status or resolution metadata |
 | `GET` | `/v1/admin/feedback/count` | Count matching threads |
 | `POST` | `/v1/admin/errors` | Submit an admin error event |
+| `GET` | `/v1/admin/data?keepDays=<n>` | `keepDays` (null keeps feedback forever), `backups` with the newest first, and `backupError`. With the query, `expired` counts the closed feedback that such a setting would delete now |
+| `PATCH` | `/v1/admin/data` | Set `{ keepDays }`: closed feedback goes this many days after its last change, with its uploads. `null` keeps it |
+| `POST` | `/v1/admin/data/backups` | Back up now. The inbox also does it every day and before a new version, and keeps seven |
+| `POST` | `/v1/admin/data/backups/:name/restore` | Put a backup in place of the current data, which is backed up first as `saved`. Sets `keepDays` to null, or the feedback it brings back could be deleted again |
+| `GET` | `/v1/admin/person?feedback=<id>` | How much the sender of this feedback sent to the app. `?appId=<id>&user=<sub>` finds a signed user instead. `anonymous` means that only this one report is known |
+| `GET` | `/v1/admin/person/export?feedback=<id>` | The same person as `tar.gz` with `feedback.json` and the uploads |
+| `DELETE` | `/v1/admin/person?feedback=<id>` | Delete all of it, also from the backups, and what the person wrote in feedback of others. Emits `feedback.deleted`, so that daemons remove their copies |
 | `GET` | `/v1/admin/events/poll?sinceId=<cursor>` | Poll a page and save lastEventId |
-| `GET` | `/v1/admin/events?sinceId=<cursor>` | Real-time SSE stream (`feedback.created`, `feedback.replied`, `feedback.updated`, `error.created`, etc.); supports `Last-Event-ID` |
+| `GET` | `/v1/admin/events?sinceId=<cursor>` | Real-time SSE stream (`feedback.created`, `feedback.replied`, `feedback.updated`, `feedback.deleted`, `error.created`, etc.); supports `Last-Event-ID` |
 
 ### From a report to a work order
 
@@ -123,6 +130,12 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `POST` | `/api/telegram` | Connect a bot with `{ botToken, language? }`. `language` is `zh` or `en` (default). Checks the token before saving it in `config.json`. No route returns the token |
 | `DELETE` | `/api/telegram` | Disconnect and delete the token |
 | `POST` | `/api/telegram/test` | Send a test message |
+| `GET` | `/api/data?keepDays=<n>` | The answer of the inbox to `/v1/admin/data`, plus `orderBackups`: the daily backups of orders and settings on this computer. An inbox older than 0.8 answers this and the next routes with `409 inbox_outdated` |
+| `PATCH` | `/api/data` | Forwarded to the inbox, like the rest of this group |
+| `POST` | `/api/data/backups` | Back up the inbox now |
+| `POST` | `/api/data/backups/:name/restore` | Restore the inbox |
+| `GET` `DELETE` | `/api/person?feedback=<id>` | Read or delete what one person sent |
+| `GET` | `/api/person/export?feedback=<id>` | Download it |
 | `GET` | `/api/inbox?app=<id>&bucket=actionable\|active\|waiting\|archived\|requirements\|all` | Work-order inbox list, counts, bound apps, and delivery overview metrics. Supports conditional `If-None-Match` (`304`) with `Cache-Control: no-store`. Archived items trim full worker/triage prose (available on `/api/work-orders/:id`) while keeping search (`q`) and concise user summaries intact. An omitted bucket means `all`. An unknown one returns `400 invalid_bucket`. `stage` says where each order is in the pipeline, or where it stopped. `pendingNotes` counts what a person added since the last run. `startsAfterRestart` is true while the daemon drains and will start the order for such a note once it is back |
 | `POST` | `/api/feedback` | Create a report or requirement as the owner with `{ appId, kind, body, assetIds? }`. `kind` is `feedback` or `requirement`. Only admins see it in the app. Returns the future `workOrderId`: the order appears once triage has read the report. Retry with the same `Idempotency-Key` header |
 | `GET` | `/api/observations?app=<id>` | List up to 200 pending assistant findings |

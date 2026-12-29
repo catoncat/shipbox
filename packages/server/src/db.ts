@@ -28,7 +28,9 @@ import {
   type ParsedReporterReplyInput,
   parseAppId,
 } from '../../core/src/validation';
+import type { InboxBackups } from './backup';
 import { AssetRepo, type CreateAssetInput, type StoredAssetBinary } from './db-assets';
+import { eraseFeedback, findPerson, type Person } from './db-erase';
 import {
   ErrorRepo,
   type IngestErrorResult,
@@ -52,6 +54,8 @@ import {
 } from './db-threads';
 
 export type ScreenshotExt = 'webp' | 'png' | 'jpeg';
+export type { Person } from './db-erase';
+
 export type {
   CountFeedbackFilter,
   CreateAssetInput,
@@ -137,6 +141,7 @@ function rowToApp(row: AppRow): AppRecord {
 
 export class InboxStore {
   private readonly db: Database;
+  private readonly dataDir: string;
   private readonly shotsDir: string;
   private readonly assets: AssetRepo;
   private readonly errors: ErrorRepo;
@@ -145,6 +150,7 @@ export class InboxStore {
 
   constructor(dataDir: string) {
     const resolvedDir = path.resolve(dataDir);
+    this.dataDir = resolvedDir;
     this.shotsDir = path.resolve(resolvedDir, 'shots');
     mkdirSync(this.shotsDir, { recursive: true });
     this.db = new Database(path.resolve(resolvedDir, 'inbox.db'), { create: true });
@@ -175,6 +181,7 @@ export class InboxStore {
       PRAGMA busy_timeout = 5000;
       PRAGMA foreign_keys = ON;
 
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS apps (
         app_id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -268,6 +275,7 @@ export class InboxStore {
     this.ensureColumn('apps', 'reporter_secret', 'TEXT');
     this.ensureColumn('apps', 'require_assertion', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumn('feedback_messages', 'reply_action', 'TEXT');
+    this.ensureColumn('feedback_messages', 'author_key', 'TEXT');
     this.ensureColumn('feedback', 'confirmed_at', 'TEXT');
     this.ensureColumn('feedback', 'title', "TEXT NOT NULL DEFAULT ''");
     // The source is derived once for list filters, individual receipts and old clients.
@@ -548,12 +556,71 @@ export class InboxStore {
     return this.threads.addReporterReply(input);
   }
 
+  /** Days that closed feedback is kept after its last change. Null keeps it forever. */
+  get keepDays(): number | null {
+    const row = this.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'keep_days'").get();
+    return row ? Number(row.value) : null;
+  }
+
+  set keepDays(days: number | null) {
+    if (days === null) this.db.run("DELETE FROM settings WHERE key = 'keep_days'");
+    else this.db.run("INSERT INTO settings (key, value) VALUES ('keep_days', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [String(days)]);
+  }
+
+  /** Closed feedback without a change in this many days. Open feedback stays, however old it is. */
+  listExpired(days: number): { readonly id: string; readonly appId: string }[] {
+    return this.db.query<{ id: string; appId: string }, [string]>(
+      "SELECT id, app_id AS appId FROM feedback WHERE status IN ('resolved', 'wontfix') AND updated_at < ?",
+    ).all(new Date(Date.now() - days * 86_400_000).toISOString());
+  }
+
+  deleteExpired(): number {
+    const days = this.keepDays;
+    const expired = days === null ? [] : this.listExpired(days);
+    for (const { id, appId } of expired) this.erase({ appId, reporterKey: null, threadIds: [id] });
+    if (expired.length) this.compact();
+    return expired.length;
+  }
+
+  findPerson(query: Parameters<typeof findPerson>[1]): Person | null {
+    return findPerson(this.db, query);
+  }
+
+  /** Deletes all data of a person here and in the backups. Backups go first, so a failure there leaves this data for another try. */
+  deletePerson(person: Person, backups: InboxBackups): number {
+    backups.edit((db, dir) => {
+      eraseFeedback(db, dir, person);
+      db.run('VACUUM');
+    });
+    const files = this.erase(person);
+    this.compact();
+    return files;
+  }
+
+  /** Deleted text stays in free pages and in the write-ahead log until both are rewritten. */
+  private compact() {
+    this.db.run('VACUUM');
+    this.db.run('PRAGMA wal_checkpoint(TRUNCATE)');
+  }
+
+  private erase(person: Omit<Person, 'name'>): number {
+    return this.events.runInTransaction(record => {
+      const { assetIds, commented } = eraseFeedback(this.db, this.dataDir, person);
+      // The daemon removes its copies when it reads this. A thread this person only commented on stays.
+      const threads = [...person.threadIds.map(id => ({ id, remains: false })), ...commented.map(id => ({ id, remains: true }))];
+      for (const [i, { id, remains }] of threads.entries()) {
+        record({ eventType: 'feedback.deleted', appId: person.appId, threadId: id, payload: { remains, ...(i ? {} : { assetIds }) } });
+      }
+      return assetIds.length;
+    });
+  }
+
   listEventsSince(sinceId: number, options?: ListEventsOptions): InboxEventRecord[] {
     return this.events.listEventsSince(sinceId, options);
   }
 
-  subscribeEvents(listener: (ev: InboxEventRecord) => void): () => void {
-    return this.events.subscribe(listener);
+  subscribeEvents(listener: (ev: InboxEventRecord) => void, onClose?: () => void): () => void {
+    return this.events.subscribe(listener, onClose);
   }
 
   pruneOldEvents(keepMax?: number): number {

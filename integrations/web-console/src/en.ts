@@ -180,6 +180,14 @@ export const en = {
   '等待点击「开始」': 'Waiting for you to press Start', 更换机器人: 'Use another bot', '由 @{0} 发送': 'Sent by @{0}', '已发送，在 Telegram 查看': 'Sent. Look in Telegram', 发送测试消息: 'Send a test message', 断开: 'Disconnect',
   'Token 不正确': 'The token is wrong', '无法连接 Telegram': 'Could not reach Telegram', '机器人已被停用，在 Telegram 重新开始后恢复': 'The bot is stopped. Start it again in Telegram', 其他程序正在使用这个机器人: 'Another program is using this bot', 'Telegram 未连接': 'Telegram is not connected',
 
+  // 备份和客户数据
+  备份和保留时间: 'Backups and retention', 收件箱备份: 'Inbox backup', '每天自动备份，最近一次 {0}': 'Made every day, last one {0}', '每天自动备份，暂无备份': 'Made every day, none yet', 恢复备份: 'Restore a backup', '恢复#备份': 'Restore', 恢复到: 'Go back to', 立即备份: 'Back up now', 已备份: 'Backed up',
+  反馈保留时间: 'Keep feedback for', '已结束的反馈和截图，超过此时间无更新则删除': 'Closed reports and their screenshots are deleted after this long without a change', 永久: 'Forever', '{0} 天': '{0} {0|day|days}', '保留 {0} 天': 'Keep for {0} {0|day|days}',
+  '将删除 {0} 条已结束的反馈，备份在 7 天后清除': 'Deletes {0} closed {0|report|reports}. Backups lose them after 7 days', 确认删除: 'Delete', '恢复到 {0} 的备份': 'Go back to the backup of {0}', '之后收到的反馈不再显示，保留时间改为永久': 'Later reports disappear. Feedback stays forever again', 恢复前先备份现有数据: 'The current data is backed up first', 选择: 'Choose', 已恢复备份: 'Backup restored',
+  '备份失败，稍后自动重试': 'The backup failed and will be tried again', '工单和设置另在本机备份，最近一次 {0}': 'Orders and settings are backed up on this computer, last one {0}', 工单和设置另在本机每天备份: 'Orders and settings are backed up on this computer every day',
+  客户数据: 'Customer data', '匿名提交，仅包含此条反馈': 'Sent anonymously, so only this report', '{0} · {1} 条反馈': '{0} · {1} {1|report|reports}', 导出反馈和附件: 'Export reports and files', 删除全部反馈: 'Delete all reports', '同时删除本机记录和备份，无法恢复': 'Also from this computer and the backups. Cannot be undone',
+  '确认删除 {0} 条反馈': 'Delete {0} {0|report|reports}', '已删除，本机的副本稍后清除': 'Deleted. Copies on this computer follow shortly', '收件箱版本过旧，更新后可用': 'Update the inbox to use this', 收件箱中没有此反馈: 'The inbox does not have this report', 找不到此备份: 'This backup does not exist', 已删除的反馈: 'Deleted report',
+
   // 想法
   '仅保存，手动开始后才会处理': 'Saved only. Work starts by hand', 新建想法: 'New idea', 暂无想法: 'No ideas', 想法已保存: 'Idea saved', 'AI 分诊后按流程设置处理': 'AI triages it, then the flow settings apply',
   要解决的问题和期望结果: 'The problem and the expected result', '所在页面、问题描述和期望结果': 'The page, the problem and the expected result', 

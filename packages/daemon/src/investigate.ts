@@ -81,6 +81,7 @@ export interface RunReadOnlyInvestigationResult {
   readonly model: string;
   readonly accountSlot: number | null;
   readonly costCny: number | null;
+  readonly sessionId?: string | null;
   readonly headSha: string;
   readonly mcpCalls: number;
   readonly citations: { readonly total: number; readonly verified: number; readonly removed: readonly string[] };
@@ -136,7 +137,7 @@ export async function runReadOnlyInvestigation(
     return {
       ok: checked.text.length > 0, text: checked.text, rawText: res.text.trim(),
       model: execution.model || opts.model, accountSlot: execution.slot ?? null,
-      costCny: res.costCny, headSha: index.sha, mcpCalls: 0,
+      costCny: res.costCny, sessionId: res.sessionId, headSha: index.sha, mcpCalls: 0,
       citations: { total: checked.total, verified: checked.verified, removed: checked.removed },
     };
   }
@@ -207,6 +208,7 @@ export async function runReadOnlyInvestigation(
         model: effectiveModel,
         accountSlot: lastSlot,
         costCny: totalCost,
+        sessionId: res.sessionId,
         headSha: index.sha,
         mcpCalls: lastMcpCalls,
         citations: { total: checked.total, verified: checked.verified, removed: checked.removed },
@@ -398,7 +400,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
         model: res.model || model || null,
         accountSlot: res.accountSlot,
         costCny: res.costCny,
-        acpSessionId: null,
+        acpSessionId: res.sessionId ?? null,
         summary: `问 AI 完成（${res.headSha.slice(0, 10)}，${res.mcpCalls} 次只读调用，引用 ${res.citations.verified}/${res.citations.total}）`,
         error: null,
       });

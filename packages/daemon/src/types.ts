@@ -1,6 +1,6 @@
 import type { FeedbackKind } from '@shipbox/core';
 
-export const DAEMON_EVENT_TYPES = ['feedback.created', 'feedback.replied', 'feedback.updated'] as const;
+export const DAEMON_EVENT_TYPES = ['feedback.created', 'feedback.replied', 'feedback.updated', 'feedback.deleted'] as const;
 export type DaemonEventType = typeof DAEMON_EVENT_TYPES[number];
 
 export interface DaemonEvent {

@@ -1,6 +1,8 @@
-import { createDaemonLogger, errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
+import { createDaemonLogger, DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { AcpTriageSessionPool } from './acp-client';
+import { backUpDaemonIfDue } from './daemon-backup';
 import type { ExecCmdFn } from './exec';
+import { forgetDeletedFeedback } from './forget';
 import type { ExecutionResolveContext } from './execution';
 import { IntakeCheck } from './intake-check';
 import { ErrorDesk } from './error-desk';
@@ -225,6 +227,11 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const reconciler = new DaemonReconciler({
     // Work that already started goes first. Error Desk triages raw errors before heavy Layer 2 code checks run.
     recover: async () => {
+      await forgetDeletedFeedback({ ...local, workerManager, resolveRepoRoot });
+      // Only the daemon that owns the saved orders backs them up.
+      if (useDetachedWorkers) {
+        try { backUpDaemonIfDue(homeDir, DAEMON_VERSION); } catch (error) { logger.warn('Could not back up orders and settings', { error: errMsg(error) }); }
+      }
       if (!stopping && !restart) await startAnsweredOrders({ ...local, inbox, workerManager });
       await recovery.runOnce();
       await errorDesk?.runOnce();
@@ -325,6 +332,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
         const feedback = await inbox.getFeedback(id);
         return feedback && toCloudFeedbackDetailLite(feedback);
       },
+      requestInbox: inbox.request,
       fetchCloudAsset: inbox.downloadAssetBytes,
       fetchCloudScreenshot: inbox.downloadScreenshotBytes,
       createFeedback: inbox.createFeedback,

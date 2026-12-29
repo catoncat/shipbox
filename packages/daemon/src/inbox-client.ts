@@ -59,6 +59,8 @@ export interface InboxAppUpsertInput {
   readonly requireAssertion?: boolean;
 }
 export interface InboxAdminClient {
+  /** Sends a request to the admin API and returns the answer as it is. */
+  request?(endpoint: string, init?: RequestInit): Promise<Response>;
   readonly errors?: ErrorInbox;
   listApps?(): Promise<InboxApp[]>;
   upsertApp?(input: InboxAppUpsertInput): Promise<InboxApp>;
@@ -112,6 +114,7 @@ export function createInboxAdminClient(baseUrl: string, adminToken: string, fetc
   };
   const errorUrl = (fingerprint: string) => `/v1/admin/errors/${encodeURIComponent(fingerprint)}`;
   return {
+    request: authed,
     listApps: async () => {
       const res = await authed('/v1/admin/apps');
       const data = await res.json().catch(() => null) as { apps?: InboxApp[]; code?: string; error?: string } | null;

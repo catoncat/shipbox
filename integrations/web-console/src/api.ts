@@ -1,5 +1,5 @@
 import type {
-  CloudFeedbackDetailLite, DaemonLocalConfig, ErrorDeskStatus, ErrorFamily, ErrorIncident, ErrorMuteMode, InboxItem, InboxOverviewStats, MutedErrorItem, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, TelegramStatus, WorkOrderAction, WorkOrderActivityTimeline,
+  CloudFeedbackDetailLite, DaemonLocalConfig, DataStatus, ErrorDeskStatus, ErrorFamily, ErrorIncident, ErrorMuteMode, InboxItem, InboxOverviewStats, MutedErrorItem, PersonData, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, TelegramStatus, WorkOrderAction, WorkOrderActivityTimeline,
 } from '@shipbox/daemon/client';
 import { compressImageFileForUpload } from '../../../packages/widget/src/image-compress';
 import { MAX_UPLOAD_BYTES } from '../../../packages/widget/src/types-local';
@@ -219,6 +219,15 @@ export const telegram = () => call<TelegramStatus>('/api/telegram');
 export const connectTelegram = (botToken: string) => post<TelegramStatus>('/api/telegram', { botToken, language: lang });
 export const testTelegram = () => post('/api/telegram/test');
 export const disconnectTelegram = () => call<TelegramStatus>('/api/telegram', { method: 'DELETE', body: {} });
+
+export const dataStatus = (keepDays?: number) => call<DataStatus>(`/api/data${keepDays ? `?keepDays=${keepDays}` : ''}`);
+export const keepFeedback = (keepDays: number | null) => call('/api/data', { method: 'PATCH', body: { keepDays } });
+export const backUp = async () => { await post('/api/data/backups'); };
+export const restoreBackup = async (name: string) => { await post(`/api/data/backups/${encodeURIComponent(name)}/restore`); };
+const personOf = (path: string, feedback: string) => `/api/person${path}?${new URLSearchParams({ feedback })}`;
+export const person = async (feedback: string) => (await call<{ person: PersonData }>(personOf('', feedback))).person;
+export const personExport = (feedback: string) => personOf('/export', feedback);
+export const erasePerson = async (feedback: string) => { await call(personOf('', feedback), { method: 'DELETE', body: {} }); };
 
 export const setup = (app: string, fresh = false) => call<SetupState>(`/api/setup?${new URLSearchParams({ ...(app ? { app } : {}), ...(fresh ? { fresh: '1' } : {}) })}`);
 export const folders = async (path: string) => (await call<{ folders: string[] }>(`/api/setup/folders?${new URLSearchParams({ path })}`)).folders;

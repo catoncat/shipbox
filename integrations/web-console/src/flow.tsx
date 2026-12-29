@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { DataCare } from './data'
 import { Leads } from './leads'
 import { Beads, Rows } from './rows'
 import { Board } from './shell'
@@ -245,6 +246,7 @@ function Inspector(props: { rules: Rules }) {
                 <Show when={n.fields.length}><section><h2>{tr`设置`}</h2><div class="group"><For each={n.fields}>{(f) => <Show when={(f.kind !== 'pick' || f.key === 'runner' || props.rules.models.length) && (f.key !== 'repair' || props.rules.selfRepairable)}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
                 <Show when={n.fix.length}><section><h2>{tr`异常处理`}<Show when={!props.rules.on.recover && !['in', 'judge', 'split'].includes(n.id)}><span>{tr`自动恢复未开启`}</span></Show></h2><dl class="group fixes"><For each={n.fix}>{([when, then]) => <div><dt>{when}</dt><dd>{then}</dd></div>}</For></dl></section></Show>
               </div>
+              <Show when={n.id === 'in'}><DataCare /></Show>
               <Show when={list().length}><section><h2>{tr`当前工单`}<span>{tr`${list().length} 个`}</span></h2><Rows orders={list()} named /></section></Show>
             </div>
           </>

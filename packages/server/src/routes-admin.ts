@@ -474,7 +474,7 @@ export function mountAdminRoutes(
             return;
           }
           sendEvent(ev);
-        });
+        }, () => cleanup(controller));
 
         while (!closed) {
           const page = store.listEventsSince(lastSentId, { appId, limit: SSE_REPLAY_PAGE_SIZE });

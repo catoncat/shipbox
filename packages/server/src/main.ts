@@ -69,6 +69,7 @@ function start(): void {
   const port = parsePort(process.env.PORT);
   const dataDir = path.resolve(process.env.SHIPBOX_DATA_DIR?.trim() || path.resolve(process.cwd(), 'data'));
   const widgetBundlePath = process.env.SHIPBOX_WIDGET_BUNDLE?.trim();
+  const backupDir = process.env.SHIPBOX_BACKUP_DIR?.trim();
   const initialApps = parseBootstrapApps(process.env.SHIPBOX_BOOTSTRAP_APPS_JSON);
   const rateLimitMax = parseOptionalPositiveInt(process.env.SHIPBOX_RATE_LIMIT_MAX, 'SHIPBOX_RATE_LIMIT_MAX');
   const rateLimitWindowMs = parseOptionalPositiveInt(
@@ -82,13 +83,14 @@ function start(): void {
     port,
     dataDir,
     adminToken,
+    ...(backupDir ? { backupDir: path.resolve(backupDir) } : {}),
     ...(widgetBundlePath ? { widgetBundlePath: path.resolve(widgetBundlePath) } : {}),
     ...(rateLimitMax !== undefined ? { rateLimitMax } : {}),
     ...(rateLimitWindowMs !== undefined ? { rateLimitWindowMs } : {}),
     ...(initialApps ? { initialApps } : {}),
   });
 
-  if (backup) console.log(`[shipbox-inbox] first start of ${version}, saved the database to ${backup}`);
+  if (backup) console.log(`[shipbox-inbox] first start of ${version}, saved the data to ${backup}`);
   if (ephemeral) {
     console.warn(`[shipbox-inbox] SHIPBOX_ADMIN_TOKEN not set; using an ephemeral token. Set SHIPBOX_ADMIN_TOKEN for admin access.`);
   }

@@ -8,6 +8,7 @@ import { ErrorDeskStore } from './error-desk-store';
 import { assertNotLiveStateInTest, resolveHomeDir, resolveHomeScopedEnv } from './env';
 import { PromptLedger } from './prompt-cost';
 import { RunRepo } from './run-repo';
+import { eraseOrderText } from './store-erase';
 import { initStoreSchema, upsertRow } from './store-schema';
 import {
   type CloudOutboxRecord, type CloudOutboxStatus,
@@ -149,6 +150,15 @@ export class DaemonStore {
 
   writeValue(key: string, value: string): void {
     this.db.run('INSERT INTO kv_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);
+  }
+
+  deleteValue(key: string): void {
+    this.db.run('DELETE FROM kv_state WHERE key = ?', [key]);
+  }
+
+  listValues(prefix: string): [key: string, value: string][] {
+    return this.db.query<{ key: string; value: string }, [string]>('SELECT key, value FROM kv_state WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key')
+      .all(prefix).map(row => [row.key, row.value]);
   }
 
   /** The order that covers this error because both have one cause. */
@@ -380,6 +390,33 @@ export class DaemonStore {
        ORDER BY wo.updated_at DESC LIMIT 1`,
     ).get(appId ?? null, cleanTid, `wo_${cleanTid}`);
     return row && readOrder(row);
+  }
+
+  /** Every order this feedback ever belonged to. */
+  workOrderIdsForThread(threadId: string): string[] {
+    return this.db.query<{ id: string }, [string, string]>(`SELECT id FROM work_orders WHERE primary_thread_id = ?1 OR id = ?2
+      OR id IN (SELECT work_order_id FROM work_order_threads WHERE thread_id = ?1)`).all(threadId, `wo_${threadId}`).map(row => row.id);
+  }
+
+  /** Sessions of the agents that worked on these orders. */
+  agentSessions(orderIds: readonly string[]): string[] {
+    const ids = JSON.stringify(orderIds);
+    return this.db.query<{ id: string }, [string]>(`WITH ids AS (SELECT value FROM json_each(?1))
+      SELECT acp_session_id AS id FROM work_orders WHERE id IN ids AND acp_session_id IS NOT NULL
+      UNION SELECT acp_session_id FROM work_order_events WHERE work_order_id IN ids AND acp_session_id IS NOT NULL
+      UNION SELECT acp_session_id FROM work_order_runs WHERE work_order_id IN ids AND acp_session_id IS NOT NULL
+      UNION SELECT session_id FROM worker_prompts WHERE order_id IN ids`).all(ids).map(row => row.id);
+  }
+
+  /** Removes the text of these orders. Their costs and deliveries stay. */
+  eraseOrders(orderIds: readonly string[], threadId: string | null): void {
+    eraseOrderText(this.db, orderIds, threadId);
+  }
+
+  /** Deleted text stays in free pages and in the write-ahead log until both are rewritten. */
+  compact(): void {
+    this.db.run('VACUUM');
+    this.db.run('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
   // Count orders still stopped by this failure, never the number of attempts.

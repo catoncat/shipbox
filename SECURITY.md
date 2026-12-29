@@ -12,7 +12,7 @@ Please use [GitHub private vulnerability reporting](https://github.com/catoncat/
 
 ## Protect stored data and automation
 
-- Restrict the database, uploaded assets, CLI cache, worker logs, prompts, backups and dashboard notifications to authorized people. Set retention and deletion practices for each copy. Use synthetic examples in shared reports.
+- Restrict the database, uploaded assets, CLI cache, worker logs, prompts, backups and dashboard notifications to authorized people. Set how long feedback stays and delete a person with [`shipbox data`](docs/getting-started.md#back-up-restore-and-delete). Copies you made yourself need their own practice. Use synthetic examples in shared reports.
 - An inbox admin token can access multiple applications. Repository binding sets defaults. Verify the destination before using a token in a checkout. Keep credentials in a secret store or local `~/.config/shipbox/config.json` with mode `0600`. Registration JSON includes signing material.
 - Keep the daemon control API on loopback. Local processes can perform real actions through it. Protect the workstation. Review hooks, commands and the configured provider before sharing data or enabling workers. Git worktrees share host access. Read [runner permissions](docs/hooks-and-runners.md).
 

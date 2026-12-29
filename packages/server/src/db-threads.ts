@@ -239,9 +239,9 @@ export class ThreadRepo {
         const msgId = generateMessageId();
         const author = deriveAuthor(submission.context ?? null, normalizedReporterName, reporterKey);
         this.db.run(
-          `INSERT INTO feedback_messages (id, thread_id, role, author, body, quick_replies_json, client_message_id, created_at)
-           VALUES (?, ?, 'reporter', ?, ?, NULL, ?, ?)`,
-          [msgId, id, author, submission.message, submission.clientMessageId ?? null, now],
+          `INSERT INTO feedback_messages (id, thread_id, role, author, author_key, body, quick_replies_json, client_message_id, created_at)
+           VALUES (?, ?, 'reporter', ?, ?, ?, NULL, ?, ?)`,
+          [msgId, id, author, reporterKey, submission.message, submission.clientMessageId ?? null, now],
         );
 
         const evidenceSources = items.length > 0
@@ -472,9 +472,9 @@ export class ThreadRepo {
         : (input.reporterName || defaultAuthors.teammate);
       const msgId = generateMessageId();
       this.db.run(
-        `INSERT INTO feedback_messages (id, thread_id, role, author, body, quick_replies_json, client_message_id, created_at)
-         VALUES (?, ?, 'reporter', ?, ?, NULL, ?, ?)`,
-        [msgId, existing.id, author, input.reply.body, input.reply.clientMessageId ?? null, now],
+        `INSERT INTO feedback_messages (id, thread_id, role, author, author_key, body, quick_replies_json, client_message_id, created_at)
+         VALUES (?, ?, 'reporter', ?, ?, ?, NULL, ?, ?)`,
+        [msgId, existing.id, author, input.reporterKey, input.reply.body, input.reply.clientMessageId ?? null, now],
       );
 
       this.insertEvidences(existing.id, msgId, input.reply.items, existing.route, existing.page_title, now);

@@ -112,6 +112,21 @@ The service keeps the `PATH` of the terminal that installed it. If it cannot fin
 shipbox upgrade
 ```
 
-The upgrade waits for running orders and takes no new ones. Then it backs up `daemon.db`, `daemon.json` and `config.json` to `~/.local/state/shipbox/backups`, starts the new version and checks for five seconds that it answers and has reached the inbox. If not, the old version starts again. It gets the backup back only if it cannot use the current data. Ctrl+C gives up while orders are still running. The last five backups stay. `shipbox upgrade 0.6.0` installs a certain version.
+The upgrade waits for running orders and takes no new ones. Then it backs up `daemon.db`, `daemon.json` and `config.json` to `~/.local/state/shipbox/backups`, starts the new version and checks for five seconds that it answers and has reached the inbox. If not, the old version starts again. It gets the backup back only if it cannot use the current data. Ctrl+C gives up while orders are still running. The last seven backups stay, together with the [daily ones](#back-up-restore-and-delete). `shipbox upgrade 0.6.0` installs a certain version.
+
+## Back up, restore and delete
+
+The inbox and the orders are backed up every day, and the last seven copies stay. In the console, open Flow and then Intake to back up now, go back to a backup or choose how long closed feedback stays. By default it stays forever. The customer data of one person is in the menu of their order, to export or to delete. The same works in a terminal, or for your agent:
+
+```sh
+shipbox data          # lists the backups
+shipbox data --help   # restore, keep, export and delete
+```
+
+Orders and settings can only be restored in the terminal, because the daemon has to stop for that. The backups are on the same disk as the data. Copy them elsewhere if you want to survive losing it.
+
+Deleting a person removes their reports, messages and uploads from the inbox, and from this computer the text of their orders, the agent sessions, the working folders and the copies in all backups. An order that is still running for somebody else is cleaned once it ends. Not removed are commits in your project, messages already sent to Telegram, backups you copied elsewhere, and from the time before 0.8 comments in feedback of others and the sessions of questions you asked the AI.
+
+## Remove
 
 To remove Shipbox, run `shipbox daemon uninstall` and delete `~/.local/share/shipbox`, `~/.local/bin/shipbox` and `~/.local/bin/dev-cost`. Your orders, settings and the inbox on this computer are in `~/.config/shipbox` and `~/.local/state/shipbox`.

@@ -16,7 +16,7 @@ Use this unless the server already runs services with systemd. Copy [compose.yam
 
 The port accepts connections from the server itself only, so the proxy below must run there too. That is why the Compose file sets `SHIPBOX_TRUST_PROXY=1`, which reads visitor addresses from the proxy. The database, screenshots and attachments live in the `shipbox-inbox` volume under `/data`.
 
-To upgrade, run `./upgrade.sh <version>`. A new version saves the database to `/data/backups` before it opens it. If it does not become healthy, the script starts the old version again.
+To upgrade, run `./upgrade.sh <version>`. A new version backs up the data to `/data/backups` before it opens it. If it does not become healthy, the script starts the old version again.
 
 ## Deploy with systemd
 
@@ -86,15 +86,18 @@ shipbox daemon run --app my-app
 
 Verify `/widget.js` is JavaScript, check `sseConnected` on the local daemon at `http://127.0.0.1:4195/api/health`, submit a synthetic report and verify its arrival. A healthy HTTP endpoint alone cannot detect SSE buffering. Check persistence after a planned restart. Confirm unauthenticated admin requests are denied. Never post full app registration JSON, shell output containing credentials or real reports.
 
-## Backup Strategy
+## Backups and Deletion
 
-The server saves its database to `backups/` in the data directory the first time each version starts, and keeps five copies. They protect an upgrade, not the disk, so also copy the data elsewhere.
+The server backs up its database and uploads every day and before each new version, and keeps seven copies in `backups/` in the data directory. Uploads are hard links there, so a copy costs little more than the database. That protects against mistakes, not against losing the disk. Set `SHIPBOX_BACKUP_DIR` to a mounted path on another disk, or copy the `backups` directory elsewhere. The service must be allowed to write there, for example with `ReadWritePaths=` in systemd or a second volume in Docker. Each backup is a complete data directory: a new server started with it as `SHIPBOX_DATA_DIR` has everything.
 
-Run these commands on the host with a protected destination at `/backups`. Pause writes for a consistent database and asset pair. SQLite runs in WAL mode inside `SHIPBOX_DATA_DIR`. Back up safely using SQLite's online backup command rather than raw file copy while writes are active:
+Restore, retention, export and deletion need no access to the server. Use the console or run on the computer with the daemon:
 
 ```bash
-sqlite3 /var/lib/shipbox-inbox/inbox.db ".backup '/backups/inbox-$(date +%F).db'"
-rsync -a /var/lib/shipbox-inbox/assets/ /backups/assets/
+shipbox data                    # backups and how long feedback stays
+shipbox data restore <name>
+shipbox data keep 365 --yes     # delete closed feedback a year after its last change
+shipbox data export <feedback>  # everything its sender sent to the project
+shipbox data delete <feedback> --yes
 ```
 
-Restore to an isolated directory and open a synthetic attachment before relying on a backup. Protect legacy screenshots and any other files under the data directory as well.
+Restore a backup once with synthetic data before relying on it. Deleting a person also changes the backups in the current backup directory. Copies you made elsewhere are yours to delete.

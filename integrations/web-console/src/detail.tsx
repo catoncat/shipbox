@@ -3,6 +3,7 @@ import { menuOf, nameOf } from './answers'
 import { wholeOf } from './adapt'
 import { Answers } from './ask'
 import { Composer } from './composer'
+import { PersonCare } from './data'
 import { Facts } from './facts'
 import { Markdown } from './markdown'
 import { Children, Plan, Running } from './progress'
@@ -130,6 +131,7 @@ function More(props: { order: Order; detail?: Detail }) {
         ) : <Act name={name} />}
       </For>
       <button type="button" class="item" data-close onClick={() => void copy()}><span>{tr`复制给本地 Agent`}</span></button>
+      <Show when={props.detail?.feedback} keyed>{(id) => <PersonCare feedback={id} />}</Show>
       <Show when={props.detail}>{(d) => <details class="ending"><summary class="item"><span>{tr`费用、用时和编号`}</span><Icon name="down" size={15} /></summary><Facts order={o()} detail={d()} /></details>}</Show>
     </Menu>
   )

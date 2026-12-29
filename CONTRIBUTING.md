@@ -58,7 +58,8 @@ If you changed `scripts/install.sh`, the background service or the upgrade, run 
 
 1. Set the new version in `package.json` and in every `package.json` under `packages/` and `integrations/`, and run `bun install`.
 2. Describe what changed for users in `CHANGELOG.md` and replace `unreleased` with the date.
-3. Push the commit, then a tag such as `v0.6.0`. The [release workflow](.github/workflows/release.yml) tests the installation on macOS and Linux, then publishes the package and the inbox image.
+3. Commit, then run `bun run verify:install` on a Mac. It takes about four minutes and leaves a running Shipbox alone. No other step tests the installation on macOS, so do not tag a version that fails here.
+4. Push the commit, then a tag such as `v0.6.0`. The [release workflow](.github/workflows/release.yml) tests the installation on Linux, then publishes the package and the inbox image.
 
 Only add tables and columns to a database. An upgrade that fails starts the old version on the changed data.
 

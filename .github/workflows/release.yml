@@ -1,6 +1,7 @@
 name: Release
 
-# A version tag tests the package on both systems, then publishes it. Started by hand, it only tests.
+# A version tag tests the package on Linux, then publishes it. Started by hand, it only tests.
+# The same test runs on a Mac before the tag, because GitHub often has no free Mac. See CONTRIBUTING.md.
 on:
   push:
     tags: ['v*']
@@ -11,10 +12,7 @@ permissions:
 
 jobs:
   install:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -22,7 +20,6 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - name: Start a user service manager
-        if: runner.os == 'Linux'
         run: |
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"

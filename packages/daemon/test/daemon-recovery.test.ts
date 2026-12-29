@@ -74,7 +74,7 @@ test('the next step follows from the recorded cause, and every chain ends', () =
   expect(plan([['initial', 'boom']], { autoRecover: false })).toBeNull();
   expect(plan([['initial', 'boom']])).toMatchObject({ action: 'resume', cause: 'failed', attempt: 0 });
   expect(plan([['initial', 'boom'], ['recover', 'boom']])).toMatchObject({ action: 'resume', attempt: 1 });
-  expect(plan([['initial', 'boom'], ['recover', 'boom'], ['recover', 'boom']])).toMatchObject({ action: 'rebuild', heavy: true });
+  expect(plan([['initial', 'boom'], ['recover', 'boom'], ['recover', 'boom']])).toMatchObject({ action: 'rebuild', workerTier: 'heavy' });
   expect(plan([['initial', 'boom'], ['recover', 'boom'], ['recover', 'boom'], ['rebuild', 'boom']]))
     .toMatchObject({ state: 'stopped', action: null, reason: 'attempts' });
   // A person acted, so the count starts again.
@@ -94,6 +94,16 @@ test('the next step follows from the recorded cause, and every chain ends', () =
   expect(plan([['initial', 'boom'], ...['a', 'b', 'c'].flatMap(() => [['recover', RESTART], ['recover', 'boom']] as const)]))
     .toMatchObject({ reason: 'attempts' });
   expect(plan([['initial', '待主干修复后重试']])).toMatchObject({ state: 'waiting_main' });
+
+  // Economy orders step up one tier (economy -> standard) on capability failures, not waiting causes.
+  const eco = (id: string, runs: Parameters<typeof failedRuns>[2]) => {
+    const wo = failedRuns(store, id, runs);
+    return planRecovery(store, { ...wo, workerTier: 'economy' }, policy, Date.now());
+  };
+  expect(eco('wo_eco_fail', [['initial', 'boom']])).toMatchObject({ action: 'resume', workerTier: 'standard' });
+  expect(eco('wo_eco_conflict', [['initial', '合并冲突']])).toMatchObject({ action: 'rebuild', workerTier: 'standard' });
+  expect(eco('wo_eco_quota', [['initial', QUOTA]])?.workerTier).toBeUndefined();
+  expect(eco('wo_eco_restart', [['initial', RESTART]])?.workerTier).toBeUndefined();
 });
 
 test('orders that a person controls or that publish without proof are left alone', () => {

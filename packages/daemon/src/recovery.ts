@@ -6,7 +6,6 @@ import { readDeploymentReceipt } from './deployment-receipt';
 import { errMsg } from './env';
 import { defaultExecCmd } from './exec';
 import type { AcpWorkerManager } from './plugin-acp-worker';
-import { selectWorkerModel } from './policy';
 import {
   BLOCKED, describeFault, faultId, groupByFault, isFault, readStopped, requestedStep, type BlockedReason, type StoppedOrder,
 } from './recovery-faults';
@@ -304,13 +303,13 @@ export class WorkRecovery {
     return target && await liveRevisionMatch(repo, head, target.sha) === 'reverted' ? 'reverted' : null;
   }
 
-  private async execute({ wo, step, dispatch, person }: Due) {
+  private async execute({ wo, step, person }: Due) {
     const { store, workerManager } = this.opts;
     const action = { ...this.opts, workOrderId: wo.id };
     const output = failedOutputSince(this.opts.homeDir, wo.id, store.runs.list(wo.id).at(-1)!.startedAt);
     const work = (trigger: 'recover' | 'rebuild' | 'retry', note = wo.workerError ?? '') => triggerWorkOrderAcpWorker({
       ...action, workerManager, trigger, prompt: recoveryPrompt(note, trigger === 'rebuild' ? this.earlierErrors(wo.id) : [], output),
-      ...(step.heavy ? { model: selectWorkerModel(dispatch, { track: wo.track, workerTier: 'heavy' }) } : {}),
+      ...(step.workerTier ? { workerTier: step.workerTier } : {}),
     });
     if (step.action === 'split') {
       const { planHash } = wo.splitPlan!;

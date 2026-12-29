@@ -16,14 +16,14 @@ A worker settles what a request leaves open and says what it chose. It stops for
 | Independent review did not finish | Run the review again on the same commit | 3 per run, then later runs |
 | Independent review found a defect | The finding goes back to the original session. The worker fixes it, or answers it with evidence and the review runs again | The existing repair rounds |
 | A failed check or deployment | The original session gets the complete output of the command, not only its end. If it finds nothing wrong in the code, the same commit is checked once more | The existing repair rounds, 1 rerun per commit |
-| Merge conflict or a failed check after the repair rounds | Start again from the latest main branch with the heavy model | 1 rebuild per chain |
+| Merge conflict or a failed check after the repair rounds | Start again from the latest main branch, stepping up one model tier (`economy` → `standard`, `standard` → `heavy`) | 1 rebuild per chain |
 | The main branch itself is broken | Wait until the main branch moves, or six hours. Bring the new main branch into the order's branch and let one order try before the others | Cost limit |
 | Dependencies could not be installed, and the checks then missed a package or a tool | An outage is waited out, and each retry only repeats the installation. With any other error, such as a stale lockfile, the new main branch is brought into the order's branch and a worker continues with the error in its task. A missing command or a refused login stops | 20, 1 or 0 |
 | Model quota used up | Wait, then let one order per runner try before the others | Cost limit |
 | The model service failed, or the connection dropped | Wait, then let one order try before the others, in the same worktree. This never starts self-heal | 20, about a day |
 | The model service ended a reply halfway | The same, but it may be the request itself | 8 |
 | Daemon stopped | Continue in the same worktree. A new session reads what is already there | 8 |
-| Any other worker failure | Continue twice, then one rebuild | 3 |
+| Any other worker failure | Continue twice (`economy` steps up to `standard` on the first retry), then one rebuild | 3 |
 | The deployment command failed | A network error or a held lock is retried. An unknown failure is retried once, then a worker reads the output | 8, or 1 |
 | Another deployment held the lock after the push | The command stopped before it reached the target. Wait for the lock and run it again | As above |
 | Deployment interrupted or its result unknown | Run `deploymentCheckCommand`. Record the delivery if the new version is live. Otherwise see [publishing twice](#side-effects-and-guards) | 4 checks, 1 publish |

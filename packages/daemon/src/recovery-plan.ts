@@ -3,7 +3,7 @@ import { classifyDeployFailure } from './deploy-classifier';
 import { deploymentToReconcile } from './deployment-receipt';
 import { isHandoffRef } from './handoff-window';
 import { installOutlook } from './install-failure';
-import type { DaemonStoreApi, DispatchPolicyConfig, WorkOrderRecord, WorkOrderRun } from './types';
+import type { DaemonStoreApi, DispatchPolicyConfig, WorkOrderRecord, WorkOrderRun, WorkerTier } from './types';
 import { errorIssueCode, workOrderIssue } from './work-order-eligibility';
 import { isSplitParent, splitExecutionBlocker } from './work-order-split-schedule';
 import { readWorkOrderCycleHistory } from './work-order-state';
@@ -32,8 +32,23 @@ type Policy = Pick<DispatchPolicyConfig, 'autoRecover' | 'recoverBudgetCny' | 'a
 export interface RecoveryStep extends WorkOrderRecovery {
   /** Publish again if the check command proves that the previous publish never took effect. */
   readonly republish?: boolean;
-  /** Use the heavy model from the rebuild on. */
-  readonly heavy?: boolean;
+  /** Escalated worker tier for this recovery step (economy -> standard -> heavy). */
+  readonly workerTier?: WorkerTier;
+}
+
+const NON_CAPABILITY_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set([
+  ...WAITING_CAUSES, 'daemon_restarted', 'deploy_unknown', 'split_plan', 'new_note', 'review_incomplete',
+]);
+
+function escalatedTier(
+  wo: Pick<WorkOrderRecord, 'workerTier'>,
+  cause: WorkOrderRecovery['cause'],
+  action: WorkOrderRecovery['action'],
+  rebuilt: boolean,
+): WorkerTier | undefined {
+  if (action === 'ship' || action === 'split' || !action) return undefined;
+  if (wo.workerTier === 'economy') return NON_CAPABILITY_CAUSES.has(cause) ? undefined : 'standard';
+  return rebuilt || action === 'rebuild' ? 'heavy' : undefined;
 }
 
 export const isAutomaticRun = (run: Pick<WorkOrderRun, 'trigger'>) => run.trigger === 'recover' || run.trigger === 'rebuild';
@@ -188,7 +203,7 @@ export function resumeStep({ facts }: Stop, allowShip: boolean): RecoveryStep | 
   if (step === 'unverifiable' || step === 'reverted') return step;
   const ship = typeof step === 'object' ? step.action === 'ship' : facts.checked;
   const action = ship && allowShip ? 'ship' : 'resume';
-  return { state: 'scheduled', cause: facts.cause, action, attempt: 0, nextAt: null, ...(facts.rebuilt ? { heavy: true } : {}) };
+  return { state: 'scheduled', cause: facts.cause, action, attempt: 0, nextAt: null, ...(facts.rebuilt ? { workerTier: 'heavy' } : {}) };
 }
 
 /**
@@ -214,11 +229,12 @@ export function planRecovery(
   if (chain.filter(run => !WAITING_CAUSES.has(runCause(run) ?? 'failed')).length >= MAX_WORKING_RUNS) return stop('attempts');
   const endedAt = Date.parse(last.endedAt!);
   if (now - endedAt > (WAITING_CAUSES.has(cause) ? 10 : 3) * DAY) return stop('stale');
+  const workerTier = escalatedTier(wo, cause, step.action, rebuilt);
   return {
     ...common, action: step.action, state: cause === 'main_broken' ? 'waiting_main' : 'scheduled',
     nextAt: new Date(endedAt + Math.min(MAX_WAIT_MS, step.waitMs * 2 ** tried)).toISOString(),
     ...(step.republish ? { republish: true } : {}),
-    ...(rebuilt || step.action === 'rebuild' ? { heavy: true } : {}),
+    ...(workerTier ? { workerTier } : {}),
   };
 }
 
@@ -227,6 +243,6 @@ export const heldByDailyLimit = <T extends WorkOrderRecovery>(step: T): T => ({ 
 
 export function recoveryView(step: RecoveryStep | null): WorkOrderRecovery | null {
   if (!step) return null;
-  const { republish: _republish, heavy: _heavy, ...view } = step;
+  const { republish: _republish, workerTier: _workerTier, ...view } = step;
   return view;
 }

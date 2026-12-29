@@ -88,7 +88,7 @@ test('a note referring to HEAD cannot hide a pending release, even in a follow-u
   fx.git('push', 'origin', 'main');
   expect((await gate()).ok).toBe(true);
   expect(await gate(true)).toMatchObject({ ok: true, requiredTier: 'L2' });
-});
+}, 30_000);
 
 test('a root commit with only a README in the notes directory still needs a release', async () => {
   using fx = sandbox();

@@ -26,7 +26,9 @@ import type {
   DaemonPlugin, DaemonPluginContext, DaemonStoreApi,
   SelfHealIncidentHandler, TriageDecision,
   WorkOrderRecord, WorkOrderStatus,
+  WorkerTier,
 } from './types';
+import { WORKER_TIERS } from './types';
 
 export {
   buildTriageSystemPrompt, buildTriageUserPrompt, formatFeedbackDiagnosticsLines, readTriageVerdict,
@@ -57,6 +59,7 @@ export interface RunSingleFeedbackTriageResult {
 }
 
 const PROTECTED_REPLY_STATUSES = new Set<WorkOrderStatus>(['shipped', 'dropped', 'ready_review', 'in_progress', 'verifying', 'queued']);
+const tierRank = (tier: WorkerTier | null | undefined) => WORKER_TIERS.indexOf(tier ?? 'standard');
 const ACTIVE_WORKER_STATUSES = new Set<WorkOrderStatus>(['in_progress', 'verifying']);
 
 function summaryFor(wo: WorkOrderRecord | null, verdict: AcpTriageVerdict, reply: boolean): string {
@@ -270,9 +273,11 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   let canRun = dispatch && route === 'auto_acp' && (track === 'A' || track === 'B')
     && !!verdict.acceptance && !!repoRoot && (track === 'A' ? triage.autoRunBugfix : triage.autonomousDefault);
   const proposed = canRun && verdict.acceptance && verdict.mergeIntoWorkOrderId && pairCandidates?.get(verdict.mergeIntoWorkOrderId);
-  const pair = proposed && proposed.track === track && track !== 'C'
-    && (proposed.workerTier ?? 'standard') === (verdict.workerTier ?? 'standard')
-    && injectedSkills.every(skill => proposed.injectedSkills.includes(skill)) ? proposed : null;
+  // A running worker already has its model and skills, so only a heavier follow-up needs a run of its own.
+  const pair = proposed && (proposed.status === 'in_progress'
+    ? tierRank(verdict.workerTier) <= tierRank(proposed.workerTier)
+    : proposed.track === track && tierRank(proposed.workerTier) === tierRank(verdict.workerTier)
+      && injectedSkills.every(skill => proposed.injectedSkills.includes(skill))) ? proposed : null;
   const target = checking ? null : duplicate ?? pair;
   if (target) {
     const note = `[已聚合 ${threadId}] ${verdict.title}: ${verdict.reason}` + (pair ? '\n验收：' + verdict.acceptance : '');
@@ -285,16 +290,16 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     }
     const linked = store.atomic(() => {
       const order = store.tryLinkThreadToWorkOrder(target.id, threadId, {
-        queuedPairVersion: pair?.updatedAt, appendTriageSummary: note, messageId: expectedMessageId, triageCostDeltaCny: costCny,
+        pair: pair ?? undefined, appendTriageSummary: note, messageId: expectedMessageId, triageCostDeltaCny: costCny,
         appendAcceptance: pair ? verdict.acceptance : undefined,
       });
       if (order) {
         if (placeholder && order.id !== placeholder.id) store.deleteWorkOrder(placeholder.id);
-        if (order.activeRunId && !pair && order.status !== 'queued') {
+        if (order.activeRunId && order.status !== 'queued') {
           const atts = formatFeedbackAttachmentsLines(feedback).join('；');
           store.operatorNotes.add(order.id, [note, atts && `${atts}（请用 feedback_get 读取附件）`].filter(Boolean).join('\n'), event.createdAt, threadId);
         }
-        record(order, order.status, (pair ? 'Paired before dispatch: ' : 'Linked duplicate: ') + threadId);
+        record(order, order.status, (!pair ? 'Linked duplicate: ' : order.status === 'queued' ? 'Paired before dispatch: ' : 'Added to the running order: ') + threadId);
       }
       return order;
     });

@@ -1,4 +1,5 @@
 import { cleanOneLine } from './triage-prompt';
+import { CONTINUING_RUNNERS } from './runner-models';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
 import { clipHistoryText } from './work-order-overview';
 import { collectWorkOrderThreadIds, isMergeableWorkOrder } from './work-order-state';
@@ -52,6 +53,12 @@ function reportedResults(summary: string | null, forWorker: boolean): string[] {
   ];
 }
 
+const MAX_THREADS_WHILE_RUNNING = 5;
+
+/** The worker of this order still edits code and reads new notes before it delivers. */
+const takesFollowUps = (wo: WorkOrderRecord) => wo.status === 'in_progress' && Boolean(wo.activeRunId) && !wo.sessionRef?.startsWith('block:')
+  && (wo.workerRunner == null || CONTINUING_RUNNERS.has(wo.workerRunner)) && wo.threadIds.length < MAX_THREADS_WHILE_RUNNING;
+
 export function buildWorkOrderContext(input: {
   readonly store: DaemonStoreApi;
   readonly appId: string;
@@ -86,7 +93,8 @@ export function buildWorkOrderContext(input: {
         wo,
         score: relevance(query, wo.title) * 2 + relevance(query, (wo.triageSummary ?? wo.triageReason ?? '').slice(0, 350)),
       }))
-      .filter(({ score }) => score >= 4)
+      // The same page is often described in other words, so a running order is always shown.
+      .filter(({ wo, score }) => score >= 4 || (input.pairCandidates && takesFollowUps(wo)))
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
       .map(({ wo }) => {
@@ -100,6 +108,9 @@ export function buildWorkOrderContext(input: {
           && wo.primaryThreadId === wo.threadIds[0] && acceptance && (wo.triageSummary?.length ?? 0) <= 650) {
           input.pairCandidates.set(wo.id, wo);
           scopeLine = `pairable track=${wo.track} acceptance=${cleanOneLine(acceptance, 240)}`;
+        } else if (input.pairCandidates && takesFollowUps(wo)) {
+          input.pairCandidates.set(wo.id, wo);
+          scopeLine = ['running', scopeLine, acceptance && `acceptance=${cleanOneLine(acceptance, 240)}`].filter(Boolean).join(' | ');
         }
         const isShipped = wo.status === 'shipped';
         const git = isShipped && input.worker ? store.getDeliveryGit?.(appId, wo.id) : null;
@@ -143,6 +154,7 @@ export function buildWorkOrderContext(input: {
   return [
     ...(input.pairCandidates?.size ? [
       'For a small complementary change to the same control or behavior that one check can verify together, keep auto_acp and set mergeIntoWorkOrderId to a pairable order of the same track. Specify the new acceptance. Same page alone, independent fixes, conflicting goals or different permissions: leave the ID null.',
+      'An order marked running has a worker in its code now. When this report changes, extends or corrects the page or component that order is changing, keep auto_acp, set mergeIntoWorkOrderId to it and specify the new acceptance, so one worker makes both changes. For another page or function, a conflicting goal or different permissions, leave the ID null.',
     ] : []),
     ...(active.length ? ['openWorkOrders:', ...active] : []),
     ...(delivered.length ? ['recentlyShippedWorkOrders:', ...delivered] : []),

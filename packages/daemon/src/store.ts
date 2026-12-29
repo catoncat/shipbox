@@ -294,7 +294,8 @@ export class DaemonStore {
     threadId: string,
     opts?: {
       readonly allowedStatuses?: readonly WorkOrderStatus[];
-      readonly queuedPairVersion?: string;
+      /** The order as triage saw it. It must not have changed hands since. */
+      readonly pair?: WorkOrderRecord;
       readonly messageId?: string;
       readonly appendTriageSummary?: string;
       readonly appendAcceptance?: string;
@@ -308,8 +309,9 @@ export class DaemonStore {
       const row = this.getWorkOrder(workOrderId);
       if (!row || row.manualControl || row.kind === 'requirement') return null;
       if (!allowed.has(row.status)) return null;
-      if (opts?.queuedPairVersion !== undefined && (row.status !== 'queued' || row.triageRoute !== 'auto_acp'
-        || row.updatedAt !== opts.queuedPairVersion || row.threadIds.length !== 1)) return null;
+      const pair = opts?.pair;
+      if (pair && (row.status !== pair.status || row.activeRunId !== pair.activeRunId
+        || (row.status === 'queued' && row.updatedAt !== pair.updatedAt))) return null;
       const now = new Date().toISOString();
       this.db.run('INSERT OR IGNORE INTO work_order_threads (work_order_id, thread_id, last_message_id) VALUES (?, ?, ?)', [
         workOrderId, cleanTid, opts?.messageId ?? null,

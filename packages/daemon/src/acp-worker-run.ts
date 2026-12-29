@@ -7,6 +7,7 @@ import { blocksNextRun, InstallFailedError } from './install-failure';
 import { DEFAULT_DISPATCH_POLICY, DEFAULT_WORKER_IDLE_TIMEOUT_MS, DEFAULT_WORKER_TIMEOUT_MS } from './policy';
 import { prepareRecovery } from './recovery-rebuild';
 import type { RiskReviewPromptInvocation } from './risk-review';
+import { CONTINUING_RUNNERS } from './runner-models';
 import { formatLiveNotes } from './operator-notes';
 import { discoverInstalledSkills } from './skills';
 import type { DaemonLogger, WorkOrderRecord } from './types';
@@ -109,7 +110,7 @@ function deliveryTurns(session: WorkerSession) {
     });
     return session.prompt({ ...input, phase: 'repair', blocks: [{ type: 'text', text: input.promptText }] });
   };
-  const canConsumeNotes = session.canResume && (opts.runner === 'agy-acp' || opts.runner === 'claude' || opts.runner === 'pi');
+  const canConsumeNotes = session.canResume && CONTINUING_RUNNERS.has(opts.runner);
   return {
     ...(session.canResume ? { repairDeployGate: repair, resolveConflict: repair } : {}),
     ...(canConsumeNotes ? { consumePendingNotes: consumeNotes } : {}),
@@ -209,7 +210,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     // A failed launch must leave the original notes available for the next worker.
     for (const noteId of noteIds) store.operatorNotes.markDelivered(noteId, 'next_round');
     const pending = store.operatorNotes.pending(id);
-    const canContinue = Boolean(session.sid && session.canResume && (runner === 'agy-acp' || runner === 'claude' || runner === 'pi'));
+    const canContinue = Boolean(session.sid && session.canResume && CONTINUING_RUNNERS.has(runner));
     if (pending.length && canContinue) {
       progress.update({ lastActivity: '正在核对新增的反馈或要求' });
       const followup = await session.prompt({

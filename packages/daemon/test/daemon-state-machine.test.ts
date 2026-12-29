@@ -5,6 +5,7 @@ import { defaultExecCmd } from '../src/exec';
 import { runSingleFeedbackTriage } from '../src/plugin-acp-triage';
 import { prepareWorkerPromptContext } from '../src/worker-prompt';
 import { finalizeWorkerRun } from '../src/worker-result';
+import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import type { loadDaemonHooks } from '../src/hooks';
 import { createTestHarness } from './helpers';
@@ -56,7 +57,7 @@ test('pairing a queued job preserves both acceptance checks and bills triage onc
   ]);
   expect(store.getWorkOrder('wo_fb_2')).toBeNull();
   expect((await run(3, '点击渠道跳转')).decision.action).toBe('dispatch');
-  expect(store.tryLinkThreadToWorkOrder(original.id, 'fb_competing', { queuedPairVersion: paired.workOrder.updatedAt })).toBeNull();
+  expect(store.tryLinkThreadToWorkOrder(original.id, 'fb_competing', { pair: original })).toBeNull();
   const { promptText } = await prepareWorkerPromptContext({
     wo: original, store, homeDir, worktreePath: homeDir, repoRoot: homeDir, branchName: 'test', allowAutoShip: true, catalog: [], inbox: null,
   });
@@ -78,6 +79,42 @@ test.each(['started', 'manual', 'other tier', 'missing acceptance', 'unlisted'])
   }
   expect(store.getWorkOrder(original.id)?.threadIds).toEqual(['fb_first']);
   if (reason === 'manual') expect(store.tryLinkThreadToWorkOrder(original.id, 'fb_late')).toBeNull();
+});
+
+test('a follow-up on what a worker is changing now joins its order, unless that run ended or needs a stronger model', async () => {
+  using store = new TestStore();
+  const { original, homeDir, input } = pairing(store);
+  const running = claimWorkOrderExecution(store, original.id, {
+    ownerKind: 'sidecar', trigger: 'initial', expectedEpoch: original.executionEpoch, status: 'in_progress',
+  });
+  let prompt = '';
+  const report = (id: number, workerTier: string | null, during?: () => void) => runSingleFeedbackTriage({
+    event: makeEvent(id, { payload: { title: '这里再宽一点' } }), store, logger: silentLogger, homeDir, skillsCatalog: [],
+    triagePool: triagePool(({ blocks }) => {
+      prompt = blocks[0]?.type === 'text' ? blocks[0].text : '';
+      during?.();
+      return { text: JSON.stringify({ ...input, track: 'A', title: '加宽筛选框', acceptance: '筛选框宽 240px', workerTier }) };
+    }),
+    loadGlobalConfig: createDefaultGlobalConfig,
+    loadDaemonConfig: () => ({
+      mode: 'acp-triage', repoPaths: { [original.appId]: homeDir }, triage: { engine: 'agy-acp', autonomousDefault: true, autoRunBugfix: true },
+      dispatch: { economyWorkerModel: 'gemini-flash', heavyWorkerModel: 'claude-opus' },
+    }),
+  });
+
+  const joined = await report(2, 'economy');
+  expect(prompt).toContain(`${original.id} | in_progress`);
+  expect(joined).toMatchObject({ decision: { action: 'link_existing' }, workOrder: { id: original.id, threadIds: ['fb_first', 'fb_2'], activeRunId: running.activeRunId } });
+  expect(joined.workOrder.acceptance).toContain('筛选框宽 240px');
+  expect(store.operatorNotes.pending(original.id)).toMatchObject([{ sourceThreadId: 'fb_2', body: expect.stringContaining('筛选框宽 240px') }]);
+  expect(store.getWorkOrder('wo_fb_2')).toBeNull();
+
+  expect((await report(3, 'heavy')).workOrder.id).toBe('wo_fb_3');
+  const ended = await report(4, null, () => {
+    transitionWorkOrder(store, { ...running, status: 'ready_review' }, { expectedEpoch: running.executionEpoch });
+  });
+  expect(ended.workOrder.id).toBe('wo_fb_4');
+  expect(store.getWorkOrder(original.id)?.threadIds).toEqual(['fb_first', 'fb_2']);
 });
 
 test('a late worker respects a closed order and answers newly linked threads once', async () => {

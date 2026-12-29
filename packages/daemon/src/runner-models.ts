@@ -2,6 +2,9 @@ import type { AgentRunnerKind } from './types';
 
 export const AGENT_RUNNERS = ['claude', 'codex', 'agy-acp', 'command', 'amp-orb', 'pi'] as const satisfies readonly AgentRunnerKind[];
 
+/** These runners take another message in the session of the worker. */
+export const CONTINUING_RUNNERS: ReadonlySet<AgentRunnerKind> = new Set(['agy-acp', 'claude', 'pi']);
+
 const OPENAI_MODEL_RE = /^(?:gpt-|o1(?:[-.\s]|$)|o3(?:[-.\s]|$)|o4(?:[-.\s]|$)|codex\b)/i;
 
 export const isAgentRunnerKind = (v: string): v is AgentRunnerKind =>

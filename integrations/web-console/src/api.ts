@@ -96,7 +96,7 @@ export const review = (lead: Lead, decision: 'confirm' | 'dismiss'): Promise<{ w
 
 /** 操作之后工单会变成什么样。界面先按它显示，再用守护进程的结果对齐。 */
 export function effect(name: WorkOrderAction): Partial<Order> | undefined {
-  const at = Date.now(), idle = { fault: undefined, live: false, trouble: false, gate: undefined, hand: undefined, question: undefined, quickReplies: undefined, advised: false };
+  const at = Date.now(), idle = { fault: undefined, live: false, trouble: false, gate: undefined, stop: undefined, hand: undefined, question: undefined, quickReplies: undefined, advised: false };
   const ai = (now: string) => ({ ...idle, idea: false, state: 'ai' as const, label: states.ai.name, now, at });
   const done = (label: string) => ({ ...idle, state: 'done' as const, label, now: '', at });
   switch (name) {

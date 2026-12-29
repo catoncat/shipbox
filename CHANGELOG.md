@@ -15,6 +15,7 @@
 
 - When the AI wants to ask you something, it first checks whether the question is really yours to decide. If it is not, it goes on with the work.
 - New feedback about a page that an order is already changing goes to that order.
+- An order that the daily limit for automatic work holds back says so, and you can start it at once. Otherwise it goes on by itself when there is room.
 - A restart waits until the AI has answered the question you asked.
 
 **Removed**

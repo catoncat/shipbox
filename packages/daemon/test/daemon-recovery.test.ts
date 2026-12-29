@@ -353,6 +353,21 @@ test('with recovery on, asking brings the wait forward without giving orders new
   expect(p.recovery.faults()).toMatchObject([{ state: 'waiting' }]);
 });
 
+test('orders that the daily limit holds back are not announced as a retry, and asking still starts them', async () => {
+  const p = pipeline({ runnerCommand: finish, recoverBudgetCny: 5 });
+  // Another order used up what automatic runs may cost in a day.
+  failedRuns(p.store, 'wo_costly', [['initial', 'boom'], ['recover', 'boom', 25]]);
+  const { id } = failedRuns(p.store, 'wo_a', [['initial', QUOTA]]);
+  const fault = () => p.recovery.faults().find(item => item.cause === 'quota')!;
+  expect(p.recovery.view(p.store.getWorkOrder(id)!)).toMatchObject({ state: 'stopped', action: null, reason: 'daily' });
+  expect(fault()).toMatchObject({ state: 'stopped', nextAt: null });
+  expect(await p.step(60)).toBeNull();
+  p.recovery.resumeFault(fault().id);
+  expect(fault().state).toBe('resuming');
+  expect(await p.step(0)).toBe(id);
+  expect(p.store.getWorkOrder(id)!.status).toBe('shipped');
+});
+
 test('only orders with the same recorded cause form a fault, and none is published on a guess', async () => {
   const p = pipeline({ runnerCommand: finish, autoRecover: false });
   const verify = (name: string, ms: number) => `项目验证失败（退出码 1）\n(fail) ${name} [${ms}.10ms]\n 41 pass`;

@@ -364,6 +364,25 @@ test('old items stay when it is switched on, spending has a daily limit, and one
   expect(await p.step(0)).toBe(second);
 });
 
+test('an order that the daily limit holds back says so, and goes on by itself once there is room', async () => {
+  const p = pipeline();
+  const { id } = p.store.seed('wo_a', 'needs_human', { appId: 'app' });
+  const next = () => p.checks.view(p.store.getWorkOrder(id)!);
+  const held = { state: 'stopped', action: null, nextAt: null, reason: 'daily' };
+  expect(next()).toMatchObject({ state: 'scheduled', action: 'check' });
+  p.spend(1);
+  expect(next()).toMatchObject(held);
+  expect(await p.step()).toBeNull();
+  p.answers({});
+  expect(await p.step(DAY / MINUTE)).toBe(id);
+  expect(next()).toMatchObject({ state: 'scheduled', action: 'start' });
+  p.spend(1);
+  expect(next()).toMatchObject(held);
+  expect(await p.step()).toBeNull();
+  expect(await p.step(DAY / MINUTE)).toBe(id);
+  expect(p.store.getWorkOrder(id)!.status).toBe('shipped');
+});
+
 test('one error has one order however often it happens, returns only after a quiet day, and a flood stays within the daily limit', async () => {
   const p = pipeline();
   p.fail('偶发', 2);

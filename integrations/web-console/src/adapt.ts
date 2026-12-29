@@ -4,7 +4,7 @@ import {
   type WorkOrderActionInfo, type WorkOrderActivityTimeline, type PendingWorkOrderDiscussion, type WorkOrderDiscussion, type WorkOrderRound,
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Order, Part, SayFrom, Shot, Source, Stage, Tone } from './types';
-import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, stageAt, states, triggers } from './words';
+import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, stageAt, states, triggers, uncheckedBy } from './words';
 import { authorName, fromDaemon, tr } from './lang';
 
 /** GET /api/work-orders/:id 里用到的部分。 */
@@ -89,7 +89,7 @@ function sourceOf(i: InboxItem): Source {
 /** 还没有执行的拆分方案。 */
 const planOf = (i: InboxItem) => i.splitPlan && !i.splitPlan.appliedKey ? i.splitPlan.items : [];
 
-type Standing = Pick<Order, 'state' | 'now'> & Partial<Pick<Order, 'label' | 'question' | 'gate' | 'trouble' | 'hand' | 'doing'>>;
+type Standing = Pick<Order, 'state' | 'now'> & Partial<Pick<Order, 'label' | 'question' | 'gate' | 'stop' | 'trouble' | 'hand' | 'doing'>>;
 /** 长问题最后一段才是要回答的，列表里只放那一段。 */
 const asked = (question: string) => text(focusOf(question)).replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*#`>]+/g, '').trim();
 
@@ -143,6 +143,8 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   if (next?.state === 'scheduled') return ai(tr`有新消息，接着处理`);
   if (planOf(i).length) return you(tr`拆分方案等你确认`, { gate: 'owner' });
   const judged = unjudged(i.triageReason) ? '' : clean(i.triageReason);
+  // 分诊有事要问你，现在就能答，不用等核实。
+  if (next?.reason && !i.nextStep && !(i.triageRoute === 'needs_human' && judged)) return you(uncheckedBy(next.reason), { gate: 'check', stop: next.reason });
   if (i.nextStep?.kind === 'verify') return held('check');
   if (i.nextStep) {
     // 问题前面的背景写在说明里，详情要一起显示。
@@ -196,7 +198,7 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
     title: checks ? tr`检查没通过` : causes[f.cause],
     text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : noRepo ? tr`没有绑定代码仓库` : manual ? tr`没开自动恢复` : '',
     error: reason(f.message), due: ms(f.nextAt) || undefined, orders: f.orders.map(o => o.id), apart,
-    fix: !stopped ? undefined : uncertain ? { node: 'ship', name: tr`设置查询命令` } : stop === 'budget' ? { node: 'heal', name: tr`调整费用上限` } : manual ? { node: 'heal', name: tr`自动恢复设置` } : undefined,
+    fix: !stopped ? undefined : uncertain ? { node: 'ship', name: tr`设置查询命令` } : stop === 'budget' || stop === 'daily' ? { node: 'heal', name: tr`调整费用上限` } : manual ? { node: 'heal', name: tr`自动恢复设置` } : undefined,
   };
 }
 

@@ -54,7 +54,7 @@ export const en = {
   执行超时: 'Timed out', 'Shipbox 重启，执行中断': 'Interrupted by a Shipbox restart', 依赖安装失败: 'Dependency install failed',
   代码合并冲突: 'Merge conflict', 
   部署失败: 'Deploy failed', 执行失败: 'Failed',
-  自动恢复已达次数上限: 'Recovery attempts used up', 自动恢复已达费用上限: 'Recovery cost limit reached', '本机缺少权限、空间或命令': 'Missing permission, disk space or a command',
+  自动恢复已达次数上限: 'Recovery attempts used up', 自动恢复已达费用上限: 'Recovery cost limit reached', '自动处理已达每日总上限，有余量时自动继续': 'Daily limit for automatic work reached. Continues once there is room', 自动核实没有成功: 'Automatic verification failed', '等了太久，没有自动核实': 'Waited too long to be verified automatically', '本机缺少权限、空间或命令': 'Missing permission, disk space or a command',
 
   正在重试: 'Retrying', 已合并: 'Merged', 首次处理: 'First run', 返工: 'Rework', 补充反馈: 'New feedback', 重试: 'Retry', 手动开始: 'Started by hand', 自动恢复: 'Automatic recovery',
   自动重做: 'Rebuilt', 未完成: 'Unfinished', 合并未推送: 'Merged, not pushed',

@@ -222,6 +222,9 @@ export function planRecovery(
   };
 }
 
+/** What a person should see of a step that the daily limit holds back. The scheduler keeps the step itself. */
+export const heldByDailyLimit = <T extends WorkOrderRecovery>(step: T): T => ({ ...step, state: 'stopped', action: null, nextAt: null, reason: 'daily' });
+
 export function recoveryView(step: RecoveryStep | null): WorkOrderRecovery | null {
   if (!step) return null;
   const { republish: _republish, heavy: _heavy, ...view } = step;

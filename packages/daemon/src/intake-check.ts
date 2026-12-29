@@ -21,7 +21,7 @@ import { safeText } from './intake-step';
 import type { AcpWorkerManager } from './plugin-acp-worker';
 import { selectWorkerModel } from './policy';
 import { runReadOnlyAgent } from './readonly-agent';
-import { DAILY_BUDGET_FACTOR, faultKey } from './recovery-plan';
+import { DAILY_BUDGET_FACTOR, faultKey, heldByDailyLimit } from './recovery-plan';
 import { parkForOwner, isPersonReport } from './requirement-handoff';
 import { languageRule } from './worker-protocol';
 import type { ResolvedDaemonPolicy, SelfHealIncident, WorkOrderEventKind, WorkOrderRecord } from './types';
@@ -75,8 +75,19 @@ export class IntakeCheck {
   /** The next step as a console should show it. */
   view(wo: WorkOrderRecord): WorkOrderRecovery | null {
     if (wo.status !== 'needs_human') return null;
-    const step = this.plan(wo, this.opts.resolvePolicy(wo.appId));
-    return step?.action === 'check' && this.job?.id === wo.id ? { ...step, state: 'checking', nextAt: null } : step;
+    const policy = this.opts.resolvePolicy(wo.appId);
+    const step = this.plan(wo, policy);
+    if (step?.action === 'check' && this.job?.id === wo.id) return { ...step, state: 'checking', nextAt: null };
+    return step?.action && this.overDailyLimit(wo.appId, policy, step.action === 'check' && (isErrorOrder(wo) ? 'error' : 'other')) ? heldByDailyLimit(step) : step;
+  }
+
+  /** `check` is what the next check would look at, or false if the order was checked and only has to start. */
+  private overDailyLimit(appId: string, { dispatch }: ResolvedDaemonPolicy, check: 'error' | 'other' | false) {
+    const { runs } = this.opts.store;
+    const since = new Date(Date.now() - DAY).toISOString();
+    if (runs.automaticCostSince(since) >= dispatch.recoverBudgetCny * DAILY_BUDGET_FACTOR * CHECK_BUDGET_SHARE) return true;
+    const checks = check ? runs.checksSince(appId, since) : [];
+    return checks.length >= DAILY_CHECKS || (check === 'error' && checks.filter(id => isErrorOrder({ id })).length >= DAILY_ERROR_CHECKS);
   }
 
   /** A repair of Shipbox gives each order that gave up with that fault one more check. */
@@ -101,21 +112,14 @@ export class IntakeCheck {
       this.inputs.clear();
       for (const app of apps) this.inputs.set(app, await scanInputs(this.opts, app, Date.now()));
     }
-    const since = new Date(Date.now() - DAY).toISOString();
-    let spent: number | undefined;
     for (const item of this.due(apps)) {
       const { appId } = item;
-      const { dispatch } = resolvePolicy(appId);
+      const policy = resolvePolicy(appId);
       const starts = 'order' in item && item.action === 'start';
       if (!workerManager.canStart(appId, store)) continue;
-      spent ??= store.runs.automaticCostSince(since);
-      if (spent >= dispatch.recoverBudgetCny * DAILY_BUDGET_FACTOR * CHECK_BUDGET_SHARE) continue;
-      if (!starts) {
-        if ((this.outages.get(dispatch.runner)?.until ?? 0) > Date.now()) continue;
-        const checks = store.runs.checksSince(appId, since);
-        const error = 'order' in item ? isErrorOrder(item.order) : item.input.kind === 'error';
-        if (checks.length >= DAILY_CHECKS || (error && checks.filter(id => isErrorOrder({ id })).length >= DAILY_ERROR_CHECKS)) continue;
-      }
+      if (!starts && (this.outages.get(policy.dispatch.runner)?.until ?? 0) > Date.now()) continue;
+      const error = 'order' in item ? isErrorOrder(item.order) : item.input.kind === 'error';
+      if (this.overDailyLimit(appId, policy, !starts && (error ? 'error' : 'other'))) continue;
       const order = 'order' in item ? item.order : await this.claim(item.input);
       // The claim took time. Someone may have acted on the order since.
       if (!order || paused() || this.job || !sameExecution(order, store.getWorkOrder(order.id))) continue;

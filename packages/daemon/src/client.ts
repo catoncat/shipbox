@@ -46,8 +46,8 @@ export interface WorkOrderIssue {
 /** The steps of the pipeline in order. */
 export type WorkOrderStage = 'intake' | 'verify' | 'triage' | 'work' | 'check' | 'merge' | 'deploy';
 
-/** Why automatic recovery gave up. */
-export type WorkOrderRecoveryStop = 'attempts' | 'budget' | 'stale' | 'environment' | 'unverifiable' | 'edited' | 'reverted';
+/** Why nothing automatic happens. `daily` ends by itself: it is the limit for all automatic work in 24 hours. */
+export type WorkOrderRecoveryStop = 'attempts' | 'budget' | 'daily' | 'stale' | 'environment' | 'unverifiable' | 'edited' | 'reverted';
 
 /** What the daemon will do next with a stopped order. Null when nothing automatic applies. */
 export interface WorkOrderRecovery {

@@ -1,4 +1,4 @@
-import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction } from '@shipbox/daemon/client';
+import type { AgentRunnerKind, InboxOverviewStats, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
 
 export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
@@ -33,6 +33,8 @@ export interface Order {
   /** AI 自己试过，没解决。 */
   trouble: boolean;
   gate?: Gate;
+  /** 自动处理本来开着，因为这个原因没有往下做。 */
+  stop?: WorkOrderRecoveryStop;
   /** 停在一个带推荐的问题上，可以直接按推荐处理。 */
   advised: boolean;
   /** 你自己接手了。ended：窗口已经关了，还没交还。 */

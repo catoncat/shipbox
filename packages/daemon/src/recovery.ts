@@ -11,7 +11,7 @@ import {
   BLOCKED, describeFault, faultId, groupByFault, isFault, readStopped, requestedStep, type BlockedReason, type StoppedOrder,
 } from './recovery-faults';
 import {
-  DAILY_BUDGET_FACTOR, EARLY_CAUSES, faultKey, isAutomaticRun, WAITING_CAUSES, planRecovery, readStop, recoveryView, type RecoveryStep, type Stop,
+  DAILY_BUDGET_FACTOR, EARLY_CAUSES, faultKey, heldByDailyLimit, isAutomaticRun, WAITING_CAUSES, planRecovery, readStop, recoveryView, type RecoveryStep, type Stop,
 } from './recovery-plan';
 import { liveRevisionMatch } from './ship-execute';
 import type { DispatchPolicyConfig, ResolvedDaemonPolicy, SelfHealIncident, WorkOrderRecord } from './types';
@@ -74,7 +74,16 @@ export class WorkRecovery {
   /** The next step as a console should show it. */
   view(wo: WorkOrderRecord): WorkOrderRecovery | null {
     if (wo.status !== 'needs_human' && wo.status !== 'ready_review') return null;
-    return recoveryView(this.plan(wo, this.opts.resolvePolicy(wo.appId).dispatch));
+    const { dispatch } = this.opts.resolvePolicy(wo.appId);
+    return recoveryView(this.shown(this.plan(wo, dispatch), dispatch));
+  }
+
+  private shown(step: RecoveryStep | null, dispatch: DispatchPolicyConfig) {
+    return (step?.action === 'resume' || step?.action === 'rebuild') && this.overDailyLimit(dispatch) ? heldByDailyLimit(step) : step;
+  }
+
+  private overDailyLimit(dispatch: DispatchPolicyConfig) {
+    return this.opts.store.runs.automaticCostSince(new Date(this.now() - 24 * 60 * MINUTE).toISOString()) >= dispatch.recoverBudgetCny * DAILY_BUDGET_FACTOR;
   }
 
   /** A repair of Shipbox gives each stopped order with that fault one more run. */
@@ -153,8 +162,8 @@ export class WorkRecovery {
 
   /** Stopped orders by cause, the ones that need a person first. */
   faults(appId?: string): PipelineFault[] {
-    const groups = groupByFault(this.readOrders().filter(isFault));
-    return [...groups].filter(([, members]) => !appId || members.some(order => order.wo.appId === appId))
+    const orders = this.readOrders().filter(isFault).map(order => ({ ...order, step: this.shown(order.step, order.dispatch) }));
+    return [...groupByFault(orders)].filter(([, members]) => !appId || members.some(order => order.wo.appId === appId))
       .map(([key, members]) => describeFault(members, this.trying(key), order => this.blocked(order)))
       .sort((a, b) => Number(b.state === 'stopped') - Number(a.state === 'stopped') || b.orders.length - a.orders.length || a.since.localeCompare(b.since));
   }
@@ -228,8 +237,6 @@ export class WorkRecovery {
   private async startNext(): Promise<string | null> {
     const { store, workerManager, paused } = this.opts;
     if (paused()) return null;
-    const since = new Date(this.now() - 24 * 60 * MINUTE).toISOString();
-    let spent: number | undefined;
     // The same check would fail for the rest of the group, and a fetch can be slow. Look again in the next cycle.
     const notReady = new Set<string>();
     for (const item of this.due()) {
@@ -237,8 +244,7 @@ export class WorkRecovery {
       if (group && notReady.has(group)) continue;
       if (step.action === 'resume' || step.action === 'rebuild') {
         if (!workerManager.canStart(wo.appId, store)) continue;
-        spent ??= store.runs.automaticCostSince(since);
-        if (!asked && spent >= dispatch.recoverBudgetCny * DAILY_BUDGET_FACTOR) continue;
+        if (!asked && this.overDailyLimit(dispatch)) continue;
       }
       if (!await this.ready(item)) {
         this.hold(wo.id, 5 * MINUTE);

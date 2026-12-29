@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { CANCELLED_ERROR_TEXT, type InboxItem, type PipelineFault } from '@shipbox/daemon/client';
 import { formatErrorTitle, toDetail, toFault, toLeads, toOrder, type OrderResponse } from '../src/adapt';
+import { answersOf } from '../src/answers';
 
 const item = (more: Partial<InboxItem>) => ({
   workOrderId: 'wo', title: 't', appId: 'app', status: 'needs_human', stage: 'triage', contributors: [], relatedIds: [], availableActions: [], metrics: {},
@@ -27,6 +28,18 @@ test('an order that Shipbox checks by itself does not wait for a person', () => 
   // A message that the last run did not read starts the next one within seconds.
   expect(toOrder(item({ triageRoute: 'auto_acp', recovery: { state: 'scheduled', action: 'resume', cause: 'new_note', attempt: 1, nextAt: null } })).state).toBe('ai');
   expect(next('stopped', null)).toMatchObject({ state: 'you', gate: 'owner', question: 'two rules disagree' });
+});
+
+test('an order that Shipbox did not check says why, not that a switch is off', () => {
+  const stopped = (reason: 'daily' | 'stale', more: Partial<InboxItem> = {}) => toOrder(item({
+    triageRoute: 'auto_acp', availableActions: ['run'], recovery: { state: 'stopped', cause: 'unchecked', action: null, attempt: 0, nextAt: null, reason }, ...more,
+  }));
+  expect(stopped('daily')).toMatchObject({ state: 'you', now: '自动处理已达每日总上限，有余量时自动继续' });
+  expect(answersOf(stopped('daily')).map(a => a.name)).toEqual(['开始处理', '调整费用上限']);
+  // The switch is on already.
+  expect(answersOf(stopped('stale')).map(a => a.name)).toEqual(['开始处理']);
+  // The question can be answered right away.
+  expect(stopped('daily', { triageRoute: 'needs_human', triageReason: 'two rules disagree' })).toMatchObject({ gate: 'owner', question: 'two rules disagree' });
 });
 
 test('a proposed split waits for a person unless Shipbox applies it by itself', () => {

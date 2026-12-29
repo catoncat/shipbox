@@ -68,9 +68,11 @@ export const causes: Record<WorkOrderIssueCode, string> = {
 };
 
 export const gaveUp: Record<WorkOrderRecoveryStop, string> = {
-  attempts: tr`自动恢复已达次数上限`, budget: tr`自动恢复已达费用上限`, stale: tr`停了太久，没有自动恢复`, environment: tr`本机缺少权限、空间或命令`,
+  attempts: tr`自动恢复已达次数上限`, budget: tr`自动恢复已达费用上限`, daily: tr`自动处理已达每日总上限，有余量时自动继续`, stale: tr`停了太久，没有自动恢复`, environment: tr`本机缺少权限、空间或命令`,
   unverifiable: tr`没设版本查询命令，查不到线上版本`, edited: tr`停下后代码有改动，没有自动恢复`, reverted: tr`没有再次自动上线`,
 };
+/** 还没开工就停下，是因为没有核实成。 */
+export const uncheckedBy = (stop: WorkOrderRecoveryStop) => stop === 'attempts' ? tr`自动核实没有成功` : stop === 'stale' ? tr`等了太久，没有自动核实` : gaveUp[stop];
 export const recovering: Record<Exclude<PipelineFault['state'], 'stopped'>, string> = { trying: tr`正在重试`, resuming: tr`正在重试`, waiting: tr`稍后自动重试` };
 
 const resolutions: Record<ResolutionKind, string> = { deployed: tr`已上线`, merged_only: tr`已合并`, answered_no_code: tr`已回复`, cloud_resolved: tr`已解决`, manual_closed: tr`已解决` };

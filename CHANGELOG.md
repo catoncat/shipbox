@@ -29,6 +29,7 @@
 - New feedback about a page that an order is already changing goes to that order.
 - An order that the daily limit for automatic work holds back says so, and you can start it at once. Otherwise it goes on by itself when there is room.
 - A restart waits until the AI has answered the question you asked.
+- A message in a finished order always starts the work again. Sometimes the order closed again within seconds, before the AI had read the message.
 
 **Removed**
 

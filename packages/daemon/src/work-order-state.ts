@@ -77,16 +77,25 @@ export function clusterResolution(statuses: readonly unknown[]): 'shipped' | 'dr
 }
 
 export async function resolveCloudClosure(
-  threads: readonly string[], inbox: Pick<InboxAdminClient, 'getFeedback'> | null,
-  event?: { threadId: string; status: unknown; resolvedCommit?: string | null },
+  store: DaemonStoreApi, wo: WorkOrderRecord, inbox: Pick<InboxAdminClient, 'getFeedback'> | null,
+  event?: { threadId: string; status: unknown },
 ): Promise<'shipped' | 'dropped' | null> {
-  const statuses: string[] = [];
-  for (const id of threads) {
-    const status = id === event?.threadId ? event.status : (await inbox?.getFeedback(id).catch(() => null))?.status;
-    if (!isClosedFeedbackStatus(status)) return null;
-    statuses.push(status);
+  const states: { status?: string; updatedAt?: string }[] = [];
+  for (const id of collectWorkOrderThreadIds(wo)) {
+    const state = id === event?.threadId ? { status: String(event.status) } : await inbox?.getFeedback(id).catch(() => null);
+    if (!isClosedFeedbackStatus(state?.status)) return null;
+    states.push(state!);
   }
-  return clusterResolution(statuses);
+  return isUndoneClosure(store, wo.id, states) ? null : clusterResolution(states.map(state => state.status));
+}
+
+/**
+ * Whether the inbox still shows the closure that a reopening undid. It hears about a reopening only when the worker
+ * starts, which can take minutes while other orders run. A closure from after the reopening counts.
+ */
+export function isUndoneClosure(store: DaemonStoreApi, workOrderId: string, states: readonly { readonly updatedAt?: string }[]): boolean {
+  const { lastReopenedAt } = readWorkOrderCycleHistory(store, workOrderId);
+  return lastReopenedAt !== null && states.every(state => Date.parse(state.updatedAt ?? '') <= Date.parse(lastReopenedAt));
 }
 
 export async function resolveCloudClosureCommit(

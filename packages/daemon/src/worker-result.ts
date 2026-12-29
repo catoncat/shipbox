@@ -10,7 +10,7 @@ import type { DaemonLogger, DaemonStoreApi, SelfHealIncidentHandler, SplitPropos
 import { parseSplitProposal, planFingerprint, SplitError, validateSplitPlanForStore } from './work-order-split';
 import { closeWorkOrderAndSyncCloud, flushCloudOutbox } from './cloud-outbox';
 import {
-  collectWorkOrderThreadIds, isTerminalWorkOrderStatus, readWorkOrderCycleHistory, recordMergedOnlyDelivery,
+  isTerminalWorkOrderStatus, readWorkOrderCycleHistory, recordMergedOnlyDelivery,
   resolveCloudClosure, resolvePrimaryThreadId, sameExecution,
 } from './work-order-state';
 import {
@@ -223,7 +223,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     return park('ready_review', rawSummary);
   }
 
-  const closed = await resolveCloudClosure(collectWorkOrderThreadIds(fresh), inbox ?? null);
+  const closed = await resolveCloudClosure(store, fresh, inbox ?? null);
   const latest = owner();
   if (awaitingInput()) return hold();
   if (!sameExecution(fresh, latest)) return park('ready_review', rawSummary);

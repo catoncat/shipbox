@@ -76,6 +76,37 @@ test('a report linked during a cloud read invalidates the earlier closure decisi
   expect(store.getWorkOrder('cluster')?.resolutionKind).toBe('cloud_resolved');
 });
 
+test('the closure that a reopening undid does not close the order again, and a later one does', async () => {
+  using store = new TestStore();
+  const closedAt = '2026-12-06T12:00:00.000Z', reopenedAt = '2026-12-06T12:08:00.000Z', later = '2026-12-06T12:20:00.000Z';
+  const reopen = (id: string) => {
+    const closed = store.seed(id, 'shipped', { primaryThreadId: id, threadIds: [id], resolutionKind: 'deployed', updatedAt: closedAt });
+    const queued = transitionWorkOrder(store, {
+      id, appId: closed.appId, title: closed.title, track: closed.track, status: 'queued', updatedAt: reopenedAt,
+    }, { expectedEpoch: closed.executionEpoch, reopen: true });
+    return claimWorkOrderExecution(store, id, { ownerKind: 'sidecar', trigger: 'rework', expectedEpoch: queued.executionEpoch, status: 'queued' });
+  };
+  // The inbox hears about the reopening only when the worker starts. Until then it still says resolved.
+  let updatedAt = closedAt;
+  const feedback = (id: string) => makeFeedback(id, { status: 'resolved', updatedAt });
+
+  const polled = reopen('polled'), reconciler = new DaemonReconciler({
+    store, inbox: null, homeDir: '', listCloudFeedback: async filter => filter?.status === 'resolved' ? [feedback('polled')] : [],
+  });
+  expect(await reconciler.reconcileCloudClosedStatus()).toBe(0);
+  expect(store.getWorkOrder('polled')).toMatchObject({ status: 'queued', activeRunId: polled.activeRunId });
+
+  const pushed = reopen('pushed'), bus = new PluginBus({ store, plugins: [], logger: silentLogger, inbox: inbox({ getFeedback: async id => feedback(id) }) });
+  const update = { eventType: 'feedback.updated', threadId: 'pushed', payload: { status: 'resolved' } } as const;
+  await bus.enqueue(makeEvent(80, update));
+  expect(store.getWorkOrder('pushed')).toMatchObject({ status: 'queued', activeRunId: pushed.activeRunId });
+
+  updatedAt = later;
+  expect(await reconciler.reconcileCloudClosedStatus()).toBe(1);
+  await bus.enqueue(makeEvent(81, update));
+  expect(['polled', 'pushed'].map(id => store.getWorkOrder(id)?.status)).toEqual(['shipped', 'shipped']);
+});
+
 test('a delayed receipt acknowledges its own message even if a later progress note has identical text', () => {
   using store = new TestStore();
   const update = (progressNote: string) => store.enqueueOutbox({

@@ -20,7 +20,7 @@ import type {
 } from './types';
 import { closeWorkOrderAndSyncCloud, flushCloudOutbox, type FlushOutboxResult } from './cloud-outbox';
 import {
-  applyReportedStatus, clusterResolution, collectWorkOrderThreadIds, readWorkOrderCycleHistory, recordMergedOnlyDelivery, sameExecution,
+  applyReportedStatus, clusterResolution, collectWorkOrderThreadIds, isUndoneClosure, readWorkOrderCycleHistory, recordMergedOnlyDelivery, sameExecution,
 } from './work-order-state';
 import { reconcileWorkOrderTranscriptCosts, type AggregateCostsFn } from './worker-cost';
 import { getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, type SidecarWorkerRecord } from './worker-sidecar';
@@ -47,7 +47,7 @@ function existingWorktree(home: string, wo: WorkOrderRecord) {
   return existsSync(managed) ? managed : null;
 }
 
-type CloudState = Pick<CloudFeedbackSummaryLite, 'id' | 'appId' | 'status' | 'kind' | 'resolvedCommit'>;
+type CloudState = Pick<CloudFeedbackSummaryLite, 'id' | 'appId' | 'status' | 'kind' | 'resolvedCommit'> & { readonly updatedAt?: string };
 
 export function normalizeCloudFeedbackSummary(fb: Partial<FeedbackSummaryItem>): CloudFeedbackSummaryLite | null {
   if (!fb?.id || !fb.appId) return null;
@@ -193,6 +193,7 @@ export class DaemonReconciler {
           logger?.warn('Skipped cloud closure while split children are still open', { workOrderId: wo.id });
           continue;
         }
+        if (closed && isUndoneClosure(store, wo.id, ids.map(id => states.get(id)!))) continue;
         if (closed) {
           const commit = closed === 'shipped'
             ? ids.map(id => states.get(id)?.resolvedCommit?.trim()).find(Boolean) ?? null

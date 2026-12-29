@@ -129,7 +129,7 @@ export class PluginBus {
       // Replayed events can predate a new execution. Recheck all the threads before ending it.
       const inbox = this.opts.inbox ?? null;
       const hint = inbox && wo.executionEpoch ? undefined : { threadId, status: payload.status };
-      target = await resolveCloudClosure(threads, inbox, hint);
+      target = await resolveCloudClosure(store, wo, inbox, hint);
       if (!target || !sameExecution(wo, store.getWorkOrder(wo.id))) return 'ignored:still_open';
     } else if (threadId !== threads[0]) {
       return 'ignored:secondary_thread_updated';

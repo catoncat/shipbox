@@ -18,14 +18,14 @@
     },
     "integrations/example-console": {
       "name": "@shipbox/example-console",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@shipbox/daemon": "workspace:*",
       },
     },
     "integrations/web-console": {
       "name": "@shipbox/web-console",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@shipbox/daemon": "workspace:*",
         "@solidjs/web": "2.0.6",
@@ -39,7 +39,7 @@
     },
     "packages/cli": {
       "name": "@shipbox/cli",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "bin": {
         "shipbox": "./src/main.ts",
         "dev-cost": "./src/dev-cost-bin.ts",
@@ -52,11 +52,11 @@
     },
     "packages/core": {
       "name": "@shipbox/core",
-      "version": "0.7.0",
+      "version": "0.8.0",
     },
     "packages/daemon": {
       "name": "@shipbox/daemon",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@shipbox/core": "workspace:*",
         "@shipbox/server": "workspace:*",
@@ -65,14 +65,14 @@
     },
     "packages/server": {
       "name": "@shipbox/server",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@shipbox/core": "workspace:*",
       },
     },
     "packages/widget": {
       "name": "@shipbox/widget",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "dependencies": {
         "@shipbox/core": "workspace:*",
       },

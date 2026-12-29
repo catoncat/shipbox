@@ -156,6 +156,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `POST` | `/api/work-orders/:id/split/propose` | Validate a split proposal |
 | `POST` | `/api/work-orders/:id/split/apply` | Apply a reviewed plan |
 | `POST` | `/api/work-orders/:id/split/rollback` | Undo an eligible split |
+| `POST` | `/api/work-orders/:id/merge` | Merge other eligible same-app work orders (`sourceIds`, optional `dispatch`) into this primary order |
 | `GET` | `/api/pricing` | Read pricing rules |
 | `PATCH` | `/api/pricing` | Change pricing rules |
 | `POST` | `/api/self-heal/focus` | Focus the investigation |

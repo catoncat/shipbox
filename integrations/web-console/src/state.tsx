@@ -398,6 +398,15 @@ function createConsole() {
     for (const id of ids) await send(id, name).catch((error: unknown) => { failed.push(messageOf(error)) })
     if (failed.length) throw new Error(tr`${failed.length} 个工单操作失败：${failed[0]}`)
   }, { text: tr`${ids.length} 个工单${verbs[name].said}` })
+  const mergeOrders = (primaryId: string, sourceIds: string[], dispatch = false) => attempt(
+    async () => {
+      const res = await api.mergeOrders(primaryId, sourceIds, dispatch)
+      return res.dispatched
+        ? tr`已合并 ${res.mergedIds.length + 1} 个工单并加入队列`
+        : tr`已合并 ${res.mergedIds.length + 1} 个工单`
+    },
+    { text: tr`已合并工单`, follow: primaryId },
+  )
   const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: tr`已开始恢复` })
   const start = (n: Need) => {
     const { id } = n
@@ -588,7 +597,7 @@ function createConsole() {
     stats: () => statsState().item, statsError: () => statsState().error,
     setup: () => preparing().item, setupError: () => preparing().error, setupApp, setSetupApp: followSetup,
     recheck: (again = false) => { fresh = again; void refresh(preparing) }, prepare: () => { known = undefined; setSetupAppSignal(''); localStorage.removeItem('setup'); visit('setup') },
-    open, follow, close, orderView, setOrderView, openOrders, liveSheet, setLiveSheet, node, inspect, nodeOpen, rules: () => rulesState().item, rulesError: () => rulesState().error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, recover,
+    open, follow, close, orderView, setOrderView, openOrders, liveSheet, setLiveSheet, node, inspect, nodeOpen, rules: () => rulesState().item, rulesError: () => rulesState().error, change, run, ask, askingFor: (id: string) => askingMap()[id], runAll, mergeOrders, recover,
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, minute, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }

@@ -4,7 +4,6 @@ import { menuFor, menuForNeed, needVerbFor, verbFor, type ConsoleStore } from '.
 import { accept, askToSplit, verbs } from './words'
 import type { Fault, Lead, Need, Order } from './types'
 import { agentLocator, copyText } from './ui'
-import { isPhoneLayout } from './viewport'
 import { tr } from './lang'
 
 const destructiveActions = new Set<WorkOrderAction>(['cancel', 'drop'])
@@ -35,7 +34,7 @@ export function orderContextMenu(
   if (c.currentId() !== order.id) {
     items.push({ id: 'open', label: tr`打开详情`, icon: 'right', run: () => c.open(order.id) })
   }
-  if (opts?.onPick && !isPhoneLayout()) {
+  if (opts?.onPick) {
     const picked = Boolean(opts.picks?.includes(order.id))
     items.push({
       id: 'pick',

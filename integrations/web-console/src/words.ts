@@ -131,5 +131,7 @@ const refusals: Record<string, string> = {
   unverifiable: gaveUp.unverifiable, reverted: tr`改动已回退，请单独处理`, edited: tr`停止后代码有改动，请单独处理`, checking: tr`正在确认上线结果`, no_repository: tr`项目未配置代码仓库`,
   already_shipping: tr`工单正在上线`, nothing_to_ship: tr`没有可上线的改动`, no_commits: tr`没有可上线的改动`, repo_dirty: tr`项目目录有未提交的改动`, worktree_dirty: tr`代码目录有未提交的改动`,
   wrong_branch: tr`项目目录不在目标分支`, origin_unreachable: tr`无法连接代码仓库`,
+  merge_terminal_order: tr`已结束的工单不能合并`, merge_requirement_order: tr`需求池条目不支持合并`, merge_split_order: tr`已拆分或子工单不支持合并`,
+  merge_active_order: tr`处理中的工单不能被合并`, merge_different_apps: tr`只能合并同一项目的工单`, merge_invalid_sources: tr`至少选择两个工单`,
 };
 export const refusalOf = ({ code, message }: { readonly code?: string; readonly message: string }) => (code && refusals[code]) || fromDaemon(message);

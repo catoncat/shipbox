@@ -17,7 +17,8 @@ import { actionBlocker, drainBlocker, type ActionContext } from './work-order-el
 import type { WorkOrderAction } from './client';
 import { isSplitParent } from './work-order-split-schedule';
 import { isHandoffRef } from './handoff-window';
-import { flushCloudOutbox } from './cloud-outbox';
+import { enqueueCloudSync, flushCloudOutbox } from './cloud-outbox';
+import { mergeWorkOrders } from './work-order-merge';
 import { applyReportedStatus, collectWorkOrderThreadIds, resolvePrimaryThreadId, sameExecution } from './work-order-state';
 import { WORK_ORDER_STATUSES, WORKER_TIERS, type WorkOrderRecord, type WorkOrderStatus } from './types';
 
@@ -416,5 +417,41 @@ export function registerWorkOrderActions(
       cloudPatch,
     );
     return c.json({ ok: true, workOrder });
+  });
+
+  app.post('/api/work-orders/:id/merge', async c => {
+    const { wo, body } = await request(c, false);
+    const sourceIds = optStringList(body.sourceIds, 'sourceIds') ?? [];
+    const dispatch = optBool(body.dispatch, 'dispatch') ?? false;
+    const ctx = actionContext();
+    const result = mergeWorkOrders(ctx, { primaryId: wo.id, sourceIds });
+    for (const closed of result.mergedSources) {
+      if (!deps.onWorkOrderClosed) continue;
+      try {
+        await deps.onWorkOrderClosed(closed);
+      } catch (err) {
+        deps.logger?.warn('failed to clean worktree after merge closure', { workOrderId: closed.id, error: errMsg(err) });
+      }
+    }
+    let primary = result.primary;
+    let dispatched = false;
+    if (dispatch && !primary.activeRunId && !ctx.workerActive(primary.id) && !blocker(primary, 'run')) {
+      const run = await deps.onRunAcpWorker(primary.id);
+      dispatched = run.started;
+      primary = run.workOrder;
+    }
+    if (result.linkedThreadIds.length && (primary.status === 'in_progress' || primary.status === 'queued')) {
+      await enqueueCloudSync({
+        store,
+        inbox: patchInbox,
+        workOrderId: primary.id,
+        threadIds: result.linkedThreadIds,
+        action: 'update_status',
+        payload: { status: 'in_progress', progressNote: reporterNote('orderLinked') },
+        flushNow: Boolean(patchInbox),
+        logger: deps.logger,
+      });
+    }
+    return c.json({ ok: true, workOrder: primary, mergedIds: result.mergedSources.map(s => s.id), dispatched });
   });
 }

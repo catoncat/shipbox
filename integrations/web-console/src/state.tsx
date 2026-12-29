@@ -351,6 +351,7 @@ function createConsole() {
   }
 }
 
-const Console = createContext<ReturnType<typeof createConsole>>()
+export type ConsoleStore = ReturnType<typeof createConsole>
+const Console = createContext<ConsoleStore>()
 export const useConsole = () => useContext(Console)
 export const ConsoleProvider = (props: ParentProps) => <Console value={createConsole()}>{props.children}</Console>

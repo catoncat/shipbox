@@ -1,4 +1,6 @@
 import { For, Show } from 'solid-js'
+import { orderContextMenu } from './context-actions'
+import { bindContextMenu, onRowKeyDown, shouldIgnoreRowClick } from './context-menu'
 import { briefSpan, money, span, toneOf, until, updatedSince, useConsole } from './state'
 import { sourceIcon } from './words'
 import type { Order } from './types'
@@ -48,14 +50,21 @@ export function Table(props: { orders: Order[]; picks?: string[]; onPick?: (id: 
       <tbody>
         <For each={props.orders} keyed={(o) => o.id}>
           {(o) => (
-            <tr class={{ child: nested(o()) }} aria-selected={c.currentId() === o().id ? 'true' : undefined} onClick={() => c.open(o().id)}>
+            <tr
+              class={{ child: nested(o()) }}
+              tabindex={0}
+              aria-selected={c.currentId() === o().id ? 'true' : undefined}
+              ref={(el) => bindContextMenu(el, () => orderContextMenu(c, o(), { picks: props.picks, onPick: props.onPick }))}
+              onClick={() => { if (!shouldIgnoreRowClick()) c.open(o().id) }}
+              onKeyDown={(e) => onRowKeyDown(e, () => c.open(o().id))}
+            >
               <Show when={props.onPick}>
                 <td class="tick" onClick={(e) => e.stopPropagation()}><label><input type="checkbox" aria-label={tr`选中 ${o().title}`} checked={props.picks!.includes(o().id)} onChange={() => props.onPick!(o().id)} /></label></td>
               </Show>
               <td class="what">
                 <span class="what-line">
                   <span class="src" title={tr(o().source)} aria-label={tr(o().source)}><Icon name={sourceIcon[o().source]} size={15} /></span>
-                  <button type="button">{o().title}</button>
+                  <span class="order-title" data-selectable-text>{o().title}</span>
                   <small>{o().app}</small>
                 </span>
                 <Show when={!c.app() || o().person}>

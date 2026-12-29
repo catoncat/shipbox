@@ -1,4 +1,6 @@
 import { createMemo, For, Loading, Show } from 'solid-js'
+import { faultContextMenu, leadContextMenu, orderContextMenu } from './context-actions'
+import { bindContextMenu, onRowKeyDown, shouldIgnoreRowClick } from './context-menu'
 import { briefSpan, going, shipped, since, span, until, useConsole } from './state'
 import { accept, gates, sourceIcon, stages } from './words'
 import * as api from './api'
@@ -35,15 +37,24 @@ function Trouble(props: { fault: Fault }) {
     else c.openOrders('broken')
   }
   return (
-    <li class={f().state === 'stopped' ? 'fail' : 'wait'}>
-      <button type="button" class="about" onClick={openAffected}>
+    <li
+      class={f().state === 'stopped' ? 'fail' : 'wait'}
+      ref={(el) => bindContextMenu(el, () => faultContextMenu(c, f(), openAffected, false))}
+    >
+      <div
+        role="button"
+        tabindex={0}
+        class="about"
+        onClick={() => { if (!shouldIgnoreRowClick()) openAffected() }}
+        onKeyDown={(e) => onRowKeyDown(e, openAffected)}
+      >
         <Show when={f().state === 'stopped'} fallback={<i class={f().state === 'waiting' ? 'rest' : 'spin'} />}><Icon name="alert" size={18} /></Show>
         <span>
-          <strong>{f().title}<Count n={f().orders.length} /></strong>
+          <strong><span data-selectable-text>{f().title}</span><Count n={f().orders.length} /></strong>
           <small>{f().state === 'waiting' && f().due ? tr`${until(f().due!, c.now())}自动重试` : f().text}</small>
           <Show when={apart()}><small>{apart()}</small></Show>
         </span>
-      </button>
+      </div>
       <span class="acts">
         <Show when={f().fix}>{(fix) => <button type="button" class={stuck(f()) ? 'primary' : 'plain'} onClick={() => c.inspect(fix().node, f().apps)}>{fix().name}</button>}</Show>
         <Resume fault={f()} class={stuck(f()) || f().state !== 'stopped' ? 'plain' : 'primary'} />
@@ -86,10 +97,17 @@ function LiveCard(props: { order: Order }) {
     return o().live ? span((now - o().at) / 1000) : briefSpan((now - o().reportedAt) / 1000)
   }
   return (
-    <button type="button" class={['live-card', { running: o().live }]} onClick={() => c.open(o().id)}>
+    <div
+      role="button"
+      tabindex={0}
+      class={['live-card', { running: o().live }]}
+      ref={(el) => bindContextMenu(el, () => orderContextMenu(c, o()))}
+      onClick={() => { if (!shouldIgnoreRowClick()) c.open(o().id) }}
+      onKeyDown={(e) => onRowKeyDown(e, () => c.open(o().id))}
+    >
       <span class="live-card-top">
         <i class={o().live ? 'spin' : 'dot quiet'} aria-hidden="true" />
-        <strong class="live-card-title" title={o().title}>{o().title}</strong>
+        <strong class="live-card-title" title={o().title} data-selectable-text>{o().title}</strong>
         <Icon name="right" size={15} />
       </span>
       <span class="live-card-meta">
@@ -98,7 +116,7 @@ function LiveCard(props: { order: Order }) {
         <Show when={!c.app()}><span class="live-app">{o().app}</span></Show>
         <span class="live-time">{duration()}</span>
       </span>
-    </button>
+    </div>
   )
 }
 
@@ -192,12 +210,12 @@ function LiveSheets(props: { shipped: Order[] }) {
             <div class="group">
               <For each={c.leads()} keyed={(l) => l.kind + l.id}>
                 {(l) => (
-                  <div class="line-row lead">
+                  <div class="line-row lead" ref={(el) => bindContextMenu(el, () => leadContextMenu(c, l()))}>
                     <span class="lead-main">
                       <span class="src" title={tr(l().kind)}><Icon name={sourceIcon[l().kind]} size={15} /></span>
                       <span>
-                        <strong>{l().title}</strong>
-                        <Show when={l().rawTitle}>{(raw) => <code class="lead-raw">{raw()}</code>}</Show>
+                        <strong data-selectable-text>{l().title}</strong>
+                        <Show when={l().rawTitle}>{(raw) => <code class="lead-raw" data-selectable-text>{raw()}</code>}</Show>
                         <small>{[tr(l().kind), l().app, l().count > 1 && tr`出现 ${l().count} 次`, since(l().at, c.now())].filter(Boolean).join(' · ')}</small>
                       </span>
                     </span>
@@ -256,11 +274,17 @@ function Now(props: { shipped: Order[] }) {
                 <h2>{gates.owner.label}<span>{asks().length}</span></h2>
                 <ul class="troubles"><For each={asks()} keyed={(o) => o.id}>
                   {(o) => (
-                    <li class="held">
-                      <button type="button" class="about" onClick={() => c.open(o().id)}>
+                    <li class="held" ref={(el) => bindContextMenu(el, () => orderContextMenu(c, o()))}>
+                      <div
+                        role="button"
+                        tabindex={0}
+                        class="about"
+                        onClick={() => { if (!shouldIgnoreRowClick()) c.open(o().id) }}
+                        onKeyDown={(e) => onRowKeyDown(e, () => c.open(o().id))}
+                      >
                         <Icon name="message" size={18} />
-                        <span><strong>{o().title}<Show when={!c.app()}><span class="count">{o().app}</span></Show></strong><small class="question">{o().note ?? o().now}</small></span>
-                      </button>
+                        <span><strong><span data-selectable-text>{o().title}</span><Show when={!c.app()}><span class="count">{o().app}</span></Show></strong><small class="question">{o().note ?? o().now}</small></span>
+                      </div>
                       <Show when={o().advised && o().can.includes('note')}>
                         <span class="acts"><button type="button" class="primary" disabled={!!c.busy()[o().id]} onClick={() => c.run(o().id, 'note', accept)}>{accept}</button></span>
                       </Show>

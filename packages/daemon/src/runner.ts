@@ -142,6 +142,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     ],
   });
   const isWorkerActive = (id: string) => workerManager.isRunning(id);
+  const paused = () => stopping || !!restart;
   const resumeQueuedWorkOrder = async (wo: WorkOrderRecord): Promise<boolean> => {
     const { mode, triage, dispatch } = resolvePolicy(wo.appId);
     const latest = store.getWorkOrder(wo.id);
@@ -161,7 +162,8 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
         }, { expectedEpoch: latest.executionEpoch });
         return false;
       }
-      if (ev.state !== 'ready') return false;
+      // The child stays queued, and the daemon starts it after the restart.
+      if (ev.state !== 'ready' || paused()) return false;
       operatorPrompt = splitChildPrompt(parent, latest);
     }
     const allowed = Boolean(latest.parentId && operatorPrompt) || (mode === 'acp-triage' && triage.enabled
@@ -201,8 +203,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     return true;
   };
   const automatic: ConstructorParameters<typeof WorkRecovery>[0] & { inbox: typeof inbox } = {
-    ...local, inbox, appId, workerManager, resolvePolicy, resolveRepoRoot,
-    paused: () => stopping || !!restart,
+    ...local, inbox, appId, workerManager, resolvePolicy, resolveRepoRoot, paused,
     repairedAt: fault => repairedAt(homeDir, fault),
     onExhausted: healer ? async incident => {
       const { outcome } = await healer.reportIncident(incident);
@@ -218,7 +219,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const errorDesk = inbox.errors ? new ErrorDesk({
     store, inbox: inbox.errors, homeDir, listApps, resolvePolicy, executionResolver,
     listAvailableModels: () => cachedModels,
-    paused: () => stopping || !!restart,
+    paused,
     logger,
   }) : undefined;
   const checks = new IntakeCheck({
@@ -359,7 +360,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       onAttachRex: (workOrderId, opts) => attachWorkOrderRex({ ...actions, ...opts, workOrderId }),
       onShipWorkOrder: (workOrderId, opts) => shipWorkOrderAction({ ...actions, ...opts, workOrderId }),
       onUndoWorkOrder: workOrderId => void undoWorkOrderAction({ ...local, inbox, workOrderId }),
-      onSplitWorkOrder: (workOrderId, opts) => splitWorkOrderAction({ ...actions, ...opts, workOrderId }),
+      onSplitWorkOrder: (workOrderId, opts) => splitWorkOrderAction({ ...actions, ...opts, workOrderId, paused }),
       onSyncInbox: opts => syncCloudFeedbacksToStore({ ...cloud, ...opts, appId: opts?.appId ?? appId }),
       onAnalyzeBacklogRex: opts => analyzeBacklogInRex({ ...local, appId: opts?.appId ?? appId }),
       onDigestWorkOrder: workOrderId => digestWorkOrderRequirement({ ...cloud, workOrderId }),

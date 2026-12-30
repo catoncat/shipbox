@@ -156,6 +156,17 @@ test('cancelling a drain mid-feedback resumes SSE after that event without repla
   }
 });
 
+test('a restart that a running daemon does not confirm never starts the service over it', async () => {
+  using ctx = project();
+  let answer = () => Promise.resolve(new Response('busy', { status: 503 }));
+  using srv = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => answer() });
+  saveDaemonLocalConfig({ httpPort: srv.port }, resolveDaemonConfigPath(ctx.homeDir));
+  await expect(daemon(ctx.homeDir, 'restart', '--drain')).rejects.toThrow('did not confirm the request (HTTP 503)');
+  await expect(daemon(ctx.homeDir, 'restart', '--cancel')).rejects.toThrow('did not confirm the request (HTTP 503)');
+  answer = () => new Promise(() => {});
+  await expect(daemon(ctx.homeDir, 'restart', '--drain')).rejects.toThrow('did not confirm the request');
+}, 15_000);
+
 test('daemon policy --max-workers validates bounds, persists config, prints the limit, and nudges a live daemon', async () => {
   using ctx = project();
   const cfgPath = resolveDaemonConfigPath(ctx.homeDir);

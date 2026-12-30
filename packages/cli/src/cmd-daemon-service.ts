@@ -89,15 +89,21 @@ async function restart(argv: readonly string[]): Promise<number> {
     print(json, { ok: true, state: 'restarting', forced: true }, `Force-restarted ${service.name}`);
     return 0;
   }
-  const res = await requestDaemonRestart(homeDir, { cancel, drain }).catch(() => null);
-  if (res?.ok) {
+  const res = await requestDaemonRestart(homeDir, { cancel, drain }).catch((error: Error & { code?: string }) => error);
+  if (res instanceof Response && res.ok) {
     const body = await res.json() as { state?: string; activeWorkers?: string[]; preservedWorkers?: string[]; message?: string };
     const list = body.preservedWorkers?.length ? body.preservedWorkers : body.activeWorkers;
     print(json, body, `${body.message || `state=${body.state}`}${list?.length ? ` [${list.join(', ')}]` : ''}`);
     return 0;
   }
-  if (res?.status === 404) {
+  if (res instanceof Response && res.status === 404) {
     throw new DaemonUsageError('Running shipboxd predates graceful drain-restart; wait until idle and run `shipbox daemon restart --force`.', 1);
+  }
+  // Starting the service kills a running daemon at once, and with it a merge or a deployment. Only a closed port and an idle service prove that it stopped.
+  const refused = !(res instanceof Response) && /ConnectionRefused|ECONNREFUSED/.test(res.code ?? '');
+  if (!refused || (await service.status()).running) {
+    const reason = res instanceof Response ? `HTTP ${res.status}` : res.message;
+    throw new DaemonUsageError(`shipboxd is running but did not confirm the request (${reason}). Nothing was killed. Check \`shipbox daemon status\` and try again, or stop running work with \`shipbox daemon restart --force\`.`, 1);
   }
   if (cancel) {
     print(json, { ok: true, state: 'idle', message: 'shipboxd is not running' }, 'shipboxd is not running; nothing to cancel');

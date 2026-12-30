@@ -402,6 +402,8 @@ export async function splitWorkOrderAction(opts: OrderAction & {
   expectedPlanHash?: string;
   dispatch?: boolean;
   background?: boolean;
+  /** Later children stay queued while the daemon drains or stops. */
+  paused?: () => boolean;
 }): Promise<SplitWorkOrderActionResult> {
   const { store, logger } = opts;
   const {
@@ -472,7 +474,7 @@ export async function splitWorkOrderAction(opts: OrderAction & {
     const mode = opts.mode ?? result.parent.splitMode ?? 'sequential';
     const runChildren = async () => {
       if (mode !== 'parallel') {
-        while (true) {
+        while (!opts.paused?.()) {
           const latestParent = store.getWorkOrder(result.parent.id);
           if (!latestParent || latestParent.manualControl || isTerminalWorkOrderStatus(latestParent.status)) break;
           const schedule = evaluateSplitSchedule(store, latestParent);

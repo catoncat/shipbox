@@ -10,6 +10,11 @@
 
 - Tapping a suggested answer puts it in the reply box, so customers can change it or add to it before they send. Text they already typed stays.
 
+**Restart**
+
+- `shipbox daemon restart` no longer kills a running daemon that is slow to answer or reports an error. It says so and leaves the running work alone. Before, this could interrupt a merge or a deployment, even with `--drain`.
+- While the daemon drains, the next order of a split waits for the restart instead of starting and delaying it.
+
 ## 0.8.0 (2026-12-29)
 
 **Set up**

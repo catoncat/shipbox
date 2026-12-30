@@ -14,7 +14,9 @@ import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { createAcpTriagePlugin } from '../src/plugin-acp-triage';
 import { assertExecutionOwner, claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { parseWorkerProtocol } from '../src/worker-protocol';
+import { resolveDaemonConfigPath, saveDaemonLocalConfig } from '../src/policy';
 import { DaemonReconciler } from '../src/reconciler';
+import { runShipboxDaemon } from '../src/runner';
 import { mockAcp } from './mock-acp';
 import { controlApi, initGitRepo, makeEvent, silentLogger, TestStore } from './worker-fixture';
 
@@ -663,4 +665,47 @@ test('reverse sequential DAG remains resumable, scope paths normalize idempotent
   transitionWorkOrder(store, { id: second!.id, appId: parent.appId, title: second!.title, track: second!.track, status: 'queued', pendingQuestion: null }, { expectedEpoch: store.getWorkOrder(second!.id)!.executionEpoch });
   expect(store.getWorkOrder(parent.id)?.status).toBe('coordinating');
   expect(first!.childSeq).toBe(1);
+});
+
+test('a daemon that stops or drains leaves the next split child queued for its successor', async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), 'shipbox-split-drain-'));
+  const repoRoot = path.join(homeDir, 'repo');
+  const dbPath = path.join(homeDir, 'daemon.db');
+  initGitRepo(repoRoot);
+  saveDaemonLocalConfig({
+    mode: 'acp-triage', repoPaths: { 'shop-web': repoRoot }, dispatch: { runner: 'agy-acp', allowAutoShip: false },
+  }, resolveDaemonConfigPath(homeDir));
+  let paused = false;
+  const started: string[] = [];
+  using store = new TestStore(dbPath);
+  const fake = mockAcp(({ cwd }) => {
+    const child = store.getWorkOrder(path.basename(cwd))!;
+    started.push(child.id);
+    // The restart is requested while this child runs, and the child ends before the daemon does.
+    paused = true;
+    const { id, appId, title, track } = child;
+    transitionWorkOrder(store, { id, appId, title, track, status: 'dropped' }, { expectedEpoch: child.executionEpoch });
+    return { text: 'Done.' };
+  });
+  const workerManager = new AcpWorkerManager({ homeDir, store, logger: silentLogger, spawnImpl: fake.spawnImpl, agyBin: '/mock/agy' });
+  try {
+    const { id: workOrderId } = seedParent(store);
+    const { children } = await splitWorkOrderAction({
+      workOrderId, store, logger: silentLogger, homeDir, workerManager, action: 'apply', mode: 'sequential',
+      plan: plan([spawnItem('a'), spawnItem('b')]), background: false, paused: () => paused,
+    });
+    expect(store.getWorkOrder(children[0]!.id)?.status).toBe('dropped');
+    const waiting = () => ({ started, next: store.getWorkOrder(children[1]!.id)?.status, runs: store.runs.list(children[1]!.id).length });
+    const untouched: ReturnType<typeof waiting> = { started: [children[0]!.id], next: 'queued', runs: 0 };
+    expect(waiting()).toEqual(untouched);
+
+    await runShipboxDaemon({
+      baseUrl: 'http://127.0.0.1:9', adminToken: 'test', homeDir, dbPath, httpPort: 0, noRex: true, logger: silentLogger,
+      execCmd: async () => ({ exitCode: 1, stdout: '', stderr: '' }), signal: AbortSignal.abort(),
+    });
+    expect(waiting()).toEqual(untouched);
+  } finally {
+    await workerManager.dispose();
+    rmSync(homeDir, { recursive: true, force: true });
+  }
 });

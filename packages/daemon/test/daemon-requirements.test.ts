@@ -256,6 +256,7 @@ test('reused worktree behind advancing base still accepts zero-commit split/defe
 test('requirements can be reviewed in Rex without dispatch until explicitly converted back', async () => {
   using store = new TestStore();
   const homeDir = harness.makeTempDir('requirements-rex');
+  let repoRoot: string | null = homeDir;
   store.seed('pending', 'needs_human', { threadIds: ['fb_print'], primaryThreadId: 'fb_print' });
   store.seed('busy', 'in_progress');
   const workerRuns: string[] = [];
@@ -274,6 +275,7 @@ test('requirements can be reviewed in Rex without dispatch until explicitly conv
   });
   using api = controlApi(store, {
     isWorkerActive: id => id === 'busy',
+    resolveRepoRoot: () => repoRoot,
     updateCloudFeedbackStatus: async (id, input) => { patches.push({ id, input }); return true; },
     onRunAcpWorker: async id => {
       workerRuns.push(id);
@@ -310,6 +312,10 @@ test('requirements can be reviewed in Rex without dispatch until explicitly conv
   expect((await convert('feedback', false)).data.workOrder).toMatchObject({ kind: 'feedback', status: 'needs_human' });
   expect(workerRuns).toEqual([]);
   await convert('requirement');
+  repoRoot = null;
+  expect(await convert('feedback', true)).toMatchObject({ status: 409, data: { code: 'no_repository' } });
+  expect(store.getWorkOrder('pending')).toMatchObject({ kind: 'requirement', status: 'collected' });
+  repoRoot = homeDir;
   expect((await convert('feedback', true)).data.workOrder).toMatchObject({ kind: 'feedback', status: 'queued' });
   expect(workerRuns).toEqual(['pending']);
 });

@@ -448,7 +448,9 @@ export class DaemonReconciler {
       }
       if (!run) {
         if (wo.manualControl || isHandoffRef(wo.sessionRef)) continue;
-        if (wo.status !== 'in_progress' && wo.status !== 'verifying' && !(wo.status === 'queued' && wo.triageRoute === 'auto_acp')) continue;
+        // An order on its way to Rex stays queued until the replayed event hands it over.
+        const forRex = wo.triageRoute === 'escalate_rex' || wo.triageRoute === 'append_rex';
+        if (wo.status !== 'in_progress' && wo.status !== 'verifying' && (wo.status !== 'queued' || forRex)) continue;
         if (startup && wo.status === 'queued' && wo.triageRoute === 'auto_acp' && !wo.worktreePath
           && !wo.acpSessionId && !isWorkerActive(wo.id) && store.runs.list(wo.id).length === 0 && this.opts.resumeQueuedWorkOrder) {
           const resumed = await Promise.resolve(this.opts.resumeQueuedWorkOrder(wo)).catch(err => {
@@ -509,7 +511,8 @@ export class DaemonReconciler {
       const partial = effectiveWt ? await capturePartialWorktreeSummary(effectiveWt, execCmd) : null;
       const latestBeforeDemote = store.getWorkOrder(wo.id);
       if (!sameExecution(wo, latestBeforeDemote) || isWorkerActive(wo.id)) continue;
-      const err = startup ? 'Interrupted by previous daemon shutdown; ready to retry' : '独立 Worker 进程意外退出，已转交人工处理。';
+      const err = startup ? 'Interrupted by previous daemon shutdown; ready to retry'
+        : !run && wo.status === 'queued' ? '工单排队后一直没有开工，已转交人工处理。' : '独立 Worker 进程意外退出，已转交人工处理。';
       const result = await settleInterruptedRun({
         store, wo: latestBeforeDemote, worktreePath: effectiveWt, inbox: this.opts.inbox, logger, errorMsg: err,
         repoRoot, onIncident: startup || run?.ownerKind === 'manual' ? undefined : this.opts.onIncident,

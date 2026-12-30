@@ -358,6 +358,10 @@ export function registerWorkOrderActions(
     const requirement = kind === 'requirement';
     const start = !requirement && dispatch;
     assertAllowed(wo, requirement ? 'to_requirement' : start ? 'develop' : 'to_feedback');
+    // Refuse before the order changes. The worker would fail on this after the order is already queued.
+    if (start && deps.resolveRepoRoot && !deps.resolveRepoRoot(wo.appId)) {
+      throw new HttpApiError(409, 'no_repository', '这个项目还没有绑定代码仓库，不能开工。');
+    }
     const keepStatus = !start && !isTerminalWorkOrderStatus(wo.status) && isSplitParent(store, wo);
     let workOrder = await changeKind(wo, kind, requirement ? 'collected' : start ? 'queued' : keepStatus ? wo.status : 'needs_human');
     let dispatched = false;

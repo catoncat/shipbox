@@ -15,6 +15,10 @@
 - `shipbox daemon restart` no longer kills a running daemon that is slow to answer or reports an error. It says so and leaves the running work alone. Before, this could interrupt a merge or a deployment, even with `--drain`.
 - While the daemon drains, the next order of a split waits for the restart instead of starting and delaying it.
 
+**Orders**
+
+- Starting a requirement whose project has no repository is refused, and the requirement stays as it was. An order that is queued for an agent but never starts goes to a person instead of waiting forever.
+
 ## 0.8.0 (2026-12-29)
 
 **Set up**

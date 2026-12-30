@@ -354,6 +354,22 @@ test('startup resumes never-started queued auto_acp orders while parking unresum
   expect(store.getWorkOrder(unresumable.id)?.status).toBe('needs_human');
 });
 
+test('a queued order without a run goes to a person unless it waits for Rex', async () => {
+  using store = new TestStore();
+  store.seed('stuck', 'queued');
+  store.seed('rex', 'queued', { triageRoute: 'escalate_rex' });
+  let now = Date.now();
+  const reconciler = new DaemonReconciler({
+    store, homeDir: makeTempDir('queued-stuck-'), inbox: null, isWorkerActive: () => false, nowFn: () => now,
+  });
+  // The worker may be about to start.
+  expect(await reconciler.reconcileOrphanedWorkers()).toBe(0);
+  now += 60_000;
+  expect(await reconciler.reconcileOrphanedWorkers()).toBe(1);
+  expect(store.getWorkOrder('stuck')).toMatchObject({ status: 'needs_human', workerError: '工单排队后一直没有开工，已转交人工处理。' });
+  expect(store.getWorkOrder('rex')?.status).toBe('queued');
+});
+
 test('reopening a manually closed order in Rex within the same second as its merge commit does not re-ship it', async () => {
   using store = new TestStore();
   const homeDir = makeTempDir('reopen-same-second-');

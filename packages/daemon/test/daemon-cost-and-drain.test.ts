@@ -366,6 +366,12 @@ describe('transcript workerCostCny reconciliation & graceful drain-restart API',
     expect(inferRequestedWorkerTier(['请使用高思考度重新设计方案'])).toBe('heavy');
     expect(inferRequestedWorkerTier(['switch to heavy tier for this migration'])).toBe('heavy');
     expect(inferRequestedWorkerTier(['改一下按钮文案和间距'])).toBeUndefined();
+    for (const refusal of ['不用高配模型，快就行', '别开深度思考', '不要再用高配模型', '高配模型就不用了', "don't use heavy tier", 'no need to switch to heavy tier']) {
+      expect([refusal, inferRequestedWorkerTier([refusal])]).toEqual([refusal, undefined]);
+    }
+    for (const request of ['不用省钱，用高配模型', '这个特别需要深度思考', '不用省钱直接上高配模型', '别用便宜的，换高配模型', '不用深度思考的话做不好？那就用高配模型']) {
+      expect([request, inferRequestedWorkerTier([request])]).toEqual([request, 'heavy']);
+    }
     expect(isRexContextBloated(40, 12)).toBe(true);
     expect(isRexContextBloated(14, 42)).toBe(true);
     expect(isRexContextBloated(5, 10)).toBe(false);

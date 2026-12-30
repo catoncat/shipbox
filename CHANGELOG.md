@@ -18,6 +18,7 @@
 **Orders**
 
 - Starting a requirement whose project has no repository is refused, and the requirement stays as it was. An order that is queued for an agent but never starts goes to a person instead of waiting forever.
+- "Don't use the heavy model" in a note no longer selects the heavy model.
 
 ## 0.8.0 (2026-12-29)
 

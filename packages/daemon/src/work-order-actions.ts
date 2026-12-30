@@ -82,12 +82,18 @@ function assertExecutionEligible(store: OrderAction['store'], wo: WorkOrderRecor
   if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
 }
 
-const EXPLICIT_HEAVY_TIER_RE = /(?:高思考|深度思考|高配模型|重型模型|升[级档].{0,4}(?:高配|重型|heavy)|(?:use|switch\s+to|escalate\s+to)\s+(?:a\s+)?(?:heavy|high[- ]?(?:thinking|effort|reasoning))|heavy[\s-]?tier|high[\s-]?(?:thinking|effort)\s+model)/i;
+const EXPLICIT_HEAVY_TIER_RE = /(?:高思考|深度思考|高配模型|重型模型|升[级档].{0,4}(?:高配|重型|heavy)|(?:use|switch\s+to|escalate\s+to)\s+(?:a\s+)?(?:heavy|high[- ]?(?:thinking|effort|reasoning))|heavy[\s-]?tier|high[\s-]?(?:thinking|effort)\s+model)/gi;
+/** Words right before or after a match that turn it into a refusal. "级别" and "特别" only end in a refusing word. */
+const REFUSED_BEFORE = /(?:不用|不要|不必|不需要|不想|无需|无须|没必要|禁止|(?<![特级分区个类判])别)(?:再|去|给我|任何|使用|用|开启|启用|开|切换到|切到|换成|换|上|走|选|做|搞|进行){0,3}\s*$|\b(?:don['’]?t|do not|not|never|no|without|avoid)(?:\s+(?:need|want|to|use|using|switch|escalate|a|the|any)){0,4}\s+$/i;
+const REFUSED_AFTER = /^(?:模型|模式|度)?(?:就|都)?(?:不用|不要|不必|不需要|没必要)了?(?:$|[\s，,。.；;！!])/;
 
 /** Detects an explicit operator request for the heavy/high-thinking tier in free-text notes or prompts. */
 export function inferRequestedWorkerTier(texts: readonly (string | null | undefined)[]): WorkerTier | undefined {
   for (const text of texts) {
-    if (text && EXPLICIT_HEAVY_TIER_RE.test(text)) return 'heavy';
+    for (const match of text?.matchAll(EXPLICIT_HEAVY_TIER_RE) ?? []) {
+      const end = match.index + match[0].length;
+      if (!REFUSED_BEFORE.test(text!.slice(0, match.index)) && !REFUSED_AFTER.test(text!.slice(end))) return 'heavy';
+    }
   }
   return undefined;
 }

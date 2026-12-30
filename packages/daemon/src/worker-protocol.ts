@@ -14,7 +14,7 @@ export const OWNER_QUESTION_CHECK = [
   'Check this question before the owner sees it. It may go out only if one of these is true:',
   '(a) the request itself needs an owner decision under the defer rule: wider data access, real payments or pay, or an operation on real data that cannot be undone;',
   '(b) the owner or the reporter asked to see a plan, a design or an answer before you build.',
-  'If one is true, reply with the same shipbox-worker block again.',
+  'If (and only if) (a) or (b) genuinely holds, reply with only `KEEP` to send your previous shipbox-worker block unchanged without repeating it.',
   'Otherwise the decision is yours, including how to get past a failing check or an unrelated file that blocks the merge: take the option you would recommend, finish and commit the work, and deliver with the choice in "decided".',
 ].join('\n');
 

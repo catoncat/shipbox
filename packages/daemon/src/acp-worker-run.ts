@@ -220,7 +220,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       for (const note of pending) store.operatorNotes.markDelivered(note.id, 'live');
       modelText = followup.text;
     }
-    /** The first result stands when the same session gives no valid one. */
+    /** The first result stands when the worker replies `KEEP` or gives no valid replacement block. */
     const reconsider = async (activity: string, text: string) => {
       progress.update({ lastActivity: activity });
       try {

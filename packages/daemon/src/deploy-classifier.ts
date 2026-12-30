@@ -1,3 +1,4 @@
+import { NETWORK_ERR_RE } from './execution';
 import type { ShipWorkOrderCode } from './ship';
 
 export type DeployFailureKind =
@@ -79,5 +80,7 @@ export function classifyDeployFailure(input: DeployFailureInput) {
   if (releaseGateIssue(signal)) return result('missing_release_note', 'repair_deploy_gate');
   if (TRANSIENT_ENV.test(signal)) return result('transient_env', 'retry_environment');
   if (CODE_GATE.test(signal) || FAILED_TEST.test(signal)) return result('code_gate', 'repair_deploy_gate');
+  // Last, because the output of a failed test can quote a network error.
+  if (NETWORK_ERR_RE.test(signal)) return result('transient_env', 'retry_environment');
   return result(null);
 }

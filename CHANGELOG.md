@@ -19,6 +19,7 @@
 
 - Starting a requirement whose project has no repository is refused, and the requirement stays as it was. An order that is queued for an agent but never starts goes to a person instead of waiting forever.
 - "Don't use the heavy model" in a note no longer selects the heavy model.
+- A deployment that fails with `fetch failed` or `socket hang up` is tried again when the network is back. Before, automatic recovery could have an agent write the whole order again.
 
 ## 0.8.0 (2026-12-29)
 

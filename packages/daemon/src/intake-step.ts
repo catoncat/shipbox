@@ -1,6 +1,7 @@
 import { isClosedFeedbackStatus, reporterNote } from '@shipbox/core';
 import type { AcpTriageVerdict, DaemonStoreApi, IntakeStep, ResolvedDaemonPolicy, WorkOrderRecord } from './types';
 import type { FeedbackDetail } from './triage-prompt';
+import { isLinkedSecondary } from './work-order-state';
 
 export const intakeInstruction = [
   'For unresolved feedback first identify WHO can supply the missing fact.',
@@ -27,8 +28,8 @@ export function intakeEnabled(p: ResolvedDaemonPolicy, timeout = false) {
 /** Only a new reporter message starts a follow-up by itself. A person may ask for one after our own reply (`asked`). */
 export function eligibleIntake(feedback: FeedbackDetail | null | undefined, existing: WorkOrderRecord | null, asked = false) {
   if (!feedback || !['user','delegated'].includes(feedback.source ?? '') || isClosedFeedbackStatus(feedback.status)
-    || existing?.activeRunId || existing?.manualControl || existing?.parentId || existing?.splitPlan
-    || (existing && existing.threadIds.length > 1)) return false;
+    || existing?.activeRunId || existing?.manualControl || existing?.parentId || existing?.splitPlan) return false;
+  if (existing && isLinkedSecondary(existing, feedback.id)) return false;
   return asked || feedback.messages?.findLast(m => m.role !== 'system')?.role === 'reporter';
 }
 

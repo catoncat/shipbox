@@ -11,6 +11,7 @@ import path from 'node:path';
 import { BoundaryValidationError, normalizeAssetExt, sanitizeOriginalFilename, verifyAssetBytes } from '@shipbox/core';
 
 export type OperatorNoteDelivery = 'live' | 'next_round';
+export type OperatorNoteOrigin = 'merge';
 
 export interface OperatorNote {
   readonly id: number;
@@ -20,6 +21,7 @@ export interface OperatorNote {
   readonly files?: readonly string[];
   /** Reporter messages are evidence, never operator instructions. */
   readonly sourceThreadId?: string;
+  readonly origin?: OperatorNoteOrigin;
   readonly createdAt: string;
   /** null while waiting. */
   readonly deliveredAt: string | null;
@@ -27,13 +29,14 @@ export interface OperatorNote {
 }
 
 interface NoteRow {
-  id: number; work_order_id: string; body: string; source_thread_id: string | null; created_at: string; delivered_at: string | null; delivery: string | null; files_json: string | null;
+  id: number; work_order_id: string; body: string; source_thread_id: string | null; created_at: string; delivered_at: string | null; delivery: string | null; files_json: string | null; origin: string | null;
 }
 
 const toNote = (r: NoteRow): OperatorNote => ({
   id: r.id, workOrderId: r.work_order_id, body: r.body, createdAt: r.created_at, deliveredAt: r.delivered_at,
   ...(r.files_json ? { files: JSON.parse(r.files_json) as string[] } : {}),
   ...(r.source_thread_id ? { sourceThreadId: r.source_thread_id } : {}),
+  ...(r.origin === 'merge' ? { origin: r.origin } : {}),
   delivery: r.delivery === 'live' || r.delivery === 'next_round' ? r.delivery : null,
 });
 
@@ -53,17 +56,23 @@ export class OperatorNotesRepo {
       );
       CREATE INDEX IF NOT EXISTS idx_operator_notes_wo ON operator_notes (work_order_id, id);
     `);
-    for (const column of ['source_thread_id', 'files_json']) {
+    for (const column of ['source_thread_id', 'files_json', 'origin']) {
       if (!db.query("SELECT 1 FROM pragma_table_info('operator_notes') WHERE name = ?").get(column)) {
         db.exec(`ALTER TABLE operator_notes ADD COLUMN ${column} TEXT`);
+        if (column === 'origin') {
+          db.exec(`UPDATE operator_notes SET origin = 'merge'
+            WHERE origin IS NULL
+              AND (body LIKE '已合并以下工单到本工单统一处理：%' OR body LIKE '相关的已结束工单，结果保持不变%')
+              AND body NOT LIKE '%补充说明：%'`);
+        }
       }
     }
   }
 
-  add(workOrderId: string, body: string, nowIso = new Date().toISOString(), sourceThreadId?: string, files: readonly string[] = []): OperatorNote {
-    const row = this.db.query<NoteRow, [string, string, string, string | null, string | null]>(
-      'INSERT INTO operator_notes (work_order_id, body, created_at, source_thread_id, files_json) VALUES (?, ?, ?, ?, ?) RETURNING *',
-    ).get(workOrderId, body, nowIso, sourceThreadId ?? null, files.length ? JSON.stringify(files) : null)!;
+  add(workOrderId: string, body: string, nowIso = new Date().toISOString(), sourceThreadId?: string, files: readonly string[] = [], origin?: OperatorNoteOrigin): OperatorNote {
+    const row = this.db.query<NoteRow, [string, string, string, string | null, string | null, string | null]>(
+      'INSERT INTO operator_notes (work_order_id, body, created_at, source_thread_id, files_json, origin) VALUES (?, ?, ?, ?, ?, ?) RETURNING *',
+    ).get(workOrderId, body, nowIso, sourceThreadId ?? null, files.length ? JSON.stringify(files) : null, origin ?? null)!;
     return toNote(row);
   }
 
@@ -81,6 +90,10 @@ export class OperatorNotesRepo {
     return this.db.query<NoteRow, [string, number]>(
       'SELECT * FROM operator_notes WHERE work_order_id = ? AND id > ? AND delivered_at IS NULL ORDER BY id',
     ).all(workOrderId, afterId).map(toNote);
+  }
+
+  pendingInstructions(workOrderId: string, afterId = 0): OperatorNote[] {
+    return this.pending(workOrderId, afterId).filter(note => note.origin !== 'merge' && !note.sourceThreadId);
   }
 
   /** How many notes of a person wait for the next run of each order. */

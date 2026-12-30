@@ -27,6 +27,15 @@ export function resolvePrimaryThreadId(
   return collectWorkOrderThreadIds(wo)[0] ?? null;
 }
 
+export const isLinkedSecondary = (
+  wo: Pick<WorkOrderRecord, 'primaryThreadId' | 'threadIds'>, threadId: string,
+): boolean => collectWorkOrderThreadIds(wo).length > 1 && resolvePrimaryThreadId(wo) !== threadId;
+
+export const SECONDARY_REPLY_MARK = '[关联反馈 ';
+export const SECONDARY_REOPEN_MARK = '[关联反馈]';
+export const isSecondaryReopened = (wo: Pick<WorkOrderRecord, 'triageReason'>): boolean =>
+  /^\[关联反馈(?: |\])/.test(wo.triageReason ?? '');
+
 /**
  * Only pre-completion feedback work orders can safely accept newly merged threads.
  * `verifying` and `ready_review` have already finished coding (or are mid-deploy),

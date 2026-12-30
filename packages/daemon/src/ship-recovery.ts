@@ -170,6 +170,7 @@ export async function finishShipment(
   opts: ShipWorkOrderOptions, repo: Git, homeDir: string, head: string, isolated: boolean,
   deployed: boolean, branchSha: string, assertOwner: () => WorkOrderRecord,
   guardPendingNotes = Boolean(opts.delivery),
+  noteWatermark?: number,
 ) {
   const { store, inbox, logger, workOrder: { id, appId } } = opts;
   const modeNote = isolated ? '（隔离 worktree，主目录未动）' : '';
@@ -179,7 +180,10 @@ export async function finishShipment(
     const branchName = sanitizeWorktreeBranch(orderId);
     const guardNotes = primary && guardPendingNotes;
     const checkNotes = () => {
-      if (store.operatorNotes.pending(orderId).length) {
+      const pending = noteWatermark === undefined
+        ? store.operatorNotes.pending(orderId).length
+        : store.operatorNotes.pending(orderId, noteWatermark).length;
+      if (pending) {
         throw new ShipFailure('work_order_active', deployed
           ? '本次修改已部署上线，交付期间收到新补充，请核对后继续。'
           : '本次修改已合入主分支，交付期间收到新补充，请核对后继续。');

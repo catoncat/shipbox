@@ -163,6 +163,32 @@ test('a note that no run has read never replaces the wait for an empty quota', (
   expect(during('wo_empty', QUOTA)).toMatchObject({ cause: 'quota' });
 });
 
+test('a linked secondary note during a manual publish never triggers automatic new_note resume, while a primary note does', () => {
+  const store = openStore();
+  const afterManualRun = (id: string, noteThreadId: string, workerError?: string) => {
+    const base = transitionWorkOrder(store, {
+      id, appId: 'app', title: id, track: 'A', status: 'ready_review',
+      primaryThreadId: `${id}_p`, threadIds: [`${id}_p`, `${id}_s`],
+    });
+    const run = claimWorkOrderExecution(store, id, {
+      ownerKind: 'manual', trigger: 'manual', expectedEpoch: base.executionEpoch, status: 'ready_review',
+    });
+    Bun.sleepSync(3);
+    store.operatorNotes.add(id, '补充说明', new Date().toISOString(), noteThreadId);
+    Bun.sleepSync(3);
+    return transitionWorkOrder(store, {
+      id, appId: 'app', title: id, track: 'A', status: 'ready_review', workerError,
+    }, { expectedEpoch: run.executionEpoch });
+  };
+
+  expect(planRecovery(store, afterManualRun('wo_sec_fail', 'wo_sec_fail_s', 'boom'), policy)?.cause).not.toBe('new_note');
+  expect(planRecovery(store, afterManualRun('wo_sec_paused', 'wo_sec_paused_s', '本次修改已部署上线，交付期间收到新补充，请核对后继续。'), policy)).toBeNull();
+  expect(planRecovery(store, afterManualRun('wo_sec_clean', 'wo_sec_clean_s'), policy)).toBeNull();
+  expect(planRecovery(store, afterManualRun('wo_pri_fail', 'wo_pri_fail_p', 'boom'), policy)).toMatchObject({ cause: 'new_note', action: 'resume' });
+  expect(planRecovery(store, afterManualRun('wo_pri_paused', 'wo_pri_paused_p', '本次修改已部署上线，交付期间收到新补充，请核对后继续。'), policy)).toMatchObject({ cause: 'new_note', action: 'resume' });
+  expect(planRecovery(store, afterManualRun('wo_pri_clean', 'wo_pri_clean_p'), policy)).toMatchObject({ cause: 'new_note', action: 'resume' });
+});
+
 const deliver = '```shipbox-worker\n{"version":1,"action":"deliver","userSummary":"已更新列表。"}\n```';
 const reply = `printf '%s\\n' '${JSON.stringify({ text: deliver, sessionId: 's', costUsd: 0.1 }).replaceAll("'", "'\\''")}'`;
 

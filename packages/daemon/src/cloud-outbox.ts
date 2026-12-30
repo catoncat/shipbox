@@ -5,7 +5,7 @@ import type {
   CloudOutboxAction, CloudOutboxRecord, CloudPayload, DaemonLogger, DaemonStoreApi, ResolutionKind,
   SelfHealIncidentHandler, WorkOrderRecord, WorkOrderRun,
 } from './types';
-import { collectWorkOrderThreadIds } from './work-order-state';
+import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 import { updateWorkOrderMetadata, transitionWorkOrder, type TransitionWorkOrderInput } from './work-order-transitions';
 
 export const DEFAULT_OUTBOX_BASE_BACKOFF_MS = 5_000;
@@ -55,9 +55,10 @@ export interface FlushOutboxResult {
 function currentIntake(store: DaemonStoreApi, row: CloudOutboxRecord) {
   const token = row.payload.intake;
   const wo = store.getWorkOrder(row.workOrderId);
-  if (!token || !wo || wo.activeRunId || wo.manualControl || wo.parentId || wo.threadIds.length !== 1
-    || wo.splitPlan || store.listChildWorkOrders(wo.id).length || !wo.threadIds.includes(row.threadId)
-    || !['needs_human', 'collected'].includes(wo.status) || store.operatorNotes.pending(wo.id).length
+  const primary = wo ? resolvePrimaryThreadId(wo) : null;
+  if (!token || !wo || wo.activeRunId || wo.manualControl || wo.parentId
+    || wo.splitPlan || store.listChildWorkOrders(wo.id).length || primary !== row.threadId
+    || !['needs_human', 'collected'].includes(wo.status) || store.operatorNotes.pendingInstructions(wo.id).length
     || wo.executionEpoch !== token.epoch || wo.nextStep?.since !== token.since
     || wo.nextStep.messageId !== token.messageId
     || store.lastThreadMessageId(wo.id,row.threadId) !== row.payload.expectedMessageId) return;
@@ -72,7 +73,7 @@ function recordReceipt(store: DaemonStoreApi, row: CloudOutboxRecord, receipt: s
       const nextStep = { ...wo.nextStep!, receipt, acknowledged: row.payload.body };
       if (row.payload.status === 'needs_info' && wo.kind !== 'requirement') {
         transitionWorkOrder(store,{id:wo.id, appId:wo.appId, title:wo.title, track:wo.track,
-          status:'needs_info',nextStep},{expectedEpoch:wo.executionEpoch});
+          status:'needs_info',nextStep,pendingQuestion:null},{expectedEpoch:wo.executionEpoch});
       } else updateWorkOrderMetadata(store,wo.id,{nextStep},wo.executionEpoch);
     }
     store.markOutboxDone(row);

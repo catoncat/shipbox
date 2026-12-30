@@ -11,7 +11,8 @@ import { routeSplitParentReply } from './triage-split-reply';
 import { checksEnabled } from './intake-check-plan';
 import { isPersonReport } from './requirement-handoff';
 import { isSplitParent } from './work-order-split-schedule';
-import { isPendingInitialIntake } from './work-order-state';
+import { isLinkedSecondary, isPendingInitialIntake } from './work-order-state';
+import { keepDuringManualRun, keepSecondaryContext, reporterMessageFor, reporterMessageId, reopenForSecondaryReply } from './linked-secondary';
 import { formatFeedbackAttachmentsLines, formatReporterNoteBody } from './feedback-media';
 import type { loadDaemonHooks } from './hooks';
 import type { discoverLiveRexTargets } from './handoff-host';
@@ -155,7 +156,8 @@ async function collect(ctx: Intake, title: string, repoRoot: string | null, requ
 }
 
 async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunSingleFeedbackTriageResult> {
-  const { store, id, appId, threadId, homeDir, logger, policy, daemonConfig, dryRun, event, existing, inbox } = ctx;
+  const { store, id, appId, threadId, homeDir, logger, policy, daemonConfig, dryRun, event, inbox } = ctx;
+  let { existing } = ctx;
   const { triage } = policy;
   const globalConfig = ctx.loadGlobalConfig();
   const repoRoot = resolveRepoRootForApp(appId, { globalConfig, daemonConfig, store, homeDir, workspaceSearchDirs: ctx.workspaceSearchDirs });
@@ -165,6 +167,10 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
       logger.warn('Failed to fetch feedback detail for triage', { threadId, error: String(err) });
       return null;
     });
+    if (existing) {
+      existing = store.getWorkOrder(existing.id) ?? existing;
+      if (existing.manualControl) return manual(existing, event, repoRoot);
+    }
   }
   const { feedback } = ctx;
   if (event.eventType === 'feedback.replied' && existing && isSplitParent(store, existing)) {
@@ -174,10 +180,44 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     const routed = routeSplitParentReply(ctx, existing, String(body || '').trim(), undefined, repoRoot);
     if (routed) return routed;
   }
-  const proposedTitle = mode === 'direct-rex' ? event.payload.title || event.payload.bodyPreview : existing?.title;
-  const title = cleanOneLine(proposedTitle || feedback?.title || existing?.title || event.payload.title || event.payload.bodyPreview, 140) || 'Feedback ' + threadId;
+  const manualRun = existing?.activeRunId ? store.runs.get(existing.activeRunId) : null;
+  if (existing && manualRun?.ownerKind === 'manual' && manualRun.endedAt === null) {
+    if (event.eventType !== 'feedback.replied') {
+      const verdict: AcpTriageVerdict = { route: 'needs_human', track: existing.track, title: existing.title, reason: '人工发布进行中' };
+      return result(existing, verdict, repoRoot, null, { route: 'needs_human', action: 'ignore' });
+    }
+    const replyText = cleanOneLine(reporterMessageFor(feedback, event)?.body, 200) || cleanOneLine(event.payload.bodyPreview, 200);
+    const reason = replyText || '有新补充';
+    const verdict: AcpTriageVerdict = { route: 'needs_human', track: existing.track, title: existing.title, reason };
+    const kept = keepDuringManualRun({
+      store, wo: existing, event, feedback, threadId, reason: replyText || undefined,
+      expectedMessageId: reporterMessageId(feedback, event), dryRun: Boolean(ctx.dryRun),
+    });
+    if (kept) return result(kept, verdict, repoRoot, null, { route: 'needs_human', action: 'ignore' });
+    existing = store.getWorkOrder(existing.id) ?? existing;
+    if (existing.manualControl) return manual(existing, event, repoRoot);
+  }
   const kind = feedback?.kind ?? event.payload.kind ?? existing?.kind;
   const requirement = kind === 'requirement' && !isClosedFeedbackStatus(feedback?.status);
+  if (existing && isLinkedSecondary(existing, threadId) && (mode !== 'triage' || feedback?.kind === 'requirement' || requirement)) {
+    const reason = cleanOneLine(reporterMessageFor(feedback, event)?.body, 200)
+      || cleanOneLine(event.payload.bodyPreview, 200)
+      || cleanOneLine(feedback?.title, 200)
+      || cleanOneLine(feedback?.messagePreview, 200)
+      || '有新补充';
+    const verdict: AcpTriageVerdict = { route: 'needs_human', track: existing.track, title: existing.title, reason };
+    const kept = keepSecondaryContext({
+      store, wo: existing, event, feedback, threadId, expectedMessageId: reporterMessageId(feedback, event),
+      reason, dryRun: Boolean(ctx.dryRun),
+    });
+    const terminal = isTerminalWorkOrderStatus(kept.status) || kept.status === 'ready_review';
+    const finalOrder = terminal
+      ? await reopenForSecondaryReply({ store, wo: kept, threadId, reason, dryRun: Boolean(ctx.dryRun), inbox, logger })
+      : kept;
+    return result(finalOrder, verdict, repoRoot, null, { route: 'needs_human', action: 'ignore' });
+  }
+  const proposedTitle = mode === 'direct-rex' ? event.payload.title || event.payload.bodyPreview : existing?.title;
+  const title = cleanOneLine(proposedTitle || feedback?.title || existing?.title || event.payload.title || event.payload.bodyPreview, 140) || 'Feedback ' + threadId;
   const last = feedback?.messages?.findLast(m => m.role !== 'system');
   const checking = existing?.kind === 'requirement' && existing.status === 'collected' && intakeEnabled(policy)
     && (ctx.continuation === 'check' || (!!existing.nextStep && event.eventType === 'feedback.replied'))
@@ -196,7 +236,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     return result(existing, { route: 'needs_human', title, track: existing.track, reason: '本轮反馈已有处理记录' }, repoRoot, null);
   }
   if ((requirement && !checking) || mode !== 'triage') {
-    return collect(ctx, requirement ? cleanOneLine(feedback?.title, 140) || title : title, repoRoot, requirement, mode);
+    return collect({ ...ctx, existing }, requirement ? cleanOneLine(feedback?.title, 140) || title : title, repoRoot, requirement, mode);
   }
 
   const pendingInitial = !!existing && isPendingInitialIntake(existing);
@@ -205,7 +245,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     ? saveOrder(ctx, { id, appId, title, status: 'triaging', track: 'B', kind: 'feedback' })
     : pendingInitial ? existing : null;
   const baseline = placeholder ?? existing;
-  const plan = await classify(pendingInitial ? { ...ctx, existing: null } : ctx, title, globalConfig, repoRoot);
+  const plan = await classify({ ...ctx, existing: pendingInitial ? null : existing }, title, globalConfig, repoRoot);
   const { modelResult, injectedSkills, duplicate, pairCandidates, rex, ownerAlive } = plan;
   let { verdict, route, track } = plan;
   if (checking && (verdict.route !== 'reply_user' && verdict.route !== 'needs_human' || verdict.replyDraft?.plan)) {
@@ -250,9 +290,28 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
       return saved;
     });
   }
+  function preserveSecondary(wo: WorkOrderRecord) {
+    if (dryRun || !modelResult) return wo;
+    return store.atomic(() => {
+      const saved = updateWorkOrderMetadata(store, wo.id, { ...charges(wo), updatedAt: wo.updatedAt }, wo.executionEpoch);
+      record(saved, wo.status, 'Linked secondary reply kept as context');
+      return saved;
+    });
+  }
   function takeover() {
     const latest = store.getWorkOrder(id);
-    if (!latest || (!latest.manualControl && baseline?.executionEpoch === latest.executionEpoch && baseline.status === latest.status && baseline.nextStep?.since === latest.nextStep?.since && baseline.nextStep?.claimedAt === latest.nextStep?.claimedAt)) return;
+    if (!latest || (!latest.manualControl && baseline?.executionEpoch === latest.executionEpoch && baseline.status === latest.status && latest.nextStep?.since === baseline.nextStep?.since && latest.nextStep?.claimedAt === baseline.nextStep?.claimedAt)) return;
+    const replyMessageId = reporterMessageId(feedback, event);
+    const activeManual = latest.activeRunId ? store.runs.get(latest.activeRunId) : null;
+    if (reply && activeManual?.ownerKind === 'manual' && activeManual.endedAt === null
+      && (!replyMessageId || store.lastThreadMessageId(latest.id, threadId) !== replyMessageId)) {
+      const replyText = cleanOneLine(reporterMessageFor(feedback, event)?.body, 200) || cleanOneLine(event.payload.bodyPreview, 200);
+      const kept = keepDuringManualRun({
+        store, wo: latest, event, feedback, threadId, reason: replyText || undefined,
+        expectedMessageId: replyMessageId, dryRun: Boolean(dryRun),
+      });
+      if (kept) return finish(preserve(kept), { reason: '分诊期间开始人工发布，已保留新补充。' });
+    }
     const order = preserve(latest, 'Preserved the in-flight work order change');
     return order.manualControl ? manual(order, event, repoRoot, costCny)
       : finish(order, { reason: '分诊期间工单已变化，保留当前处理结果。' });
@@ -265,9 +324,24 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     const changed = takeover();
     if (changed) return changed;
     if (fresh?.id !== threadId || fresh.appId !== appId || fresh.source !== feedback?.source
-      || !eligibleIntake(fresh, existing) || store.operatorNotes.pending(id).length
+      || !eligibleIntake(fresh, existing) || store.operatorNotes.pendingInstructions(id).length
       || fresh.messages?.findLast(m => m.role !== 'system')?.id !== expectedMessageId)
       return finish(preserve(existing,'用户在恢复期间有更新，原任务作废'));
+  }
+
+  if (existing && isLinkedSecondary(existing, threadId)) {
+    const reason = (modelResult?.failure ? '' : verdict.reason) || '有新补充';
+    const kept = keepSecondaryContext({
+      store, wo: existing, event, feedback, threadId, expectedMessageId: reporterMessageId(feedback, event) ?? expectedMessageId,
+      reason, note: route !== 'ignore', dryRun: Boolean(dryRun),
+    });
+    const charged = preserveSecondary(kept);
+    const finished = isTerminalWorkOrderStatus(charged.status) || charged.status === 'ready_review';
+    if (finished && route !== 'ignore') {
+      const reopened = await reopenForSecondaryReply({ store, wo: charged, threadId, reason, dryRun: Boolean(dryRun), inbox, logger });
+      return finish(reopened, { injectedSkills: existing.injectedSkills, action: 'ignore' });
+    }
+    return finish(charged, { injectedSkills: existing.injectedSkills, action: 'ignore' });
   }
   const dispatch = !checking && ctx.allowAutoDispatch !== false;
   let canRun = dispatch && route === 'auto_acp' && (track === 'A' || track === 'B')
@@ -366,13 +440,12 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   let status: WorkOrderStatus = 'needs_human';
   if (route === 'ignore') status = 'dropped';
   else if (answered) status = 'needs_info';
-  else if (runnable) status = active ? existing.status : 'queued';
+  else if (runnable) status = active && existing ? existing.status : 'queued';
   if (splitParent && existing) {
     status = closed ? (route === 'ignore' ? 'dropped' : 'needs_human') : existing.status;
   }
 
-  // One suggestion cannot replace a delivery receipt or pause a linked group's work.
-  if (existing && ((closed && status === 'dropped') || (answered && (closed || existing.threadIds.length > 1)))) {
+  if (existing && ((closed && status === 'dropped') || (answered && closed))) {
     return finish(preserve(existing));
   }
   const source = feedback?.source ? '[' + (sourceLabels[feedback.source] || feedback.source) + '] ' : '';

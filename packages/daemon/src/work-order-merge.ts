@@ -104,6 +104,7 @@ export function mergeWorkOrders(
     const open = sources.filter(src => !finished.includes(src));
     const noteLines: string[] = open.length ? ['已合并以下工单到本工单统一处理：'] : [];
     const copiedFiles: string[] = [];
+    const migratedNotes: Array<{ body: string; sourceThreadId?: string; files?: readonly string[] }> = [];
     const mergedSources: WorkOrderRecord[] = [];
     const closureNote = `已合并至工单 ${primary.id}「${primary.title}」`;
 
@@ -131,8 +132,12 @@ export function mergeWorkOrders(
       else if (src.triageReason?.trim()) itemParts.push(`  说明：${src.triageReason.trim().slice(0, 400)}`);
       if (srcAcceptance) itemParts.push(`  验收：${srcAcceptance}`);
       for (const note of pendingNotes) {
-        itemParts.push(`  补充说明：${note.body.trim().slice(0, 300)}`);
+        if (note.origin !== 'merge') {
+          migratedNotes.push({ body: note.body, sourceThreadId: note.sourceThreadId, files: note.files });
+          continue;
+        }
         if (note.files?.length) copiedFiles.push(...note.files);
+        itemParts.push(`  补充说明：${note.body.trim().slice(0, 300)}`);
       }
       for (const { question, answer, files } of store.discussions.recent(src.id, 2)) {
         itemParts.push([`  问过 AI：${question.trim().slice(0, 300)}`, answer && `  AI 回答：${answer.trim().slice(0, 700)}`].filter(Boolean).join('\n'));
@@ -171,12 +176,17 @@ export function mergeWorkOrders(
     if (finished.length) {
       noteLines.push('相关的已结束工单，结果保持不变，只作参考（用 order_get 查看详情）：', ...finished.map(src => `- ${src.title}（${src.id}）`));
     }
+    const mergedAt = new Date().toISOString();
+    for (const note of migratedNotes) {
+      store.operatorNotes.add(updatedPrimary.id, note.body, mergedAt, note.sourceThreadId, note.files);
+    }
     store.operatorNotes.add(
       updatedPrimary.id,
       noteLines.join('\n'),
-      undefined,
+      mergedAt,
       undefined,
       copiedFiles.length ? [...new Set(copiedFiles)] : undefined,
+      'merge',
     );
     if (input.body) store.operatorNotes.add(updatedPrimary.id, input.body);
 

@@ -70,10 +70,13 @@ test('merges multiple eligible work orders into primary, transfers threads and n
   expect(updatedPrimary.acceptance).toContain('主验收标准');
   expect(updatedPrimary.acceptance).toContain('验收 1');
   const notes = store.operatorNotes.list(primary.id);
-  expect(notes.length).toBe(1);
-  expect(notes[0]!.body).toContain('补充筛选项');
-  expect(notes[0]!.body).toContain('请一并支持移动端');
-  expect(notes[0]!.body).toContain('筛选后记住排序');
+  expect(notes.length).toBe(2);
+  const summary = notes.find(note => note.origin === 'merge')!;
+  expect(summary.body).toContain('补充筛选项');
+  expect(summary.body).toContain('筛选后记住排序');
+  const instruction = notes.find(note => note.origin !== 'merge')!;
+  expect(instruction.body).toBe('请一并支持移动端');
+  expect(store.operatorNotes.pendingInstructions(primary.id).map(note => note.body)).toContain('请一并支持移动端');
 
   // Sources are dropped with clear pointer to primary, and open-thread lookup routes to primary
   const closed1 = store.getWorkOrder(src1.id)!;
@@ -131,6 +134,8 @@ test('takes ideas along and only quotes finished orders', async () => {
   const notes = store.operatorNotes.pending(open.id).map(note => note.body);
   expect(notes).toContain('这几条一起改');
   for (const text of ['回访记录导出表格', '能导出哪些列？', '页面上的列都能导出。', '回访记录按日期查']) expect(notes.join('\n')).toContain(text);
+  expect(store.operatorNotes.pending(open.id).map(note => note.origin)).toEqual(['merge', undefined]);
+  expect(store.operatorNotes.pendingInstructions(open.id).map(note => note.body)).toEqual(['这几条一起改']);
   expect(cloud).toEqual([{ threadId: 'fb_i', kind: 'feedback', status: undefined }]);
 });
 

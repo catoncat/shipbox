@@ -80,7 +80,7 @@ export function actionBlocker(ctx: ActionContext, wo: WorkOrderRecord, action: W
     case 'triage': return triageBlocker(wo) ?? drainBlocker(ctx.draining);
     case 'check':
       return wo.kind === 'requirement' && wo.status === 'collected' && !wo.manualControl && !wo.activeRunId && !wo.nextStep
-        && wo.threadIds.length === 1 && ctx.checkEnabled(wo.appId)
+        && ctx.checkEnabled(wo.appId)
         ? null : block('check_unavailable', '仅可核查已收录、尚未处理且已启用核查的需求。');
     case 'run':
     case 'develop':

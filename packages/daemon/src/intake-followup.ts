@@ -7,6 +7,7 @@ import { runSingleFeedbackTriage, type AcpTriagePluginOptions } from './plugin-a
 import { resolvePolicyForApp } from './policy';
 import type { FeedbackDetail } from './triage-prompt';
 import type { DaemonLogger, DaemonStoreApi, IntakeStep, WorkOrderRecord } from './types';
+import { resolvePrimaryThreadId } from './work-order-state';
 import { updateWorkOrderMetadata } from './work-order-transitions';
 
 export interface CheckResult {
@@ -27,16 +28,18 @@ function current(store: DaemonStoreApi, order: WorkOrderRecord, step: IntakeStep
   const wo = store.getWorkOrder(order.id);
   if (!wo || wo.executionEpoch !== order.executionEpoch || wo.status !== order.status ||
     !['needs_human','collected'].includes(wo.status) || wo.activeRunId || wo.parentId || wo.manualControl ||
-    wo.threadIds.length !== 1 || wo.splitPlan || store.listChildWorkOrders(wo.id).length ||
-    store.operatorNotes.pending(wo.id).length || wo.nextStep?.since !== step.since ||
-    wo.nextStep?.claimedAt !== step.claimedAt || wo.nextStep?.kind !== step.kind ||
-    store.lastThreadMessageId(wo.id,wo.threadIds[0]!) !== (step.receipt ?? step.messageId)) return;
+    wo.splitPlan || store.listChildWorkOrders(wo.id).length ||
+    store.operatorNotes.pendingInstructions(wo.id).length || wo.nextStep?.since !== step.since ||
+    wo.nextStep?.claimedAt !== step.claimedAt || wo.nextStep?.kind !== step.kind) return;
+  const threadId = resolvePrimaryThreadId(wo);
+  if (!threadId || store.lastThreadMessageId(wo.id, threadId) !== (step.receipt ?? step.messageId)) return;
   return wo;
 }
 
 function sameThread(f: FeedbackDetail | null, wo: WorkOrderRecord, step: IntakeStep) {
+  const threadId = resolvePrimaryThreadId(wo);
   const last = f?.messages?.findLast(m => m.role !== 'system');
-  return !!f && f.id === wo.threadIds[0] && f.appId === wo.appId && !isClosedFeedbackStatus(f.status)
+  return !!f && f.id === threadId && f.appId === wo.appId && !isClosedFeedbackStatus(f.status)
     && (f.source === 'user' || (step.kind === 'retry' && f.source === 'delegated')) && last?.id === (step.receipt ?? step.messageId)
     && last.role === (step.receipt ? 'agent' : 'reporter');
 }
@@ -51,7 +54,8 @@ export async function followIntake(opts: Followup) {
   for (const order of rows) {
     const { id, appId, nextStep: original } = order;
     if (!original || !['verify','retry'].includes(original.kind) || !current(store,order,original)) continue;
-    const threadId = order.threadIds[0]!;
+    const threadId = resolvePrimaryThreadId(order);
+    if (!threadId) continue;
     const p = policy(appId);
     const retry = original.kind === 'retry';
     const timeout = retry && triageTimedOut(order.workerError);

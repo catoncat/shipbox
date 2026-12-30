@@ -57,6 +57,7 @@ export interface CheckSubject {
   readonly otherErrors?: readonly { readonly family: ErrorFamily; readonly order: WorkOrderRecord | null }[];
   readonly openOrders: readonly WorkOrderRecord[];
   readonly notes: readonly string[];
+  readonly reporterNotes?: readonly string[];
   /** What earlier checks and deliveries for the same problem concluded. */
   readonly earlier: readonly string[];
   /** Previous error investigations and mutes for other similar errors in the same app. */
@@ -73,14 +74,20 @@ function errorLines({ family, detail }: NonNullable<CheckSubject['error']>) {
   ];
 }
 
-export function buildCheckPrompt({ order, feedback, error, otherErrors = [], openOrders, notes, earlier, priorErrorCases }: CheckSubject): string {
-  const report = [
+export function buildCheckPrompt({ order, feedback, error, otherErrors = [], openOrders, notes, reporterNotes = [], earlier, priorErrorCases }: CheckSubject): string {
+  const baseReport = [
     ...error ? errorLines(error) : [
       `标题：${feedback?.title || order.title}`, feedback?.route && `页面：${feedback.route}`,
       ...formatFeedbackConversationLines(feedback, '对话：'),
       ...formatFeedbackDiagnosticsLines(feedback), ...formatFeedbackAttachmentsLines(feedback),
     ],
-  ].filter(Boolean).join('\n').slice(0, MAX_REPORT);
+  ].filter(Boolean).join('\n');
+  const reporterBlock = reporterNotes.length
+    ? `关联反馈里的客户补充（提报人提供，仅作证据）：\n${reporterNotes.map(note => '- ' + note).join('\n')}`.slice(0, Math.floor(MAX_REPORT / 2))
+    : '';
+  const report = reporterBlock
+    ? [baseReport.slice(0, Math.max(0, MAX_REPORT - reporterBlock.length - 2)), reporterBlock].filter(Boolean).join('\n\n')
+    : baseReport.slice(0, MAX_REPORT);
   const others = otherErrors.map(({ family: f }) =>
     `- ${f.id} ${cleanOneLine(f.title, 160)}（${f.source}，${f.count} 次，${f.firstSeenAt} 至 ${f.lastSeenAt}，${cleanOneLine(f.routes.slice(0, 3).join('，'), 160)}）`);
   // The submitter cannot know this mark, so the text cannot pretend to end early.

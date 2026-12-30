@@ -73,5 +73,6 @@ export function orderStanding(i: InboxItem, fault?: Pick<PipelineFault, 'state'>
   }
   if (i.stage === 'intake' || isUnjudged(i.triageReason)) return { state: 'you', why: 'judge' };
   // Triage decided that a person has to look, so turning on automatic work would not start it.
-  return i.triageRoute === 'needs_human' ? { state: 'you', why: 'question', question: judged } : { state: 'you', why: 'fix' };
+  const waitsForOwner = i.triageRoute === 'needs_human' || i.triageRoute === 'reply_user';
+  return waitsForOwner ? { state: 'you', why: 'question', question: judged } : { state: 'you', why: 'fix' };
 }

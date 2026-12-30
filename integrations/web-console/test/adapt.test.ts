@@ -14,6 +14,8 @@ test('an order that waits says whether a switch or a person holds it', () => {
   expect(gate({ triageRoute: 'auto_acp', triageReason: 'small and clear' })).toBe('fix');
   // Opening the switch for automatic work would not start this one.
   expect(gate({ triageRoute: 'needs_human', triageReason: 'two rules disagree' })).toBe('owner');
+  expect(toOrder(item({ triageRoute: 'reply_user', triageReason: '需补充' }))).toMatchObject({ state: 'you', gate: 'owner', question: '需补充' });
+  expect(toOrder(item({ triageRoute: 'needs_human', triageReason: '[关联反馈] 我这边还是不行' }))).toMatchObject({ state: 'you', gate: 'owner', question: '我这边还是不行' });
 });
 
 test('an order that Shipbox checks by itself does not wait for a person', () => {

@@ -387,7 +387,8 @@ export class DaemonStore {
          UNION ALL SELECT ?3
        )
        ${openOnly ? "AND wo.status NOT IN ('shipped', 'dropped')" : ''}
-       ORDER BY wo.updated_at DESC LIMIT 1`,
+       ORDER BY CASE WHEN wo.status = 'dropped' AND (wo.worker_summary LIKE '已合并至工单 %' OR wo.triage_summary LIKE '已并入 %') THEN 1 ELSE 0 END ASC,
+         wo.status IN ('shipped', 'dropped') ASC, wo.updated_at DESC LIMIT 1`,
     ).get(appId ?? null, cleanTid, `wo_${cleanTid}`);
     return row && readOrder(row);
   }

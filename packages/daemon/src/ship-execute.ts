@@ -41,6 +41,7 @@ export async function executeShip(
   plan: ShipPlan, opts: ShipWorkOrderOptions, homeDir: string, attempt: DeliveryAttempt,
   assertOwner: () => void, probe: string | undefined,
   reconcile: (NonNullable<ReturnType<typeof deploymentToReconcile>> & { readonly probe: string }) | null,
+  assertEpochOwnership: () => void = assertOwner,
 ) {
   const { repo, main, branch, sha, origin } = plan;
   const { id, title } = opts.workOrder;
@@ -131,7 +132,7 @@ export async function executeShip(
     let head = start;
     const rollback = async () => {
       if (isolated || attempt.record.pushed || attempt.record.deployed || head === start || await git.cleanHead(main) !== head) return false;
-      assertOwner();
+      assertEpochOwnership();
       if ((await git.run('reset', '--keep', start)).exitCode) return false;
       attempt.save({ merged: priorMerged });
       return true;
@@ -158,6 +159,7 @@ export async function executeShip(
             conflictFiles: files, conflictTargetRef: target,
           });
         }
+        head = await git.rev() ?? head;
         if (afterMerge) {
           assertOwner();
           const done = await git.exec('sh', ['-lc', afterMerge], { cwd: git.cwd })

@@ -6,7 +6,7 @@ import { installOutlook } from './install-failure';
 import type { DaemonStoreApi, DispatchPolicyConfig, WorkOrderRecord, WorkOrderRun, WorkerTier } from './types';
 import { errorIssueCode, workOrderIssue } from './work-order-eligibility';
 import { isSplitParent, splitExecutionBlocker } from './work-order-split-schedule';
-import { readWorkOrderCycleHistory } from './work-order-state';
+import { isLinkedSecondary, readWorkOrderCycleHistory } from './work-order-state';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -148,9 +148,11 @@ function recoveryCause(store: DaemonStoreApi, wo: WorkOrderRecord, last: WorkOrd
   const code: WorkOrderIssueCode | undefined = workOrderIssue(wo)?.code;
   // A run that failed before it read an older note failed for its own reason, and the next run takes the note along.
   // Counting the note as the cause would skip the wait and repeat the run every few seconds. A run that only ships reads no notes.
-  const unread = store.operatorNotes.pending(wo.id).some(note => note.createdAt <= last.endedAt!
+  const unread = store.operatorNotes.pending(wo.id).some(note => (!note.sourceThreadId || !isLinkedSecondary(wo, note.sourceThreadId))
+    && note.createdAt <= last.endedAt!
     && (!last.error || last.ownerKind === 'manual' || note.createdAt > last.startedAt));
   if (unread && !(code && WAITING_CAUSES.has(code))) return 'new_note';
+  if (/交付期间收到新补充/.test(wo.workerError ?? '')) return null;
   return !code || code === 'takeover_closed' ? null : code;
 }
 

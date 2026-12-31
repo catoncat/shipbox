@@ -112,6 +112,7 @@ async function queryFeedback(action: 'list' | 'count', argv: readonly string[]):
 }
 
 const FEEDBACK_GET_USAGE = 'Usage: shipbox feedback get <id> [--reporter-only] [--asset-id <id>] [--no-screenshot] [--no-evidences] [--max-assets <0..50>] [--cache-dir <dir>] [--cwd <dir>] [--json]';
+const DELIVERY_HELP = 'Local delivery attempts and observed versions: shipbox daemon work-orders --app <appId> --id <feedbackId> --json';
 const REPORTER_ONLY_HELP = '--reporter-only  Reporter messages and captured page text as JSON, without AI replies. No downloads.\n--asset-id <id>  Reporter messages with just this attachment cached.';
 
 async function runFeedbackGet(argv: readonly string[]): Promise<number> {
@@ -133,7 +134,7 @@ async function runFeedbackGet(argv: readonly string[]): Promise<number> {
   });
 
   if (parsed.values.help) {
-    process.stdout.write(FEEDBACK_GET_USAGE + '\n' + REPORTER_ONLY_HELP + '\n');
+    process.stdout.write(FEEDBACK_GET_USAGE + '\n' + REPORTER_ONLY_HELP + '\n' + DELIVERY_HELP + '\n');
     return 0;
   }
   const id = parsed.positionals[0]?.trim();
@@ -447,6 +448,7 @@ export function printFeedbackHelp(): void {
       '                Use --source observations for pending AI reports or --source all to include all sources.',
       '  get <id>      Fetch full detail and download screenshot/assets (--no-screenshot, --no-evidences, --max-assets, --json)',
       '                ' + REPORTER_ONLY_HELP,
+      '                ' + DELIVERY_HELP,
       '  update <id>   Update status/curation metadata (--status, --kind, --topic|--clear-topic, --priority, --ai-summary, --related-ids, --progress-note, --resolution-note|--note, --commit, --release-note)',
       '  reply <id>    Post an agent/system reply (--body, --role, --status, --progress-note, --quick-reply, --commit, --release-note)',
       '                Retry with the same --idempotency-key. Use --expected-message-id for the last non-system message.',

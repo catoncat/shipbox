@@ -24,6 +24,16 @@ export interface DeploymentReceipt {
   readonly previousReleaseId?: string | null;
 }
 
+// Caller-visible evidence never includes shell commands, output or raw receipts.
+export function deliveryEvidence(d: WorkOrderDelivery) {
+  const receipt = readDeploymentReceipt(d.receipt);
+  const { deliveryId, runId, candidateSha, proofCommitSha, proofOutcome, status, merged, pushed, deployed, endedAt } = d;
+  return {
+    deliveryId, runId, candidateSha, proofCommitSha, proofOutcome, status, merged, pushed, deployed, endedAt,
+    head: receipt?.head ?? null, observedSha: receipt?.observedSha ?? null,
+  };
+}
+
 export function newDeploymentReceipt(head: string): DeploymentReceipt {
   return { format: FORMAT, head, observedSha: null, exitCode: null, outputTail: null };
 }

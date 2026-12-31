@@ -104,7 +104,10 @@ test('open work orders page by compact preview while thread lookup returns the f
   expect(second).toMatchObject({ count: 1, hasMore: false, nextOffset: null });
   expect([first.items[0].id, second.items[0].id].sort()).toEqual(['wo_bug', 'wo_req']);
   expect(await list('--kind', 'requirement', '--q', '排控')).toMatchObject({ total: 1, items: [{ id: 'wo_req' }] });
-  expect(await list('--id', 'fb_req')).toMatchObject({ workOrder: { id: 'wo_req', workerSummary } });
+  expect(await list('--id', 'fb_req')).toMatchObject({ workOrder: { id: 'wo_req', workerSummary }, deliveries: [] });
+  for (const id of ['wo_req', 'fb_req']) {
+    await expect(daemon(ctx.homeDir, 'work-orders', '--app', 'other-hub', '--id', id)).rejects.toThrow('WorkOrder not found');
+  }
 });
 
 test('cancelling a drain mid-feedback resumes SSE after that event without replaying it', async () => {
@@ -256,6 +259,12 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
   };
   try {
     saveDaemonLocalConfig({ httpPort: srv.port }, cfgPath);
+    const [matched, outside] = await mcp(
+      ['order_get', { id: 'wo_ship', appId: 'demo' }],
+      ['order_get', { id: 'wo_ship', appId: 'other-hub' }],
+    );
+    expect(matched).toMatchObject({ order: { id: 'wo_ship', appId: 'demo' }, deliveries: [] });
+    expect(outside.error).toContain('not found');
     const [list, ship, close, note, busy, digest, typo, stray] = await mcp(
       ['orders_list', { q: 'wo_ship' }],
       ['order_act', { id: 'wo_ship', action: 'ship' }],

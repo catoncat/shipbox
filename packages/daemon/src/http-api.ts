@@ -44,6 +44,7 @@ import type { Setup } from './setup';
 import { registerTelegram, type ReadBoard, type Telegram } from './telegram';
 import { registerWebConsole } from './web-console';
 import type { ConsoleWidget } from './console-feedback';
+import { deliveryEvidence } from './deployment-receipt';
 import { computeInboxOverviewStats } from './work-order-history';
 import type { DiscussWorkOrderResult } from './investigate';
 import { isUndoing, orderUndo } from './undo';
@@ -183,9 +184,9 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   const defaultRemoteUrl = createRemoteUrlReader();
   const readRemoteUrl = () => deps.getRemoteUrl ? deps.getRemoteUrl() : defaultRemoteUrl(resolvePort());
 
-  const requireWorkOrder = (id: string): WorkOrderRecord => {
+  const requireWorkOrder = (id: string, appId?: string): WorkOrderRecord => {
     const wo = deps.store.getWorkOrder(id);
-    if (!wo) throw new HttpApiError(404, 'not_found', `WorkOrder '${id}' not found`);
+    if (!wo || (appId !== undefined && wo.appId !== appId)) throw new HttpApiError(404, 'not_found', `WorkOrder '${id}' not found`);
     return wo;
   };
 
@@ -435,7 +436,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   });
 
   app.get('/api/work-orders/:id', async c => {
-    const wo = requireWorkOrder(c.req.param('id'));
+    const wo = requireWorkOrder(c.req.param('id'), c.req.query('appId'));
     const threads = collectWorkOrderThreadIds(wo).slice(0, 11);
     const [primaryThread = null, ...others] = await Promise.all(threads.map(safeCloudDetail));
     const linkedThreads = others.filter(t => t !== null);
@@ -448,9 +449,10 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const proofShots = buildProofShots(baseUrl, wo);
     const withState = (o: WorkOrderRecord) => ({ ...o, issue: workOrderIssue(o), takeover: workOrderTakeover(o), recovery: recoveryOf(o) });
     const parent = wo.parentId ? deps.store.getWorkOrder(wo.parentId) : null;
+    const deliveries = deps.store.deliveries.list(wo.id);
     return c.json({
-      ok: true, workOrder: serializeWorkOrder(
-        wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deps.store.deliveries.list(wo.id), available, recoveryOf(wo), deps.homeDir,
+      ok: true, deliveries: deliveries.map(deliveryEvidence), workOrder: serializeWorkOrder(
+        wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deliveries, available, recoveryOf(wo), deps.homeDir,
         events.some(e => e.kind === 'check_completed'), orderUndo(wo.id, events),
       ),
       actions: available, liveProgress,

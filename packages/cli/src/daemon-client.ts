@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { resolveDaemonConfigPath, resolveDaemonHttpPort, resolveHomeDir, TEST_LIVE_STATE_GUARD_ENV } from '@shipbox/daemon';
+import { type deliveryEvidence, resolveDaemonConfigPath, resolveDaemonHttpPort, resolveHomeDir, TEST_LIVE_STATE_GUARD_ENV } from '@shipbox/daemon';
 import type {
   DaemonLocalConfig, InboxItem, OperatorNote, PipelineFault, PipelineFaultResumed, ResolvedDaemonPolicy, WorkOrderActionInfo,
 } from '@shipbox/daemon/client';
@@ -9,6 +9,7 @@ interface OrderResponse {
   readonly workOrder: Omit<InboxItem, 'workOrderId'> & { readonly id: string };
   readonly actions: readonly WorkOrderActionInfo[];
   readonly notes: readonly OperatorNote[];
+  readonly deliveries?: readonly ReturnType<typeof deliveryEvidence>[];
 }
 
 /** Only the running daemon knows what an order can do right now, so there is no offline fallback. */
@@ -54,9 +55,11 @@ export async function listOrders(filter: { appId?: string; bucket?: string; q?: 
   };
 }
 
-export async function getOrder(id: string) {
-  const { workOrder, actions, notes } = await api<OrderResponse>(orderPath(id));
-  return { order: workOrder, actions: actions.map(({ action, input, blocked }) => ({ action, input, blocked })), notes };
+export async function getOrder(id: string, appId?: string) {
+  const path = orderPath(id) + (appId ? '?appId=' + encodeURIComponent(appId) : '');
+  const { workOrder, actions, notes, deliveries } = await api<OrderResponse>(path);
+  if (appId && workOrder.appId !== appId) throw new CliUsageError(`WorkOrder not found for '${id}'.`);
+  return { order: workOrder, deliveries, actions: actions.map(({ action, input, blocked }) => ({ action, input, blocked })), notes };
 }
 
 /** Runs an action exactly as the daemon published it. The daemon checks again, so an order that changed since the read is refused. */

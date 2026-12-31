@@ -8,6 +8,7 @@ export * from './types';
 export * from './work-order-state';
 export * from './cloud-outbox';
 export * from './work-order-split';
+export { deliveryEvidence } from './deployment-receipt';
 export { deliveryLabel, resolutionLabel } from './resolution';
 export * from './store';
 export * from './sse-client';

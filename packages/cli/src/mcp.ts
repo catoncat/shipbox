@@ -248,10 +248,13 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'order_get',
-    description: 'Read one work order: its state, operator notes, and every action with the reason when it is blocked. Use feedback_get for the conversation.',
+    description: 'Read one work order: its state, delivery attempts with observed revisions, operator notes, and every action with the reason when it is blocked. Use feedback_get for the conversation.',
     inputSchema: {
       type: 'object', required: ['id'],
-      properties: { id: { type: 'string', description: 'Work order ID from orders_list.' } },
+      properties: {
+        id: { type: 'string', description: 'Work order ID from orders_list.' },
+        appId: { type: 'string', description: 'Only return an order belonging to this app.' },
+      },
       additionalProperties: false,
     },
   },
@@ -621,7 +624,7 @@ async function callTool(name: string, rawArgs: unknown): Promise<unknown> {
   if (name === 'order_get' || name === 'order_act' || name === 'order_split' || name === 'fault_resume' || name === 'lead_review') {
     const id = readOptionalString(args.id, 'id');
     if (!id) throw new Error('id is required');
-    if (name === 'order_get') return getOrder(id);
+    if (name === 'order_get') return getOrder(id, args.appId !== undefined ? parseAppId(args.appId) : undefined);
     if (name === 'fault_resume') return resumeFault(id);
     if (name === 'order_split') return splitOrder(id, args.items, readOptionalString(args.mode, 'mode'));
     if (name === 'lead_review') return reviewLead(id, readOptionalString(args.decision, 'decision') ?? '');

@@ -10,7 +10,7 @@ import {
   previousConversation, loadDaemonLocalConfig, MAX_CONCURRENT_WORKERS_LIMIT, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveDaemonHttpPort, resolvePolicyForApp, runShipboxDaemon, runWorkerSidecarFromSpec, sanitizeDaemonConfigPatch, saveDaemonLocalConfig,
   shipWorkOrderAction, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
-  AGENT_RUNNERS, isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, WORK_ORDER_STATUSES,
+  AGENT_RUNNERS, deliveryEvidence, isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, WORK_ORDER_STATUSES,
   type AgentRunnerKind, type AppPolicyOverride, type AttachWorkOrderInRexResult, type DaemonMode, type TriageEngine, type TriagePolicyConfig, type WorkOrderRecord, type WorkOrderStatus,
 } from '@shipbox/daemon';
 import {
@@ -91,7 +91,7 @@ export function printDaemonHelp(): void {
       '  restart                   Hot-restart preserving detached workers, or drain active ones (--drain, --force, --cancel, --json)',
       '  adopt-repair <branch>     Check a self-heal repair, switch the running daemon to it, and go back if it does not recover',
       '  logs                      Show recent shipboxd stdout/stderr logs (--tail <n>)',
-      '  work-orders               List or inspect local WorkOrders (--app, --status, --kind, --open, --q, --id, --limit, --offset, --full, --json)',
+      '  work-orders               List or inspect orders (--app, --status, --kind, --open, --q, --limit, --offset, --full). --id <order or feedback> --json includes delivery attempts and observed revisions',
       '  bind-repo <appId> <path>  Save explicit appId -> repoPath mapping in ~/.config/shipbox/daemon.json',
       '',
     ].join('\n'),
@@ -512,9 +512,10 @@ async function runDaemonWorkOrdersSubcommand(argv: readonly string[]): Promise<n
     if (targetId) {
       const wo = store.getWorkOrder(targetId)
         ?? findWorkOrderByIdOrThread(store.listWorkOrders({ appId }), targetId);
-      if (!wo) throw new CliUsageError(`WorkOrder not found for '${targetId}'.`);
-      if (parsed.values.json) writeJson({ workOrder: wo });
-      else process.stdout.write(formatWorkOrderDetailLines(wo, store.deliveries.list(wo.id).at(-1)));
+      if (!wo || (appId && wo.appId !== appId)) throw new CliUsageError(`WorkOrder not found for '${targetId}'.`);
+      const deliveries = store.deliveries.list(wo.id).map(deliveryEvidence);
+      if (parsed.values.json) writeJson({ workOrder: wo, deliveries });
+      else process.stdout.write(formatWorkOrderDetailLines(wo, deliveries.at(-1)));
       return 0;
     }
     const [allItems, cursor] = [store.listWorkOrders({ appId, status }), store.getCursor()];

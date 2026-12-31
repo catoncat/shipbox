@@ -137,6 +137,27 @@ describe('read-only activity timeline & same-worker deploy-gate self-repair', ()
       ['server/finance/ledger.ts', 'scripts/publish-nas-release.ts'],
     )).toEqual(['web/verify-kit.mjs']);
 
+    const verifyAssertionFailure = [
+      'Running scripts/verify-finance-calc.ts ... FAILED (46ms)',
+      'AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+      '    at file:///repo/scripts/verify-finance-calc.ts:142:8',
+    ].join('\n');
+    expect(findDisallowedRepairInfraPaths(
+      ['server/finance/calculator.ts', 'scripts/verify-finance-calc.ts'],
+      ['server/finance/calculator.ts'],
+      verifyAssertionFailure,
+    )).toEqual([]);
+    expect(findDisallowedRepairInfraPaths(
+      ['scripts/verify-finance-calc.ts', 'scripts/deploy.sh', 'package.json'],
+      ['server/finance/calculator.ts'],
+      verifyAssertionFailure,
+    )).toEqual(['scripts/deploy.sh', 'package.json']);
+    expect(findDisallowedRepairInfraPaths(
+      ['web/verify-kit.mjs'],
+      ['server/finance/ledger.ts'],
+      'server/finance/ledger.ts(10,3): error TS2339: missing field',
+    )).toEqual(['web/verify-kit.mjs']);
+
     const intrinsicGateOutput = [
       '[check-repo] violation (--strict-450): 478 server/finance/editions.ts',
       '[SuxuanTruth] AGENTS.md route registry out of sync',

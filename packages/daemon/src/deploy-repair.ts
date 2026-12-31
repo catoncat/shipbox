@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   detectFastVerifyCommand, repairInWorktree, repairTimeouts,
   type PromptInvocation, type RepairCommitContext, type RepairContext,
@@ -79,7 +80,16 @@ export function runDeployGateSelfRepair(opts: RepairContext & {
             repairFiles = repairFiles.filter(file => targetSet.has(file));
           }
         }
-        const disallowed = findDisallowedRepairInfraPaths(repairFiles, allowedInfraFiles);
+        let fullOutput = '';
+        if (ship.outputFile) {
+          try {
+            fullOutput = readFileSync(ship.outputFile, 'utf8').slice(0, 256 * 1024);
+          } catch {
+            // Fall back to message + outputTail if the temporary log is gone.
+          }
+        }
+        const gateOutput = [ship.message, ship.outputTail, fullOutput].filter(Boolean).join('\n');
+        const disallowed = findDisallowedRepairInfraPaths(repairFiles, allowedInfraFiles, gateOutput);
         if (disallowed.length) {
           return `自修越界修改了本工单未涉及的公共门禁或构建脚本：${disallowed.join(', ')}`;
         }

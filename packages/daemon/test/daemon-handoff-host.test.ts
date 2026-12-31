@@ -115,7 +115,7 @@ test('another program can hold a takeover from opening to handback, and Rex cann
     open.clear();
     expect(await reconcile({ handoffHost: host })).toBe(1);
     const closed = store.getWorkOrder(id)!;
-    expect(closed).toMatchObject({ status: 'needs_human', manualControl: true, workerError: expect.stringContaining('网页终端 接管窗口已关闭') });
+    expect({ ...closed }).toMatchObject({ status: 'needs_human', manualControl: true, workerError: expect.stringContaining('网页终端 接管窗口已关闭') });
     expect(workOrderTakeover(closed)).toBe('closed');
     expect((await triggerWorkOrderAcpWorker({ ...opts, handback: true })).result?.outcome).toBe('completed');
     expect(store.getWorkOrder(id)?.manualControl).toBe(false);

@@ -510,15 +510,19 @@ export function resolveProjectBinding(cwd: string, globalCfg: GlobalShipboxConfi
 
   const resolvedCwd = path.resolve(cwd);
   let best: { key: string; preset: ProjectPreset; repoRoot: string } | null = null;
+  let ambiguous = false;
   for (const [key, preset] of Object.entries(globalCfg.projects)) {
     if (!preset.repoPath) continue;
     const resolvedRoot = path.resolve(preset.repoPath);
     if (!isSameOrChildPath(resolvedCwd, resolvedRoot)) continue;
     if (!best || resolvedRoot.length > best.repoRoot.length) {
       best = { key, preset, repoRoot: resolvedRoot };
+      ambiguous = false;
+    } else if (resolvedRoot === best.repoRoot && (preset.appId ?? key) !== (best.preset.appId ?? best.key)) {
+      ambiguous = true;
     }
   }
-  if (!best) return null;
+  if (!best || ambiguous) return null;
 
   const appId = best.preset.appId ?? parseAppId(best.key);
   const inboxUrl = best.preset.inboxUrl ?? globalCfg.inbox?.url;

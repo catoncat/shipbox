@@ -134,6 +134,10 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   const receipt = (app: string, revision: string) => ({ exitCode: 0, stderr: '',
     stdout: JSON.stringify({ appId: app, customerId: id, product, revision }) });
   expect(await observeDeployment(async () => receipt('south-shop', base), probe, homeDir, repoRoot, appId)).toBeNull();
+  const staleProbe: ExecCmdFn = async (cmd, args, opts) => cmd === probe ? {
+    exitCode: 0, stderr: '', stdout: JSON.stringify({ appId, customerId: id, product, revision: base, customerRevision: base }),
+  } : defaultExecCmd(cmd, args, opts);
+  expect(await observeDeployment(staleProbe, probe, homeDir, repoRoot, appId)).toBeNull();
   const execCmd: ExecCmdFn = async (cmd, args, opts) => {
     if (cmd !== probe) return defaultExecCmd(cmd, args, opts);
     const data = await Bun.file(join(workspace, 'adopted.json')).json();

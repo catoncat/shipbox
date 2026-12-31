@@ -41,10 +41,11 @@ async function optional<T>(source: Source, run: () => Promise<T>, fallback: T): 
 
 function query(s: Source): ResearchQuery {
   const last = s.feedback?.messages?.findLast(m => m.role === 'reporter');
+  const parts = [s.order.title, s.focus, s.feedback?.title, last?.body, s.feedback?.message]
+    .flatMap(t => t?.trim() ? [t.trim().slice(0, 400)] : []);
   return {
     stage: s.stage, appId: s.order.appId, workOrderId: s.order.id, preview: s.preview === true,
-    subject: [s.order.title, s.focus, s.feedback?.title, last?.body, s.feedback?.message]
-      .filter(Boolean).map(t => t!.slice(0, 400)).join(' ').slice(0, 1600),
+    subject: [...new Set(parts)].join(' ').slice(0, 1600),
   };
 }
 

@@ -34,6 +34,8 @@ test('a migrated preset does not bind nested repos or allow exports and links be
   const preset = { ...config.projects.demo!, repoPath: repo };
   const registered = { ...config, projects: { demo: preset } };
   expect(resolveProjectBinding(fx.file('demo/src'), registered)?.appId).toBe('demo');
+  const shared = { ...config, projects: { demo: preset, other: { ...preset, appId: 'other' } } };
+  expect(resolveProjectBinding(fx.file('demo/src'), shared)).toBeNull();
   const base = { appId: 'demo', inboxUrl: 'https://inbox.example.test' };
   const releaseNotes = { dir: 'notes', watchPaths: ['src'], exports: { public: 'out/news.json', costs: 'out/costs.json' } };
   fx.write('demo/.shipbox.json', { ...base, releaseNotes, worktree: { linkIgnoredPaths: ['.env.local'] } });

@@ -63,6 +63,12 @@ export async function observeDeployment(
     // A revision alone cannot distinguish two customers using the same release.
     const observed = target ? JSON.parse(result.stdout) : null;
     if (target && (observed?.appId !== appId || observed?.product !== target.product || observed?.customerId !== target.id)) return null;
+    if (target && observed.customerRevision !== undefined) {
+      if (typeof observed.customerRevision !== 'string' || !GIT_SHA.test(observed.customerRevision)) return null;
+      const snapshot = await exec('git', ['rev-parse', 'HEAD'], { cwd: target.workspace, timeoutMs: 3000 });
+      if (snapshot.exitCode !== 0 || !GIT_SHA.test(snapshot.stdout.trim()) ||
+          observed.customerRevision !== snapshot.stdout.trim()) return null;
+    }
     const sha = target ? observed.revision : result.stdout.trim();
     return typeof sha === 'string' && GIT_SHA.test(sha) ? sha : null;
   } catch { return null; }

@@ -104,6 +104,16 @@ test('the next step follows from the recorded cause, and every chain ends', () =
   expect(eco('wo_eco_conflict', [['initial', '合并冲突']])).toMatchObject({ action: 'rebuild', workerTier: 'standard' });
   expect(eco('wo_eco_quota', [['initial', QUOTA]])?.workerTier).toBeUndefined();
   expect(eco('wo_eco_restart', [['initial', RESTART]])?.workerTier).toBeUndefined();
+
+  // Standard orders do not blindly escalate to 3x heavy on merge conflicts or once cycle spend already hit recoverBudgetCny.
+  const stdConflict = plan([['initial', '合并冲突']]);
+  expect(stdConflict).toMatchObject({ action: 'rebuild' });
+  expect(stdConflict?.workerTier).toBeUndefined();
+  const expensiveRebuild = plan([['initial', '部署命令 `bun run sync` 执行失败 (exit 1)', 25]]);
+  expect(expensiveRebuild).toMatchObject({ action: 'rebuild' });
+  expect(expensiveRebuild?.workerTier).toBeUndefined();
+  const affordableRebuild = plan([['initial', '部署命令 `bun run sync` 执行失败 (exit 1)', 12]]);
+  expect(affordableRebuild).toMatchObject({ action: 'rebuild', workerTier: 'heavy' });
 });
 
 test('orders that a person controls or that publish without proof are left alone', () => {

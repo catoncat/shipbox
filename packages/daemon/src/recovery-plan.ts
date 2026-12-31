@@ -45,9 +45,11 @@ function escalatedTier(
   cause: WorkOrderRecovery['cause'],
   action: WorkOrderRecovery['action'],
   rebuilt: boolean,
+  heavyBudgetExceeded = false,
 ): WorkerTier | undefined {
   if (action === 'ship' || action === 'split' || !action) return undefined;
   if (wo.workerTier === 'economy') return NON_CAPABILITY_CAUSES.has(cause) ? undefined : 'standard';
+  if (cause === 'merge_conflict' || heavyBudgetExceeded) return undefined;
   return rebuilt || action === 'rebuild' ? 'heavy' : undefined;
 }
 
@@ -160,6 +162,8 @@ function recoveryCause(store: DaemonStoreApi, wo: WorkOrderRecord, last: WorkOrd
 export interface Stop {
   readonly last: WorkOrderRun;
   readonly chain: readonly WorkOrderRun[];
+  /** Total cost of the triggering run plus any automatic recovery runs in this cycle. */
+  readonly cycleSpent: number;
   readonly facts: Facts;
 }
 
@@ -179,10 +183,13 @@ export function readStop(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Pol
   if (!cause) return null;
   if (cause === 'deploy_unknown' && !policy.allowAutoShip) return null;
 
-  const chain = runs.slice(runs.findLastIndex(run => !isAutomaticRun(run)) + 1);
+  const chainStart = runs.findLastIndex(run => !isAutomaticRun(run));
+  const chain = runs.slice(chainStart + 1);
+  const cycleRuns = chainStart >= 0 ? runs.slice(chainStart) : runs;
+  const cycleSpent = cycleRuns.reduce((sum, run) => sum + Math.max(0, run.costCny ?? 0), 0);
   const other = chain.findLastIndex(run => run !== last && (runCause(run) ?? cause) !== cause);
   return {
-    last, chain,
+    last, chain, cycleSpent,
     facts: {
       cause, tried: chain.length - 1 - other, rebuilt: chain.some(run => run.trigger === 'rebuild'),
       shipOnly: last.ownerKind === 'manual',
@@ -218,7 +225,7 @@ export function planRecovery(
   if (!policy.autoRecover) return null;
   const stopped = known ?? readStop(store, wo, policy);
   if (!stopped) return null;
-  const { last, chain, facts } = stopped;
+  const { last, chain, cycleSpent, facts } = stopped;
   const { cause, tried, rebuilt } = facts;
   const step = nextStep(facts);
   const common = { cause, attempt: chain.length };
@@ -231,7 +238,7 @@ export function planRecovery(
   if (chain.filter(run => !WAITING_CAUSES.has(runCause(run) ?? 'failed')).length >= MAX_WORKING_RUNS) return stop('attempts');
   const endedAt = Date.parse(last.endedAt!);
   if (now - endedAt > (WAITING_CAUSES.has(cause) ? 10 : 3) * DAY) return stop('stale');
-  const workerTier = escalatedTier(wo, cause, step.action, rebuilt);
+  const workerTier = escalatedTier(wo, cause, step.action, rebuilt, cycleSpent >= policy.recoverBudgetCny);
   return {
     ...common, action: step.action, state: cause === 'main_broken' ? 'waiting_main' : 'scheduled',
     nextAt: new Date(endedAt + Math.min(MAX_WAIT_MS, step.waitMs * 2 ** tried)).toISOString(),

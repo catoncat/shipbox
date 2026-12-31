@@ -1,6 +1,8 @@
 import type { Git } from './worktree';
 
 const RELEASE_NOTE_RE = /(?:^|\/)release-notes\//i;
+const VERIFY_SCRIPT_RE = /(?:^|\/)verify-[^/]+\.(?:js|mjs|cjs|ts)$/i;
+const VERIFY_ASSERTION_FAILURE_RE = /AssertionError|ERR_ASSERTION|\bassert\.\w+|\bexpect\s*\(|\bFAILED\b|(?:^|\n)\s*(?:\(fail\)|FAIL\s+|[✗✕]\s)/i;
 const PROTECTED_INFRA_RE = new RegExp(
   [
     '^scripts\\/',
@@ -63,9 +65,17 @@ export function isProtectedInfraPath(filePath: string): boolean {
   return Boolean(normalized) && PROTECTED_INFRA_RE.test(normalized);
 }
 
+function isFailingVerifyScriptInOutput(normalizedPath: string, gateFailureOutput?: string): boolean {
+  if (!gateFailureOutput || !VERIFY_SCRIPT_RE.test(normalizedPath)) return false;
+  if (!VERIFY_ASSERTION_FAILURE_RE.test(gateFailureOutput)) return false;
+  const escaped = normalizedPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[\\s(\`'"/])${escaped}(?:$|[\\s):\`'",])`).test(gateFailureOutput);
+}
+
 export function findDisallowedRepairInfraPaths(
   repairFiles: readonly string[],
   originalBranchFiles: readonly string[],
+  gateFailureOutput?: string,
 ): string[] {
   const allowed = new Set(originalBranchFiles.map(normalizeRepoPath).filter(Boolean));
   const disallowed: string[] = [];
@@ -73,7 +83,11 @@ export function findDisallowedRepairInfraPaths(
   for (const file of repairFiles) {
     const normalized = normalizeRepoPath(file);
     if (!normalized || seen.has(normalized)) continue;
-    if (isProtectedInfraPath(normalized) && !allowed.has(normalized)) {
+    if (
+      isProtectedInfraPath(normalized)
+      && !allowed.has(normalized)
+      && !isFailingVerifyScriptInOutput(normalized, gateFailureOutput)
+    ) {
       seen.add(normalized);
       disallowed.push(normalized);
     }

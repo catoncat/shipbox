@@ -1,3 +1,4 @@
+import { askReporter } from './db-inquiries';
 import { reviewObservation } from './db-observations';
 import { actOnDelivery } from './delivery';
 import { Database } from 'bun:sqlite';
@@ -298,6 +299,8 @@ export class InboxStore {
     this.ensureColumn('feedback', 'digest_updated_at', 'TEXT');
     // JSON array of groups whose viewers may see the thread; '[]' = reporter + admins only; NULL = legacy (context.group).
     this.ensureColumn('feedback', 'audience_groups_json', 'TEXT');
+    this.ensureColumn('feedback', 'inquiry_key', 'TEXT');
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS inquiry_once ON feedback(app_id,inquiry_key) WHERE inquiry_key IS NOT NULL');
 
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_feedback_app_status_created
@@ -454,6 +457,10 @@ export class InboxStore {
   // Admin-only receipts and signed subjects never appear in public thread DTOs.
   replyReceipt(id: string, key: string): string | null {
     return this.threads.messageIdForKey(id, 'admin:' + key) ?? null;
+  }
+
+  askReporter(input: Record<string, unknown>, key?: string) {
+    return askReporter(this.db, input, key);
   }
 
   feedbackSubject(id: string, appId: string): string | null {

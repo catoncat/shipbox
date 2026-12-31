@@ -21,7 +21,7 @@ function querySummaries(db: Database, where: string, orderBy: string, appId: str
   const appSql = appId ? 'AND app_id = ?' : '';
   const params: (string | number)[] = appId ? [appId, limit] : [limit];
   return db.query<FeedbackRow, (string | number)[]>(
-    `SELECT * FROM feedback WHERE NOT ${OBSERVATION_SQL} AND ${where} ${appSql} ORDER BY ${orderBy}, created_at DESC, rowid DESC LIMIT ?`,
+    `SELECT * FROM feedback WHERE inquiry_key IS NULL AND NOT ${OBSERVATION_SQL} AND ${where} ${appSql} ORDER BY ${orderBy}, created_at DESC, rowid DESC LIMIT ?`,
   ).all(...params).map(row => mapRowToSummary(db, row));
 }
 

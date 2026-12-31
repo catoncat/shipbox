@@ -195,6 +195,11 @@ export function mountAdminRoutes(
     return c.json({ ok: true, items, deliveryPeople });
   });
 
+  app.post('/v1/admin/inquiries', async c => {
+    const result = store.askReporter(await parseJsonObject(c, MAX_ADMIN_BODY_BYTES), c.req.header('Idempotency-Key'));
+    return c.json({ ok: true, ...result }, result.replayed ? 200 : 201);
+  });
+
   app.post('/v1/admin/feedback', async (c) => {
     const submission = parseFeedbackSubmission(await parseJsonObject(c, MAX_FEEDBACK_BODY_BYTES));
     if (!store.getApp(submission.appId)) {

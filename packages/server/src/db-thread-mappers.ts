@@ -56,6 +56,7 @@ export interface FeedbackRow {
   ai_summary: string | null;
   related_ids_json: string | null;
   digest_updated_at: string | null;
+  inquiry_key?: string | null;
   audience_groups_json?: string | null;
   created_at: string;
   updated_at: string;
@@ -191,7 +192,7 @@ const rowPriority = (raw: string | null): RequirementPriority | null =>
 const Q_SEARCH_COLUMNS = ['title', 'message', 'topic', 'ai_summary', 'reporter_name'] as const;
 
 export function buildFeedbackWhere(filter: CountFeedbackFilter): { where: string; params: string[] } {
-  const conditions: string[] = [];
+  const conditions: string[] = ['inquiry_key IS NULL'];
   const params: string[] = [];
   if (filter.appId) {
     conditions.push('app_id = ?');
@@ -372,7 +373,7 @@ export interface ReporterAccessScope {
   readonly allowedShops?: readonly string[];
 }
 
-export type ReporterAccessRow = Pick<FeedbackRow, 'reporter_key' | 'audience_groups_json' | 'context_json'>;
+export type ReporterAccessRow = Pick<FeedbackRow, 'reporter_key' | 'inquiry_key' | 'audience_groups_json' | 'context_json'>;
 
 const WILDCARD_GROUPS = new Set(['all', '全部', '全部门店', '*']);
 
@@ -398,6 +399,7 @@ export function resolveRowAudience(row: FeedbackRow): ThreadAudience {
 
 export function canReporterAccessRow(row: ReporterAccessRow, access: ReporterAccessScope): boolean {
   if (row.reporter_key === access.reporterKey) return true;
+  if (row.inquiry_key) return false;
   if (access.viewScope === 'all') return true;
   if ((access.viewScope === 'group' || access.viewScope === 'shop') && access.allowedShops && access.allowedShops.length > 0) {
     const audience = resolveRowAudienceGroups(row);

@@ -1,3 +1,4 @@
+import { CURRENT_INQUIRY } from './db-inquiries';
 import { isUnconfirmedObservation } from '../../core/src/delivery';
 import { defaultAuthors, reporterNote } from '../../core/src/reporter-notes';
 import { findOpenObservation, OBSERVATION_SQL } from './db-observations';
@@ -328,7 +329,7 @@ export class ThreadRepo {
   canReporterAccessThread(appId: string, threadId: string, access: ReporterAccessScope): boolean {
     if (!SAFE_ID_RE.test(threadId)) return false;
     const row = this.db.query<FeedbackRow, [string, string]>(
-      'SELECT * FROM feedback WHERE id = ? AND app_id = ?',
+      'SELECT * FROM feedback WHERE id = ? AND app_id = ? AND ' + CURRENT_INQUIRY,
     ).get(threadId, appId);
     return Boolean(row && canReporterAccessRow(row, access));
   }
@@ -352,7 +353,7 @@ export class ThreadRepo {
     const viewScope = opts?.viewScope ?? 'self';
     const isScopedGroup = viewScope === 'group' || viewScope === 'shop';
     const wantTeam = opts?.scope === 'team' && (viewScope === 'all' || (isScopedGroup && Boolean(opts?.allowedShops?.length)));
-    const visible = 'AND NOT ' + OBSERVATION_SQL + (opts?.kind ? ' AND kind = ?' : '');
+    const visible = 'AND ' + CURRENT_INQUIRY + ' AND NOT ' + OBSERVATION_SQL + (opts?.kind ? ' AND kind = ?' : '');
     const kindParams: string[] = opts?.kind ? [opts.kind] : [];
     const orderSql = `ORDER BY
          CASE
@@ -364,13 +365,13 @@ export class ThreadRepo {
     let rows: FeedbackRow[];
     if (wantTeam && viewScope === 'all') {
       rows = this.db.query<FeedbackRow, (string | number)[]>(
-        `SELECT * FROM feedback WHERE app_id = ? ${visible} ${orderSql} LIMIT ?`,
-      ).all(appId, ...kindParams, clamped);
+        `SELECT * FROM feedback WHERE app_id = ? AND (inquiry_key IS NULL OR reporter_key = ?) ${visible} ${orderSql} LIMIT ?`,
+      ).all(appId, reporterKey, ...kindParams, clamped);
     } else if (wantTeam && isScopedGroup) {
       const access: ReporterAccessScope = { reporterKey, viewScope, allowedShops: opts?.allowedShops };
       // Stream permission columns first so activity in other shops cannot push readable rows past a pre-filter SQL LIMIT.
       using candidates = this.db.prepare<ReporterAccessRow & { id: string }, string[]>(
-        `SELECT id, reporter_key, audience_groups_json,
+        `SELECT id, reporter_key, inquiry_key, audience_groups_json,
           CASE WHEN audience_groups_json IS NULL THEN context_json END AS context_json
          FROM feedback WHERE app_id = ? ${visible} ${orderSql}`,
       );
@@ -388,7 +389,7 @@ export class ThreadRepo {
       ).all(appId, reporterKey, ...kindParams, clamped);
     }
     const unreadRow = this.db.query<{ cnt: number }, [string, string]>(
-      `SELECT COUNT(*) AS cnt FROM feedback WHERE app_id = ? AND reporter_key = ? AND unread_by_reporter = 1 AND NOT ${OBSERVATION_SQL}`,
+      `SELECT COUNT(*) AS cnt FROM feedback WHERE app_id = ? AND reporter_key = ? AND unread_by_reporter = 1 AND ${CURRENT_INQUIRY} AND NOT ${OBSERVATION_SQL}`,
     ).get(appId, reporterKey);
     return {
       items: rows.map(r => mapRowToReporterSummary(this.db, r, reporterKey)),
@@ -405,7 +406,7 @@ export class ThreadRepo {
   ): ReporterThreadDetail | null {
     if (!SAFE_ID_RE.test(id)) return null;
     const row = this.db.query<FeedbackRow, [string, string]>(
-      'SELECT * FROM feedback WHERE id = ? AND app_id = ?',
+      'SELECT * FROM feedback WHERE id = ? AND app_id = ? AND ' + CURRENT_INQUIRY,
     ).get(id, appId);
     if (!row || !canReporterAccessRow(row, { reporterKey, ...access })) return null;
     if (!access?.peek && row.reporter_key === reporterKey && row.unread_by_reporter === 1) {
@@ -445,7 +446,7 @@ export class ThreadRepo {
     if (!SAFE_ID_RE.test(input.threadId)) return null;
     return this.events.runInTransaction((recordEvent): ReporterThreadDetail | null => {
       const existing = this.db.query<FeedbackRow, [string, string]>(
-        'SELECT * FROM feedback WHERE id = ? AND app_id = ? AND NOT ' + OBSERVATION_SQL,
+        'SELECT * FROM feedback WHERE id = ? AND app_id = ? AND ' + CURRENT_INQUIRY + ' AND NOT ' + OBSERVATION_SQL,
       ).get(input.threadId, input.appId);
       if (!existing || !canReporterAccessRow(existing, input)) return null;
       const isOwner = existing.reporter_key === input.reporterKey;
@@ -454,6 +455,9 @@ export class ThreadRepo {
         return mapRowToReporterDetail(this.db, this.assets, existing, input.reporterKey);
       }
 
+      if (existing.inquiry_key && (existing.status !== 'needs_info' || !input.reply.body.trim())) {
+        throw new BoundaryValidationError('inquiry_unavailable', 'A pending question requires one text answer', 409);
+      }
       const expectedMessageId = input.reply.actionFor;
       const offer = this.checkLatestMessage(existing, { expectedMessageId });
       if (expectedMessageId) {
@@ -479,6 +483,10 @@ export class ThreadRepo {
 
       this.insertEvidences(existing.id, msgId, input.reply.items, existing.route, existing.page_title, now);
 
+      if (existing.inquiry_key) {
+        this.db.run("UPDATE feedback SET status='resolved', unread_by_reporter=0, updated_at=? WHERE id=?", [now, existing.id]);
+        return this.getReporterThread(input.appId, input.reporterKey, existing.id, { peek: true });
+      }
       if (offer?.reply_action === 'confirm_resolution') {
         // A confirmation updates the thread without sending another message through triage.
         this.updateFeedback(existing.id, { status: 'resolved', resolutionNote: offer.body });
@@ -531,7 +539,7 @@ export class ThreadRepo {
     if (!SAFE_ID_RE.test(threadId)) return null;
     return this.events.runInTransaction((recordEvent): AdminReplyResult | null => {
       const existing = this.db.query<FeedbackRow, [string]>('SELECT * FROM feedback WHERE id = ?').get(threadId);
-      if (!existing) return null;
+      if (!existing || existing.inquiry_key) return null;
       // Reporter IDs cannot contain a colon.
       const clientMessageId = reply.idempotencyKey ? `admin:${reply.idempotencyKey}` : undefined;
       const prior = this.messageIdForKey(threadId, clientMessageId);
@@ -602,7 +610,7 @@ export class ThreadRepo {
     if (!SAFE_ID_RE.test(id)) return null;
     return this.events.runInTransaction((recordEvent): FeedbackDetailRecord | null => {
       const existing = this.db.query<FeedbackRow, [string]>('SELECT * FROM feedback WHERE id = ?').get(id);
-      if (!existing) return null;
+      if (!existing || existing.inquiry_key) return null;
 
       this.checkLatestMessage(existing, patch);
       const currentStatus = parseFeedbackStatus(existing.status);

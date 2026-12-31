@@ -24,6 +24,7 @@ const PRIORITY_LABEL = { high: '高(high)', medium: '中(medium)', low: '低(low
 export type RequirementDigestOutput = ReturnType<typeof parseDigest>;
 
 export interface RunRequirementDigestOptions {
+  readonly homeDir?: string;
   readonly hooksModule?: string | null;
   readonly workOrder: WorkOrderRecord;
   readonly threadId: string;
@@ -126,7 +127,7 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
     const media = opts.includeScreenshot !== false && inbox && feedback
       ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger) : null;
     const rows = related(contextDigest, threadId);
-    const research = { stage: 'digest' as const, order: workOrder, feedback, hooksModule: opts.hooksModule, logger };
+    const research = { stage: 'digest' as const, homeDir: opts.homeDir, order: workOrder, feedback, hooksModule: opts.hooksModule, logger };
     const evidence = await projectResearch(research);
     const text = [
       `[Target Requirement] ${threadId} | ${workOrder.appId} | ${cleanOneLine(feedback?.title || workOrder.title, 160)}`,

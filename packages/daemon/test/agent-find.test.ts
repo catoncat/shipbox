@@ -28,7 +28,7 @@ test('a worker queries its own checkout and only the workspace bound to the app,
     const tenant = args.includes('--workspace') ? path.basename(args[args.indexOf('--workspace')+1]) : null;
     console.log(JSON.stringify({
       action: { id: 'sales', label: 'Sales', files: [{ path:'src/sales.ts', line:7 }], checks:[{ path:'tests/sales.ts', line:5 }] },
-      customer: tenant && { title: tenant + ' store', cases: [{ title: tenant + ' policy', line:3, evidence:[{ path: 'cases/rules.md', snapshot:'private value' }] }] }
+      customer: tenant && { title: tenant + ' store', cases: [{ title: tenant + ' policy', path:'cases/billing/findings.md', line:3, evidence:[{ path: 'cases/rules.md', snapshot:'private value' }] }] }
     }));
   `);
   async function worker(appId: string, hasFeedback = true) {
@@ -51,7 +51,7 @@ test('a worker queries its own checkout and only the workspace bound to the app,
   expect(north.feedbackRoute).toBe('/sales?tab=orders');
   expect(north.promptText).toContain('north store');
   expect(north.promptText).toContain('north policy');
-  expect(north.promptText).toContain('README.md:3');
+  expect(north.promptText).toContain('cases/billing/findings.md:3');
   expect(north.promptText).toContain('cases/rules.md');
   expect(north.promptText).not.toContain('private value');
   expect(north.promptText).toContain('src/sales.ts:7');

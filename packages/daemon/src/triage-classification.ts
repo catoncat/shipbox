@@ -85,7 +85,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     const diagnostics = formatFeedbackDiagnosticsLines(feedback);
     const query = [feedback?.title ?? fallbackTitle, feedback?.route ?? event.payload.route, diagnostics.join(' '),
       feedback?.message ?? event.payload.bodyPreview].map(value => cleanOneLine(value, 900)).join(' ');
-    const source = { hooks, feedback, logger, preview: ctx.dryRun, stage: 'triage' as const,
+    const source = { homeDir, hooks, feedback, logger, preview: ctx.dryRun, stage: 'triage' as const,
       order: { appId, id: existing?.id ?? ctx.id, title: fallbackTitle } };
     const evidence = await projectResearch(source);
     const text = buildTriageUserPrompt({
@@ -144,7 +144,8 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
   const mergeId = !existing && verdict.route === 'merge' && verdict.mergeIntoWorkOrderId;
   const target = mergeId ? store.getWorkOrder(mergeId) : null;
   const duplicate = target?.appId === appId && isMergeableWorkOrder(target) ? target : null;
-  const rex = verdict.route === 'append_rex' ? (await liveTargets()).find(t => t.blockId === verdict.targetRexBlockId) : undefined;
+  const rex = verdict.route === 'append_rex' && typeof ctx.daemonConfig.agentFind?.[appId] !== 'object'
+    ? (await liveTargets()).find(t => t.blockId === verdict.targetRexBlockId) : undefined;
   let { route, track } = verdict;
   if (route === 'merge' && !duplicate) { route = 'needs_human'; track = 'B'; }
   if (route === 'append_rex' && !rex) { route = 'auto_acp'; if (track === 'C') track = 'A'; }

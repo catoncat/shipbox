@@ -310,14 +310,18 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
   profiles[runner] = activeProfile;
   const selfHealModel = activeProfile.selfHealModel || normalizeRunnerModel(runner, legacySelfHeal.model);
   return {
-    appId: id, mode: app.mode ?? 'notify', autoWakeRex: app.autoWakeRex ?? false,
+    appId: id, mode: app.mode ?? 'notify', autoWakeRex: !customer && (app.autoWakeRex ?? false),
     httpPort: integer(cfg.httpPort, 1024, 65535) ?? DEFAULT_DAEMON_HTTP_PORT,
-    hooksModule: app.hooksModule || null,
-    triage: { ...triage, model: activeProfile.triageModel },
+    // A shared working directory alone can never identify the right customer or Rex conversation.
+    hooksModule: customer ? null : app.hooksModule || null,
+    triage: { ...triage, model: activeProfile.triageModel, autoAppendRex: !customer && triage.autoAppendRex },
     dispatch: {
       ...DEFAULT_DISPATCH_POLICY, ...dispatch, runner,
       ...(customer ? {
         allowAutoShip: false, afterMergeCommand: null,
+        bootstrapCommand: cfg.perApp?.[id]?.dispatch?.bootstrapCommand ?? null,
+        generateCommand: cfg.perApp?.[id]?.dispatch?.generateCommand ?? null,
+        verifyCommand: cfg.perApp?.[id]?.dispatch?.verifyCommand ?? null,
         shipCommand: adoption?.shipCommand ?? null,
         deploymentCheckCommand: adoption?.deploymentCheckCommand ?? null,
       } : {}),

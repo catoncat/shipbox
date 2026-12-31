@@ -9,11 +9,13 @@ import { createDefaultGlobalConfig } from '../packages/core/src/config';
 import { defaultExecCmd } from '../packages/daemon/src/exec';
 import { projectScripts } from '../packages/daemon/src/package-manager';
 import { resolveDaemonConfigPath, sanitizeDaemonConfigPatch, resolvePolicyForApp, saveDaemonLocalConfig } from '../packages/daemon/src/policy';
+import { runSingleFeedbackTriage } from '../packages/daemon/src/plugin-acp-triage';
+import { projectResearch } from '../packages/daemon/src/project-research';
 import { resolveRepoRootForApp } from '../packages/daemon/src/repo';
 import { shipWorkOrder } from '../packages/daemon/src/ship';
 import { prepareWorkerPromptContext } from '../packages/daemon/src/worker-prompt';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../packages/daemon/src/worktree';
-import { git, inbox, makeFeedback, report, TestStore } from '../packages/daemon/test/worker-fixture';
+import { git, inbox, makeEvent, makeFeedback, report, silentLogger, TestStore, triagePool } from '../packages/daemon/test/worker-fixture';
 
 const { values, positionals } = parseArgs({
   options: { query: { type: 'string' }, route: { type: 'string' } }, allowPositionals: true,
@@ -42,6 +44,8 @@ async function verify() {
   mkdirSync(homeDir);
   Object.assign(process.env, { HOME: homeDir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' });
   disposableClone(productDir, repoRoot);
+  // Publish checks expect the primary branch. Only the throwaway clone gets a new ref.
+  if (!['main', 'master'].includes(git(repoRoot, 'branch', '--show-current'))) git(repoRoot, 'switch', '-c', 'main');
   const { id: product, shipbox } = read(join(repoRoot, 'product.json'));
   assert.equal(shipbox?.requireCustomer, true);
   // A checkout under test can use installed modules, never a developer's .env or local config.
@@ -71,7 +75,10 @@ async function verify() {
     const next = apps[(i + 1) % apps.length];
     const id = 'wo_' + appId, thread = 'fb_' + appId;
     saveDaemonLocalConfig(cfg, config);
-    assert.equal(resolvePolicyForApp(cfg, appId).dispatch.allowAutoShip, false);
+    const policy = resolvePolicyForApp({ ...cfg, autoWakeRex: true, hooksModule: 'old-hook', triage: { autoAppendRex: true } }, appId);
+    assert.equal(policy.dispatch.allowAutoShip, false);
+    assert.equal(policy.hooksModule, null);
+    assert.ok(!policy.autoWakeRex && !policy.triage.autoAppendRex);
     const root = resolveRepoRootForApp(appId, { daemonConfig: cfg, globalConfig: createDefaultGlobalConfig(), homeDir });
     assert.equal(root, repoRoot);
     const worktreePath = resolveWorktreePath(homeDir, appId, id), branchName = sanitizeWorktreeBranch(id);
@@ -99,6 +106,41 @@ async function verify() {
       const [file, line] = loc.split(':');
       assert.ok(+line > 0 && +line <= readFileSync(join(worktreePath, file), 'utf8').split('\n').length);
     }
+    const reads = hint.cases.map(({ read }: { read: string }) => read);
+    for (const loc of reads) {
+      const [file, line] = loc.split(':');
+      assert.ok(realpathSync(join(workspace, file)).startsWith(workspace + '/'));
+      assert.ok(+line > 0 && +line <= readFileSync(join(workspace, file), 'utf8').split('\n').length);
+    }
+    let triageInput = '';
+    let rexCalls = 0;
+    const dryTriage = (reportedApp = appId) => runSingleFeedbackTriage({
+      event: makeEvent(i + 1, { appId, threadId: thread, payload: { title: query, route } }),
+      homeDir, store, logger: silentLogger, dryRun: true, skillsCatalog: [],
+      loadGlobalConfig: createDefaultGlobalConfig,
+      loadDaemonConfig: () => ({ ...cfg, mode: 'acp-triage', autoWakeRex: true, hooksModule: 'old-hook',
+        triage: { enabled: true, engine: 'agy-acp', autoAppendRex: true } }),
+      discoverLiveTargets: async () => { rexCalls++; return []; },
+      feedback: makeFeedback(thread, { appId: reportedApp, title: query, message: query, route }),
+      triagePool: triagePool(input => {
+        triageInput = JSON.stringify(input.blocks);
+        return { text: JSON.stringify({ route: 'needs_human', track: 'B', title: query, reason: 'isolated preview' }) };
+      }),
+    });
+    await dryTriage();
+    assert.ok(triageInput.includes(workspace) && triageInput.includes(reads[0]) && !triageInput.includes(next.workspace));
+    assert.equal(rexCalls, 0);
+    await assert.rejects(dryTriage(next.appId), /反馈/);
+    const stages = ['triage', 'digest', 'research', 'check', 'discussion'] as const;
+    for (const stage of stages) {
+      const block = await projectResearch({ stage, homeDir, order: wo });
+      const facts = JSON.parse(block.split('\n')[1]);
+      assert.deepEqual(facts.cases, hint.cases);
+      assert.equal(facts.appId, appId);
+      assert.equal(facts.customerId, customer);
+      assert.equal(facts.workspace, workspace);
+      assert.ok(!facts.code && !facts.operation);
+    }
     const sources: string[] = hint.cases.flatMap((c: { sources: string[] }) => c.sources);
     assert.ok(sources.length && sources.every(source => realpathSync(join(workspace, source)).startsWith(workspace + '/')));
     git(worktreePath, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'isolated candidate', '--allow-empty');
@@ -107,12 +149,13 @@ async function verify() {
     await assert.rejects(prompt(next.appId), /反馈/);
     saveDaemonLocalConfig({ repoPaths, agentFind: { ...agentFind, [appId]: { ...current, workspace: next.workspace } } }, config);
     await assert.rejects(prompt(), /客户仓/);
+    await assert.rejects(projectResearch({ stage: 'triage', homeDir, order: wo }), /客户仓/);
     const denied = await preview();
     assert.ok(!denied.ok && !denied.deployed && !denied.deployCommand && denied.message.includes('客户仓'));
     orders.push({
       appId, customer, name, product, branchName, feedbackRoute, operation: hint.operation[0], code: hint.code,
-      tests: hint.tests, sources, customerRevision: git(workspace, 'rev-parse', 'HEAD'),
-      rejected: ['shared sync', 'foreign feedback', 'foreign workspace', 'switched target'],
+      tests: hint.tests, reads, sources, stages, customerRevision: git(workspace, 'rev-parse', 'HEAD'),
+      rejected: ['shared sync', 'foreign feedback', 'foreign workspace', 'switched target', 'foreign triage workspace', 'foreign triage feedback'],
     });
   }
   const revision = git(repoRoot, 'rev-parse', 'HEAD');

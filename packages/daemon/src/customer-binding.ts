@@ -34,6 +34,15 @@ export function localBinding(homeDir: string, appId: string, repoRoot: string) {
   return { bound, setting, dispatch: config.perApp?.[appId]?.dispatch };
 }
 
+export function customerResearchTarget(home: string, appId: string) {
+  const config = loadDaemonLocalConfig(resolveDaemonConfigPath(home));
+  if (typeof config.agentFind?.[appId] !== 'object') return null;
+  const root = existingDirectory(config.repoPaths?.[appId], home);
+  if (!root) throw new Error('本应用的产品仓不可用。');
+  const bound = bindCustomer(config, home, appId, root);
+  return bound && { root, bound };
+}
+
 /** A path alone is an optional lookup. A shared product requires an independently pinned customer identity. */
 function bindCustomer(config: DaemonLocalConfig, home: string, appId: string, root: string): CustomerBinding | null {
   const setting = config.agentFind?.[appId];

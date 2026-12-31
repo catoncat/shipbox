@@ -6,6 +6,7 @@ import { observeDeployment } from '../src/deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { assertRemotePolicyPatch } from '../src/http-helpers';
 import { resolveDaemonConfigPath, loadDaemonLocalConfig, resolvePolicyForApp, saveDaemonLocalConfig } from '../src/policy';
+import { projectResearch, suggestResearch } from '../src/project-research';
 import { resolveRepoRootForApp } from '../src/repo';
 import { shipWorkOrder } from '../src/ship';
 import { undoWorkOrder } from '../src/undo';
@@ -34,6 +35,15 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   expect(resolvePolicyForApp(loadDaemonLocalConfig(config), appId).dispatch).toMatchObject({
     shipCommand: null, allowAutoShip: false, deploymentCheckCommand: null,
   });
+  const inherited = { ...cfg, hooksModule: 'legacy.ts', autoWakeRex: true, triage: { autoAppendRex: true },
+    dispatch: { ...cfg.dispatch, bootstrapCommand: 'old-bootstrap', generateCommand: 'old-generate', verifyCommand: 'old-verify' } };
+  expect(resolvePolicyForApp(inherited, appId)).toMatchObject({
+    hooksModule: null, autoWakeRex: false, triage: { autoAppendRex: false },
+    dispatch: { allowAutoShip: false, bootstrapCommand: null, generateCommand: null, verifyCommand: null },
+  });
+  expect(resolvePolicyForApp(inherited, 'unrelated')).toMatchObject({
+    hooksModule: 'legacy.ts', autoWakeRex: true, triage: { autoAppendRex: true }, dispatch: inherited.dispatch,
+  });
   const stale = { ...cfg, perApp: { [appId]: { dispatch: { deploymentCheckCommand: probe, afterMergeCommand: 'old-hook' } } } };
   expect(resolvePolicyForApp(stale, appId).dispatch).toMatchObject({
     shipCommand: null, allowAutoShip: false, deploymentCheckCommand: null, afterMergeCommand: null,
@@ -55,7 +65,10 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
     const workspace = args[args.indexOf('--workspace')+1];
     const identity = await Bun.file(workspace + '/customer.json').json();
     console.log(JSON.stringify({metadata: {root:process.cwd()}, customer:{
-      ...identity, appId: args[args.indexOf('--app')+1], title: identity.name, workspace, cases:[]
+      ...identity, appId: args[args.indexOf('--app')+1], title: identity.name, workspace,
+      cases:[{title:'Order source', path:'cases/check/source.md', line:7, source:[{text:'raw note'}],
+        evidence:[{path:'cases/check/source.sql',fields:['private field']},{path:'missing.tsv',missing:true}]}],
+      ...(args.includes('--customer-only') ? {} : {raw:'worker only'})
     }}));
   `);
   writeFileSync(join(repoRoot, 'adopt.ts'), `
@@ -72,6 +85,16 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   await ensureWorktree(repoRoot, worktreePath, branchName, defaultExecCmd);
   expect(existsSync(join(worktreePath, '.env'))).toBe(false);
   const wo = store.seed(woId, 'ready_review', { appId, worktreePath, primaryThreadId: 'fb1', threadIds: ['fb1', 'fb2'] });
+  let legacyCalls = 0;
+  const hooks = { projectResearch: () => { legacyCalls++; return 'legacy data'; }, suggestResearch: () => { legacyCalls++; } };
+  const source = { homeDir, order: wo, hooks, stage: 'triage' as const, feedback: makeFeedback('fb1', { appId }) };
+  const pointers = await projectResearch(source);
+  expect(pointers).toContain('cases/check/source.md:7');
+  expect(pointers).toContain('cases/check/source.sql');
+  expect(pointers).not.toMatch(/raw note|private field|missing.tsv|legacy data/);
+  await suggestResearch(source, 'More evidence?');
+  expect(legacyCalls).toBe(0);
+  await expect(projectResearch({ ...source, feedback: makeFeedback('fb1', { appId: 'south-shop' }) })).rejects.toThrow('所属应用');
   let notices = 0;
   const prompt = (linkedAppId = appId, tree = worktreePath) => prepareWorkerPromptContext({
     wo, homeDir, store, repoRoot, worktreePath: tree, branchName, allowAutoShip: true, catalog: [],

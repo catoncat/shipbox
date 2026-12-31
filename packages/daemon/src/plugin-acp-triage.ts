@@ -93,6 +93,7 @@ function intake(opts: RunSingleFeedbackTriageOptions) {
   const daemonConfig = opts.loadDaemonConfig();
   const policy = resolvePolicyForApp(daemonConfig, appId);
   const existing = (forceWorkOrderId ? store.getWorkOrder(forceWorkOrderId) : null) ?? store.findWorkOrderForThread(appId, threadId);
+  if (typeof daemonConfig.agentFind?.[appId] === 'object' && existing && existing.appId !== appId) throw new Error('反馈与工单所属应用不一致。');
   const id = existing?.id ?? forceWorkOrderId ?? 'wo_' + threadId;
   return { ...opts, existing, appId, threadId, id, daemonConfig, policy, homeDir: opts.homeDir ?? resolveHomeDir() };
 }
@@ -149,7 +150,7 @@ async function collect(ctx: Intake, title: string, repoRoot: string | null, requ
   });
   if (mode !== 'triage' || ctx.dryRun || !triagePool || engine === 'heuristic') return result(order, verdict, repoRoot, null);
   const digest = await runRequirementDigest({
-    hooksModule: policy.hooksModule,
+    homeDir, hooksModule: policy.hooksModule,
     workOrder: order, threadId, feedback, store, inbox, triagePool, model, cwd: repoRoot ?? homeDir, language: policy.dispatch.language,
     maxSessionTurns, includeScreenshot, logger,
   });
@@ -174,6 +175,9 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     }
   }
   const { feedback } = ctx;
+  if (typeof daemonConfig.agentFind?.[appId] === 'object' && feedback && (feedback.appId !== appId || feedback.id !== threadId)) {
+    throw new Error('反馈与应用或会话不一致，已停止分诊。');
+  }
   if (event.eventType === 'feedback.replied' && existing && isSplitParent(store, existing)) {
     const body = feedback?.messages?.findLast(m => m.role !== 'system')?.body
       ?? (typeof event.payload.bodyPreview === 'string' ? event.payload.bodyPreview : '')

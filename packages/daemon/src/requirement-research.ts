@@ -135,7 +135,7 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
     ? opts.feedback
     : (inbox ? await inbox.getFeedback(threadId).catch(() => null) : null);
   const notes = store.operatorNotes.list(wo.id);
-  const source = { stage: 'research' as const, order: wo, feedback, focus: opts.focusPrompt,
+  const source = { stage: 'research' as const, homeDir, order: wo, feedback, focus: opts.focusPrompt,
     hooksModule: opts.hooksModule, logger };
   const evidence = await projectResearch(source);
   const promptText = [buildRequirementResearchPrompt(wo, feedback, notes, opts.focusPrompt, opts.language), evidence]

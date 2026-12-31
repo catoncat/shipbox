@@ -313,7 +313,7 @@ export class IntakeCheck {
   private async ask({ order, ...rest }: CheckSubject, cwd: string) {
     const { homeDir, inbox, logger, executionResolver } = this.opts;
     const { dispatch, triage, hooksModule } = this.opts.resolvePolicy(order.appId);
-    const evidence = await projectResearch({ stage: 'check', order, feedback: rest.feedback, hooksModule, logger });
+    const evidence = await projectResearch({ stage: 'check', homeDir, order, feedback: rest.feedback, hooksModule, logger });
     const media = triage.includeScreenshot && rest.feedback
       ? await fetchThreadImageBlocks(inbox, rest.feedback.id, rest.feedback, logger, { maxImages: 4 }).catch(() => null) : null;
     return runReadOnlyAgent({

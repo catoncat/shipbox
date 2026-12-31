@@ -1,3 +1,5 @@
+import { findCustomerEvidence } from './agent-find';
+import { customerResearchTarget } from './customer-binding';
 import { loadDaemonLocalConfig, resolveDaemonConfigPath, resolvePolicyForApp } from './policy';
 import { loadDaemonHooks, type ShipboxDaemonHooks } from './hooks';
 import type { FeedbackDetail } from './triage-prompt';
@@ -54,6 +56,12 @@ async function provider(s: Source) {
 }
 
 export async function projectResearch(s: Source): Promise<string> {
+  // Workers already query their exact branch. Other stages need only the bound customer's index.
+  const target = s.homeDir && customerResearchTarget(s.homeDir, s.order.appId);
+  if (target) {
+    if (s.feedback && s.feedback.appId !== s.order.appId) throw new Error('工单与反馈所属应用不一致。');
+    return s.stage === 'worker' ? '' : findCustomerEvidence(target.root, target.bound, query(s).subject);
+  }
   return optional(s, async () => {
     const hooks = await provider(s);
     const context = await hooks?.projectResearch?.(query(s));
@@ -74,6 +82,7 @@ export async function projectResearch(s: Source): Promise<string> {
 
 export async function suggestResearch(s: Source, question?: string): Promise<void> {
   if (s.preview || typeof question !== 'string' || !question.trim()) return;
+  if (s.homeDir && customerResearchTarget(s.homeDir, s.order.appId)) return;
   await optional(s, async () => {
     const hooks = await provider(s);
     await hooks?.suggestResearch?.({ ...query(s), question: question.trim().slice(0, 180) });

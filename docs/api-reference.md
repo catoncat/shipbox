@@ -162,7 +162,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/api/faults?app=<id>` | Stopped work orders by cause, those that need a person first |
 | `POST` | `/api/faults/:id/resume` | Continue every order with that cause. One goes first. Returns `404` when none is left, `409` when each needs its own decision |
 | `GET` | `/api/work-orders?app=<id>&status=<status>&bucket=<bucket>` | List local work orders. An unknown status or bucket returns `400` |
-| `GET` | `/api/work-orders/:id` | Optional `appId` filter. Detailed work order, its `deliveries` (as in `shipbox daemon work-orders --id ID --json`, historical candidate, target head and observed SHA, null when unavailable), `actions`, `questions` that the agent stopped to ask you, `discussions`, screenshot URLs, rounds ledger, live progress, and cloud thread |
+| `GET` | `/api/work-orders/:id` | Optional `appId` filter. Detailed work order, its `deliveries` (as in `shipbox daemon work-orders --id ID --json`, historical candidate, merge target and observed SHA. Plain receipts only record the target. Missing values are null), `actions`, `questions` that the agent stopped to ask you, `discussions`, screenshot URLs, rounds ledger, live progress, and cloud thread |
 | `GET` | `/api/work-orders/:id/activity` | Structured worker timeline (steps, milestones, subagents, changed files) |
 | `POST` | `/api/assets` | Upload an attachment with `{ appId, name, data }`, where `data` is base64 of up to 5 MiB. Pass the returned `assetId` to `POST /api/feedback` or to a reply |
 | `GET` | `/api/assets/:assetId` | Proxy/cache asset image for local UI clients |

@@ -3,7 +3,7 @@ import { localBinding } from './customer-binding';
 import { shipCustomerOrder } from './ship-customer';
 import { verifyCandidate } from './delivery-checks';
 import { DeliveryAttempt, startDelivery } from './delivery-attempt';
-import { deploymentToReconcile, observeDeployment, readDeploymentReceipt } from './deployment-receipt';
+import { deliveryRevisions, deploymentToReconcile, observeDeployment } from './deployment-receipt';
 import { resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import type { InboxAdminClient } from './inbox-client';
@@ -185,10 +185,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     const priorMerged = !changes && !opts.delivery && !reconcile
       ? cycle.currentCycleDeliveries.findLast(d => d.candidateSha === plan.sha && d.merged)
       : undefined;
-    const mergedHead = priorMerged
-      ? readDeploymentReceipt(priorMerged.receipt)?.head
-        ?? /^head=([0-9a-f]{40,64})(?:\s|$)/.exec(priorMerged.receipt ?? '')?.[1]
-      : undefined;
+    const { head: mergedHead } = deliveryRevisions(priorMerged?.receipt ?? null);
     const mergedMatch = mergedHead ? await mergedCommitMatch(repo, mainBranch, plan.origin, mergedHead) : false;
     if (priorMerged && mergedHead && (mergedMatch === 'reverted' || mergedMatch === 'overwritten')) {
       const detail = mergedMatch === 'reverted'

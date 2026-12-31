@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import type { PipelineFault, PipelineFaultResumed, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
 import { failedOutputSince } from './delivery-checks';
-import { readDeploymentReceipt } from './deployment-receipt';
+import { deliveryRevisions } from './deployment-receipt';
 import { errMsg } from './env';
 import { defaultExecCmd } from './exec';
 import type { AcpWorkerManager } from './plugin-acp-worker';
@@ -297,7 +297,7 @@ export class WorkRecovery {
   /** Someone reverted what this order already merged. Publishing or writing it again would overrule them. */
   private async takenBack({ wo }: Due, repo: Git): Promise<'reverted' | null> {
     const merged = readWorkOrderCycleHistory(this.opts.store, wo.id).currentCycleDeliveries.findLast(d => d.merged);
-    const head = readDeploymentReceipt(merged?.receipt ?? null)?.head ?? /^head=([0-9a-f]{40,64})/.exec(merged?.receipt ?? '')?.[1];
+    const { head } = deliveryRevisions(merged?.receipt ?? null);
     if (!head) return null;
     const target = await resolveLatestMainTarget(repo, await repo.main(await repo.branch() ?? ''));
     return target && await liveRevisionMatch(repo, head, target.sha) === 'reverted' ? 'reverted' : null;

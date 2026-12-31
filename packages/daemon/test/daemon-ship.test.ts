@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startDelivery } from '../src/delivery-attempt';
 import { readDeliveryGit } from '../src/delivery-git';
-import { deploymentToReconcile, newDeploymentReceipt } from '../src/deployment-receipt';
+import { deliveryEvidence, deliveryRevisions, deploymentToReconcile, newDeploymentReceipt } from '../src/deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { shipWorkOrder } from '../src/ship';
 import { DaemonStore } from '../src/store';
@@ -356,6 +356,13 @@ test('a concurrent edit survives deploy failure with or without an isolated fall
         test -z "$(git status --porcelain)"`,
     });
     expect(result.deployed).toBe(mode === 'origin');
+    if (result.deployed) {
+      const last = f.store.deliveries.list(result.workOrder.id).at(-1)!;
+      const head = f.git(f.origin, 'rev-parse', 'main');
+      expect(deliveryEvidence(last)).toMatchObject({ head, observedSha: null });
+      expect(deliveryRevisions('output\nhead=' + head)).toEqual({ head: null, observedSha: null });
+      expect(deliveryRevisions('head=' + head + 'a').head).toBeNull();
+    }
     expect(result.rolledBack).not.toBe(true);
     expect(await Bun.file(path.join(f.repoRoot, 'base')).text()).toBe('wip\n');
     expect(await Bun.file(path.join(f.repoRoot, 'draft')).text()).toBe('mine\n');

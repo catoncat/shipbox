@@ -24,13 +24,20 @@ export interface DeploymentReceipt {
   readonly previousReleaseId?: string | null;
 }
 
+// A plain receipt records the merge target only. Never infer an observation from command output.
+export function deliveryRevisions(raw: string | null) {
+  const receipt = readDeploymentReceipt(raw);
+  if (receipt) return { head: receipt.head, observedSha: receipt.observedSha };
+  const header = /^head=([0-9a-f]+)(?:\s|$)/.exec(raw ?? '')?.[1];
+  return { head: header && GIT_SHA.test(header) ? header : null, observedSha: null };
+}
+
 // Caller-visible evidence never includes shell commands, output or raw receipts.
 export function deliveryEvidence(d: WorkOrderDelivery) {
-  const receipt = readDeploymentReceipt(d.receipt);
   const { deliveryId, runId, candidateSha, proofCommitSha, proofOutcome, status, merged, pushed, deployed, endedAt } = d;
   return {
     deliveryId, runId, candidateSha, proofCommitSha, proofOutcome, status, merged, pushed, deployed, endedAt,
-    head: receipt?.head ?? null, observedSha: receipt?.observedSha ?? null,
+    ...deliveryRevisions(d.receipt),
   };
 }
 

@@ -3,16 +3,19 @@
  * runs Shipbox to that revision: the inbox server with its widget, and the checkout that runs shipboxd.
  * Each place is compared with what it runs now, so this also catches up on a release that was missed.
  *
- *   bun scripts/ship.ts [checkout that runs shipboxd, by default the main worktree]
+ *   bun scripts/ship.ts [--daemon-only] [checkout that runs shipboxd, by default the main worktree]
  *
  * `git config shipbox.inboxHost <ssh host>` names the inbox server.
  */
 import { $ } from 'bun';
+import { parseArgs } from 'node:util';
 
 const INBOX = ['packages/server/src', 'packages/core/src', 'packages/server/package.json', 'packages/core/package.json', 'bun.lock'];
 const DAEMON = ['packages', 'package.json', 'bun.lock', ':!packages/widget', ':!packages/*/test/*', ':!*.md'];
 
-const checkout = process.argv[2] ?? /^worktree (.+)$/m.exec(await $`git worktree list --porcelain`.text())![1]!;
+const { values, positionals } = parseArgs({ options: { 'daemon-only': { type: 'boolean' } }, allowPositionals: true });
+if (positionals.length > 1) throw new Error('Provide at most one daemon checkout');
+const checkout = positionals[0] ?? /^worktree (.+)$/m.exec(await $`git worktree list --porcelain`.text())![1]!;
 const env = { ...process.env, SHIPBOX_SHIP: '1' };
 /** What differs between a revision that runs somewhere and the one that should. A revision unknown here counts as different. */
 const outdated = (running: string | undefined, paths: string[]) => running
@@ -23,7 +26,9 @@ await $`git push origin HEAD:main`.env(env);
 await $`git pull --ff-only origin main`.cwd(checkout);
 
 const host = (await $`git config shipbox.inboxHost`.cwd(checkout).nothrow().text()).trim();
-if (host) {
+if (values['daemon-only']) {
+  console.log('Daemon only. Leaving the inbox server and hosted widget untouched.');
+} else if (host) {
   const release = (await $`ssh -o BatchMode=yes -o ConnectTimeout=15 ${host} readlink /opt/shipbox-inbox/current`.text()).trim();
   const changed = await outdated(release.split('-').at(-1), INBOX);
   if (changed) {
@@ -43,4 +48,4 @@ if (changed) {
   console.log(`shipboxd is behind:\n${changed}`);
   await $`shipbox daemon restart --drain`;
 } else console.log('shipboxd already runs this code');
-console.log(`Released ${(await $`git log -1 --format=${'%h %s'}`.cwd(checkout).text()).trim()}`);
+console.log(`Released ${values['daemon-only'] ? 'daemon only ' : ''}${(await $`git log -1 --format=${'%h %s'}`.cwd(checkout).text()).trim()}`);

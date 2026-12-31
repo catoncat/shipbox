@@ -12,6 +12,7 @@ import {
 } from '@shipbox/core';
 import { reviewLead } from './daemon-client';
 import { formatFeedbackDetailLines, formatFeedbackListLine } from './feedback-format';
+import { reporterEvidence } from './reporter-evidence';
 import { readReply } from './feedback-input';
 import {
   createInboxClient,
@@ -118,6 +119,7 @@ async function runFeedbackGet(argv: readonly string[]): Promise<number> {
     options: {
       cwd: { type: 'string' },
       'cache-dir': { type: 'string' },
+      'reporter-only': { type: 'boolean' },
       'no-screenshot': { type: 'boolean', default: false },
       'no-evidences': { type: 'boolean', default: false },
       'max-assets': { type: 'string' },
@@ -128,13 +130,17 @@ async function runFeedbackGet(argv: readonly string[]): Promise<number> {
   const id = parsed.positionals[0]?.trim();
   if (!id || parsed.positionals.length > 1) {
     throw new CliUsageError(
-      'Usage: shipbox feedback get <id> [--no-screenshot] [--no-evidences] [--max-assets <0..50>] [--cache-dir <dir>] [--cwd <dir>] [--json]',
+      'Usage: shipbox feedback get <id> [--reporter-only] [--no-screenshot] [--no-evidences] [--max-assets <0..50>] [--cache-dir <dir>] [--cwd <dir>] [--json]',
     );
   }
 
   const maxAssets = parseNonNegativeInt(parsed.values['max-assets'], '--max-assets', MAX_ASSET_DOWNLOADS_LIMIT);
   const { client } = requireClient(parsed.values.cwd);
   const feedback = await client.getFeedback(id);
+  if (parsed.values['reporter-only']) {
+    writeJson(reporterEvidence(feedback));
+    return 0;
+  }
   const media = await downloadFeedbackMedia(client, feedback, {
     includeScreenshot: !parsed.values['no-screenshot'],
     includeEvidences: !parsed.values['no-evidences'],

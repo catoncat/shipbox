@@ -101,7 +101,7 @@ Runs over stdio supporting both newline-delimited JSON-RPC and LSP-style `Conten
 | Tool | Purpose | Key Arguments |
 | :--- | :--- | :--- |
 | `feedback_list` | List feedback/requirement summaries (no raw screenshot payloads) | `cwd?`, `appId?`, `status?`, `kind?`, `source?`, `q?`, `limit?` |
-| `feedback_get` | Fetch full thread detail & download screenshots/assets to local cache (`~/.cache/shipbox/`) | `id`, `cwd?`, `includeScreenshot?`, `includeEvidences?`, `maxAssets?` |
+| `feedback_get` | Fetch a thread and optionally cache assets. Use `reporterOnly` for the reporter’s messages and private page text without agent replies or downloads | `id`, `cwd?`, `reporterOnly?`, `includeScreenshot?`, `includeEvidences?`, `maxAssets?` |
 | `feedback_update` | Update feedback/requirement status, triage metadata, or commit/release links | `id`, `status?`, `kind?`, `topic?`, `priority?`, `aiSummary?`, `relatedIds?`, `resolutionNote?`, `resolvedCommit?`, `releaseNoteId?` |
 | `feedback_reply` | Reply once per key and return the current thread | `id`, `body`, `idempotencyKey?`, `expectedMessageId?`, `role?`, `author?`, `status?`, `progressNote?`, `quickReplies?`, `resolvedCommit?`, `releaseNoteId?`, `cwd?` |
 | `requirements_digest` | Fetch clustered requirements backlog + recent history for planning | `cwd?`, `appId?` |

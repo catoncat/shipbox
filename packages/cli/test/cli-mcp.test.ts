@@ -160,7 +160,10 @@ test('framed MCP and CLI preserve a thread when screenshots expire, with explici
     reporterKey, screenshot,
     submission: {
       appId, viewport, message: '导出卡住了', route: '/export',
-      items: [{ kind: 'frame', assetId: image.id, note: '卡住' }, { kind: 'file', assetId: log.id, note: '日志' }],
+      items: [{
+        kind: 'frame', assetId: image.id, note: '卡住', route: '/export?token=private',
+        anchors: ['第 2 行', '第 2 行', '合计 31'].map(text => ({ text, tag: 'td', selector: '.row' })),
+      }, { kind: 'file', assetId: log.id, note: '日志' }],
     },
   });
   const reply = ['feedback', 'reply', id, '--body', '导出哪种格式？'];
@@ -185,9 +188,16 @@ test('framed MCP and CLI preserve a thread when screenshots expire, with explici
   unlinkSync(path.join(dataDir, 'shots', id + '.png'));
   unlinkSync(path.join(dataDir, 'assets', image.id + '.png'));
   const { ok } = await mcp(ctx, {
+    original: ['feedback_get', { id, reporterOnly: true }],
     text: ['feedback_get', { id, includeScreenshot: false, includeEvidences: false }],
     full: ['feedback_get', { id }],
   }, true);
+  const original = ok('original');
+  expect(original).toEqual(await ctx.json([...get, '--reporter-only']));
+  expect(original.messages).toHaveLength(1);
+  expect(original.messages[0].body).toBe('导出卡住了');
+  expect(original.messages[0].evidence[0]).toMatchObject({ route: '/export', capturedPageText: ['第 2 行', '合计 31'] });
+  expect(JSON.stringify(original)).not.toMatch(/排查中|导出哪种格式|deadbeef|token=private|downloadErrors|assetLocalPaths|selector/);
   expect(ok('text').downloadErrors).toBeUndefined();
   for (const result of [ok('full'), await ctx.json(get)]) {
     expect(result).toMatchObject({ id, message: '导出卡住了', progressNote: '排查中', screenshotLocalPath: null });

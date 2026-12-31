@@ -202,6 +202,8 @@ Optional `customer.modules` entries give an `id`, `title`, descriptor `path` and
 
 Triage, requirement digests, research, checks and discussions run `bun --no-env-file run --silent agent:find --json --customer-only --app <appId> --workspace <directory> -- <search text>` in the bound product. It returns the same `customer` object without a product code scan. Only private references enter the prompt. Work on a code change uses the full index in the order worktree. The shared product binding disables inherited hooks and automatic Rex window routing so an older checkout or a different customer cannot supply evidence. Configure any needed bootstrap, generation and verification commands per app.
 
+For paired lookups, the child process gets `SHIPBOX_APP_ID` and `SHIPBOX_CUSTOMER_WORKSPACE` for the checkout being searched. When a matching feedback record is available, `SHIPBOX_FEEDBACK_ID` holds its original ID. A product can resolve local references to that ID without changing the search text. The ID alone grants no access.
+
 Every local order gets its own product branch and customer branch. Workers and handoffs reuse both checkouts. The worker receives the customer path in `SHIPBOX_CUSTOMER_WORKSPACE` and its application in `SHIPBOX_APP_ID`. Commit each change in its own tree. A runner without those local checkouts cannot take the order. Triage can still read the customer's research independently.
 
 **Manual delivery.** Enable the app's `perApp.<appId>.dispatch.shipCommand` as `bun run customer:adopt` and its `deploymentCheckCommand` as an absolute executable path. Automatic deployment and implicit repository hooks stay off. The product must support these commands.

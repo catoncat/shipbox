@@ -61,7 +61,7 @@ export async function projectResearch(s: Source): Promise<string> {
   const target = s.homeDir && customerResearchTarget(s.homeDir, s.order.appId);
   if (target) {
     if (s.feedback && s.feedback.appId !== s.order.appId) throw new Error('工单与反馈所属应用不一致。');
-    return s.stage === 'worker' ? '' : findCustomerEvidence(target.root, target.bound, query(s).subject);
+    return s.stage === 'worker' ? '' : findCustomerEvidence(target.root, target.bound, query(s).subject, s.feedback);
   }
   return optional(s, async () => {
     const hooks = await provider(s);

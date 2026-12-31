@@ -10,6 +10,9 @@ import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef, takesMessages, t
 import { enqueueCloudSync } from './cloud-outbox';
 import { awaitsRestart, collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 import type { InboxAdminClient } from './inbox-client';
+import { usesCustomer } from './customer-binding';
+import { prepareCustomerHandoff } from './order-handoff';
+import { boundOrderCustomer } from './order-customer';
 import { formatFeedbackDiagnosticsLines } from './triage-prompt';
 import { formatDiscussionContext } from './work-order-discussions';
 import type { AcpWorkerManager, AcpWorkerRunResult } from './plugin-acp-worker';
@@ -201,6 +204,7 @@ export async function startAnsweredOrders(
 }
 
 interface RexTakeoverMeta {
+  readonly worktreePath?: string | null;
   readonly acpSessionId?: string | null;
   readonly workerRunner?: AgentRunnerKind | null;
   readonly workerModel?: string | null;
@@ -216,7 +220,7 @@ function takeRexControl(
       return transitionWorkOrder(store, { id, appId, title, track, status, sessionRef }, { expectedEpoch, eventKind: 'rex_attached' });
     }
     const order = reopen
-      ? transitionWorkOrder(store, { id, appId, title, track, status: 'in_progress' }, { expectedEpoch, reopen })
+      ? transitionWorkOrder(store, { id, appId, title, track, status: 'in_progress', worktreePath: meta?.worktreePath }, { expectedEpoch, reopen })
       : wo;
     if (order.activeRunId && order.manualControl && order.sessionRef === sessionRef) return order;
     return claimWorkOrderExecution(store, id, {
@@ -247,6 +251,8 @@ export async function forwardOperatorNoteToRex(opts: OrderAction & { readonly bo
   assertExecutionEligible(opts.store, wo);
   const { homeDir, repoRoot, policy } = orderContext(opts, wo);
   if (!repoRoot) return { delivered: false };
+  const paired = boundOrderCustomer(homeDir, wo.appId, wo.id, repoRoot);
+  if (!paired && usesCustomer(homeDir, wo.appId, repoRoot)) return { delivered: false };
   const baseLine = buildRexNotesPrompt(wo, [{ body: opts.body }], policy.dispatch.allowAutoShip);
   if (!baseLine) return { delivered: false };
   const liveRex = opts.store.promptLedger.liveRexUsage(wo.id);
@@ -256,7 +262,7 @@ export async function forwardOperatorNoteToRex(opts: OrderAction & { readonly bo
   const line = baseLine + bloatHint;
   if (!await sendToHandoff({ ...opts, homeDir, repoRoot, ref: wo.sessionRef, line })) return { delivered: false };
   const updatedWo = isTerminalWorkOrderStatus(wo.status)
-    ? await reopenInRex(opts, wo, wo.sessionRef)
+    ? await reopenInRex(opts, wo, wo.sessionRef, wo.sessionRef, paired ? { worktreePath: wo.worktreePath } : undefined)
     : opts.store.getWorkOrder(wo.id) ?? wo;
   return { delivered: true, workOrder: updatedWo };
 }
@@ -281,13 +287,15 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
   let handedOffFromWorker = false;
   try {
     handedOffFromWorker = opts.workerManager ? await opts.workerManager.handoffWorkOrderToRex(wo.id) : false;
-    const latestWo = opts.store.getWorkOrder(wo.id) ?? wo;
+    const current = opts.store.getWorkOrder(wo.id) ?? wo;
+    const paired = await prepareCustomerHandoff(opts, current, homeDir, repoRoot, policy.dispatch.bootstrapCommand);
+    const latestWo = paired?.order ?? current;
     const pendingNotes = opts.store.operatorNotes.pending(latestWo.id);
     const notePrompt = buildRexNotesPrompt(latestWo, pendingNotes, policy.dispatch.allowAutoShip);
     const effectivePrompt = [opts.prompt?.trim(), notePrompt].filter(Boolean).join(' ') || undefined;
     const takeControl = async (sessionRef: string | null, ownerRef = sessionRef, meta?: RexTakeoverMeta) => {
       if (isTerminalWorkOrderStatus(latestWo.status) && effectivePrompt) {
-        await reopenInRex(opts, latestWo, sessionRef, ownerRef, meta);
+        await reopenInRex(opts, latestWo, sessionRef, ownerRef, paired ? { ...meta, worktreePath: latestWo.worktreePath } : meta);
       } else {
         takeRexControl(opts.store, latestWo, sessionRef, false, ownerRef, meta);
       }
@@ -308,7 +316,8 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
     const { skills } = resolveOrderSkills(latestWo, policy.dispatch, homeDir, 'escalate_rex');
     const threadId = resolvePrimaryThreadId(latestWo);
     const target = resolveRexTakeoverTarget(latestWo, policy.dispatch, Boolean(opts.forceNew));
-    const diagnosticLines = !target.resumeSessionId && opts.inbox && threadId
+    const diagnosticLines = paired ? formatFeedbackDiagnosticsLines(paired.feedback)
+      : !target.resumeSessionId && opts.inbox && threadId
       ? await opts.inbox.getFeedback(threadId).then(formatFeedbackDiagnosticsLines).catch(err => {
         opts.logger.warn('Failed to fetch feedback diagnostics for the takeover', {
           workOrderId: latestWo.id, threadId, error: errMsg(err),
@@ -316,7 +325,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
         return [];
       }) : undefined;
     const res = await attachWorkOrderInRex({
-      workOrder: latestWo, repoRoot, homeDir, forceNew: opts.forceNew,
+      workOrder: latestWo, repoRoot, homeDir, forceNew: opts.forceNew, customerWorkspace: paired?.customerWorkspace,
       takeoverTarget: target,
       ownerRef: latestWo.manualControl ? latestHandoffOwnerRef(opts.store, latestWo.id) : null,
       resumePrompt: effectivePrompt, autoContinue: opts.autoContinue, handedOffFromWorker,

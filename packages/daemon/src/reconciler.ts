@@ -1,6 +1,7 @@
 import { errMsg } from './env';
 import { isSplitParent } from './work-order-split-schedule';
 import { canUpgradeResolution, ExecutionOwnershipError, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
+import { usesCustomer } from './customer-binding';
 import { verifyExternalCommitResolution } from './external-resolution';
 import { cleanupWorkOrderWorktreeIfSafe, settleInterruptedRun } from './worker-result';
 import { existsSync } from 'node:fs';
@@ -254,7 +255,7 @@ export class DaemonReconciler {
       if (wo.resolutionKind !== 'cloud_resolved' && wo.resolutionKind !== 'manual_closed' && wo.resolutionKind !== 'merged_only') continue;
       if (Math.max(Date.parse(wo.updatedAt) || 0, Date.parse(wo.createdAt) || 0) < cutoffMs) continue;
       const repoRoot = this.opts.resolveRepoRoot(wo.appId);
-      if (!repoRoot) continue;
+      if (!repoRoot || usesCustomer(this.opts.homeDir, wo.appId, repoRoot)) continue;
       const probe = this.opts.resolveDeploymentCheck?.(wo.appId) ?? null;
       const commit = wo.summaryCommitSha?.trim()
         || mergedCommitSha(store, wo)
@@ -372,7 +373,8 @@ export class DaemonReconciler {
       const branchWt = effectiveWt ?? (repo ? await findBranchWorktree(repo, branchName) : null);
       const wtDirty = !!branchWt && await new Git(branchWt, execCmd).status() !== '';
       const branchSha = await repo?.rev(branchName) ?? null;
-      if (wo.status === 'in_progress' && !wtDirty && repoRoot && repo && branchSha && !isRepoShipLockHeld(repoRoot, homeDir)) {
+      if (wo.status === 'in_progress' && !wtDirty && repoRoot && repo && branchSha
+        && !usesCustomer(homeDir, wo.appId, repoRoot) && !isRepoShipLockHeld(repoRoot, homeDir)) {
         const cycle = readWorkOrderCycleHistory(store, wo.id);
         const merge = cycle.priorShippedShas.has(branchSha) ? null : await findWorkOrderMergeCommit(repoRoot, branchSha, execCmd);
         const reopenedMs = cycle.lastReopenedAt ? Date.parse(cycle.lastReopenedAt) : Number.NaN;
@@ -395,9 +397,7 @@ export class DaemonReconciler {
         }
       }
       if (nowMs - Date.parse(wo.updatedAt) < graceMs) continue;
-      const ownerRef = wo.manualControl ? latestHandoffOwnerRef(store, wo.id) : null;
-      if (await probe(wo.sessionRef, ownerRef) !== 'closed') continue;
-
+      if (await probe(wo.sessionRef, wo.manualControl ? latestHandoffOwnerRef(store, wo.id) : null) !== 'closed') continue;
       const ahead = !wo.manualControl && !wtDirty && branchSha && repo
         ? Number(await repo.output('rev-list', '--count', `HEAD..${branchName}`)) : 0;
       const partial = !wo.manualControl && wtDirty && effectiveWt ? await capturePartialWorktreeSummary(effectiveWt, execCmd) : null;

@@ -23,7 +23,8 @@ import { assertExecutionOwner } from './work-order-transitions';
 import { languageRule, OWNER_DECISION_RULE, WORKER_PROTOCOL_PROMPT } from './worker-protocol';
 import { defaultExecCmd } from './exec';
 import { checkCustomerWorktree, Git, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
-import { checkProduct, localBinding } from './customer-binding';
+import { checkProduct, localBinding, readLinkedFeedback } from './customer-binding';
+import { boundOrderCustomer } from './order-customer';
 
 function shouldIncludeExistingOrders(wo: WorkOrderRecord, feedback: FeedbackDetail | null, operatorPrompt?: string): boolean {
   const message = feedback?.message ?? '';
@@ -57,6 +58,8 @@ export async function prepareWorkerPromptContext(opts: {
   const linkedThreads = collectWorkOrderThreadIds(currentWo);
   const primaryThreadId = linkedThreads[0] ?? null;
   const binding = localBinding(opts.homeDir, currentWo.appId, opts.repoRoot);
+  const paired = boundOrderCustomer(opts.homeDir, currentWo.appId, currentWo.id, opts.repoRoot);
+  const customerWorkspace = paired?.workspace;
   if (binding.bound) {
     checkProduct(opts.worktreePath, binding.bound.product);
     if (wo.appId !== currentWo.appId || opts.worktreePath !== resolveWorktreePath(opts.homeDir, currentWo.appId, currentWo.id)
@@ -64,6 +67,7 @@ export async function prepareWorkerPromptContext(opts: {
       throw new Error('工作树或分支与本工单不一致。');
     }
     await checkCustomerWorktree(new Git(opts.repoRoot, defaultExecCmd), opts.worktreePath, opts.branchName);
+    if (!paired) throw new Error('本工单的客户工作树尚未准备好。');
   }
   const announceStart = async () => {
     const trigger = currentWo.activeRunId ? store.runs.get(currentWo.activeRunId)?.trigger : undefined;
@@ -79,16 +83,7 @@ export async function prepareWorkerPromptContext(opts: {
   };
   if (!binding.bound) await announceStart();
   const priorMsgIds = new Map(linkedThreads.map(id => [id, store.lastThreadMessageId(wo.id, id)]));
-  const [feedback, secondaryFetched] = inbox
-    ? await Promise.all([
-      primaryThreadId ? inbox.getFeedback(primaryThreadId).catch(() => null) : Promise.resolve(null),
-      Promise.all(linkedThreads.slice(1, binding.bound ? undefined : 5).map(async id => ({ id, fb: await inbox.getFeedback(id).catch(() => null) }))),
-    ])
-    : [null, []];
-  if (binding.bound && primaryThreadId && (feedback?.appId !== currentWo.appId || feedback.id !== primaryThreadId
-      || secondaryFetched.some(({ id, fb }) => fb?.appId !== currentWo.appId || fb.id !== id))) {
-    throw new Error('无法确认本工单的所有反馈来自同一应用。');
-  }
+  const { feedback, secondaryFetched } = await readLinkedFeedback(inbox, linkedThreads, paired?.appId);
   const secondaryThreads = secondaryFetched.slice(0, 4).filter((item): item is { id: string; fb: FeedbackDetail } => item.fb !== null);
   if (wo.activeRunId) {
     store.atomic(() => {
@@ -154,7 +149,7 @@ export async function prepareWorkerPromptContext(opts: {
   }
   const [index, evidence] = await Promise.all([
     findWorkerContext({
-      binding, appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
+      binding: { ...binding, bound: paired }, appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
       homeDir: opts.homeDir, worktreePath: opts.worktreePath, feedback, logger,
     }),
     projectResearch({ stage: 'worker', order: currentWo, feedback, focus: operatorPrompt, homeDir: opts.homeDir, logger }),
@@ -183,7 +178,7 @@ export async function prepareWorkerPromptContext(opts: {
     )
     : '';
   const promptText = [buildWorkerPrompt({
-    ...opts, allowAutoShip: !binding.bound && opts.allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
+    ...opts, customerWorkspace, allowAutoShip: !binding.bound && opts.allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
     operatorPrompt: combinedOperatorPrompt,
     reporterNotes: formatReporterNotes(pendingNotes),
     discussionBrief: formatDiscussionContext(store.discussions.recent(currentWo.id, 20)) ?? undefined,
@@ -196,13 +191,14 @@ export async function prepareWorkerPromptContext(opts: {
     linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint, ownerAnswers,
   }), evidence].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
-  return { primaryThreadId, promptText, promptBlocks, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
+  return { primaryThreadId, promptText, promptBlocks, customerWorkspace, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
 }
 
 export function buildWorkerPrompt(opts: {
   readonly workOrder: WorkOrderRecord;
   readonly worktreePath: string;
   readonly repoRoot?: string;
+  readonly customerWorkspace?: string;
   readonly branchName?: string;
   readonly allowAutoShip?: boolean;
   readonly verifyCommand?: string | null;
@@ -225,6 +221,8 @@ export function buildWorkerPrompt(opts: {
 }): string {
   const { workOrder: wo, feedback, worktreePath, imageManifestLines, operatorPrompt, workOrderContext, existingWorkOrders } = opts;
   const branchName = opts.branchName ?? sanitizeWorktreeBranch(wo.id);
+  const workspaces = opts.customerWorkspace
+    ? `product ${worktreePath} and customer ${opts.customerWorkspace}, both` : worktreePath;
   const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? 'unknown';
   const diagnostics = opts.diagnostics ?? formatFeedbackDiagnosticsLines(feedback);
   const attachments = imageManifestLines ?? formatFeedbackAttachmentsLines(feedback);
@@ -235,7 +233,8 @@ export function buildWorkerPrompt(opts: {
 
   return [
     `[Shipbox ACP Worker] workOrder=${wo.id} | appId=${wo.appId} | threadId=${threadId} | track=${wo.track}`,
-    `RUNTIME OVERRIDE (supersedes only AGENTS.md git-delivery/terminal workflow and any rule to run the full gate before committing; keep all repo coding and release-note rules): Work ONLY in ${worktreePath} on branch ${branchName}. NEVER run git merge, git push, deploy scripts, worktree:new, sync scripts, or Rex terminal commands. Keep edits strictly scoped to this work order.`,
+    `RUNTIME OVERRIDE (supersedes only AGENTS.md git-delivery/terminal workflow and any rule to run the full gate before committing; keep all repo coding and release-note rules): Work ONLY in ${workspaces} on branch ${branchName}. NEVER run git merge, git push, deploy scripts, worktree:new, sync scripts, or Rex terminal commands. Keep edits strictly scoped to this work order.`,
+    opts.customerWorkspace && 'Keep shared code in the product checkout and store-specific configuration and evidence in the customer checkout. Inspect git status in both and preserve prior work. Commit separately in each changed checkout. A customer-only commit is a delivery. Never copy customer details into the product or edit the shared source directories.',
     opts.skillPrompt.trim(),
     `title: ${wo.title}`,
     feedback?.route && 'route: ' + feedbackRoute(feedback.route),

@@ -7,6 +7,7 @@ import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { isDiscussionActive } from './investigate';
 import { resolveLaunchAgentPaths } from './launchd';
 import type { AcpWorkerManager } from './plugin-acp-worker';
+import { cleanupOrderCustomer } from './order-customer';
 import { dropSupersededRefs } from './recovery-rebuild';
 import { eraseOrderText } from './store-erase';
 import type { DaemonEvent, DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
@@ -134,6 +135,8 @@ async function dropOrder(id: string, { store, workerManager }: ForgetOptions) {
 async function discardCheckout({ id, appId, worktreePath }: WorkOrderRecord, { homeDir, resolveRepoRoot, execCmd = defaultExecCmd }: ForgetOptions) {
   const repoRoot = resolveRepoRoot(appId);
   if (!repoRoot || !existsSync(repoRoot)) return;
+  const blocked = await cleanupOrderCustomer(homeDir, appId, id, repoRoot, execCmd);
+  if (blocked) throw new Error('待删除工单的客户工作树仍有改动或无法核实，已保留现场。');
   const cwd = resolveWorktreePath(homeDir, appId, id), branch = sanitizeWorktreeBranch(id);
   const git = new Git(repoRoot, execCmd);
   if (worktreePath || existsSync(cwd) || await git.rev(`refs/heads/${branch}`)) await discardWorktree(repoRoot, cwd, branch, execCmd);

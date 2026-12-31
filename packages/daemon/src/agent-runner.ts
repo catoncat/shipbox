@@ -13,6 +13,7 @@ import { createPromptIdleWatchdog, type ActivityProbe } from './worker-activity'
 export interface RunnerPromptInput {
   readonly runner: AgentRunnerKind;
   readonly cwd: string;
+  readonly customerWorkspace?: string;
   readonly blocks: readonly AcpContentBlock[];
   readonly usdToCny: number;
   readonly pricing?: GlobalShipboxConfig;
@@ -312,7 +313,10 @@ function launch(input: RunnerPromptInput, dir: string) {
   } else if (runner === 'codex') {
     cmd = [bin || process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', 'exec', '--json', '-C', cwd];
     if (model) cmd.push('-m', model);
-    if (input.allowWrite) cmd.push('--sandbox', 'workspace-write');
+    if (input.allowWrite) {
+      cmd.push('--sandbox', 'workspace-write');
+      if (input.customerWorkspace) cmd.push('--add-dir', input.customerWorkspace);
+    }
     for (const file of imagePaths) cmd.push('-i', file);
     cmd.push('-');
   } else if (runner === 'pi') {

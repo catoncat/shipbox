@@ -203,6 +203,7 @@ export async function prepareWorkerPromptContext(opts: {
         verify, language: opts.language, autoShip: String(allowAutoShip), route: route ?? undefined,
         evidenceUpdate: index?.update,
         matchingCustomerCases: index?.casePointers,
+        customerInquiries: index?.inquiryPointers,
         diagnostics: diagnostics.join('\n'), research: formatResearchBriefContext(currentWo.workerSummary) ?? undefined,
       },
     });

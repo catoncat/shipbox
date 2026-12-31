@@ -204,6 +204,10 @@ Triage, requirement digests, research, checks and discussions run `bun --no-env-
 
 For paired lookups, the child process gets `SHIPBOX_APP_ID` and `SHIPBOX_CUSTOMER_WORKSPACE` for the checkout being searched. When a matching feedback record is available, `SHIPBOX_FEEDBACK_ID` holds its original ID. `SHIPBOX_SOURCE_IDS` lists the order ID and, for workers, the other feedback IDs checked against the same app, one per line. These are local reference keys. They grant no access and stay out of the reporter's search text.
 
+Only a verified binding can supply the optional `customer.inquiries` array. Shipbox keeps up to six valid entries. Each entry has an `id` of 4–65 lowercase ASCII letters, digits, underscores or hyphens, a short Chinese `status` of up to 48 characters and a customer-relative Markdown location in `read`, such as `research/map/replay.md:21` (up to 200 characters). An optional `revision` contains 24 lowercase hexadecimal digits. Keep replies and other source material in the customer workspace. Shipbox drops extra fields.
+
+The worker checks these matches at each lookup. Its execution record keeps only a digest. When matches change or disappear, the resumed worker gets the current pointers and a reminder to recheck earlier status. An omitted result alone cannot establish withdrawal. This lookup never starts work, contacts a respondent or waits for a reply.
+
 Every local order gets its own product branch and customer branch. Workers and handoffs reuse both checkouts. The worker receives the customer path in `SHIPBOX_CUSTOMER_WORKSPACE` and its application in `SHIPBOX_APP_ID`. Commit each change in its own tree. A runner without those local checkouts cannot take the order. Triage can still read the customer's research independently.
 
 **Manual delivery.** Enable the app's `perApp.<appId>.dispatch.shipCommand` as `bun run customer:adopt` and its `deploymentCheckCommand` as an absolute executable path. Automatic deployment and implicit repository hooks stay off. The product must support these commands.

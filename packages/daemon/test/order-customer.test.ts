@@ -7,8 +7,12 @@ import { DaemonReconciler } from '../src/reconciler';
 import { attachWorkOrderRex } from '../src/work-order-actions';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { resolveDaemonConfigPath, saveDaemonLocalConfig } from '../src/policy';
+import { projectResearch } from '../src/project-research';
+import { claimWorkOrderExecution } from '../src/work-order-transitions';
+import { prepareWorkerPromptContext } from '../src/worker-prompt';
 import { cleanupWorkOrderWorktreeIfSafe } from '../src/worker-result';
-import { resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
+import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
+import { defaultExecCmd } from '../src/exec';
 import { createTestHarness } from './helpers';
 import { git, initGitRepo, silentLogger as logger, TestStore } from './worker-fixture';
 
@@ -32,8 +36,9 @@ function fixture() {
     const workspace = args[args.indexOf('--workspace') + 1];
     const identity = await Bun.file(workspace + '/customer.json').json();
     const title = await Bun.file(workspace + '/policy.txt').text();
+    const inquiries = await Bun.file(${JSON.stringify(join(homeDir, 'inquiries.json'))}).json().catch(() => undefined);
     console.log(JSON.stringify({ metadata: { root: process.cwd() }, customer: {
-      ...identity, title: identity.name, workspace, cases: [{ title, line: 1, evidence: [] }]
+      ...identity, title: identity.name, workspace, inquiries, cases: [{ title, line: 1, evidence: [] }]
     }}));
   `);
   for (const root of [repoRoot, workspace]) {
@@ -46,6 +51,56 @@ function fixture() {
   writeFileSync(join(workspace, 'policy.txt'), 'unpublished policy');
   return { homeDir, repoRoot, workspace };
 }
+
+test('paired research and resumed workers see inquiry changes without a Git commit or private replies', async () => {
+  using store = new TestStore();
+  const { homeDir, repoRoot } = fixture();
+  const id = 'inquiry', worktreePath = resolveWorktreePath(homeDir, appId, id), branchName = sanitizeWorktreeBranch(id);
+  await ensureWorktree(repoRoot, worktreePath, branchName, defaultExecCmd);
+  await prepareOrderCustomer(homeDir, appId, id, repoRoot);
+  store.seed(id, 'queued', { appId, worktreePath });
+  const wo = claimWorkOrderExecution(store, id, {
+    ownerKind: 'sidecar', trigger: 'initial', expectedEpoch: 0, status: 'in_progress', acpSessionId: 'original',
+  });
+  const next = async () => {
+    const { handback, promptText } = await prepareWorkerPromptContext({
+      homeDir, repoRoot, wo, store, worktreePath, branchName, catalog: [], inbox: null, allowAutoShip: false, resumeWorkerSession: 'original',
+    });
+    store.runs.recordExecution(wo.activeRunId!, {
+      runner: 'pi', transport: 'cli', requested: 'test', model: 'test', accountRef: null,
+      cwd: worktreePath, mode: 'worker', inputHash: 'input', cursor: handback.cursor, continuity: 'resumed',
+    });
+    expect(JSON.stringify(handback.cursor)).not.toMatch(/replay\.md|store-check|已关联|private/);
+    return handback.delta ? JSON.stringify(handback.delta) : promptText;
+  };
+  const file = join(homeDir, 'inquiries.json');
+  const pointer = { id: 'store-check', status: '已关联 · 仍有未知', read: 'research/map/replay.md:21' };
+  writeFileSync(file, JSON.stringify([
+    { ...pointer, reply: 'private response' }, null, { ...pointer, id: 'private id' },
+    { ...pointer, read: '../private.md:9' }, { ...pointer, revision: 'private' }, { ...pointer, status: 'private' },
+  ]));
+  const digest = await projectResearch({ homeDir, order: wo, stage: 'digest' });
+  expect(JSON.parse(digest.split('\n')[1]!).inquiries).toEqual([pointer]);
+  const prompt = await next();
+  expect(prompt).toContain(JSON.stringify(pointer));
+  expect(prompt).not.toMatch(/private response|private id|private\.md|"private"/);
+  expect(await next()).not.toContain('store-check');
+  const updated = { ...pointer, status: '新版本待复核 · 存在冲突', revision: 'a'.repeat(24) };
+  const other = { ...pointer, id: 'another-check' };
+  writeFileSync(file, JSON.stringify([updated, other]));
+  expect(await next()).toContain(updated.status);
+  writeFileSync(file, JSON.stringify([other, { ...updated, reply: 'private response' }]));
+  expect(await next()).not.toMatch(/store-check|private response|another-check/);
+  writeFileSync(file, JSON.stringify([other, { ...updated, revision: 'b'.repeat(24) }]));
+  expect(await next()).toContain('b'.repeat(24));
+  writeFileSync(file, '[]');
+  expect(await next()).toMatch(/recheck prior inquiry/i);
+  expect(await next()).not.toMatch(/inquiry status/i);
+  writeFileSync(file, JSON.stringify([pointer]));
+  expect(await next()).toContain(pointer.status);
+  writeFileSync(file, 'null');
+  expect(await next()).toMatch(/missing matches do not prove withdrawal/i);
+}, 15000);
 
 test('the worker looks up and commits a customer-only change in its own checkout, retaining both until merged', async () => {
   using store = new TestStore();

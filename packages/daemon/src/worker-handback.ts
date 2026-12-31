@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { INQUIRY_GUIDANCE } from './agent-find';
 import type { AcpContentBlock } from './acp-client';
 import { cleanOneLine, formatReporterNoteBody, formatFeedbackConversationLines, formatFeedbackAttachmentsLines, type ThreadImageMediaResult } from './feedback-media';
 import { formatOperatorNotes, formatReporterNotes, type OperatorNote } from './operator-notes';
@@ -74,6 +75,10 @@ export function prepareHandback(input: Input): HandbackInput {
     const hash = text ? digest(text) : undefined;
     if (hash) cursor.fields[name] = hash;
     if (!previous || hash === previous.fields[name]) return;
+    if (name === 'customerInquiries') {
+      if (input.customerWorkspace) extras.push(INQUIRY_GUIDANCE, `${name}: ${text || '[]'}`);
+      return;
+    }
     if (name === 'evidenceUpdate' && previous.fields[name] && input.evidenceRevision) {
       extras.push(`Customer search results changed. An omitted result does not prove withdrawal. Check earlier paths in the paired checkout with git show ${input.evidenceRevision}:<path>.`);
       if (!text) return;

@@ -7,7 +7,6 @@ import type { FeedbackRow } from './db-thread-mappers';
 // Only the recipient sees a pending question. The researcher can still retrieve
 // the receipt by ID after completion or expiry, without enqueueing a work order.
 export const CURRENT_INQUIRY = "(inquiry_key IS NULL OR created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 days'))";
-const DAY = 86400000;
 function required(value: unknown, max: number) {
   if (typeof value !== 'string' || !value.trim() || value.length > max)
     throw new BoundaryValidationError('invalid_inquiry', 'Missing or invalid inquiry field');
@@ -65,9 +64,9 @@ export function askReporter(db: Database, raw: Record<string, unknown>, replayKe
       return { id: existing.id, createdAt: existing.created_at, replayed: true };
     }
     if (db.query(`SELECT 1 FROM feedback WHERE app_id=? AND reporter_key=? AND inquiry_key IS NOT NULL
-      AND (created_at>? OR (status='needs_info' AND ${CURRENT_INQUIRY})) LIMIT 1`).get(
-        appId, reporterKey, new Date(Date.parse(now)-DAY).toISOString(),
-      )) throw new BoundaryValidationError('inquiry_pending', 'Wait for the previous question or the next day', 429);
+      AND status='needs_info' AND ${CURRENT_INQUIRY} LIMIT 1`).get(appId, reporterKey)) {
+      throw new BoundaryValidationError('inquiry_pending', 'The previous question is still awaiting a reply', 429);
+    }
     const id = 'fb_' + randomBytes(12).toString('hex');
     db.run(`INSERT INTO feedback(id, app_id, status, title, message, route, page_title, viewport_json, anchors_json,
       context_json, diagnostics_json, reporter_key, reporter_name, unread_by_reporter, audience_groups_json,

@@ -2,6 +2,7 @@ import { parseGlobalConfig } from '@shipbox/core';
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { findWorkerContext } from '../src/agent-find';
 import { prepareOrderCustomer } from '../src/order-customer';
 import { observeDeployment } from '../src/deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
@@ -179,3 +180,42 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   expect(undo.ok).toBe(false);
   expect(git(repoRoot, 'rev-parse', 'HEAD')).toBe(landed);
 }, 20000);
+
+test('a paired worker sees committed corrections and withdrawals without moving its own checkout', async () => {
+  const root = realpathSync(harness.makeTempDir('evidence'));
+  const workspace = join(root, 'customer');
+  const base = initGitRepo(workspace);
+  const paired = join(root, 'paired');
+  git(workspace, 'worktree', 'add', '-b', 'order', paired, base);
+  const customer = { workspace, name: 'Store', appId: 'store-app', product: 'checkout', id: 'store' };
+  const bound = { ...customer, workspace: paired };
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { 'agent:find': 'bun lookup.ts' } }));
+  writeFileSync(join(root, 'lookup.ts'), `
+    const workspace = process.argv[process.argv.indexOf('--workspace')+1];
+    const cases = await Bun.file(workspace + '/index.ts').exists()
+      ? [{title:'Record', path:'index.ts', line:1, evidence:[]}] : [];
+    console.log(JSON.stringify({metadata:{root:process.cwd()}, customer:{
+      id:'store', product:'checkout', appId:'store-app', title:'Store', workspace, cases,
+    }}));
+  `);
+  const read = async () => (await findWorkerContext({
+    appId: customer.appId, homeDir: root, worktreePath: root, title: 'Record', feedback: null,
+    binding: { bound, setting: undefined, dispatch: undefined }, main: { root, customer, base },
+  }))?.update;
+  expect(await read()).toBeUndefined();
+  writeFileSync(join(workspace, 'index.ts'), 'private correction');
+  git(workspace, 'commit', '-am', 'correct');
+  const update = await read();
+  expect(update).toContain(git(workspace, 'rev-parse', 'HEAD'));
+  expect(update).toContain('index.ts:1');
+  expect(update).not.toContain('private correction');
+  writeFileSync(join(workspace, 'other.md'), 'unrelated');
+  expect(await read()).toBeNull();
+  git(workspace, 'add', 'other.md');
+  git(workspace, 'commit', '-m', 'another investigation');
+  expect(await read()).toBe(update);
+  git(workspace, 'rm', 'index.ts');
+  git(workspace, 'commit', '-m', 'withdraw');
+  expect(await read()).toContain('"recheck":["index.ts:1"],"updated":[]');
+  expect(git(paired, 'rev-parse', 'HEAD')).toBe(base);
+});

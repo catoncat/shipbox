@@ -26,7 +26,7 @@ import { languageRule, OWNER_DECISION_RULE, WORKER_PROTOCOL_PROMPT } from './wor
 import { defaultExecCmd } from './exec';
 import { checkCustomerWorktree, Git, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
 import { checkProduct, localBinding, readLinkedFeedback } from './customer-binding';
-import { boundOrderCustomer } from './order-customer';
+import { boundOrderCustomer, orderCustomerBase } from './order-customer';
 
 function shouldIncludeExistingOrders(wo: WorkOrderRecord, feedback: FeedbackDetail | null, operatorPrompt?: string): boolean {
   const message = feedback?.message ?? '';
@@ -153,6 +153,10 @@ export async function prepareWorkerPromptContext(opts: {
   }
   const [index, evidence] = await Promise.all([
     findWorkerContext({
+      main: binding.bound && paired ? {
+        root: opts.repoRoot, customer: binding.bound,
+        base: orderCustomerBase(opts.homeDir, currentWo.appId, currentWo.id),
+      } : undefined,
       binding: { ...binding, bound: paired }, appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
       homeDir: opts.homeDir, worktreePath: opts.worktreePath, feedback, logger,
     }),
@@ -192,10 +196,12 @@ export async function prepareWorkerPromptContext(opts: {
     const handback = prepareHandback({
       store, order: currentWo, previous, sessionId: opts.resumeWorkerSession, pending: pendingNotes, operatorPrompt, media, customerWorkspace,
       threads: [...(primaryThreadId ? [{ id: primaryThreadId, fb: feedback }] : []), ...secondaryFetched.slice(0, 4)],
+      evidenceRevision: index?.checked,
       fields: {
         title: currentWo.title, triage: currentWo.triageSummary ?? undefined, reason: currentWo.triageReason ?? undefined,
         acceptance: currentWo.acceptance ?? undefined, skills: skillPrompt,
         verify, language: opts.language, autoShip: String(allowAutoShip), route: route ?? undefined,
+        evidenceUpdate: index?.update,
         diagnostics: diagnostics.join('\n'), research: formatResearchBriefContext(currentWo.workerSummary) ?? undefined,
       },
     });
@@ -215,7 +221,7 @@ export async function prepareWorkerPromptContext(opts: {
     priorErrorHandling: priorErrorHandling || undefined,
     imageManifestLines: media?.manifestLines, hasNonInlineAttachments: media?.hasNonInlineAttachments,
     linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint, ownerAnswers,
-  }), evidence, origin].filter(Boolean).join('\n\n');
+  }), index?.update, evidence, origin].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
   return { primaryThreadId, promptText, promptBlocks, customerWorkspace, handback, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
 }

@@ -36,7 +36,9 @@ interface Input {
   operatorPrompt?: string;
   threads: readonly { id: string; fb: FeedbackDetail | null }[];
   media: ThreadImageMediaResult | null;
-  fields: Record<string, string | undefined>;
+  /** null keeps the last observation during an outage. undefined denotes an absent field. */
+  fields: Record<string, string | null | undefined>;
+  evidenceRevision?: string;
   customerWorkspace?: string;
 }
 
@@ -71,7 +73,12 @@ export function prepareHandback(input: Input): HandbackInput {
     }
     const hash = text ? digest(text) : undefined;
     if (hash) cursor.fields[name] = hash;
-    if (previous && hash !== previous.fields[name]) extras.push(`${name}: ${text || '(removed)'}`);
+    if (!previous || hash === previous.fields[name]) return;
+    if (name === 'evidenceUpdate' && previous.fields[name] && input.evidenceRevision) {
+      extras.push(`Customer search results changed. An omitted result does not prove withdrawal. Check earlier paths in the paired checkout with git show ${input.evidenceRevision}:<path>.`);
+      if (!text) return;
+    }
+    extras.push(`${name}: ${text || '(removed)'}`);
   };
   for (const [name, text] of Object.entries(input.fields)) {
     // parkForOwner also stores the worker's last question as the triage summary.
@@ -82,7 +89,7 @@ export function prepareHandback(input: Input): HandbackInput {
         continue;
       }
     }
-    field(name, text, primaryMissing && (name === 'route' || name === 'diagnostics'));
+    field(name, text ?? undefined, text === null || (primaryMissing && (name === 'route' || name === 'diagnostics')));
   }
   for (const { id, fb } of input.threads) {
     const prior = previous?.threads.find(t => t.id === id);

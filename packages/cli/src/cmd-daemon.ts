@@ -73,7 +73,7 @@ export function printDaemonHelp(): void {
       '  run                       Stream or poll (--once) feedback events into WorkOrders, ACP, and Rex',
       '  sync                      Import untracked cloud feedbacks into local WorkOrders (--triage, --app, --json)',
       '  triage <id>               Run ACP triage on a WorkOrder or cloud feedback id (--model, --dry-run, --json)',
-      '  run-acp <workOrderId>     Run a worker; --handback closes a manual session first (--model, --json)',
+      '  run-acp <workOrderId>     Run a worker, or --handback after closing the terminal (--runner, --model, --json)',
       '  do <id> [action] [text]   Run any console action on a WorkOrder; without an action, list what it allows (--json)',
       '  faults                    List stopped WorkOrders by cause (--app, --json)',
       '  resume <faultId>          Resume every WorkOrder with that cause; one goes first (--json)',

@@ -1,6 +1,6 @@
 import { planWorker } from './model-plan';
 import { createDaemonLogger, DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
-import { AcpTriageSessionPool } from './acp-client';
+import { AcpTriageSessionPool } from './acp-triage-pool';
 import { backUpDaemonIfDue } from './daemon-backup';
 import type { ExecCmdFn } from './exec';
 import { forgetDeletedFeedback } from './forget';
@@ -21,7 +21,7 @@ import { PluginBus } from './plugin-bus';
 import { createRexAgyCodexPlugin } from './plugin-rex';
 import { discoverLiveRexTargets } from './handoff-host';
 import type { HandoffHost } from './handoff-window';
-import { createModelCatalog } from './model-discovery';
+import { createModelCatalog, type AvailableModelsSnapshot } from './model-discovery';
 import {
   resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort,
   resolvePolicyForApp, saveDaemonLocalConfig,
@@ -214,10 +214,10 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     const { repoPaths, perApp } = readConfig();
     return appId ? [appId] : [...new Set([...Object.keys(repoPaths ?? {}), ...Object.keys(perApp ?? {})])];
   };
-  let cachedModels: readonly string[] = DEFAULT_AVAILABLE_MODELS;
+  let cachedModels: AvailableModelsSnapshot['modelsByRunner'] = {};
   const errorDesk = inbox.errors ? new ErrorDesk({
     store, inbox: inbox.errors, homeDir, listApps, resolvePolicy, executionResolver,
-    listAvailableModels: () => cachedModels,
+    listAvailableModels: runner => cachedModels[runner] ?? [],
     paused,
     logger,
   }) : undefined;
@@ -310,7 +310,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const actions = { ...local, inbox, workerManager };
   const cloud = { baseUrl, adminToken, store, homeDir, logger, triagePool, inbox, fetchImpl, triageEngine: engine };
   function serve() {
-    void modelCatalog.load({ wait: false }).then(snap => { cachedModels = snap.availableModels; }).catch(() => {});
+    void modelCatalog.load({ wait: false }).then(snap => { cachedModels = snap.modelsByRunner; }).catch(() => {});
     return startDaemonHttpServer({
       ...local, port, appId, resolveRepoRoot, resolveDeploymentCheck,
       getRemoteUrl: () => readRemoteUrl(port),

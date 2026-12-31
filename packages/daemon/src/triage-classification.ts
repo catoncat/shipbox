@@ -1,6 +1,6 @@
 import { type GlobalShipboxConfig } from '@shipbox/core';
 import { projectResearch, suggestResearch } from './project-research';
-import { intakeInstruction } from './intake-step';
+import { intakeInstruction, triageRunner } from './intake-step';
 import { runTriageModel, type TriageModelInput, type TriageModelResult } from './triage-model';
 import { fetchThreadImageBlocks } from './feedback-media';
 import { loadDaemonHooks, type ShipboxDaemonHooks } from './hooks';
@@ -20,8 +20,7 @@ const WARNED_MISSING_SKILLS = new Set<string>();
 
 export async function classify(ctx: Intake, fallbackTitle: string, globalConfig: GlobalShipboxConfig, repoRoot: string | null) {
   const { policy, event, appId, threadId, homeDir, feedback = null, logger, store, existing, inbox } = ctx;
-  const { triage } = policy;
-  const dispatch = { ...policy.dispatch, runner: policy.dispatch.modelRoutes?.triage?.runner ?? policy.dispatch.runner };
+  const { triage, dispatch } = policy;
   async function attempt<T>(name: string, fn: () => T | Promise<T>) {
     try { return await fn(); }
     catch (error) { logger.warn(name + ' failed', { appId, error: String(error) }); }
@@ -66,10 +65,9 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
   const discover = ctx.discoverLiveTargets ?? discoverLiveRexTargets;
   let targets: readonly HandoffTarget[] | undefined;
   const liveTargets = async () => targets ??= await attempt('discoverLiveTargets', () => discover({ homeDir, appId, repoRoot })) ?? [];
-  const useCli = triage.engine === 'runner' && dispatch.runner !== 'agy-acp';
   const skip = hookFailure ?? (before?.skipTriage ? 'Skipped ACP triage by policy hook'
     : triage.engine === 'heuristic' ? 'Heuristic engine active; routed to human review'
-    : !useCli && !ctx.triagePool ? 'ACP triage pool unavailable; routed to human review' : null);
+    : triageRunner(policy) === 'agy-acp' && !ctx.triagePool ? 'ACP triage pool unavailable; routed to human review' : null);
   let modelResult: TriageModelResult | undefined;
   let verdict: AcpTriageVerdict;
   if (before?.verdict) {
@@ -102,12 +100,12 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     });
     const input: TriageModelInput = {
       prompt: {
-        appId, cwd: repoRoot ?? homeDir, model: before?.model?.trim() || triage.model, systemPromptAppend,
+        appId, cwd: repoRoot ?? homeDir, model: dispatch.modelRoutes?.triage?.model ?? (before?.model?.trim() || triage.model), systemPromptAppend,
         blocks: [{ type: 'text', text: [text, evidence].filter(Boolean).join('\n\n') }, ...(media?.imageBlocks ?? [])],
         maxSessionTurns: feedback?.context?.extra?.personalApps ? 1 : triage.maxSessionTurns,
       },
-      pool: useCli ? null : ctx.triagePool!, dispatch, homeDir, threadId, fallbackTitle, maxAttempts: ctx.continuation === 'retry' ? 1 : triage.maxAttempts,
-      usdToCny: globalConfig.usdToCny, pricing: globalConfig, resolveExecution: hooks?.resolveExecution, cliSpawnImpl: ctx.cliSpawnImpl, logger,
+      pool: ctx.triagePool, policy, homeDir, threadId, fallbackTitle, maxAttempts: ctx.continuation === 'retry' ? 1 : triage.maxAttempts,
+      pricing: globalConfig, resolveExecution: hooks?.resolveExecution, cliSpawnImpl: ctx.cliSpawnImpl, logger,
     };
     modelResult = await runTriageModel(input);
     verdict = modelResult.verdict;

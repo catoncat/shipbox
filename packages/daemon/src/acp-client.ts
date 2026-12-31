@@ -4,11 +4,8 @@ import path from 'node:path';
 import { computeTurnUsd, resolvePrice, type GlobalShipboxConfig } from '@shipbox/core';
 import { errMsg, isPlainObject, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { pricePrompts, type PromptCharge, type PromptLedger } from './prompt-cost';
-import {
-  AgentResponseFailureError, classifyModelFamily, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution,
-  terminalAcpError, type ExecutionResolverFn, type ResolvedExecution,
-} from './execution';
-import { DEFAULT_TRIAGE_MODEL, normalizeRunnerModel } from './policy';
+import { terminalAcpError } from './execution';
+import { codexAcpCommand, CodexSteering, openCodexSession, type CodexReply, type CodexResume, type CodexSession } from './codex-acp';
 import type { DaemonLogger } from './types';
 import { createPromptIdleWatchdog, type ActivityProbe } from './worker-activity';
 import { hasTerminalWorkerDirective } from './worker-orphaned-task';
@@ -33,6 +30,7 @@ export interface AcpMcpServerConfig {
   readonly headers?: readonly { readonly name: string; readonly value: string }[];
 }
 export interface AcpRpcClientOptions {
+  readonly codexAdapter?: string;
   readonly agyBin?: string; readonly homeDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly writable?: boolean;
@@ -43,19 +41,7 @@ export interface AcpRpcClientOptions {
   readonly onActivity?: (activity: string) => void;
   readonly logger?: DaemonLogger; readonly spawnImpl?: CliRunnerSpawnFn;
 }
-export interface AcpTriagePoolOptions extends Pick<AcpRpcClientOptions,
-  'agyBin' | 'homeDir' | 'requestTimeoutMs' | 'authBootRetries' | 'authBootRetryDelayMs' | 'logger' | 'spawnImpl'> {
-  readonly executionResolver?: ExecutionResolverFn | null;
-}
-export interface AcpTriagePoolPromptInput {
-  readonly appId: string; readonly cwd: string; readonly model: string;
-  readonly systemPromptAppend?: string; readonly maxSessionTurns?: number;
-  readonly blocks: readonly AcpContentBlock[]; readonly timeoutMs?: number; readonly idleTimeoutMs?: number;
-  readonly validateResponse?: (res: AcpPromptResult) => string | null;
-  readonly excludeSlots?: ReadonlySet<number>;
-}
-
-interface Reply {
+interface Reply extends CodexReply {
   sessionId?: string;
   usage?: Record<string, unknown>;
   text?: string;
@@ -65,19 +51,10 @@ interface Reply {
 interface Turn {
   text: string;
   latest?: number;
+  messageId?: string;
+  received?: () => void;
   touch?: () => void;
-  send: (blocks: readonly AcpContentBlock[]) => void;
-}
-
-interface PoolSlot {
-  client: AcpRpcClient;
-  model: string;
-  effectiveModel: string;
-  accountSlot: number | null;
-  systemPromptAppend: string;
-  cwd: string;
-  turnCount: number;
-  isolated?: boolean;
+  send: (blocks: readonly AcpContentBlock[]) => Promise<Reply>;
 }
 
 export const isAcpAuthRequiredError = (err: unknown) =>
@@ -120,6 +97,9 @@ export class AcpRpcClient {
   private stderr = '';
   private session?: { sessionId: string; model: string; billedThrough: number };
   private turn?: Turn;
+  private steering?: CodexSteering;
+  private capabilities?: CodexReply['agentCapabilities'];
+  codexSession?: CodexSession;
 
   constructor(private readonly opts: AcpRpcClientOptions) {}
 
@@ -128,12 +108,18 @@ export class AcpRpcClient {
   private start(cwd: string) {
     if (this.closed) throw new Error('ACP client disposed');
     const { agyBin, homeDir, spawnImpl, env } = this.opts;
-    const bin = agyBin ?? resolveAgyBinary(homeDir) ?? (spawnImpl ? 'agy' : null);
-    if (!bin) throw new Error('agy binary not found (set SHIPBOX_AGY_BIN or install ~/.local/bin/agy)');
-    const args = [bin, 'acp', '--disable-telemetry'];
-    args.push(this.opts.writable ? '--dangerously-skip-permissions' : '--include-default-customizations=false');
-
-    const proc = this.proc = (spawnImpl ?? spawnAgent)(args, { cwd, env });
+    let proc: CliRunnerProcessLike;
+    const spawn = spawnImpl ?? spawnAgent;
+    if (this.opts.codexAdapter) {
+      const { args, bin } = codexAcpCommand(this.opts.codexAdapter);
+      proc = spawn(args, { cwd, env: { ...env, CODEX_PATH: bin } });
+    } else {
+      const bin = agyBin ?? resolveAgyBinary(homeDir) ?? (spawnImpl ? 'agy' : null);
+      if (!bin) throw new Error('agy binary not found (set SHIPBOX_AGY_BIN or install ~/.local/bin/agy)');
+      proc = spawn([bin, 'acp', '--disable-telemetry',
+        this.opts.writable ? '--dangerously-skip-permissions' : '--include-default-customizations=false'], { cwd, env });
+    }
+    this.proc = proc;
     const fail = (reason: string) => {
       if (this.proc === proc) void this.dispose(reason);
     };
@@ -168,8 +154,8 @@ export class AcpRpcClient {
 
   private receive(line: string) {
     let msg: {
-      id?: number; method?: string; error?: { message?: string }; result?: Reply;
-      params?: { sessionId?: string; update?: Record<string, unknown>; toolCall?: Record<string, unknown>; options?: unknown[] };
+      id?: number; method?: string; error?: { message?: string; data?: { details?: string } }; result?: Reply;
+      params?: { steerId?: string; sessionId?: string; update?: Record<string, unknown>; toolCall?: Record<string, unknown>; options?: unknown[] };
     };
     try { msg = JSON.parse(line); } catch {
       this.opts.logger?.warn('Ignoring non-JSON line from ACP stdout', { preview: line.slice(0, 120) });
@@ -188,9 +174,13 @@ export class AcpRpcClient {
       if (!request) return;
       // AGY ends the superseded prompt immediately before emitting the next turn.
       // Both may arrive in one read, so reset here, before the next frame.
-      if (this.turn && this.turn.latest !== Number(id)) this.turn.text = '';
-      if (error) request.reject(new Error(`ACP RPC error: ${error.message ?? JSON.stringify(error)}`));
+      if (!this.opts.codexAdapter && this.turn && this.turn.latest !== Number(id)) this.turn.text = '';
+      if (error) request.reject(new Error(`ACP RPC error: ${error.data?.details ?? error.message ?? JSON.stringify(error)}`));
       else request.resolve(msg.result ?? {});
+      return;
+    }
+    if (method === '_lody/session/steer_applied') {
+      this.steering?.acknowledge(params?.sessionId, params?.steerId);
       return;
     }
     const turn = this.turn;
@@ -199,11 +189,23 @@ export class AcpRpcClient {
     const { sessionId, update } = params ?? {};
     if (sessionId !== this.session?.sessionId || !update) return;
     const content = extractChunkText(update.content);
-    if (update.sessionUpdate === 'agent_message_chunk') turn.text += content;
+    if (update.sessionUpdate === 'agent_message_chunk') {
+      // Codex streams progress and the final worker fence as separate messages.
+      // Keep chunks of one message together, never prepend progress to its result.
+      if (this.opts.codexAdapter && typeof update.messageId === 'string' && update.messageId !== turn.messageId) {
+        turn.text = '';
+        turn.messageId = update.messageId;
+      }
+      turn.text += content;
+    }
     const label = [update.title, update.toolName, update.name, update.kind].find(v => typeof v === 'string' && v);
     const status = update.status ? ` (${update.status})` : '';
     const tool = update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update';
     const activity = tool && label ? `工具调用: ${label}${status}` : content.replace(/\s+/g, ' ').trim();
+    if (tool || update.sessionUpdate === 'agent_message_chunk') {
+      turn.received?.();
+      turn.received = undefined;
+    }
     if (activity) this.opts.onActivity?.(activity);
   }
 
@@ -221,10 +223,14 @@ export class AcpRpcClient {
   ) {
     if (!this.proc) throw new Error('ACP client disposed');
     const id = this.nextId++;
-    const timer = setTimeout(() => { void this.dispose(`ACP request '${method}' timed out after ${ms}ms`); }, ms);
+    const timer = setTimeout(() => {
+      const reason = `ACP request '${method}' timed out after ${ms}ms`;
+      if (method === '_lody/session/steer') this.pending.get(id)?.reject(new Error(reason));
+      else void this.dispose(reason);
+    }, ms);
     try {
       const pending = Promise.withResolvers<Reply>();
-      if (this.turn) this.turn.latest = id;
+      if (this.turn && method === 'session/prompt') this.turn.latest = id;
       this.pending.set(id, pending);
       this.write({ id, method, params });
       return await pending.promise;
@@ -234,15 +240,26 @@ export class AcpRpcClient {
     }
   }
 
-  async openSession({ cwd, model, systemPromptAppend }: { cwd: string; model: string; systemPromptAppend?: string }) {
+  async openSession({ cwd, model, systemPromptAppend, resume }: {
+    cwd: string; model: string; systemPromptAppend?: string;
+    resume?: CodexResume;
+  }) {
     const retries = this.proc ? 0 : this.opts.authBootRetries ?? 2;
     if (this.proc) await this.closeSession();
     for (let attempt = 0; ; attempt++) {
       if (!this.proc) {
         this.start(cwd);
-        await this.request('initialize', {
+        const initialized = await this.request('initialize', {
           protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'shipboxd', version: '0.4.0' },
         });
+        this.capabilities = initialized.agentCapabilities;
+      }
+      if (this.opts.codexAdapter) {
+        const opened = await openCodexSession(this.request.bind(this), this.capabilities, { cwd, model, resume, writable: this.opts.writable });
+        this.codexSession = opened;
+        this.session = { sessionId: opened.sessionId, model: opened.model, billedThrough: 0 };
+        this.steering = this.capabilities?._meta?.lody?.steering?.version === 1 ? new CodexSteering() : undefined;
+        return opened.sessionId;
       }
       try {
         const { sessionId } = await this.request('session/new', {
@@ -270,8 +287,10 @@ export class AcpRpcClient {
     const turn = this.turn;
     if (!turn || this.closed) return false;
     turn.touch?.();
-    turn.send(blocks);
-    return !this.closed;
+    if (this.opts.codexAdapter) {
+      return this.steering?.send(this.request.bind(this), this.session!.sessionId, blocks) ?? false;
+    }
+    return turn.send(blocks).then(reply => reply.stopReason !== 'cancelled' && !this.closed);
   }
 
   async prompt(
@@ -280,6 +299,7 @@ export class AcpRpcClient {
       readonly timeoutMs?: number; readonly idleTimeoutMs?: number;
       readonly orphanedTaskSettleMs?: number;
       readonly probeActivity?: ActivityProbe;
+      readonly onReceived?: () => void;
       readonly billing?: { ledger: PromptLedger; orderId: string; runId?: string; phase: 'worker' | 'review' | 'repair' };
     },
   ): Promise<AcpPromptResult> {
@@ -292,15 +312,16 @@ export class AcpRpcClient {
     const config = loadDaemonGlobalConfig(false, homeDir);
     const billing = opts?.billing;
     // AGY records whole seconds. Never reopen the last billed second on a hot turn.
-    const start = Math.max(Math.floor(startedAt / 1000) * 1000, billedThrough + 1);
+    const start = Math.max(this.opts.codexAdapter ? startedAt : Math.floor(startedAt / 1000) * 1000, billedThrough + 1);
     const promptId = billing?.ledger.start(billing.orderId, sessionId, billing.phase, start, billing.runId);
     const pending: Promise<Reply>[] = [];
     const turn: Turn = {
-      text: '',
+      text: '', received: opts?.onReceived,
       send: prompt => {
         const next = this.request('session/prompt', { sessionId, prompt }, opts?.timeoutMs);
         next.catch(() => {}); // A previous turn may fail before this turn is awaited.
         pending.push(next);
+        return next;
       },
     };
     this.turn = turn;
@@ -348,6 +369,7 @@ export class AcpRpcClient {
       costCny = charge?.cny ?? fallback;
       if (billing && promptId !== undefined) billing.ledger.post(promptId, charge, { end, estimate: fallback });
     }
+    if (this.opts.codexAdapter && res.stopReason !== 'end_turn') throw new Error(`Codex stopped: ${res.stopReason ?? 'unknown'}`);
     return { sessionId, stopReason: res.stopReason ?? 'end_turn', text: turn.text || res.text || '', costCny };
   }
 
@@ -365,113 +387,12 @@ export class AcpRpcClient {
   async dispose(reason = 'ACP client disposed') {
     if (this.closed) return this.closing;
     this.stop.abort();
+    this.steering?.cancel();
     const proc = this.proc;
     this.proc = null;
     const err = new Error(this.stderr.trim() ? `${reason}: ${this.stderr.trim()}` : reason);
     for (const request of this.pending.values()) request.reject(err);
     if (proc) this.closing = terminateAgent(proc, this.opts.killGraceMs);
     return this.closing;
-  }
-}
-
-export class AcpTriageSessionPool {
-  private readonly slots = new Map<string, PoolSlot>();
-  private readonly queues = new Map<string, Promise<void>>();
-  private readonly bypassNextCache = new Set<string>();
-  private closed = false;
-
-  constructor(private readonly opts: AcpTriagePoolOptions = {}) {}
-
-  prompt(input: AcpTriagePoolPromptInput): Promise<AcpTriagePromptResult> {
-    if (this.closed) return Promise.reject(new Error('AcpTriageSessionPool closed'));
-    const { appId } = input;
-    const run = (this.queues.get(appId) ?? Promise.resolve()).then(() => this.run(input));
-    const done = () => { if (this.queues.get(appId) === tail) this.queues.delete(appId); };
-    const tail = run.then(done, done);
-    this.queues.set(appId, tail);
-    return run;
-  }
-
-  private async open(input: AcpTriagePoolPromptInput, reuse?: PoolSlot): Promise<PoolSlot> {
-    const { appId, cwd, systemPromptAppend = '', excludeSlots } = input;
-    const model = normalizeRunnerModel('agy-acp', input.model);
-    const { agyBin, executionResolver, homeDir } = this.opts;
-    let account: ResolvedExecution | undefined;
-    if (!reuse && !agyBin && executionResolver) {
-      account = await resolveExecution({
-        purpose: 'triage', model, appId, homeDir: homeDir ?? resolveHomeDir(), fallbackModel: DEFAULT_TRIAGE_MODEL,
-        bypassCache: this.bypassNextCache.delete(appId), excludeSlots,
-      }, executionResolver);
-      if (account.exhausted) throw new QuotaExhaustedError(model, DEFAULT_TRIAGE_MODEL, account.exhaustedReason);
-    }
-    if (this.closed) throw new Error('AcpTriageSessionPool closed');
-    const client = reuse?.client ?? new AcpRpcClient({
-      ...this.opts, agyBin: agyBin ?? account?.bin ?? undefined, env: account?.env,
-    });
-    const effectiveModel = reuse?.model === model ? reuse.effectiveModel : account?.model ?? model;
-    const slot: PoolSlot = {
-      client, model, effectiveModel, systemPromptAppend, cwd, turnCount: 0,
-      accountSlot: reuse?.accountSlot ?? account?.slot ?? null,
-    };
-    // Publish before the handshake so close() also stops a wedged initialize.
-    this.slots.set(appId, slot);
-    try {
-      await client.openSession({ cwd, model: effectiveModel, systemPromptAppend });
-      return slot;
-    } catch (err) {
-      this.slots.delete(appId);
-      await client.dispose();
-      if (reuse && !this.closed) return this.open(input);
-      if (!this.closed && isAcpAuthRequiredError(err)) {
-        this.bypassNextCache.add(appId);
-        throw new AgentResponseFailureError('soft_failure', errMsg(err), effectiveModel, slot.accountSlot);
-      }
-      throw err;
-    }
-  }
-
-  private async ensureSlot(input: AcpTriagePoolPromptInput) {
-    if (this.closed) throw new Error('AcpTriageSessionPool closed');
-    const { appId, systemPromptAppend = '', cwd, maxSessionTurns = 25 } = input;
-    const model = normalizeRunnerModel('agy-acp', input.model);
-    const slot = this.slots.get(appId);
-    if (!slot) return this.open(input);
-    const excluded = slot.accountSlot != null && input.excludeSlots?.has(slot.accountSlot);
-    if (!slot.client.closed && !excluded) {
-      if (!slot.isolated && slot.turnCount < maxSessionTurns && slot.model === model &&
-          slot.systemPromptAppend === systemPromptAppend && slot.cwd === cwd) return slot;
-      if (classifyModelFamily(slot.effectiveModel) === classifyModelFamily(model)) return this.open(input, slot);
-    }
-    this.slots.delete(appId);
-    await slot.client.dispose();
-    return this.open(input);
-  }
-
-  private async run(input: AcpTriagePoolPromptInput) {
-    const slot = await this.ensureSlot(input);
-    const { client, effectiveModel, accountSlot } = slot;
-    try {
-      const res = await client.prompt(input.blocks, { timeoutMs: input.timeoutMs, idleTimeoutMs: input.idleTimeoutMs });
-      const soft = detectAcpSoftFailure(res.text);
-      const failure = soft ?? input.validateResponse?.(res);
-      if (failure) {
-        this.bypassNextCache.add(input.appId);
-        throw new AgentResponseFailureError(soft ? 'soft_failure' : 'malformed_response', failure, effectiveModel, accountSlot, res);
-      }
-      slot.isolated = input.maxSessionTurns === 1;
-      slot.turnCount++;
-      return { ...res, effectiveModel, accountSlot };
-    } catch (err) {
-      this.slots.delete(input.appId);
-      await client.dispose();
-      throw err;
-    }
-  }
-
-  async close() {
-    this.closed = true;
-    const shuttingDown = [...this.slots.values()].map(({ client }) => client.close());
-    this.slots.clear();
-    await Promise.allSettled(shuttingDown);
   }
 }

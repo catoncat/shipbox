@@ -22,6 +22,7 @@ export * from './daemon-backup';
 export * from './policy';
 export * from './skills';
 export * from './acp-client';
+export * from './acp-triage-pool';
 export * from './feedback-media';
 export * from './worker-activity';
 export * from './worker-timeline';

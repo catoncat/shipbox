@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { noteText } from './operator-notes';
-import type { WorkOrderDiscussion } from './types';
+import type { DaemonStoreApi, WorkOrderDiscussion } from './types';
 
 interface DiscussionRow {
   id: number;
@@ -81,15 +81,40 @@ export class WorkOrderDiscussionsRepo {
 }
 
 /** The conversation an idea grew out of is its specification, so it is passed on whole. Only the oldest answers give way when it is too long. */
-export function formatDiscussionContext(discussions: readonly WorkOrderDiscussion[], maxChars = 24_000): string | null {
-  if (!discussions.length) return null;
+function discussionEntries(discussions: readonly WorkOrderDiscussion[], maxChars = 24_000) {
   let left = maxChars;
-  const blocks = discussions.toReversed().map(d => {
+  return discussions.toReversed().map(d => {
     const q = noteText({ body: d.question.trim(), files: d.files });
     const answer = d.answer.trim() || '（没有得到回答）';
     const a = answer.length > left ? `${answer.slice(0, Math.max(0, left))}…` : answer;
     left -= q.length + a.length;
-    return `问${d.headSha ? ` @ ${d.headSha.slice(0, 10)}` : ''}：${q}\n答：${a}`;
+    return { at: d.createdAt, line: `问${d.headSha ? ` @ ${d.headSha.slice(0, 10)}` : ''}：${q}\n答：${a}` };
   }).reverse();
+}
+
+export function formatDiscussionContext(discussions: readonly WorkOrderDiscussion[], maxChars?: number): string | null {
+  if (!discussions.length) return null;
+  const blocks = discussionEntries(discussions, maxChars).map(entry => entry.line);
   return `EARLIER CONVERSATION WITH THE OWNER, oldest first. What the owner says (问) is part of the request, and a later message overrides an earlier one. The answers (答) come from reading the code only, so verify current files before editing:\n${blocks.join('\n\n')}`;
+}
+
+/** A new session needs both sides of "go with the recommendation" and the boundary of each closed round. */
+export function formatOrderHistory(store: DaemonStoreApi, workOrderId: string, maxDiscussionChars?: number): string | undefined {
+  const history = discussionEntries(store.discussions.recent(workOrderId, 20), maxDiscussionChars);
+  for (const { kind, createdAt: at, summary, resolutionKind } of store.listWorkOrderEvents(workOrderId)) {
+    if (kind === 'owner_asked' && summary) history.push({ at, line: 'question to owner ' + JSON.stringify(summary) });
+    if (kind === 'decided' && summary) history.push({ at, line: 'worker choice ' + JSON.stringify(summary) });
+    if (kind === 'shipped' || kind === 'dropped') history.push({ at, line: 'closed ' + (resolutionKind ?? 'without a recorded resolution') });
+    if (kind === 'reopened') history.push({ at, line: kind });
+  }
+  // The pending queue is sent separately. Keep the original text, including the end of long decisions.
+  for (const note of store.operatorNotes.list(workOrderId)) {
+    if (!note.deliveredAt || note.origin || note.sourceThreadId) continue;
+    history.push({ at: note.createdAt, line: `owner #${note.id} ${JSON.stringify(note.body)}` });
+  }
+  if (!history.length) return;
+  return [
+    'Order history, oldest first. Keep applicable constraints. Later owner decisions supersede earlier ones. In discussions the owner asks (问) and the agent replies (答). Agent suggestions and questions are not approvals. Do not repeat completed work.',
+    ...history.sort((a, b) => a.at.localeCompare(b.at)).map(({ at, line }) => `[${at}] ${line}`),
+  ].join('\n');
 }

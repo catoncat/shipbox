@@ -27,7 +27,7 @@ import type { FeedbackDetail } from './triage-prompt';
 import type {
   AgentRunnerKind, DaemonLogger, DaemonStoreApi, DispatchPolicyConfig, PendingWorkOrderDiscussion, WorkOrderDiscussion, WorkOrderRecord,
 } from './types';
-import { selectInvestigateModel } from './policy';
+import { isModelCompatibleWithRunner, selectInvestigateModel } from './policy';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
@@ -192,7 +192,6 @@ export async function runReadOnlyInvestigation(
       });
       await client.openSession({ cwd: emptyDir, model: effectiveModel, systemPromptAppend });
       const res = await client.prompt(blocks, { timeoutMs, idleTimeoutMs });
-      totalCost = sumCostCny(totalCost, res.costCny);
       lastMcpCalls = mcp.getCallCount();
       const soft = detectAcpSoftFailure(res.text);
       if (soft) {
@@ -202,6 +201,7 @@ export async function runReadOnlyInvestigation(
       if (!rawText) {
         throw new AgentResponseFailureError('malformed_response', 'Empty read-only investigation response', effectiveModel, lastSlot, res);
       }
+      totalCost = sumCostCny(totalCost, res.costCny);
       const checked = await verifyFileCitations(index, rawText);
       return {
         ok: true,
@@ -252,7 +252,6 @@ export interface DiscussWorkOrderOptions {
   readonly store: DaemonStoreApi;
   readonly inbox?: InboxAdminClient | null;
   readonly dispatch: DispatchPolicyConfig;
-  readonly triageModel?: string;
   readonly includeScreenshot?: boolean;
   /** A message that needs more than an answer, or that got none, becomes a note for the next round. */
   readonly mayStart?: boolean;
@@ -316,6 +315,18 @@ function buildDiscussPrompt(
   return lines.join('\n');
 }
 
+/** Investigation may inherit the project profile, never another tool's triage override. */
+export function investigationTarget(dispatch: DispatchPolicyConfig, stage: 'research' | 'discussion', requested?: string) {
+  const target = dispatch.modelRoutes?.investigate;
+  const runner = target?.runner ?? dispatch.runner;
+  const base = dispatch.runnerProfiles[dispatch.runner]?.triageModel;
+  const model = requested?.trim() || (target?.model ?? (stage === 'research'
+    ? dispatch.investigateModel || base || dispatch.workerModelByTrack.C
+    : selectInvestigateModel(dispatch, base)));
+  if (model && !isModelCompatibleWithRunner(runner, model)) throw new HttpApiError(400, 'invalid_model', '所选模型与当前工具不匹配。');
+  return { runner, model };
+}
+
 export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<DiscussWorkOrderResult> {
   const { workOrder: wo, store, inbox, logger, mayStart = false } = opts;
   if (activeDiscussions.has(wo.id)) {
@@ -324,6 +335,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
   if (opts.workerActive?.(wo.id) || wo.activeRunId) {
     throw new HttpApiError(409, 'worker_active', '工单正在处理中，暂不能同时问 AI。');
   }
+  const { runner, model } = investigationTarget(opts.dispatch, 'discussion', opts.model);
   const asked = store.discussions.ask({ workOrderId: wo.id, question: opts.question, files: opts.files });
   activeDiscussions.set(wo.id, { question: asked.question, files: asked.files, startedAt: asked.createdAt });
   try {
@@ -351,16 +363,13 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
     const promptText = [buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior,
       store.operatorNotes.list(wo.id).slice(-6), mayStart, priorErrorHandling || undefined), evidence].filter(Boolean).join('\n\n');
     const blocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
-    const target = opts.dispatch.modelRoutes?.investigate;
-    const model = opts.model?.trim() || (target?.model ?? selectInvestigateModel(opts.dispatch, opts.triageModel));
-
     const run = opts.investigateFn ?? runReadOnlyInvestigation;
     const res = await run({
       appId: wo.appId,
       repoRoot: opts.repoRoot,
       index,
       model,
-      runner: target?.runner ?? opts.dispatch.runner,
+      runner,
       runnerCommand: opts.dispatch.runnerCommand,
       blocks,
       files: [...prior.flatMap(d => d.files ?? []), ...asked.files ?? []],
@@ -377,11 +386,12 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
       }, latest.executionEpoch);
     };
     const answered = res.ok && !!res.text.trim();
-    if (mayStart && (!answered || START_WORK.test(res.text))) return store.atomic(() => {
+    if (mayStart && !res.error && (!answered || START_WORK.test(res.text))) return store.atomic(() => {
       store.discussions.withdraw(asked.id);
       return { note: store.operatorNotes.add(wo.id, asked.question, asked.createdAt, undefined, asked.files), workOrder: charge() };
     });
     if (!answered) {
+      if (res.costCny != null) charge();
       throw new HttpApiError(502, 'discuss_failed', res.error || 'AI 只读调查未返回有效内容');
     }
     const answer = res.text.trim().length > MAX_ANSWER_CHARS

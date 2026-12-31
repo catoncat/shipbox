@@ -304,7 +304,8 @@ function launch(input: RunnerPromptInput, dir: string) {
     cmd = [bin || process.env.SHIPBOX_CLAUDE_BIN?.trim() || 'claude', '-p', '--output-format', 'stream-json', '--verbose'];
     if (model) cmd.push('--model', model);
     if (resume) cmd.push('--resume', resume);
-    if (input.tools === 'readonly') cmd.push('--tools', 'Read,Grep,Glob');
+    if (input.tools === 'none') cmd.push('--tools', '');
+    else if (input.tools === 'readonly') cmd.push('--tools', 'Read,Grep,Glob');
     else if (input.allowWrite) cmd.push('--dangerously-skip-permissions');
   } else if (runner === 'amp-orb') {
     cmd = [bin || process.env.SHIPBOX_AMP_BIN?.trim() || 'amp', '-ox', '--stream-json', '--no-archive-after-execute', '--label', 'shipbox'];
@@ -313,8 +314,8 @@ function launch(input: RunnerPromptInput, dir: string) {
   } else if (runner === 'codex') {
     cmd = [bin || process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', 'exec', '--json', '-C', cwd];
     if (model) cmd.push('-m', model);
-    if (input.tools === 'readonly') cmd.push('--sandbox', 'read-only');
-    else if (input.allowWrite) cmd.push('--sandbox', 'workspace-write');
+    const writable = input.allowWrite && input.tools !== 'none' && input.tools !== 'readonly';
+    cmd.push('--sandbox', writable ? 'workspace-write' : 'read-only');
     for (const file of imagePaths) cmd.push('-i', file);
     if (resume) cmd.push('resume', resume);
     cmd.push('-');

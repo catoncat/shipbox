@@ -4,6 +4,7 @@ export const en = {
   默认工具: 'Default tool', 调查模型: 'Investigation model', 沿用项目设置: 'Use project settings',
   工具默认模型: 'Tool default model', 选择工具: 'Choose tool', 搜索模型或输入完整名称: 'Search or enter a model ID',
   使用输入的名称: 'Use entered ID', '未在目录中': 'Not listed', '远程运行': 'Runs in the cloud',
+  暂无模型目录: 'No model list', 本机配置: 'Local settings', 手动输入: 'Manual entry', 实时目录: 'Live list', 缓存目录: 'Cached list', 预设目录: 'Presets', 额度未知: 'Quota unknown',
   // 外壳
   已复制远程链接: 'Remote link copied', '复制失败，请重试': 'Could not copy. Try again', 未连接: 'Not connected', 等待重启: 'Restart pending', 收件箱: 'Inbox', 已连接: 'Connected',
   远程链接: 'Remote link', 外观: 'Appearance', 跟随系统: 'System', 浅色: 'Light', 深色: 'Dark', 语言: 'Language', 金额: 'Currency', 桌面视图: 'Desktop view', 安装应用: 'Install app',

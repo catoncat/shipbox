@@ -1,13 +1,14 @@
 import { isClosedFeedbackStatus, isUnconfirmedObservation, type FeedbackSummaryItem } from '@shipbox/core';
 import { isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { loadDaemonGlobalConfig, resolveHomeDir } from './env';
-import { AcpTriageSessionPool } from './acp-client';
+import { AcpTriageSessionPool } from './acp-triage-pool';
 import type { ExecutionResolveContext } from './execution';
 import type { CloudFeedbackSummaryLite } from './http-api';
 import { assertUnblocked, HttpApiError } from './http-helpers';
 import { followUpBlocker, triageBlocker } from './work-order-eligibility';
 import { resolvePrimaryThreadId, syncUntrackedFeedback } from './work-order-state';
 import { runSingleFeedbackTriage } from './plugin-acp-triage';
+import { triageRunner } from './intake-step';
 import { createInboxAdminClient, type InboxAdminClient } from './inbox-client';
 import { openBacklogAnalysisInRex, openRequirementsAnalysisInRex, type OpenRequirementsAnalysisResult } from './handoff-analysis';
 import { terminalTakeover } from './handoff-terminal';
@@ -15,13 +16,13 @@ import { discoverLiveRexTargets, focusHandoff, hostOf, type HandoffHostOptions }
 import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef } from './handoff-window';
 import {
   resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
-  interactiveRunner, resolvePolicyForApp,
+  interactiveRunner, isModelCompatibleWithRunner, mergeDaemonConfig, resolvePolicyForApp,
 } from './policy';
 import { listCloudFeedbackSummaries } from './reconciler';
 import { resolveRepoRootForApp } from './repo';
 import { runRequirementDigest } from './requirement-digest';
 import { runRequirementResearch } from './requirement-research';
-import { discussWorkOrder } from './investigate';
+import { discussWorkOrder, investigationTarget } from './investigate';
 import { buildSkillInjectionPrompt, discoverInstalledSkills, resolveSkillsForRoute } from './skills';
 import type {
   DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonStoreApi, TriageEngine,
@@ -53,16 +54,14 @@ export function resolveEngineOverride(explicit?: TriageEngine): TriageEngine | u
   return env === 'heuristic' || env === 'agy-acp' || env === 'runner' ? env : undefined;
 }
 
-export function applyTriageOverride(cfg: DaemonLocalConfig, ov: { readonly engine?: TriageEngine; readonly model?: string }): DaemonLocalConfig {
-  if (!ov.engine && !ov.model) return cfg;
-  const patch = (t?: Partial<TriagePolicyConfig>): Partial<TriagePolicyConfig> => ({
-    ...t, ...(ov.engine ? { engine: ov.engine } : {}), ...(ov.model ? { model: ov.model } : {}),
-  });
+export function applyTriageOverride(cfg: DaemonLocalConfig, { engine }: { readonly engine?: TriageEngine }): DaemonLocalConfig {
+  if (!engine) return cfg;
+  const patch = (t?: Partial<TriagePolicyConfig>) => ({ ...t, engine });
   const perApp = cfg.perApp ? Object.fromEntries(Object.entries(cfg.perApp).map(([k, v]) => [k, { ...v, triage: patch(v.triage) }])) : undefined;
   return { ...cfg, triage: patch(cfg.triage), ...(perApp ? { perApp } : {}) };
 }
 
-function triageContext(opts: CloudActionBaseOptions, model?: string) {
+function triageContext(opts: CloudActionBaseOptions) {
   const { store, logger, triagePool } = opts;
   const homeDir = resolveHomeDir(opts.homeDir);
   const cfgPath = resolveDaemonConfigPath(homeDir);
@@ -74,7 +73,7 @@ function triageContext(opts: CloudActionBaseOptions, model?: string) {
     store, homeDir, logger, triagePool: triagePool ?? owned,
     inbox: opts.inbox ?? createInboxAdminClient(opts.baseUrl, opts.adminToken, opts.fetchImpl),
     loadGlobalConfig: () => loadDaemonGlobalConfig(false, homeDir),
-    loadDaemonConfig: () => applyTriageOverride(loadDaemonLocalConfig(cfgPath), { engine, model }),
+    loadDaemonConfig: () => applyTriageOverride(loadDaemonLocalConfig(cfgPath), { engine }),
     async [Symbol.asyncDispose]() { await owned?.close(); },
   };
 }
@@ -106,7 +105,7 @@ export async function triageWorkOrderOrFeedback(opts: TriageWorkOrderOrFeedbackO
   if (!dryRun && wo) {
     assertUnblocked(triageBlocker(wo));
   }
-  await using ctx = triageContext(opts, opts.model?.trim());
+  await using ctx = triageContext(opts);
   const threadId = wo ? resolvePrimaryThreadId(wo) ?? id : id;
   const feedback = await ctx.inbox.getFeedback(threadId);
   if (feedback && isUnconfirmedObservation(feedback)) {
@@ -119,8 +118,16 @@ export async function triageWorkOrderOrFeedback(opts: TriageWorkOrderOrFeedbackO
   const event: DaemonEvent = wo
     ? { id: 0, eventType: 'feedback.created', appId: wo.appId, createdAt: wo.createdAt, threadId, payload: { title: wo.title } }
     : feedbackEvent(feedback!);
+  const model = opts.model?.trim();
   return await runSingleFeedbackTriage({
     ...ctx, event, feedback, dryRun, continuation:opts.check ? 'check' : undefined, allowAutoDispatch, forceWorkOrderId: wo?.id ?? `wo_${threadId}`,
+    loadDaemonConfig() {
+      const cfg = ctx.loadDaemonConfig();
+      if (!model) return cfg;
+      const runner = triageRunner(resolvePolicyForApp(cfg, event.appId));
+      if (!isModelCompatibleWithRunner(runner, model)) throw new HttpApiError(400, 'invalid_model', '所选模型与当前工具不匹配。');
+      return mergeDaemonConfig(cfg, { perApp: { [event.appId]: { dispatch: { modelRoutes: { triage: { runner, model } } } } } });
+    },
   });
 }
 
@@ -129,15 +136,12 @@ export async function digestWorkOrderRequirement(opts: CloudActionBaseOptions & 
   if (!wo) throw new Error(`WorkOrder '${opts.workOrderId}' not found`);
   await using ctx = triageContext(opts);
   const daemonConfig = ctx.loadDaemonConfig();
-  const { triage, dispatch } = resolvePolicyForApp(daemonConfig, wo.appId);
+  const policy = resolvePolicyForApp(daemonConfig, wo.appId);
   const repoRoot = resolveRepoRootForApp(wo.appId, {
     globalConfig: ctx.loadGlobalConfig(), daemonConfig, store: ctx.store, homeDir: ctx.homeDir,
   });
   return await runRequirementDigest({
-    hooksModule: resolvePolicyForApp(daemonConfig, wo.appId).hooksModule,
-    ...ctx, workOrder: wo, threadId: resolvePrimaryThreadId(wo) ?? wo.id, cwd: repoRoot ?? ctx.homeDir, language: dispatch.language,
-    triagePool: triage.engine === 'heuristic' ? null : ctx.triagePool,
-    model: triage.model, maxSessionTurns: triage.maxSessionTurns, includeScreenshot: triage.includeScreenshot,
+    ...ctx, policy, workOrder: wo, threadId: resolvePrimaryThreadId(wo) ?? wo.id, cwd: repoRoot ?? ctx.homeDir,
   });
 }
 
@@ -161,8 +165,7 @@ export async function researchWorkOrderRequirement(opts: CloudActionBaseOptions 
     threadId: resolvePrimaryThreadId(wo) ?? wo.id,
     store: ctx.store,
     inbox: ctx.inbox,
-    runner: dispatch.modelRoutes?.investigate?.runner ?? dispatch.runner,
-    model: opts.model?.trim() || (dispatch.modelRoutes?.investigate?.model ?? (dispatch.runnerProfiles[dispatch.runner]?.triageModel || dispatch.workerModelByTrack.C)),
+    ...investigationTarget(dispatch, 'research', opts.model),
     cwd: repoRoot ?? ctx.homeDir,
     homeDir: ctx.homeDir,
     executionResolver: execCtx => resolveHooksExecution(cfgPath, execCtx.appId, execCtx, opts.logger),
@@ -200,7 +203,6 @@ export async function discussWorkOrderQuestion(opts: CloudActionBaseOptions & {
     store: ctx.store,
     inbox: ctx.inbox,
     dispatch,
-    triageModel: triage.model,
     includeScreenshot: triage.includeScreenshot,
     model: opts.model,
     mayStart: opts.mayStart,

@@ -23,6 +23,7 @@ export interface OperatorNote {
   readonly sourceThreadId?: string;
   readonly origin?: OperatorNoteOrigin;
   readonly createdAt: string;
+  readonly unconfirmed?: boolean;
   /** null while waiting. */
   readonly deliveredAt: string | null;
   readonly delivery: OperatorNoteDelivery | null;
@@ -37,6 +38,7 @@ const toNote = (r: NoteRow): OperatorNote => ({
   ...(r.files_json ? { files: JSON.parse(r.files_json) as string[] } : {}),
   ...(r.source_thread_id ? { sourceThreadId: r.source_thread_id } : {}),
   ...(r.origin === 'merge' ? { origin: r.origin } : {}),
+  ...(r.delivery === 'unconfirmed' ? { unconfirmed: true } : {}),
   delivery: r.delivery === 'live' || r.delivery === 'next_round' ? r.delivery : null,
 });
 
@@ -103,6 +105,17 @@ export class OperatorNotesRepo {
     ).all().map(row => [row.id, row.n]));
   }
 
+  // A crash after sending is different from an explicit rejection. Keep the note pending,
+  // but require reconciliation against actual progress before any replay.
+  markSending(notes: readonly OperatorNote[], sending: boolean) {
+    this.db.transaction(() => {
+      for (const { id } of notes) this.db.run(
+        'UPDATE operator_notes SET delivery = ? WHERE id = ? AND delivered_at IS NULL',
+        [sending ? 'unconfirmed' : null, id],
+      );
+    })();
+  }
+
   /** Atomically mark a note delivered; false if someone else already delivered it. */
   markDelivered(id: number, delivery: OperatorNoteDelivery, nowIso = new Date().toISOString()): boolean {
     return this.db.run(
@@ -112,7 +125,7 @@ export class OperatorNotesRepo {
   }
 }
 
-type NoteInput = Pick<OperatorNote, 'body' | 'sourceThreadId' | 'files'>;
+type NoteInput = Pick<OperatorNote, 'body' | 'sourceThreadId' | 'files' | 'unconfirmed'>;
 
 /** What an agent reads. It opens the files itself, so this works for every runner and for a terminal. */
 export const noteText = ({ body, files }: Pick<OperatorNote, 'body' | 'files'>): string =>
@@ -151,7 +164,7 @@ export function formatReporterNotes(notes: readonly NoteInput[]): string {
 }
 
 export function formatOperatorNotes(notes: readonly NoteInput[], live: boolean): string {
-  const lines = notes.filter(n => !n.sourceThreadId).map(n => `- ${noteText(n)}`).join('\n');
+  const lines = notes.filter(n => !n.sourceThreadId).map(n => `- ${n.unconfirmed ? '【上轮送达未确认，先查证执行记录和现场，不重复操作】' : ''}${noteText(n)}`).join('\n');
   if (!lines) return '';
   return live
     ? `【运营者插话】以下是负责人刚补充的要求，请纳入当前任务：\n${lines}`

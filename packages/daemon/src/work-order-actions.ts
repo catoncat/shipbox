@@ -3,23 +3,25 @@ import { reporterNote } from '@shipbox/core';
 import { claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { evaluateSplitSchedule, splitExecutionBlocker, type SplitSchedule } from './work-order-split-schedule';
 import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
-import type { ExecCmdFn } from './exec';
+import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { loadDaemonHooks } from './hooks';
 import { HttpApiError } from './http-helpers';
 import { handoffProbe, hostOf, sendToHandoff, takeoverHost } from './handoff-host';
+import { isTerminalRef, terminalState } from './handoff-terminal';
 import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef, takesMessages, type HandoffHost } from './handoff-window';
 import { enqueueCloudSync } from './cloud-outbox';
 import { awaitsRestart, collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 import type { InboxAdminClient } from './inbox-client';
 import { formatFeedbackDiagnosticsLines } from './triage-prompt';
-import { formatDiscussionContext } from './work-order-discussions';
+import { formatOrderHistory } from './work-order-discussions';
 import type { AcpWorkerManager, AcpWorkerRunResult } from './plugin-acp-worker';
 import { attachWorkOrderInRex, buildRexNotesPrompt, type AttachWorkOrderInRexResult } from './plugin-rex';
 import {
   resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
   resolvePolicyForApp, resolveRexTakeoverTarget,
 } from './policy';
-import { resolveRepoRootForApp } from './repo';
+import { existingDirectory, resolveRepoRootForApp } from './repo';
+import { canTransferToOrb, ORB_LOCAL_WORK, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
 import { isRexContextBloated } from './prompt-cost';
 import { shipWorkOrder, type ShipWorkOrderOptions } from './ship';
 import { isUndoing, undoWorkOrder } from './undo';
@@ -83,6 +85,14 @@ function assertExecutionEligible(store: OrderAction['store'], wo: WorkOrderRecor
   if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
 }
 
+function assertHandoffDirectory(wo: WorkOrderRecord, homeDir: string, handback = false) {
+  if (!wo.worktreePath) return;
+  const path = existingDirectory(wo.worktreePath, homeDir);
+  if (!path || (handback && path !== resolveWorktreePath(homeDir, wo.appId, wo.id))) {
+    throw new HttpApiError(409, 'worktree_changed', '无法确认原工作区，请先核对工单的工作目录。');
+  }
+}
+
 const EXPLICIT_HEAVY_TIER_RE = /(?:高思考|深度思考|高配模型|重型模型|升[级档].{0,4}(?:高配|重型|heavy)|(?:use|switch\s+to|escalate\s+to)\s+(?:a\s+)?(?:heavy|high[- ]?(?:thinking|effort|reasoning))|heavy[\s-]?tier|high[\s-]?(?:thinking|effort)\s+model)/gi;
 /** Words right before or after a match that turn it into a refusal. "级别" and "特别" only end in a refusing word. */
 const REFUSED_BEFORE = /(?:不用|不要|不必|不需要|不想|无需|无须|没必要|禁止|(?<![特级分区个类判])别)(?:再|去|给我|任何|使用|用|开启|启用|开|切换到|切到|换成|换|上|走|选|做|搞|进行){0,3}\s*$|\b(?:don['’]?t|do not|not|never|no|without|avoid)(?:\s+(?:need|want|to|use|using|switch|escalate|a|the|any)){0,4}\s+$/i;
@@ -109,14 +119,17 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   }
   if (opts.handback) {
     if (!wo.manualControl) throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
+    assertHandoffDirectory(wo, homeDir, true);
     const ownerRef = latestHandoffOwnerRef(opts.store, wo.id);
     const host = hostOf(wo.sessionRef, { ...opts, homeDir });
     const probe = () => handoffProbe(host, homeDir)(wo.sessionRef, ownerRef);
     let windowState = await probe();
     if (windowState === 'open' && takesMessages(wo.sessionRef)) {
       const windows = host!.connect(repoRoot, wo.appId);
-      const { target } = await windows.find(wo.sessionRef);
-      if (target && (await windows.close?.(target))?.ok) windowState = await probe();
+      if (windows.close) {
+        const { target } = await windows.find(wo.sessionRef);
+        if (target && (await windows.close(target)).ok) windowState = await probe();
+      }
     }
     const targetRef = wo.sessionRef ?? ownerRef;
     const state = windowState ?? (targetRef ? await loadDaemonHooks(policy.hooksModule, repoRoot)
@@ -156,6 +169,10 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   }, opts);
   if (!validModel({ runner: plan.runner, model: plan.workerModel })) {
     throw new HttpApiError(400, 'invalid_model', '所选模型与当前工具不匹配。');
+  }
+  if (plan.runner === 'amp-orb' && (opts.handback || wo.worktreePath)) {
+    const safe = wo.worktreePath && await canTransferToOrb(wo.worktreePath, sanitizeWorktreeBranch(wo.id), opts.execCmd ?? defaultExecCmd);
+    if (!safe) throw new HttpApiError(409, 'local_work', ORB_LOCAL_WORK);
   }
   const targetWo = transitionWorkOrder(opts.store, {
     id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track === 'C' ? 'B' : wo.track,
@@ -286,7 +303,17 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
   try {
     handedOffFromWorker = opts.workerManager ? await opts.workerManager.handoffWorkOrderToRex(wo.id) : false;
     const latestWo = opts.store.getWorkOrder(wo.id) ?? wo;
-    const pendingNotes = opts.store.operatorNotes.pending(latestWo.id);
+    const owner = latestWo.activeRunId && opts.store.runs.get(latestWo.activeRunId)?.ownerKind;
+    if ((owner === 'acp' || owner === 'sidecar') && (!handedOffFromWorker || latestWo.activeRunId !== wo.activeRunId)) {
+      throw new HttpApiError(409, 'worker_active', '后台任务尚未停止，请稍后再接管');
+    }
+    assertHandoffDirectory(latestWo, homeDir);
+    const existingTerminal = isTerminalRef(latestWo.sessionRef) && terminalState(homeDir, latestWo.sessionRef) === 'open';
+    const quiet = !opts.prompt?.trim() && (opts.autoContinue === false || existingTerminal);
+    const { pendingNotes, discussionBrief } = opts.store.atomic(() => ({
+      pendingNotes: quiet ? [] : opts.store.operatorNotes.pending(latestWo.id),
+      discussionBrief: formatOrderHistory(opts.store, latestWo.id, 8_000),
+    }));
     const notePrompt = buildRexNotesPrompt(latestWo, pendingNotes, policy.dispatch.allowAutoShip);
     const effectivePrompt = [opts.prompt?.trim(), notePrompt].filter(Boolean).join(' ') || undefined;
     const takeControl = async (sessionRef: string | null, ownerRef = sessionRef, meta?: RexTakeoverMeta) => {
@@ -295,7 +322,9 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       } else {
         takeRexControl(opts.store, latestWo, sessionRef, false, ownerRef, meta);
       }
-      for (const n of pendingNotes) opts.store.operatorNotes.markDelivered(n.id, 'live');
+      // A command handed to a person may never be run. Reconcile those notes on handback.
+      if (isTerminalRef(sessionRef)) opts.store.operatorNotes.markSending(pendingNotes, true);
+      else for (const n of pendingNotes) opts.store.operatorNotes.markDelivered(n.id, 'live');
     };
 
     const hooks = await loadDaemonHooks(policy.hooksModule, repoRoot).catch(() => null);
@@ -325,7 +354,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       ownerRef: latestWo.manualControl ? latestHandoffOwnerRef(opts.store, latestWo.id) : null,
       resumePrompt: effectivePrompt, autoContinue: opts.autoContinue, handedOffFromWorker,
       allowAutoShip: policy.dispatch.allowAutoShip,
-      discussionBrief: formatDiscussionContext(opts.store.discussions.recent(latestWo.id, 20), 8_000) ?? undefined,
+      discussionBrief,
       diagnosticLines,
       skillPrompt: buildSkillInjectionPrompt(skills),
       executionResolver: ctx => resolveHooksExecution(cfgPath, latestWo.appId, ctx, opts.logger),

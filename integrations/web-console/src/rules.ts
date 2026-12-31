@@ -9,6 +9,7 @@ export interface PolicyResponse {
   readonly selfRepairable: boolean;
   readonly availableModels: readonly string[];
   readonly modelLabels?: Readonly<Record<string, string>>;
+  readonly modelDiscovery?: Rules['discovery'];
   readonly modelsByRunner?: Readonly<Partial<Record<string, readonly string[]>>>;
 }
 
@@ -19,7 +20,7 @@ const healFlips = { heal: 'enabled', repair: 'autoRepair' } as const satisfies P
 const commands = { setup: 'bootstrapCommand', generate: 'generateCommand', verify: 'verifyCommand', merged: 'afterMergeCommand', ship: 'shipCommand', live: 'deploymentCheckCommand' } as const satisfies Partial<Record<Text, keyof Fields>>;
 const keys = <T extends object>(o: T) => Object.keys(o) as (keyof T)[];
 
-export function readRules({ config, resolved, selfRepairable, availableModels, modelLabels, modelsByRunner }: PolicyResponse, app: string): Rules {
+export function readRules({ config, resolved, selfRepairable, availableModels, modelLabels, modelsByRunner, modelDiscovery }: PolicyResponse, app: string): Rules {
   const { triage: t, dispatch: d, selfHeal: h } = resolved;
   const local = config.perApp?.[app];
   const mine = local?.dispatch?.runnerProfiles?.[d.runner];
@@ -32,15 +33,15 @@ export function readRules({ config, resolved, selfRepairable, availableModels, m
   const routes = d.modelRoutes ?? {};
   for (const key of keys(routes)) if (routes[key]) pick[key] = routes[key]!.model;
   const own: string[] = [
-    ...keys(local?.dispatch?.modelRoutes ?? {}).map(key => key === 'improve' || key === 'review' ? key + '-model' : key),
+    ...keys(local?.dispatch?.modelRoutes ?? {}).filter(key => local?.dispatch?.modelRoutes?.[key] || config.dispatch?.modelRoutes?.[key]).map(key => key === 'improve' || key === 'review' ? key + '-model' : key),
     ...flip(triageFlips, t, local?.triage), ...flip(dispatchFlips, d, local?.dispatch), ...flip(commands, d, local?.dispatch), ...(local?.mode ? ['judge'] : []),
     ...(local?.triage?.promptAppend !== undefined ? ['extra'] : []), ...(local?.dispatch?.runner ? ['runner'] : []), ...(local?.dispatch?.language ? ['language'] : []), ...(local?.dispatch?.maxConcurrentWorkers ? ['workers'] : []),
     ...(local?.dispatch?.workerTimeoutMs ? ['timeout'] : []), ...(local?.dispatch?.recoverBudgetCny ? ['budget'] : []), ...(mine?.triageModel !== undefined ? ['triage'] : []),
-    ...(mine?.workerModelByTrack?.A !== undefined ? ['bug'] : []), ...(mine?.workerModelByTrack?.B !== undefined ? ['improve-model'] : []),
+    ...(mine?.investigateModel !== undefined ? ['investigate'] : []), ...(mine?.workerModelByTrack?.A !== undefined ? ['bug'] : []), ...(mine?.workerModelByTrack?.B !== undefined ? ['improve-model'] : []),
     ...(mine?.economyWorkerModel !== undefined ? ['light'] : []), ...(mine?.heavyWorkerModel !== undefined ? ['heavy'] : []), ...(mine?.highRiskReviewModel !== undefined ? ['review-model'] : []),
   ];
   return {
-    selfRepairable, routes, choices: modelsByRunner ?? { [d.runner]: models }, labels: modelLabels ?? {},
+    selfRepairable, routes, discovery: modelDiscovery, choices: modelsByRunner ?? { [d.runner]: models }, labels: modelLabels ?? {},
     on: {
       judge: resolved.mode === 'acp-triage' && t.enabled && t.engine !== 'heuristic', append: t.autoAppendRex, autoCheck: t.autoCheck, answer: t.autoReplyNeedsInfo, noise: t.autoCloseNoise,
       shots: t.includeScreenshot, fixBugs: t.autoRunBugfix, improve: t.autonomousDefault, review: d.highRiskReview, autoShip: d.allowAutoShip, recover: d.autoRecover,
@@ -51,7 +52,6 @@ export function readRules({ config, resolved, selfRepairable, availableModels, m
     pick, own, runner: d.runner, profile: d.runnerProfiles[d.runner]!, split: !!(mine ?? config.dispatch?.runnerProfiles?.[d.runner]),
     num: { workers: d.maxConcurrentWorkers, timeout: Math.round(d.workerTimeoutMs / 60_000), budget: d.recoverBudgetCny, launches: h.maxLaunchesPerHour },
     text: { extra: t.promptAppend, setup: d.bootstrapCommand ?? '', generate: d.generateCommand ?? '', verify: d.verifyCommand ?? '', merged: d.afterMergeCommand ?? '', ship: d.shipCommand ?? '', live: d.deploymentCheckCommand ?? '' },
-    models: [...new Set([...models, ...keys(pick).filter(k => k !== 'runner' && k !== 'language').map(k => pick[k])])].filter(Boolean).map(id => ({ id, name: modelLabels?.[id] ?? id })),
   };
 }
 

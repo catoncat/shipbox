@@ -1,4 +1,4 @@
-import type { AgentRunnerKind, ErrorDeskStatus, ErrorIncidentLane, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
+import type { AgentRunnerKind, AvailableModelsSnapshot, ErrorDeskStatus, ErrorIncidentLane, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
 
 export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
@@ -203,7 +203,7 @@ export interface Rules {
   num: Record<Num, number>;
   text: Record<Text, string>;
   runner: AgentRunnerKind;
-  models: { id: string; name: string }[];
+  discovery?: AvailableModelsSnapshot['modelDiscovery'];
   routes: NonNullable<ResolvedDaemonPolicy['dispatch']['modelRoutes']>;
   choices: Partial<Record<AgentRunnerKind, readonly string[]>>;
   labels: Readonly<Record<string, string>>;

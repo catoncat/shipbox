@@ -4,21 +4,23 @@ import path from 'node:path';
 import { createDefaultGlobalConfig } from '@shipbox/core';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { handoffProbe } from '../src/handoff-host';
+import { terminalHost, terminalState, terminalTakeover } from '../src/handoff-terminal';
 import { takesMessages, type HandoffHost, type HandoffTarget } from '../src/handoff-window';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { PluginBus } from '../src/plugin-bus';
 import { createRexAgyCodexPlugin } from '../src/plugin-rex';
 import { DEFAULT_SELF_HEAL_POLICY, saveDaemonLocalConfig } from '../src/policy';
+import { isPidAlive } from '../src/process-lock';
 import { DaemonReconciler } from '../src/reconciler';
 import { analyzeRequirementsInRex, attachWorkOrderRex, forwardOperatorNoteToRex, triggerWorkOrderAcpWorker } from '../src/runner';
 import { ShipboxSelfHealer } from '../src/self-heal';
 import { focusSelfHealSession, readSelfHealStatus } from '../src/self-heal-status';
 import type { DaemonLocalConfig } from '../src/types';
 import { workOrderTakeover } from '../src/work-order-eligibility';
-import { cleanupWorktreeIfSafe, resolveWorktreePath } from '../src/worktree';
+import { cleanupWorktreeIfSafe, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness } from './helpers';
 import { mockAcp } from './mock-acp';
-import { initGitRepo, silentLogger, TestStore } from './worker-fixture';
+import { git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
 
 const harness = createTestHarness();
 afterEach(() => harness.cleanupAll());
@@ -115,10 +117,51 @@ test('another program can hold a takeover from opening to handback, and Rex cann
     open.clear();
     expect(await reconcile({ handoffHost: host })).toBe(1);
     const closed = store.getWorkOrder(id)!;
-    expect(closed).toMatchObject({ status: 'needs_human', manualControl: true, workerError: expect.stringContaining('网页终端 接管窗口已关闭') });
+    expect(closed).toMatchObject({ status: 'needs_human', manualControl: true });
+    expect(closed.workerError).toContain('网页终端 接管窗口已关闭');
     expect(workOrderTakeover(closed)).toBe('closed');
     expect((await triggerWorkOrderAcpWorker({ ...opts, handback: true })).result?.outcome).toBe('completed');
     expect(store.getWorkOrder(id)?.manualControl).toBe(false);
+  } finally {
+    await workerManager.dispose();
+  }
+});
+
+test('a missing worktree never redirects a takeover into the project checkout', async () => {
+  using store = new TestStore();
+  const { homeDir } = setup();
+  const { host, open } = webTerminals();
+  const id = 'wo_missing';
+  const order = store.seed(id, 'needs_human', {
+    appId: 'demo', workerRunner: 'codex', acpSessionId: 'local-session', worktreePath: resolveWorktreePath(homeDir, 'demo', id),
+  });
+  await expect(attachWorkOrderRex({ workOrderId: id, store, homeDir, handoffHost: host, logger: silentLogger })).rejects.toThrow('工作区');
+  expect(open.size).toBe(0);
+  expect(store.getWorkOrder(id)).toEqual(order);
+});
+
+test('handback to an orb cannot discard local edits or commits', async () => {
+  using store = new TestStore();
+  const { homeDir, repoRoot } = setup();
+  const { host, open } = webTerminals();
+  const id = 'wo_local';
+  const worktreePath = resolveWorktreePath(homeDir, 'demo', id);
+  git(repoRoot, 'worktree', 'add', '-b', sanitizeWorktreeBranch(id), worktreePath, 'main');
+  store.seed(id, 'needs_human', { appId: 'demo', worktreePath, workerRunner: 'codex', acpSessionId: 'local-session' });
+  const workerManager = new AcpWorkerManager({ homeDir, spawnImpl: () => { throw new Error('unexpected agent'); } });
+  const opts = { workOrderId: id, store, homeDir, handoffHost: host, logger: silentLogger, workerManager };
+  try {
+    await attachWorkOrderRex(opts);
+    open.clear();
+    const held = store.getWorkOrder(id);
+    const transfer = () => triggerWorkOrderAcpWorker({ ...opts, handback: true, runner: 'amp-orb' });
+    writeFileSync(path.join(worktreePath, 'draft'), 'local work');
+    await expect(transfer()).rejects.toThrow('本地');
+    git(worktreePath, 'add', 'draft');
+    git(worktreePath, 'commit', '-m', 'keep');
+    await expect(transfer()).rejects.toThrow('本地');
+    expect(store.getWorkOrder(id)).toEqual(held);
+    expect(git(worktreePath, 'show', 'HEAD:draft')).toBe('local work');
   } finally {
     await workerManager.dispose();
   }
@@ -167,13 +210,16 @@ test('without a terminal program, a person continues a Claude order with one com
   }).reconcileRexWorkOrders();
   const run = (command: string) => Bun.spawn(['sh', '-c', `exec ${command}`], { stdout: 'pipe', stderr: 'pipe' });
   try {
+    store.operatorNotes.add(unused, 'Keep existing edits');
     const first = await attach(unused);
     expect(first.started).toBe(false);
+    expect(store.operatorNotes.pending(unused)).toMatchObject([{ unconfirmed: true }]);
     expect(store.getWorkOrder(unused)).toMatchObject({ manualControl: true, status: 'in_progress', acpSessionId: 'session-1', workerRunner: 'claude' });
     expect(await attach(unused)).toEqual(first);
     expect(await reconcile()).toBe(0);
     // Handing back an unused command withdraws it, so it cannot start a second writer later.
     expect((await handback(unused)).result?.outcome).toBe('completed');
+    expect(store.operatorNotes.pending(unused)).toHaveLength(0);
     const stale = run(first.command);
     expect(await stale.exited).not.toBe(0);
     expect(existsSync(log)).toBe(false);
@@ -199,6 +245,31 @@ test('without a terminal program, a person continues a Claude order with one com
     if (savedBin === undefined) delete process.env.SHIPBOX_CLAUDE_BIN;
     else process.env.SHIPBOX_CLAUDE_BIN = savedBin;
     await workerManager.dispose();
+  }
+});
+
+test.skipIf(process.platform === 'win32')('a foreground agent still owns the terminal after losing its launcher', async () => {
+  const home = harness.makeTempDir('terminal-owner');
+  const { blockId } = await terminalHost(home).connect(home).open('test', [
+    'sh', '-c', 'sleep 15 & echo $! > child.pid; wait',
+  ]);
+  const { command } = terminalTakeover(home, blockId)!;
+  const launcher = Bun.spawn(['sh', '-c', 'exec ' + command], { detached: true });
+  const pidFile = path.join(home, 'child.pid');
+  try {
+    for (let n = 0; n < 200 && !existsSync(pidFile); n++) await Bun.sleep(10);
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    launcher.kill('SIGKILL');
+    await launcher.exited;
+    expect(isPidAlive(pid)).toBe(true);
+    expect(terminalState(home, blockId!)).toBe('open');
+    process.kill(pid, 'SIGTERM');
+    for (let n = 0; n < 200 && isPidAlive(pid); n++) await Bun.sleep(10);
+    expect(terminalState(home, blockId!)).toBe('closed');
+  } finally {
+    if (terminalState(home, blockId!) === 'open') {
+      try { process.kill(-launcher.pid, 'SIGKILL'); } catch {}
+    }
   }
 });
 

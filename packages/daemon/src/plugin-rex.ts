@@ -209,6 +209,7 @@ function handoffPrompt(wo: WorkOrderRecord, opts: AttachWorkOrderInRexOptions, r
   const thread = wo.primaryThreadId ?? wo.threadIds[0];
   return [
     opts.skillPrompt, `[Shipbox 接管] appId=${wo.appId} workOrder=${wo.id} track=${wo.track} ${wo.title}`,
+    wo.acceptance && `验收条件：${wo.acceptance}`,
     wo.triageReason, formatResearchBriefContext(wo.workerSummary, 1200) ?? wo.workerSummary?.slice(0, 600), opts.discussionBrief, error, ...opts.diagnosticLines ?? [], custom,
     thread && `先调 feedback_get(id="${thread}") 查看完整反馈与诊断。`,
     `请在当前工作区验证并提交到分支 ${sanitizeWorktreeBranch(wo.id)} 后，${ship}。`,
@@ -218,6 +219,7 @@ function handoffPrompt(wo: WorkOrderRecord, opts: AttachWorkOrderInRexOptions, r
 export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): Promise<AttachWorkOrderInRexResult> {
   const wo = opts.workOrder;
   const worktree = existingDirectory(wo.worktreePath, opts.homeDir);
+  if (wo.worktreePath && !worktree) throw new Error('无法确认原工作区，请先核对工单的工作目录。');
   const cwd = worktree ?? opts.repoRoot;
   const label = `接管 · ${wo.appId}`;
 

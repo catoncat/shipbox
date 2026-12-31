@@ -35,7 +35,7 @@ export interface ErrorDeskOptions {
   readonly homeDir: string;
   readonly listApps: () => readonly string[];
   readonly resolvePolicy: (appId: string) => ResolvedDaemonPolicy;
-  readonly listAvailableModels?: () => readonly string[];
+  readonly listAvailableModels?: (runner: AgentRunnerKind) => readonly string[];
   readonly executionResolver?: ExecutionResolverFn | null;
   readonly agyBin?: string;
   readonly spawnImpl?: CliRunnerSpawnFn;
@@ -301,8 +301,9 @@ export class ErrorDesk {
   ): Promise<void> {
     const { store, homeDir, logger } = this.opts;
     const policy = this.opts.resolvePolicy(appId);
-    const available = this.opts.listAvailableModels?.() ?? [];
-    const model = selectErrorDeskModel(policy.dispatch, policy.triage.model, available);
+    const target = policy.dispatch.modelRoutes?.triage;
+    const runner = target?.runner ?? policy.dispatch.runner;
+    const model = target?.model ?? selectErrorDeskModel(policy.dispatch, policy.triage.model, this.opts.listAvailableModels?.(runner));
     const batch = [...families]
       .sort((a, b) => (b.count15m ?? 0) - (a.count15m ?? 0) || b.count - a.count || b.lastSeenAt.localeCompare(a.lastSeenAt))
       .slice(0, MAX_DESK_FAMILIES);
@@ -318,7 +319,7 @@ export class ErrorDesk {
     let costCny: number | null = null;
     try {
       const res = await runTextOnlyAgent({
-        runner: policy.dispatch.runner,
+        runner,
         runnerCommand: policy.dispatch.runnerCommand,
         model,
         appId,

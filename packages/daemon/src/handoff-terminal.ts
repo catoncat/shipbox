@@ -7,7 +7,7 @@ import { isOwnedProcessAlive } from './worker-sidecar';
 /**
  * A takeover without a terminal program. Shipbox writes a script that a person runs in any terminal.
  * Whoever deletes `.ready` first wins: the script, or Shipbox when the order is handed back unused.
- * The shell stays the parent of the agent, so its process proves that the person is still there.
+ * exec makes the agent take the script's PID. Losing a wrapper shell must not release a live writer.
  */
 const PREFIX = 'handoff:terminal:';
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
@@ -28,9 +28,22 @@ function remove(file: string): boolean {
 export function terminalState(homeDir: string, ref: string): HandoffState {
   const { id, script, ready, pid } = files(homeDir, ref);
   if (existsSync(ready)) return 'open';
-  if (!existsSync(script)) return 'closed';
-  try { return isOwnedProcessAlive(Number(readFileSync(pid, 'utf8')), id) ? 'open' : 'closed'; }
-  catch { return 'unknown'; }
+  const pending = existsSync(script);
+  let record: string;
+  try { record = readFileSync(pid, 'utf8').trim(); }
+  catch (err) { return !pending && (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'closed' : 'unknown'; }
+  if (!/^(?:exec:)?[1-9]\d*$/.test(record)) return 'unknown';
+  // Commands issued before the upgrade still run under a shell named after the takeover.
+  if (!record.startsWith('exec:')) return isOwnedProcessAlive(Number(record), id) ? 'open' : 'closed';
+  const agent = Number(record.slice(5));
+  if (isOwnedProcessAlive(agent)) return 'open';
+  // A foreground job can outlive its launcher (for example a Node shim running a native CLI).
+  if (process.platform !== 'win32') {
+    try { process.kill(-agent, 0); return 'open'; }
+    catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ESRCH') return 'unknown'; }
+  }
+  remove(pid);
+  return 'closed';
 }
 
 /** What to show the person who took over: the command, and whether it is already running. */
@@ -62,11 +75,9 @@ export function terminalHost(homeDir: string): HandoffHost {
         writeFileSync(script, [
           '#!/bin/sh',
           `rm ${quote(ready)} 2>/dev/null || { echo '这条接管命令已失效，请在 Shipbox 重新接管。'; exit 1; }`,
-          `echo $$ > ${quote(pid)}`,
-          `cd ${quote(cwd ?? homeDir)} && ${command.map(quote).join(' ')}`,
-          'code=$?',
-          `rm -f ${quote(pid)} ${quote(script)}`,
-          'exit $code',
+          `echo exec:$$ > ${quote(pid)} || exit 1`,
+          `rm ${quote(script)}`,
+          `cd ${quote(cwd ?? homeDir)} && exec ${command.map(quote).join(' ')}`,
           '',
         ].join('\n'), { flag: 'wx', mode: 0o600 });
         writeFileSync(ready, '', { mode: 0o600 });

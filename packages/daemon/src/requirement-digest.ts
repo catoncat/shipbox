@@ -1,6 +1,9 @@
 import { projectResearch, suggestResearch } from './project-research';
-import { REQUIREMENT_PRIORITIES, type FeedbackSummaryItem, type RequirementsDigestResponse } from '@shipbox/core';
-import type { AcpTriageSessionPool } from './acp-client';
+import { REQUIREMENT_PRIORITIES, type FeedbackSummaryItem, type GlobalShipboxConfig, type RequirementsDigestResponse } from '@shipbox/core';
+import type { AcpTriageSessionPool } from './acp-triage-pool';
+import type { CliRunnerSpawnFn } from './agent-runner';
+import { loadDaemonHooks } from './hooks';
+import { promptTriage } from './triage-model';
 import { errMsg } from './env';
 import { AgentResponseFailureError, detectAcpSoftFailure, sumCostCny } from './execution';
 import {
@@ -8,11 +11,11 @@ import {
 } from './feedback-media';
 import { cleanOneLine, extractJsonObject, type FeedbackDetail } from './triage-prompt';
 import { FeedbackChangedError, type InboxAdminClient } from './inbox-client';
-import { resolvePrimaryThreadId } from './work-order-state';
+import { resolvePrimaryThreadId, sameExecution } from './work-order-state';
 import { updateWorkOrderMetadata } from './work-order-transitions';
 import { MAX_BRIEF_CHARS, writeRequirementBrief } from './requirement-brief';
 import { extractResearchBriefRef } from './requirement-research';
-import type { DaemonLogger, DaemonStoreApi, OwnerLanguage, WorkOrderRecord } from './types';
+import type { DaemonLogger, DaemonStoreApi, ResolvedDaemonPolicy, WorkOrderRecord } from './types';
 import { languageRule } from './worker-protocol';
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
@@ -24,20 +27,18 @@ const PRIORITY_LABEL = { high: '高(high)', medium: '中(medium)', low: '低(low
 export type RequirementDigestOutput = ReturnType<typeof parseDigest>;
 
 export interface RunRequirementDigestOptions {
-  readonly homeDir?: string;
-  readonly hooksModule?: string | null;
+  readonly homeDir: string;
+  readonly policy: ResolvedDaemonPolicy;
+  readonly loadGlobalConfig: () => GlobalShipboxConfig;
+  readonly cliSpawnImpl?: CliRunnerSpawnFn;
   readonly workOrder: WorkOrderRecord;
   readonly threadId: string;
   readonly feedback?: FeedbackDetail | null;
   readonly store: DaemonStoreApi;
   readonly inbox?: InboxAdminClient | null;
   readonly triagePool?: AcpTriageSessionPool | null;
-  readonly model: string;
   readonly cwd: string;
-  readonly language: OwnerLanguage;
-  readonly maxSessionTurns?: number;
-  readonly includeScreenshot?: boolean;
-  readonly logger?: DaemonLogger;
+  readonly logger: DaemonLogger;
   readonly nowIso?: string;
 }
 
@@ -114,20 +115,22 @@ function parseDigest(raw: string, rows: ReturnType<typeof related>, nowIso?: str
 }
 
 export async function runRequirementDigest(opts: RunRequirementDigestOptions): Promise<RunRequirementDigestResult> {
-  const { workOrder, threadId, inbox, logger, store, triagePool, model } = opts;
+  const { workOrder, threadId, inbox, logger, store, triagePool, policy, homeDir, cliSpawnImpl } = opts;
+  const { triage, dispatch, hooksModule } = policy;
+  let model = triage.model;
   let costCny: number | null = null;
   let digest: RequirementDigestOutput | null = null;
   let error: string | undefined;
   try {
-    if (!triagePool) throw new Error('ACP triage pool unavailable');
+    if (triage.engine === 'heuristic') throw new Error('AI triage disabled');
     const [feedback, contextDigest] = await Promise.all([
       opts.feedback === undefined ? inbox?.getFeedback(threadId).catch(() => null) ?? null : opts.feedback,
       inbox?.getRequirementsDigest?.({ appId: workOrder.appId, limit: 80, historyLimit: 30 }).catch(() => null) ?? null,
     ]);
-    const media = opts.includeScreenshot !== false && inbox && feedback
+    const media = triage.includeScreenshot && inbox && feedback
       ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger) : null;
     const rows = related(contextDigest, threadId);
-    const research = { stage: 'digest' as const, homeDir: opts.homeDir, order: workOrder, feedback, hooksModule: opts.hooksModule, logger };
+    const research = { stage: 'digest' as const, homeDir, order: workOrder, feedback, hooksModule, logger };
     const evidence = await projectResearch(research);
     const text = [
       `[Target Requirement] ${threadId} | ${workOrder.appId} | ${cleanOneLine(feedback?.title || workOrder.title, 160)}`,
@@ -139,16 +142,22 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
       ...digestContext(rows),
       evidence,
     ].filter(Boolean).join('\n');
-    const res = await triagePool.prompt({
-      appId: workOrder.appId, cwd: opts.cwd, model, systemPromptAppend: `${DIGEST_INSTRUCTIONS}\n${languageRule(opts.language)}`,
-      maxSessionTurns: opts.maxSessionTurns ?? 15, blocks: [{ type: 'text', text }, ...media?.imageBlocks ?? []],
+    const res = await promptTriage({
+      policy, homeDir, logger, pool: triagePool, pricing: opts.loadGlobalConfig(), cliSpawnImpl,
+      resolveExecution: async ctx => (await loadDaemonHooks(hooksModule, opts.cwd))?.resolveExecution?.(ctx),
+      prompt: {
+        appId: workOrder.appId, cwd: opts.cwd, model, systemPromptAppend: `${DIGEST_INSTRUCTIONS}\n${languageRule(dispatch.language)}`,
+        maxSessionTurns: triage.maxSessionTurns, blocks: [{ type: 'text', text }, ...media?.imageBlocks ?? []],
+      },
     });
+    model = res.effectiveModel || model;
     costCny = res.costCny;
     const softFailure = detectAcpSoftFailure(res.text);
     if (softFailure) throw new Error(softFailure);
     digest = parseDigest(res.text, rows, opts.nowIso);
     const question = evidence && extractJsonObject(res.text)?.researchQuestion;
     if (typeof question === 'string' && question) await suggestResearch(research, question);
+    if (!sameExecution(workOrder, store.getWorkOrder(workOrder.id))) throw new Error('工单已变化，请重新整理');
     if (inbox) {
       const patched = await inbox.updateFeedbackStatus(threadId, {
         ...digest, expectedMessageId: feedback?.messages?.findLast(m => m.role !== 'system')?.id,
@@ -168,9 +177,9 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
   // A paid but unusable response still costs money. Curation never changes the execution or its activity time.
   const latest = store.getWorkOrder(workOrder.id);
   if (!latest) return { ok: false, workOrder, digest: null, costCny, error: 'Requirement no longer exists' };
-  if (latest.executionEpoch !== workOrder.executionEpoch) digest = null;
+  if (!sameExecution(workOrder, latest)) digest = null;
   const saved = digest || costCny !== null ? updateWorkOrderMetadata(store, latest.id, {
-    triageSummary: digest?.aiSummary, triageModel: model,
+    ...(digest ? { triageSummary: digest.aiSummary, triageModel: model } : {}),
     triageCostCny: sumCostCny(latest.triageCostCny, costCny), updatedAt: latest.updatedAt,
   }, latest.executionEpoch) : latest;
   return { ok: !!digest, workOrder: saved, digest, costCny, error };

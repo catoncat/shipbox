@@ -20,7 +20,7 @@ import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
 import {
   workerResult, WorkOrderCancelledError, WorkOrderHandedOffError, type AcpWorkerRunResult,
 } from './worker-runtime';
-import { ensureWorktree, readGitHead, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
+import { canTransferToOrb, ensureWorktree, ORB_LOCAL_WORK, readGitHead, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
 
 const FRESH_REPAIR_TURN_THRESHOLD = 25;
 
@@ -160,6 +160,9 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     if (installError && blocksNextRun(installError, store.runs.list(id).at(-2)?.error)) throw new InstallFailedError(installError);
     const operatorPrompt = [recoveryNote, opts.operatorPrompt].filter(Boolean).join('\n\n') || undefined;
     const baseMainHead = ensured.baseHead ?? await readGitHead(repoRoot, guardedExec);
+    if (runner === 'amp-orb' && !await canTransferToOrb(worktreePath, branchName, guardedExec, baseMainHead)) {
+      throw new Error(ORB_LOCAL_WORK);
+    }
     const { title, track } = check();
     const started = transitionWorkOrder(store, {
       id, appId, title, track, status: 'in_progress', worktreePath, workerError: null,
@@ -189,12 +192,12 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       const worker = { accountSlot: account.slot, workerModel: session.model };
       updateWorkOrderMetadata(store, id, worker, expectedEpoch);
       progress.update({
-        phase: runner === 'agy-acp' ? 'starting_acp' : 'running', accountSlot: account.slot, model: session.model,
-        lastActivity: runner === 'agy-acp' ? '正在启动 ACP 会话' : '正在运行 ' + runner,
+        phase: session.usesAcp ? 'starting_acp' : 'running', accountSlot: account.slot, model: session.model,
+        lastActivity: session.usesAcp ? '正在启动 ACP 会话' : '正在运行 ' + runner,
       });
       try {
         const result = await session.prompt({
-          ...timeouts, blocks: attemptBlocks, phase: 'worker', lastNoteId: noteIds.at(-1),
+          ...timeouts, blocks: attemptBlocks, phase: 'worker', noteIds,
         });
         modelText = result.text;
         break;
@@ -222,7 +225,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
         ...timeouts, blocks: [{ type: 'text', text: formatLiveNotes(pending) }], phase: 'repair',
       });
       check();
-      for (const note of pending) store.operatorNotes.markDelivered(note.id, 'live');
+      for (const note of pending) store.operatorNotes.markDelivered(note.id, 'next_round');
       modelText = followup.text;
     }
     /** The first result stands when the worker replies `KEEP` or gives no valid replacement block. */
@@ -240,13 +243,15 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     if (protocolCheck.kind === 'invalid' && canContinue) {
       await reconsider('正在修正结果格式', `Your final \`\`\`shipbox-worker JSON block failed validation (${protocolCheck.reason}). Do not redo your work; reply with only a valid \`\`\`shipbox-worker JSON block that fixes this error.`);
     }
-    if (stopsForOwner(modelText) && canContinue) await reconsider('正在核对是否需要负责人决定', OWNER_QUESTION_CHECK);
-    if (runner === 'amp-orb') await pullAmpOrbBranch(worktreePath, branchName, guardedExec, logger);
-    releaseSlot?.();
-    releaseSlot = undefined;
     const runTrigger = wo.activeRunId ? store.runs.get(wo.activeRunId)?.trigger : undefined;
     const hasOwnerInstructions = (runTrigger !== 'check' && !wo.parentId && Boolean(opts.operatorPrompt?.trim()))
       || store.operatorNotes.list(id).some(n => n.deliveredAt !== null && !previouslyDeliveredOwnerNoteIds.has(n.id));
+    // A requested report or stop is already an owner decision. A second autonomous
+    // prompt here can turn a review-only handback into extra edits and a commit.
+    if (!hasOwnerInstructions && stopsForOwner(modelText) && canContinue) await reconsider('正在核对是否需要负责人决定', OWNER_QUESTION_CHECK);
+    if (runner === 'amp-orb') await pullAmpOrbBranch(worktreePath, branchName, baseMainHead, guardedExec, logger);
+    releaseSlot?.();
+    releaseSlot = undefined;
     return await finalizeWorkerRun({
       wo: check(), repoRoot, homeDir, worktreePath, branchName, baseMainHead, installError, costsPosted,
       acpSessionId: session.sid, activeAccountSlot: session.account.slot, activeModel: session.model, modelText, costCny: runCostCny,
@@ -299,8 +304,7 @@ export async function launchAndWatchDetachedSidecar(input: {
       logger.warn('Stopping lingering sidecar before spawning replacement', {
         workOrderId: wo.id, pid: lingering.pid, staleRunId: lingering.runId, runId: wo.activeRunId,
       });
-      const stopped = await signalSidecarWorker(opts.homeDir, lingering, 'SIGTERM')
-        || await signalSidecarWorker(opts.homeDir, lingering, 'SIGKILL');
+      const stopped = await signalSidecarWorker(opts.homeDir, lingering, 'SIGTERM');
       if (!stopped) throw new Error('旧后台 Worker 尚未退出，已阻止并发启动');
       signal.throwIfAborted();
     }
@@ -342,13 +346,14 @@ function buildAmpOrbDeliveryNote(branchName: string, baseMainHead: string | null
 }
 
 /** Brings the orb's pushed branch into the local worktree so the normal verify/ship path takes over. */
-async function pullAmpOrbBranch(worktreePath: string, branchName: string, execCmd: ExecCmdFn, logger?: DaemonLogger): Promise<void> {
+async function pullAmpOrbBranch(worktreePath: string, branchName: string, base: string | null, execCmd: ExecCmdFn, logger?: DaemonLogger): Promise<void> {
   const fetched = await execCmd('git', ['fetch', 'origin', `+refs/heads/${branchName}`], { cwd: worktreePath });
   if (fetched.exitCode !== 0) {
     logger?.info('Amp orb pushed no branch; treating the run as having no commits', { branchName });
     return;
   }
-  const reset = await execCmd('git', ['reset', '--hard', 'FETCH_HEAD'], { cwd: worktreePath });
-  if (reset.exitCode !== 0) throw new Error(`Failed to check out the Amp orb branch ${branchName}: ${reset.stderr.trim()}`);
+  if (!await canTransferToOrb(worktreePath, branchName, execCmd, base)) throw new Error(ORB_LOCAL_WORK);
+  const merge = await execCmd('git', ['merge', '--ff-only', '--no-overwrite-ignore', 'FETCH_HEAD'], { cwd: worktreePath });
+  if (merge.exitCode !== 0) throw new Error(`Failed to check out the Amp orb branch ${branchName}: ${merge.stderr.trim()}`);
   await execCmd('git', ['push', 'origin', '--delete', branchName], { cwd: worktreePath });
 }

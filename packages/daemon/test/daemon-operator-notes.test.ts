@@ -6,6 +6,7 @@ import { startOperatorNotePump } from '../src/operator-note-pump';
 import { saveDaemonLocalConfig } from '../src/policy';
 import { attachWorkOrderRex, forwardOperatorNoteToRex } from '../src/runner';
 import { startAnsweredOrders } from '../src/work-order-actions';
+import { prepareWorkerPromptContext } from '../src/worker-prompt';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import type { AcpWorkerManager } from '../src/plugin-acp-worker';
 import type { InboxStatusUpdateInput } from '../src/inbox-client';
@@ -17,6 +18,43 @@ import { controlApi, inbox, silentLogger, TestStore } from './worker-fixture';
 
 const harness = createTestHarness();
 afterEach(() => harness.cleanupAll());
+
+test('a fresh worker sees complete decisions in order and only queues undelivered notes', async () => {
+  using store = new TestStore();
+  const homeDir = harness.makeTempDir('notes-history');
+  const wo = store.seed('decisions', 'queued');
+  const notes = store.operatorNotes;
+  const long = '背景'.repeat(470) + '\n每户只计一次，原先按周统计。';
+  const earlier = '2026-01-01T00:00:00.000Z';
+  const later = '2026-01-01T00:01:00.000Z';
+  notes.markDelivered(notes.add(wo.id, long, earlier).id, 'next_round');
+  for (let i = 0; i < 7; i++) notes.markDelivered(notes.add(wo.id, '范围' + i, earlier).id, 'live');
+  notes.markDelivered(notes.add(wo.id, '提报人猜测', earlier, 'fb').id, 'live');
+  notes.markDelivered(notes.add(wo.id, '自动合并说明', earlier, undefined, [], 'merge').id, 'live');
+  store.recordWorkOrderEvent({
+    workOrderId: wo.id, kind: 'owner_asked', summary: '改成按月统计吗？', createdAt: later,
+    fromStatus: null, toStatus: null, model: null, accountSlot: null, costCny: null, acpSessionId: null, error: null,
+  });
+  const pending = notes.add(wo.id, '是，改成按月。', '2026-01-01T00:02:00.000Z');
+  const other = store.seed('private', 'queued', { appId: 'another' });
+  notes.markDelivered(notes.add(other.id, '不同客户的资料').id, 'live');
+  const read = () => prepareWorkerPromptContext({
+    wo, homeDir, store, repoRoot: homeDir, worktreePath: homeDir, branchName: 'test', allowAutoShip: false, catalog: [], inbox: null,
+  });
+  const first = await read();
+  expect(first.noteIds).toEqual([pending.id]);
+  notes.markDelivered(pending.id, 'next_round');
+  const next = await read();
+  expect(next.noteIds).toEqual([]);
+  for (const { promptText } of [first, next]) {
+    expect(promptText).toContain(JSON.stringify(long));
+    expect(promptText).toContain('改成按月统计吗？');
+    expect(promptText.indexOf('每户只计一次')).toBeLessThan(promptText.indexOf('改成按月统计吗？'));
+    expect(promptText.indexOf('改成按月统计吗？')).toBeLessThan(promptText.indexOf(pending.body));
+    expect(promptText.split(pending.body)).toHaveLength(2);
+    expect(promptText).not.toMatch(/提报人猜测|自动合并说明|不同客户的资料/);
+  }
+});
 
 test('a live note supersedes the original question and does not consume another order’s instructions', async () => {
   using store = new TestStore();

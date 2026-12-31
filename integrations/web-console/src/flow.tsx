@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
-import { ModelMenu } from './model-menu'
+import { ModelMenu, modelName } from './model-menu'
 import { DataCare } from './data'
 import { Leads } from './leads'
 import { Beads, Rows } from './rows'
@@ -18,7 +18,10 @@ type Field =
   | { kind: 'text'; key: Text; name: string; note: string; hint: string; must?: boolean }
 interface Node { id: string; name: string; icon: string; stage?: number; small?: boolean; about: string; line: (r: Rules) => string; off?: (r: Rules) => boolean; fields: Field[]; fix: [string, string][] }
 
-const nameOf = (r: Rules, model: string) => r.models.find((m) => m.id === model)?.name ?? model
+const triageName = (r: Rules) => {
+  const runner = r.routes.triage?.runner ?? r.runner
+  return modelName(r, runner, r.pick.triage) || agents[runner]
+}
 const languages = { auto: tr`跟随客户`, zh: '中文', en: 'English' }
 const nodes: Node[] = [
   { id: 'in', name: tr`接收`, icon: 'inbox', stage: 0, about: tr`接收反馈，合并重复内容`, line: () => tr`自动合并重复反馈`,
@@ -26,7 +29,7 @@ const nodes: Node[] = [
   { id: 'check', name: tr`核实`, icon: 'search', stage: 1, about: tr`对照代码核实报错和线索`, line: (r) => (r.checking ? tr`自动核实#流程图` : r.on.autoCheck ? tr`需开启自动分诊` : tr`手动核实`), off: (r) => !r.checking,
     fields: [{ kind: 'flip', key: 'autoCheck', name: tr`自动核实`, on: tr`属实则开发，不属实则关闭，涉及权限或金额时需确认`, off: tr`手动核实` }],
     fix: [[tr`核实失败 3 次`, tr`停止，等待处理`], [tr`额度不足或网络异常`, tr`稍后重试，不计次数`], [tr`不属实但缺少代码依据`, tr`由 AI 复现后处理`]] },
-  { id: 'judge', name: tr`分诊`, icon: 'bulb', stage: 2, about: tr`确定处理方式和验收标准`, line: (r) => (r.on.judge ? nameOf(r, r.pick.triage) : tr`手动分诊`), off: (r) => !r.on.judge,
+  { id: 'judge', name: tr`分诊`, icon: 'bulb', stage: 2, about: tr`确定处理方式和验收标准`, line: (r) => (r.on.judge ? triageName(r) : tr`手动分诊`), off: (r) => !r.on.judge,
     fields: [
       { kind: 'flip', key: 'judge', name: tr`自动分诊`, on: tr`收到反馈后自动分诊`, off: tr`仅通知，不调用模型` },
       { kind: 'pick', key: 'triage', name: tr`分诊模型` },

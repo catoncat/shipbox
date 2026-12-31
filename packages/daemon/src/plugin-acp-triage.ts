@@ -1,7 +1,7 @@
 import { isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata, type TransitionWorkOrderInput } from './work-order-transitions';
 import { isClosedFeedbackStatus, sourceLabels, type GlobalShipboxConfig, reporterNote } from '@shipbox/core';
 import { resolveHomeDir } from './env';
-import type { AcpTriageSessionPool } from './acp-client';
+import type { AcpTriageSessionPool } from './acp-triage-pool';
 import type { CliRunnerSpawnFn } from './agent-runner';
 import { sumCostCny } from './execution';
 import { eligibleIntake, enqueueStep, intakeEnabled, intakeEngine, makeIntakeStep, safeDraft, triageTimedOut } from './intake-step';
@@ -124,7 +124,6 @@ type IntakeMode = 'triage' | 'notify' | 'direct-rex';
 
 async function collect(ctx: Intake, title: string, repoRoot: string | null, requirement: boolean, mode: IntakeMode) {
   const { id, appId, threadId, existing, policy, triagePool, feedback, store, inbox, logger, homeDir } = ctx;
-  const { engine, model, maxSessionTurns, includeScreenshot } = policy.triage;
   const splitExisting = existing && isSplitParent(store, existing);
   if (!requirement) {
     const direct = mode === 'direct-rex' && !splitExisting;
@@ -149,11 +148,10 @@ async function collect(ctx: Intake, title: string, repoRoot: string | null, requ
     id, appId, title, status: existing?.status === 'in_progress' ? 'in_progress' : 'collected',
     track: 'C', kind: 'requirement', triageRoute: null, triageReason: reason, workerError: null,
   });
-  if (mode !== 'triage' || ctx.dryRun || !triagePool || engine === 'heuristic') return result(order, verdict, repoRoot, null);
+  if (mode !== 'triage' || ctx.dryRun || policy.triage.engine === 'heuristic') return result(order, verdict, repoRoot, null);
   const digest = await runRequirementDigest({
-    homeDir, hooksModule: policy.hooksModule,
-    workOrder: order, threadId, feedback, store, inbox, triagePool, model, cwd: repoRoot ?? homeDir, language: policy.dispatch.language,
-    maxSessionTurns, includeScreenshot, logger,
+    policy, homeDir, loadGlobalConfig: ctx.loadGlobalConfig, cliSpawnImpl: ctx.cliSpawnImpl,
+    workOrder: order, threadId, feedback, store, inbox, triagePool, cwd: repoRoot ?? homeDir, logger,
   });
   return result(digest.workOrder, verdict, repoRoot, digest.costCny);
 }

@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { AcpRpcClient, type AcpContentBlock } from './acp-client';
 import { WorkerProviderError, type WorkerAccounts, type WorkerOptions } from './acp-worker-accounts';
+import { missingCodexThread } from './codex-acp';
 import { runCliAgentPrompt } from './agent-runner';
 import { DAEMON_SCOPED_ENV_KEYS, loadDaemonGlobalConfig } from './env';
 import { detectAcpSoftFailure, sumCostCny, terminalAcpError, type ResolvedExecution } from './execution';
@@ -31,7 +33,7 @@ interface WorkerSessionContext extends WorkerRun {
 interface WorkerTurn {
   readonly phase: 'worker' | 'repair' | 'review';
   readonly fresh?: boolean;
-  readonly lastNoteId?: number;
+  readonly noteIds?: readonly number[];
   readonly blocks: readonly AcpContentBlock[];
   readonly timeoutMs: number;
   readonly idleTimeoutMs: number;
@@ -40,13 +42,17 @@ interface WorkerTurn {
 /** One primary writer per account attempt. Reviewers use independent read-only sessions. */
 export class WorkerSession {
   private client?: AcpRpcClient;
+  private received = false;
   private readonly onAbort = () => { void this.client?.dispose(); };
   sid: string | null = null;
 
   constructor(readonly ctx: WorkerSessionContext, readonly account: ResolvedExecution) {}
 
-  get model() { return this.account.model || this.ctx.opts.runner; }
-  get canResume() { return this.ctx.opts.runner !== 'agy-acp' || (!!this.sid && !this.client?.closed); }
+  private readonly adapter = process.env.SHIPBOX_CODEX_ACP_BIN?.trim() || undefined;
+  get codexAdapter() { return this.ctx.opts.runner === 'codex' ? this.adapter : undefined; }
+  get usesAcp() { return this.ctx.opts.runner === 'agy-acp' || Boolean(this.codexAdapter); }
+  get model() { return this.client?.codexSession?.model || this.account.model || this.ctx.opts.runner; }
+  get canResume() { return !this.usesAcp || (!!this.sid && !this.client?.closed); }
 
   private get workerEnv() {
     // An account slot can change HOME, so pass the read-only ledger path without exposing
@@ -71,24 +77,66 @@ export class WorkerSession {
     this.sid = sessionId;
   }
 
-  private async start(turn: WorkerTurn) {
-    if (turn.phase === 'repair') throw new Error('原 ACP 会话已关闭，无法继续收尾');
-    const { opts, worktreePath: cwd, signal, progress } = this.ctx;
-    const writable = turn.phase === 'worker';
-    const client = this.client = new AcpRpcClient({
-      agyBin: this.account.bin ?? opts.agyBin, homeDir: opts.homeDir, env: this.workerEnv,
-      writable, onActivity: lastActivity => progress.update({ lastActivity }),
+  private createClient(turn: WorkerTurn) {
+    const { opts, progress } = this.ctx;
+    return new AcpRpcClient({
+      agyBin: this.account.bin ?? opts.agyBin, codexAdapter: this.codexAdapter, homeDir: opts.homeDir, env: this.workerEnv,
+      writable: turn.phase !== 'review', onActivity: lastActivity => progress.update({ lastActivity }),
       requestTimeoutMs: turn.timeoutMs, killGraceMs: opts.killGraceMs, logger: opts.logger, spawnImpl: opts.spawnImpl,
     });
+  }
+
+  private recordInput(turn: WorkerTurn) {
+    if (turn.phase !== 'worker') return;
+    const { opts, worktreePath: cwd, check } = this.ctx;
+    const { activeRunId } = check();
+    const native = this.client?.codexSession;
+    opts.store.runs.recordExecution(activeRunId!, {
+      runner: opts.runner, transport: this.usesAcp ? 'acp' : 'cli', requested: opts.workerModel,
+      model: this.model, accountRef: native?.accountRef ?? null, cwd,
+      mode: native?.mode ?? 'worker',
+      inputHash: createHash('sha256').update(JSON.stringify(turn.blocks)).digest('hex'),
+      continuity: native?.continuity ?? (opts.resumeWorkerSession ? 'resume-requested' : 'new'),
+    });
+  }
+
+  private async start(turn: WorkerTurn, rebuild = false) {
+    if (turn.phase === 'repair') throw new Error('原 ACP 会话已关闭，无法继续收尾');
+    const { opts, wo, worktreePath: cwd, signal, progress } = this.ctx;
+    const writable = turn.phase === 'worker';
+    const client = this.client = this.createClient(turn);
     signal.addEventListener('abort', this.onAbort, { once: true });
-    const sessionId = await client.openSession({ cwd, model: this.account.model });
+    const previous = writable && this.codexAdapter && opts.resumeWorkerSession;
+    const binding = previous && opts.store.runs.executionForSession(wo.id, previous);
+    const resume = previous && binding && binding.cwd === cwd && binding.runner === 'codex'
+      ? { sessionId: previous, accountRef: binding.accountRef, rebuild } : undefined;
+    const sessionId = await client.openSession({ cwd, model: this.account.model, resume });
     this.remember(sessionId, !writable);
-    if (writable) progress.update({ phase: 'running', lastActivity: 'Agent 运行中' });
+    this.recordInput(turn);
+    if (writable) {
+      const state = client.codexSession?.continuity;
+      const lastActivity = state === 'resumed' ? '正在恢复原会话' : previous ? '原会话不可用，已按工单重建' : 'Agent 运行中';
+      progress.update({ phase: 'running', model: this.model, lastActivity });
+      opts.logger.info('Worker session opened', { workOrderId: wo.id, model: this.model, continuity: state, resumed: sessionId === previous });
+    }
     return client;
   }
 
   async prompt(turn: WorkerTurn) {
-    const first = await this.send(turn);
+    const first = await this.send(turn).catch(async error => {
+      const { opts, signal, check, wo } = this.ctx;
+      // The native thread can still be missing after a successful session/resume.
+      // Only a rejection of the first input for this exact thread permits a fresh prompt.
+      if (turn.phase !== 'worker' || this.received || !this.sid ||
+        this.client?.codexSession?.continuity !== 'resumed' || !missingCodexThread(error, this.sid)) throw error;
+      check();
+      opts.logger.warn('Codex thread missing before first action, rebuilding from order', { workOrderId: wo.id });
+      await this.client.close();
+      signal.removeEventListener('abort', this.onAbort);
+      check();
+      await this.start(turn, true);
+      return this.send(turn);
+    });
     const interruption = this.ctx.opts.runner === 'agy-acp' && terminalAcpError(first.text);
     if (!interruption) return first;
     if (turn.phase === 'review' || turn.fresh || !this.canResume) throw new Error(interruption[1]);
@@ -116,46 +164,40 @@ export class WorkerSession {
     const onActivity = (lastActivity: string) => progress.update({ lastActivity });
     check();
     let response: { text: string; costCny: number | null };
-    if (runner === 'agy-acp') {
-      if (turn.fresh) {
-        const tempClient = new AcpRpcClient({
-          agyBin: this.account.bin ?? opts.agyBin, homeDir: opts.homeDir, env: this.workerEnv,
-          writable: true, onActivity,
-          requestTimeoutMs: turn.timeoutMs, killGraceMs: opts.killGraceMs, logger: opts.logger, spawnImpl: opts.spawnImpl,
+    if (this.usesAcp) {
+      const client = turn.fresh ? this.createClient(turn) : this.client ?? await this.start(turn);
+      const abort = () => { void client.dispose(); };
+      if (turn.fresh) signal.addEventListener('abort', abort, { once: true });
+      const stopPump = phase === 'worker' && startOperatorNotePump({
+        notes: store.operatorNotes, workOrderId: wo.id, afterId: turn.noteIds?.at(-1),
+        check, steer: extra => client.steer(extra),
+        onDelivered: count => onActivity('已收到你的 ' + count + ' 条插话'),
+        onQueued: () => onActivity('插话已保存，下一轮处理'),
+      });
+      try {
+        if (turn.fresh) await client.openSession({ cwd, model });
+        check();
+        response = await client.prompt(blocks, {
+          timeoutMs, idleTimeoutMs,
+          onReceived: this.codexAdapter && phase === 'worker' ? () => {
+            this.received = true;
+            check();
+            if (client.codexSession?.continuity === 'resumed') onActivity('已恢复原会话');
+            for (const id of turn.noteIds ?? []) store.operatorNotes.markDelivered(id, 'next_round');
+          } : undefined,
+          billing: { ledger: store.promptLedger, orderId: wo.id, runId: wo.activeRunId!, phase },
+          orphanedTaskSettleMs: opts.orphanedTaskSettleMs ?? DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS,
+          probeActivity,
         });
-        const onTempAbort = () => { void tempClient.dispose(); };
-        signal.addEventListener('abort', onTempAbort, { once: true });
-        try {
-          await tempClient.openSession({ cwd, model: this.account.model });
-          response = await tempClient.prompt(blocks, {
-            timeoutMs, idleTimeoutMs,
-            billing: { ledger: store.promptLedger, orderId: wo.id, runId: wo.activeRunId!, phase },
-            orphanedTaskSettleMs: opts.orphanedTaskSettleMs ?? DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS,
-            probeActivity,
-          });
-        } finally {
-          signal.removeEventListener('abort', onTempAbort);
-          await tempClient.close();
-        }
-      } else {
-        const client = this.client ?? await this.start(turn);
-        const stopPump = phase === 'worker' && startOperatorNotePump({
-          notes: store.operatorNotes, workOrderId: wo.id, afterId: turn.lastNoteId,
-          steer(extra) { check(); return client.steer(extra); },
-          onDelivered: count => onActivity('已收到你的 ' + count + ' 条插话'),
-        });
-        try {
-          response = await client.prompt(blocks, {
-            timeoutMs, idleTimeoutMs,
-            billing: { ledger: store.promptLedger, orderId: wo.id, runId: wo.activeRunId!, phase },
-            orphanedTaskSettleMs: opts.orphanedTaskSettleMs ?? DEFAULT_WORKER_ORPHANED_TASK_SETTLE_MS,
-            probeActivity,
-          });
-        } finally {
-          if (stopPump) stopPump();
+      } finally {
+        if (stopPump) await stopPump();
+        if (turn.fresh) {
+          signal.removeEventListener('abort', abort);
+          await client.close();
         }
       }
     } else {
+      this.recordInput(turn);
       const globalConfig = loadDaemonGlobalConfig(false, opts.homeDir);
       const started = Date.now();
       const metered = runner !== 'claude' && runner !== 'command';

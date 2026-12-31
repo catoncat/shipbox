@@ -144,6 +144,8 @@ export function listLiveSidecarWorkers(home = resolveHomeDir(), store?: DaemonSt
   return live;
 }
 
+// The agent has a separate process group. Never use an explicit force-kill of
+// the supervisor as evidence that the worktree is safe to hand to a new writer.
 export async function signalSidecarWorker(
   homeDir: string, { workOrderId, pid, runId }: SidecarWorkerRecord, signal: 'SIGTERM' | 'SIGUSR1' | 'SIGKILL',
 ) {

@@ -12,8 +12,12 @@ export const intakeInstruction = [
   'With needs_human, include replyDraft={"body":"one or two plain sentences on the actual subject and what remains to confirm"}. Use ONLY this reporter’s own visible facts. No internal reasoning, names of other people, IDs, paths, links, personal data, promises, technical details or claims of actions taken. No quickReplies or confirmation request on an informational update.',
 ].join('\n');
 
+export function triageRunner({ triage, dispatch }: ResolvedDaemonPolicy) {
+  return triage.engine === 'agy-acp' ? triage.engine : dispatch.modelRoutes?.triage?.runner ?? dispatch.runner;
+}
+
 export function intakeEngine(policy: ResolvedDaemonPolicy) {
-  return (policy.triage.engine === 'runner' ? policy.dispatch.modelRoutes?.triage?.runner ?? policy.dispatch.runner : policy.triage.engine) + '/' + policy.triage.model;
+  return (policy.triage.engine === 'heuristic' ? 'heuristic' : triageRunner(policy)) + '/' + policy.triage.model;
 }
 
 export function triageTimedOut(message?: string | null) {

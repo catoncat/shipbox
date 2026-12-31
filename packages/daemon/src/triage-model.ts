@@ -1,26 +1,29 @@
 import type { GlobalShipboxConfig } from '@shipbox/core';
-import type { AcpTriagePoolPromptInput, AcpTriageSessionPool } from './acp-client';
+import type { AcpTriagePoolPromptInput, AcpTriageSessionPool } from './acp-triage-pool';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
 import {
   AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveHarnessExecution, sumCostCny, type ExecutionResolverFn,
 } from './execution';
+import { triageRunner } from './intake-step';
 import { normalizeRunnerModel } from './policy';
 import { readTriageVerdict } from './triage-prompt';
-import type { AcpTriageVerdict, DaemonLogger, DispatchPolicyConfig } from './types';
+import type { AcpTriageVerdict, DaemonLogger, ResolvedDaemonPolicy } from './types';
 
-export interface TriageModelInput {
+interface TriagePrompt {
   readonly prompt: AcpTriagePoolPromptInput;
-  readonly pool: AcpTriageSessionPool | null;
-  readonly dispatch: DispatchPolicyConfig;
+  readonly pool?: AcpTriageSessionPool | null;
+  readonly policy: ResolvedDaemonPolicy;
   readonly homeDir: string;
-  readonly threadId: string;
-  readonly fallbackTitle: string;
-  readonly maxAttempts: number;
-  readonly usdToCny: number;
-  readonly pricing?: GlobalShipboxConfig;
+  readonly pricing: GlobalShipboxConfig;
   readonly resolveExecution?: ExecutionResolverFn;
   readonly cliSpawnImpl?: CliRunnerSpawnFn;
   readonly logger: DaemonLogger;
+}
+
+export interface TriageModelInput extends TriagePrompt {
+  readonly threadId: string;
+  readonly fallbackTitle: string;
+  readonly maxAttempts: number;
 }
 
 export interface TriageModelResult {
@@ -35,22 +38,29 @@ export interface TriageModelResult {
 const TRIAGE_TIMEOUT_MS = 240_000;
 const IDLE_TIMEOUT_MS = 90_000;
 
-async function promptCli(input: TriageModelInput, excludeSlots: ReadonlySet<number>) {
-  const { prompt, dispatch } = input;
-  const requestedModel = normalizeRunnerModel(dispatch.runner, prompt.model);
-  const execution = await resolveHarnessExecution(dispatch.runner, {
-      purpose: 'triage', model: requestedModel, appId: prompt.appId, homeDir: input.homeDir, excludeSlots,
-    }, input.resolveExecution);
+/** Reports, reporter replies and requirement digests share the same read-only intake channel. */
+export async function promptTriage(input: TriagePrompt) {
+  const { prompt, policy } = input;
+  if (policy.triage.engine === 'heuristic') throw new Error('AI triage disabled');
+  const runner = triageRunner(policy);
+  if (runner === 'agy-acp') {
+    if (!input.pool) throw new Error('ACP triage pool unavailable');
+    return input.pool.prompt({ timeoutMs: TRIAGE_TIMEOUT_MS, idleTimeoutMs: IDLE_TIMEOUT_MS, ...prompt });
+  }
+  const requestedModel = normalizeRunnerModel(runner, prompt.model);
+  const execution = await resolveHarnessExecution(runner, {
+    purpose: 'triage', model: requestedModel, appId: prompt.appId, homeDir: input.homeDir, excludeSlots: prompt.excludeSlots,
+  }, input.resolveExecution);
   if (execution.exhausted || execution.source === 'exhausted') {
     throw new QuotaExhaustedError(requestedModel, null, execution.exhaustedReason);
   }
   const result = await runCliAgentPrompt({
-    runner: dispatch.runner, runnerCommand: dispatch.runnerCommand, cwd: prompt.cwd,
-    blocks: prompt.blocks, systemPrompt: prompt.systemPromptAppend, usdToCny: input.usdToCny, pricing: input.pricing, homeDir: input.homeDir,
-    tools: dispatch.runner === 'pi' ? 'none' : undefined,
-    model: execution.model || null, thinkingLevel: dispatch.runner === 'pi' ? 'low' : undefined,
+    runner, runnerCommand: policy.dispatch.runnerCommand, cwd: prompt.cwd,
+    blocks: prompt.blocks, systemPrompt: prompt.systemPromptAppend, usdToCny: input.pricing.usdToCny, pricing: input.pricing, homeDir: input.homeDir,
+    tools: 'none',
+    model: execution.model || null, thinkingLevel: runner === 'pi' ? 'low' : undefined,
     bin: execution.bin, env: execution.env, timeoutMs: prompt.timeoutMs ?? TRIAGE_TIMEOUT_MS,
-    idleTimeoutMs: ['pi','claude','amp-orb'].includes(dispatch.runner) ? IDLE_TIMEOUT_MS : undefined,
+    idleTimeoutMs: ['pi','claude','amp-orb'].includes(runner) ? IDLE_TIMEOUT_MS : undefined,
     allowWrite: false, logger: input.logger, spawnImpl: input.cliSpawnImpl,
   });
   return { ...result, effectiveModel: execution.model, accountSlot: execution.slot };
@@ -65,10 +75,10 @@ async function attemptTriage(input: TriageModelInput, excludeSlots: ReadonlySet<
     verdict = parsed;
     return null;
   };
-  const res = input.pool
-    ? await input.pool.prompt({ timeoutMs: TRIAGE_TIMEOUT_MS, idleTimeoutMs: IDLE_TIMEOUT_MS, ...input.prompt, excludeSlots, validateResponse: r => validate(r.text) })
-    : await promptCli(input, excludeSlots);
-  const model = res.effectiveModel || input.prompt.model || input.dispatch.runner;
+  const res = await promptTriage({
+    ...input, prompt: { ...input.prompt, excludeSlots, validateResponse: r => validate(r.text) },
+  });
+  const model = res.effectiveModel || input.prompt.model || triageRunner(input.policy);
   const { accountSlot, sessionId, costCny } = res;
   if (!verdict) {
     const soft = detectAcpSoftFailure(res.text);

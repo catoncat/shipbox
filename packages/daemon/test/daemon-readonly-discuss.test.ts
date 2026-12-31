@@ -170,14 +170,16 @@ test('what the owner said stays in the order when the AI fails to answer, and as
   const saved = () => store.discussions.list(wo.id).map(d => [d.question, d.answer, d.files ?? []]);
   let during: unknown;
   const ask = (question: string, answer: string, files?: string[]) => discussWorkOrder({
-    workOrder: wo, question, files, repoRoot: repo, store, dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
+    workOrder: wo, question, files, mayStart: true, repoRoot: repo, store, dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
     investigateFn: async ({ model, index }) => {
       during = saved();
-      return { ok: !!answer, text: answer, rawText: answer, model, accountSlot: null, costCny: 0, headSha: index!.sha, mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] }, error: 'quota' };
+      return { ok: !!answer, text: answer, rawText: answer, model, accountSlot: null, costCny: 0.1, headSha: index!.sha, mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] }, error: answer ? undefined : 'quota' };
     },
   });
 
   await expect(ask('全面开放排名', '', ['/tmp/七列.png'])).rejects.toMatchObject({ code: 'discuss_failed' });
+  expect(store.operatorNotes.list(wo.id)).toHaveLength(0);
+  expect(store.getWorkOrder(wo.id)!.triageCostCny).toBe(0.1);
   expect(during).toEqual([['全面开放排名', '', ['/tmp/七列.png']]]);
   expect(saved()).toEqual([['全面开放排名', '', ['/tmp/七列.png']]]);
   // A worker that starts now still learns what the owner decided.

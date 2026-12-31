@@ -16,7 +16,7 @@ import { attachWorkOrderRex, triggerWorkOrderAcpWorker } from '../src/runner';
 import { resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { isPidAlive } from '../src/process-lock';
 import { createTestHarness } from './helpers';
-import { git, initGitRepo, makeEvent, silentLogger, TestStore } from './worker-fixture';
+import { git, initGitRepo, makeEvent, makeFeedback, report, silentLogger, TestStore, triagePool } from './worker-fixture';
 
 const harness = createTestHarness();
 afterEach(() => harness.cleanupAll());
@@ -93,6 +93,42 @@ test('fresh installs require explicit write access, including in resumed CLI ses
   expect(commands[1]?.slice(-3)).toEqual(['--resume', 'save-1', '--dangerously-skip-permissions']);
   expect(updates[0]).toBe('save-1');
   expect(updates).toContain('Bash: pnpm build');
+});
+
+test('the selected triage tool handles a report, follow-up and digest without falling through to the project pool', async () => {
+  const homeDir = harness.makeTempDir('stage-routing');
+  using store = new TestStore();
+  const commands: (readonly string[])[] = [];
+  let poolCalls = 0;
+  const pool = triagePool(() => { poolCalls++; return { text: '{"aiSummary":"wrong tool"}' }; });
+  const cliSpawnImpl = cliSpawn(({ cmd, prompt, push }) => {
+    commands.push(cmd);
+    const answer = prompt.includes('Target Requirement')
+      ? { aiSummary: 'Prepare pricing options' }
+      : { route: 'needs_human', title: 'Checkout', track: 'B', reason: 'Review' };
+    push({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(answer) } });
+    return '';
+  });
+  const run = (id: number, kind: 'feedback' | 'requirement', reply = false) => {
+    const threadId = 'fb_' + kind;
+    return runSingleFeedbackTriage({
+      event: makeEvent(id, { threadId, eventType: reply ? 'feedback.replied' : 'feedback.created' }),
+      feedback: makeFeedback(threadId, { kind, messages: [report('m' + id, 'Checkout details')] }),
+      store, logger: silentLogger, homeDir, cliSpawnImpl, triagePool: pool, skillsCatalog: [],
+      loadGlobalConfig: createDefaultGlobalConfig,
+      loadDaemonConfig: () => ({
+        mode: 'acp-triage', triage: { engine: 'agy-acp' }, repoPaths: { 'shop-web': homeDir },
+        dispatch: { runner: 'agy-acp', modelRoutes: { triage: { runner: 'codex', model: 'gpt-example' } } },
+      }),
+    });
+  };
+  await run(1, 'feedback');
+  await run(2, 'feedback', true);
+  const collected = await run(3, 'requirement');
+  expect(poolCalls).toBe(0);
+  expect(commands).toHaveLength(3);
+  for (const args of commands) expect(args).toEqual(expect.arrayContaining(['exec', '-m', 'gpt-example', '--sandbox', 'read-only']));
+  expect(collected.workOrder).toMatchObject({ status: 'collected', triageModel: 'gpt-example', triageSummary: 'Prepare pricing options' });
 });
 
 test('codex reports usage from its recorded session, also after a timeout, and never turns a missing record into zero', async () => {

@@ -94,6 +94,20 @@ export async function resolveLatestMainTarget(git: Git, main: string, refresh = 
   return local ? { ref: main, sha: local } : null;
 }
 
+export const ORB_LOCAL_WORK = '远端工具无法接续本地改动或未合入的提交，请先在本地继续。';
+
+/** The orb starts at main and cannot see the local checkout. Check again after preparing it and before importing results. */
+export async function canTransferToOrb(
+  worktreePath: string, branch: string, exec: ExecCmdFn, baseHead?: string | null,
+) {
+  const git = new Git(worktreePath, exec);
+  const head = await git.cleanHead(branch);
+  if (!head) return false;
+  if (baseHead !== undefined) return head === baseHead;
+  const base = await resolveLatestMainTarget(git, await git.main(branch), false);
+  return Boolean(base && await git.contains(head, base.sha));
+}
+
 const worktreeOps = new Map<string, Promise<unknown>>();
 
 async function withRepoWorktreeLock<T>(root: string, fn: () => Promise<T>) {

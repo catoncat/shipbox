@@ -19,7 +19,7 @@ export function planWorker(d: DispatchPolicyConfig, order: Order, override: Over
   const workerModel = requested || (same ? order.workerModel ?? '' : role?.runner === runner
     ? role.model : selectWorkerModel(d, order, runner));
   const review: ModelTarget = routes?.review ?? {
-    runner, model: runner === d.runner ? d.highRiskReviewModel : d.runnerProfiles[runner]?.highRiskReviewModel ?? '',
+    runner: d.runner, model: d.highRiskReviewModel,
   };
   return {
     runner, workerModel: workerModel === runner ? '' : workerModel,

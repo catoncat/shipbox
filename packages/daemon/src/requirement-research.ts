@@ -3,14 +3,11 @@ import { noteText, type OperatorNote } from './operator-notes';
 import { researchDigest } from './research-context';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { AcpRpcClient, type AcpContentBlock } from './acp-client';
-import { runCliAgentPrompt } from './agent-runner';
-import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
-import {
-  AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution, sumCostCny,
-  type ExecutionResolverFn,
-} from './execution';
-import { normalizeRunnerModel } from './policy';
+import type { AcpContentBlock } from './acp-client';
+import { runReadOnlyAgent } from './readonly-agent';
+import { sameExecution } from './work-order-state';
+import { errMsg, resolveHomeDir } from './env';
+import { AgentResponseFailureError, detectAcpSoftFailure, sumCostCny, type ExecutionResolverFn } from './execution';
 import {
   fetchThreadImageBlocks, formatFeedbackAttachmentsLines, formatFeedbackConversationLines,
 } from './feedback-media';
@@ -155,43 +152,17 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
       const res = await opts.runPrompt(blocks);
       rawText = res.text;
       costCny = res.costCny;
-    } else if (runner === 'agy-acp') {
-      const normalized = normalizeRunnerModel('agy-acp', model);
-      let env: Readonly<Record<string, string | undefined>> | undefined;
-      let bin = opts.agyBin;
-      if (!bin && opts.executionResolver) {
-        const account = await resolveExecution({
-          purpose: 'triage', model: normalized, appId: wo.appId, homeDir, fallbackModel: normalized,
-        }, opts.executionResolver);
-        if (account.exhausted) throw new QuotaExhaustedError(normalized, normalized, account.exhaustedReason);
-        bin = account.bin ?? undefined;
-        env = account.env;
-        effectiveModel = account.model ?? normalized;
-        accountSlot = account.slot ?? null;
-      } else {
-        effectiveModel = normalized;
-      }
-      const client = new AcpRpcClient({ writable: true, agyBin: bin, env, homeDir, logger });
-      try {
-        await client.openSession({ cwd, model: effectiveModel, systemPromptAppend: RESEARCH_INSTRUCTIONS });
-        const res = await client.prompt(blocks, { timeoutMs: RESEARCH_TIMEOUT_MS, idleTimeoutMs: RESEARCH_IDLE_MS });
-        rawText = res.text;
-        costCny = res.costCny;
-        sessionId = res.sessionId;
-      } finally {
-        await client.dispose();
-      }
     } else {
-      const globalConfig = loadDaemonGlobalConfig(false, homeDir);
-      const res = await runCliAgentPrompt({
-        runner, cwd, blocks, model, tools: 'readonly', allowWrite: false,
-        runnerCommand: opts.runnerCommand,
-        usdToCny: globalConfig.usdToCny, pricing: globalConfig, homeDir,
-        timeoutMs: RESEARCH_TIMEOUT_MS, idleTimeoutMs: RESEARCH_IDLE_MS, logger,
+      const res = await runReadOnlyAgent({
+        runner, cwd, blocks, model, appId: wo.appId, homeDir, logger, systemPrompt: RESEARCH_INSTRUCTIONS,
+        agyBin: opts.agyBin, executionResolver: opts.executionResolver, runnerCommand: opts.runnerCommand,
+        timeoutMs: RESEARCH_TIMEOUT_MS, idleTimeoutMs: RESEARCH_IDLE_MS,
       });
       rawText = res.text;
       costCny = res.costCny;
       sessionId = res.sessionId;
+      effectiveModel = res.model;
+      accountSlot = res.accountSlot;
     }
 
     const softError = detectAcpSoftFailure(rawText);
@@ -201,11 +172,12 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
     if (!trimmed) throw new Error('Requirement research returned empty output');
     if (lead) await suggestResearch(source, lead[1]);
 
+    const latest = store.getWorkOrder(wo.id);
+    if (!sameExecution(wo, latest) || latest.workerSummary !== wo.workerSummary) throw new Error('工单已变化，请重新调研');
     const header = `# 需求预研：${wo.title}\n\n- 工单：\`${wo.id}\`（${wo.appId}）\n- 时间：${opts.nowIso ?? new Date().toISOString()}\n- 模型：${effectiveModel}\n\n`;
     const researchPath = saveResearchArtifact(homeDir, wo.id, `${header}${trimmed}`);
     const digest = researchDigest(trimmed,feedback);
     const summary = trimmed.length > MAX_SUMMARY_CHARS ? `${trimmed.slice(0, MAX_SUMMARY_CHARS)}\n\n…（完整预研稿见 ${researchPath}）` : trimmed;
-    const latest = store.getWorkOrder(wo.id) ?? wo;
     const updated = updateWorkOrderMetadata(store, latest.id, {
       workerSummary: `[需求预研草稿 · ${researchPath}]\n\n${digest}\n\n${summary}`,
       workerCostCny: sumCostCny(latest.workerCostCny, costCny),

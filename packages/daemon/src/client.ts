@@ -15,6 +15,7 @@ export type { ErrorFamily } from './error-families';
 export type {
   ErrorDeskStatus, ErrorIncident, ErrorIncidentLane, ErrorIncidentMember, ErrorMuteMode, MutedErrorItem,
 } from './error-desk-types';
+export type { AvailableModelsSnapshot } from './model-discovery';
 export type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite } from './http-api';
 export type { InboxItem } from './http-helpers';
 export type { SetupAgent, SetupInbox, SetupProject, SetupState } from './setup';

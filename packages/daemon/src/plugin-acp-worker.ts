@@ -175,10 +175,11 @@ export class AcpWorkerManager {
     }
     const { order, irreversible, error } = cancelled;
     if (irreversible) return { cancelled: true, workOrder: order, message: error };
-    if (home && sidecar && sidecar.executionEpoch === expectedEpoch) {
-      await signalSidecarWorker(home, sidecar, 'SIGTERM');
-    }
+    const stopped = !home || !sidecar || sidecar.executionEpoch !== expectedEpoch || await signalSidecarWorker(home, sidecar, 'SIGTERM');
     if (job) await Promise.race([job.done.catch(() => {}), Bun.sleep(1000)]);
+    if (!stopped || (job && this.jobs.get(id) === job)) {
+      return { cancelled: true, workOrder: order, message: '已撤销执行权，后台任务仍在停止中。' };
+    }
     const summary = order.worktreePath
       ? await capturePartialWorktreeSummary(order.worktreePath, this.opts.execCmd ?? defaultExecCmd) : null;
     const workOrder = store.atomic(() => {
@@ -204,8 +205,7 @@ export class AcpWorkerManager {
     const busy = '后台任务尚未停止，请稍后再接管';
     if (home && sidecar) {
       const currentOwner = this.opts.store ? matchesSidecarOwner(sidecar, this.opts.store.getWorkOrder(id)) : true;
-      const stopped = await signalSidecarWorker(home, sidecar, currentOwner ? 'SIGUSR1' : 'SIGTERM')
-        || (!currentOwner && await signalSidecarWorker(home, sidecar, 'SIGKILL'));
+      const stopped = await signalSidecarWorker(home, sidecar, currentOwner ? 'SIGUSR1' : 'SIGTERM');
       if (!stopped) throw new Error(busy);
     }
     if (job) await Promise.race([job.done.catch(() => {}), Bun.sleep(2500)]);

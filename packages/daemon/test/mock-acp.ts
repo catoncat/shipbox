@@ -10,13 +10,14 @@ interface Turn {
   env?: Env;
   prompt: AcpContentBlock[];
   promptText: string;
-  sendUpdate(text: string, target?: string): void;
+  sendUpdate(text: string, target?: string, messageId?: string): void;
   sendToolCall(title: string): void;
   sendPermissionReq(id: number): void;
 }
 type Answer = { text?: string; usage?: Record<string, number> };
 type Options = {
   onNewSession?: (args: { spawnIndex: number; env?: Env }) => string | null;
+  configOptions?: { id: string; currentValue: string }[];
   holdInitialize?: Promise<void>;
   ignoreSigterm?: boolean;
 };
@@ -61,7 +62,7 @@ export function mockAcp(answer: (turn: Turn) => Answer | Promise<Answer>, option
         if (message) throw new Error(message);
         const sessionId = `acp_sess_${sessions.length + 1}`;
         sessions.push(sessionId);
-        return send({ id, result: { sessionId, models: { currentModelId: 'gemini-2.5-flash', availableModels: [] } } });
+        return send({ id, result: { sessionId, configOptions: options.configOptions, models: { currentModelId: 'gemini-2.5-flash', availableModels: [] } } });
       }
       if (method !== 'session/prompt') return send({ id, result: {} });
 
@@ -72,7 +73,7 @@ export function mockAcp(answer: (turn: Turn) => Answer | Promise<Answer>, option
       const update = (target: string, data: object) => send({ method: 'session/update', params: { sessionId: target, update: data } });
       const response = await answer({
         sessionId, turn, prompt, promptText, cwd: cwd ?? process.cwd(), env,
-        sendUpdate: (text, target = sessionId) => update(target, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }),
+        sendUpdate: (text, target = sessionId, messageId) => update(target, { messageId, sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }),
         sendToolCall: title => update(sessionId, { sessionUpdate: 'tool_call', title, status: 'running' }),
         sendPermissionReq: id => send({ id, method: 'session/request_permission', params: {
           sessionId, toolCall: { name: 'run_command' }, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }],

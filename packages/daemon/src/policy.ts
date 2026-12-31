@@ -335,7 +335,7 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
         shipCommand: adoption?.shipCommand ?? null,
         deploymentCheckCommand: adoption?.deploymentCheckCommand ?? null,
       } : {}),
-      ...(activeProfile.investigateModel ? { investigateModel: activeProfile.investigateModel } : {}),
+      investigateModel: activeProfile.investigateModel,
       economyWorkerModel: activeProfile.economyWorkerModel,
       heavyWorkerModel: activeProfile.heavyWorkerModel,
       workerModelByTrack: activeProfile.workerModelByTrack,

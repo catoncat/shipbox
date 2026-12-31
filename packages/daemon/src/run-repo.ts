@@ -10,7 +10,19 @@ const selectRun = `SELECT run_id AS runId, work_order_id AS workOrderId, epoch,
 
 /** The owner's first note after a question answers it. */
 const firstAnswer = `(SELECT n.body FROM operator_notes n WHERE n.work_order_id = e.work_order_id
-  AND n.source_thread_id IS NULL AND n.created_at >= e.created_at ORDER BY n.id LIMIT 1)`;
+  AND n.source_thread_id IS NULL AND n.origin IS NULL AND n.created_at >= e.created_at ORDER BY n.id LIMIT 1)`;
+
+export interface WorkerExecution {
+  runner: string;
+  transport: 'cli' | 'acp';
+  mode: string;
+  model: string;
+  requested: string;
+  accountRef: string | null;
+  cwd: string;
+  inputHash: string;
+  continuity: 'new' | 'resumed' | 'rebuilt' | 'resume-requested';
+}
 
 export class RunRepo {
   constructor(private readonly db: Database) {
@@ -35,6 +47,21 @@ export class RunRepo {
       );
       CREATE INDEX IF NOT EXISTS idx_wo_runs_started ON work_order_runs (work_order_id, started_at);
     `);
+    if (!db.query("SELECT 1 FROM pragma_table_info('work_order_runs') WHERE name='execution_json'").get()) {
+      db.exec('ALTER TABLE work_order_runs ADD COLUMN execution_json TEXT');
+    }
+  }
+
+  recordExecution(runId: string, details: WorkerExecution) {
+    this.db.run('UPDATE work_order_runs SET execution_json = ? WHERE run_id = ? AND ended_at IS NULL',
+      [JSON.stringify(details), runId]);
+  }
+
+  executionForSession(orderId: string, sessionId: string): WorkerExecution | null {
+    const row = this.db.query<{ details: string }, [string, string]>(
+      'SELECT execution_json AS details FROM work_order_runs WHERE work_order_id = ? AND acp_session_id = ? AND execution_json IS NOT NULL ORDER BY epoch DESC LIMIT 1',
+    ).get(orderId, sessionId);
+    return row ? JSON.parse(row.details) : null;
   }
 
   get(runId: string): WorkOrderRun | null {
@@ -65,13 +92,13 @@ export class RunRepo {
   }
 
   /** What the owner answered to earlier questions in this app, newest first. */
-  ownerAnswers(appId: string, limit = 12) {
-    return this.db.query<{ question: string; answer: string }, [string, number]>(
+  ownerAnswers(appId: string, limit = 12, excludeOrderId = '') {
+    return this.db.query<{ question: string; answer: string }, [string, string, number]>(
       `SELECT question, answer FROM (SELECT e.id, e.summary AS question, ${firstAnswer} AS answer
          FROM work_order_events e JOIN work_orders wo ON wo.id = e.work_order_id
-         WHERE e.kind = 'owner_asked' AND wo.app_id = ?)
+         WHERE e.kind = 'owner_asked' AND wo.app_id = ? AND wo.id <> ?)
        WHERE question IS NOT NULL AND answer IS NOT NULL ORDER BY id DESC LIMIT ?`,
-    ).all(appId, limit);
+    ).all(appId, excludeOrderId, limit);
   }
 
   /** How often the owner was asked and took the recommendation, on how many orders a worker chose by itself, and how many of those came back. */

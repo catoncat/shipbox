@@ -423,8 +423,8 @@ export class DaemonReconciler {
     if (!isWorkerActive) return 0;
     const execCmd = this.opts.execCmd ?? defaultExecCmd;
     const graceMs = startup ? 0 : this.opts.rexGraceMs ?? DEFAULT_REX_DEAD_GRACE_MS;
-    const stopSidecar = this.opts.stopStaleSidecar ?? (async (record: SidecarWorkerRecord) =>
-      await signalSidecarWorker(homeDir, record, 'SIGTERM') || await signalSidecarWorker(homeDir, record, 'SIGKILL'));
+    const stopSidecar = this.opts.stopStaleSidecar ?? ((record: SidecarWorkerRecord) =>
+      signalSidecarWorker(homeDir, record, 'SIGTERM'));
     let demoted = 0;
     for (const wo of store.listOpenWorkOrders(appId)) {
       const run = wo.activeRunId ? store.runs.get(wo.activeRunId) : null;
@@ -488,13 +488,13 @@ export class DaemonReconciler {
           if (result.outcome !== 'failed') continue;
           const stopped = await stopSidecar(sidecar).catch(() => false);
           const partial = effectiveWt ? await capturePartialWorktreeSummary(effectiveWt, execCmd) : null;
-          if (partial) {
-            store.atomic(() => {
-              const after = store.getWorkOrder(wo.id);
-              if (!after || after.executionEpoch !== result.workOrder.executionEpoch || after.workerError !== err) return;
-              updateWorkOrderMetadata(store, wo.id, { workerSummary: appendNoteOnce(after.workerSummary, partial) }, after.executionEpoch);
-            });
-          }
+          if (!stopped || partial) store.atomic(() => {
+            const after = store.getWorkOrder(wo.id);
+            if (!after || after.executionEpoch !== result.workOrder.executionEpoch || after.workerError !== err) return;
+            const workerSummary = partial ? appendNoteOnce(after.workerSummary, partial) : after.workerSummary;
+            const workerError = stopped ? err : '后台任务尚未停止，请稍后再接管';
+            updateWorkOrderMetadata(store, wo.id, { workerSummary, workerError }, after.executionEpoch);
+          });
           demoted += 1;
           logger?.warn('Retired detached worker from stale macOS GUI session', {
             workOrderId: wo.id, pid: sidecar.pid, stopped, sidecarGuiSessionId: sidecar.guiSessionId, currentGuiSessionId,

@@ -4,6 +4,15 @@ import { reporterNoteToEnglish } from '../../../packages/core/src/reporter-notes
 
 export const system = {
   '所选模型与当前工具不匹配。': 'The selected model does not match this tool.',
+  '无法确认原工作区，请先核对工单的工作目录。': 'Check the original worktree before continuing.',
+  '远端工具无法接续本地改动或未合入的提交，请先在本地继续。': 'Continue locally to keep your changes and unmerged commits.',
+  '已撤销执行权，后台任务仍在停止中。': 'The worker can no longer update this order. It is still stopping.',
+  '正在恢复原会话': 'Resuming the original session',
+  '已恢复原会话': 'Resumed the original session',
+  '原会话不可用，已按工单重建': 'The original session was unavailable. Started a new one from the order.',
+  '插话已保存，下一轮处理': 'Saved your note for the next turn',
+  'Codex 插话送达未确认，请核对后继续。': 'Check whether Codex received the note before continuing.',
+  '无法确认原 Codex 账号和工作目录。请核对登录后继续，或明确选择新会话。': 'Check the original Codex account and worktree, or start a new session.',
   // 开工和运行
   '正在准备工作区 worktree': 'Preparing the worktree', 正在选择执行账号: 'Choosing an account', '正在启动 ACP 会话': 'Starting the session', '正在运行 ': 'Running ', 'Agent 运行中': 'Agent is running',
   正在核对新增的反馈或要求: 'Checking new feedback or notes', 原会话处理新补充要求: 'Handling new notes in the same session', 高风险改动发布前语义审查: 'Reviewing high-risk changes', 排队等待执行槽位: 'Waiting for a free slot',

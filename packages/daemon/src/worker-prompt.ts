@@ -16,7 +16,7 @@ import { cleanOneLine, formatFeedbackDiagnosticsLines, formatFeedbackSubmitterLi
 import type { DaemonLogger, DaemonStoreApi, OwnerLanguage, WorkOrderRecord } from './types';
 import { buildWorkOrderContext } from './work-order-context';
 import { formatResearchBriefContext } from './requirement-research';
-import { formatDiscussionContext } from './work-order-discussions';
+import { formatOrderHistory } from './work-order-discussions';
 import { enqueueCloudSync } from './cloud-outbox';
 import { collectWorkOrderThreadIds } from './work-order-state';
 import { assertExecutionOwner } from './work-order-transitions';
@@ -54,12 +54,13 @@ export async function prepareWorkerPromptContext(opts: {
   const currentWo = wo.activeRunId
     ? assertExecutionOwner(store, wo.id, wo.executionEpoch)
     : store.getWorkOrder(wo.id) ?? wo;
+  if (wo.appId !== currentWo.appId) throw new Error('工单所属应用已变化。');
   const linkedThreads = collectWorkOrderThreadIds(currentWo);
   const primaryThreadId = linkedThreads[0] ?? null;
   const binding = localBinding(opts.homeDir, currentWo.appId, opts.repoRoot);
   if (binding.bound) {
     checkProduct(opts.worktreePath, binding.bound.product);
-    if (wo.appId !== currentWo.appId || opts.worktreePath !== resolveWorktreePath(opts.homeDir, currentWo.appId, currentWo.id)
+    if (opts.worktreePath !== resolveWorktreePath(opts.homeDir, currentWo.appId, currentWo.id)
       || opts.worktreePath !== currentWo.worktreePath || opts.branchName !== sanitizeWorktreeBranch(currentWo.id)) {
       throw new Error('工作树或分支与本工单不一致。');
     }
@@ -112,8 +113,12 @@ export async function prepareWorkerPromptContext(opts: {
     ? await fetchThreadImageBlocks(inbox, primaryThreadId, feedback, logger)
     : null;
   if (wo.activeRunId) assertExecutionOwner(store, wo.id, wo.executionEpoch);
-  const pendingNotes = store.operatorNotes.pending(currentWo.id);
-  const ownerAnswers = store.runs.ownerAnswers(currentWo.appId);
+  // A concurrent receipt must not put the same note in both history and the delivery queue.
+  const { pendingNotes, discussionBrief } = store.atomic(() => ({
+    pendingNotes: store.operatorNotes.pending(currentWo.id),
+    discussionBrief: formatOrderHistory(store, currentWo.id),
+  }));
+  const ownerAnswers = store.runs.ownerAnswers(currentWo.appId, undefined, currentWo.id);
   const skills = resolveSkillsForRoute({
     route: currentWo.triageRoute ?? 'auto_acp', policySkills: currentWo.injectedSkills, catalog,
   });
@@ -121,10 +126,6 @@ export async function prepareWorkerPromptContext(opts: {
   const route = feedback?.route ? feedbackRoute(feedback.route) : null;
   const query = [currentWo.title, currentWo.triageSummary, route, diagnostics.join(' '), feedback?.message]
     .map(value => cleanOneLine(value, 900)).join(' ');
-  // Delivered notes disappear from the live queue. A fresh adapter only sees the order.
-  const priorDecisions = store.operatorNotes.list(currentWo.id)
-    .filter(n => n.deliveredAt && !n.sourceThreadId && !n.origin)
-    .slice(-6).map(n => n.body.slice(0, 500));
   const combinedOperatorPrompt = [operatorPrompt, formatOperatorNotes(pendingNotes, false)].filter(Boolean).join('\n\n');
   const includeExisting = shouldIncludeExistingOrders(currentWo, feedback, combinedOperatorPrompt);
   let existingWorkOrders = '';
@@ -190,7 +191,7 @@ export async function prepareWorkerPromptContext(opts: {
     ...opts, allowAutoShip: !binding.bound && opts.allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
     operatorPrompt: combinedOperatorPrompt,
     reporterNotes: formatReporterNotes(pendingNotes),
-    discussionBrief: formatDiscussionContext(store.discussions.recent(currentWo.id, 20)) ?? undefined,
+    discussionBrief,
     workOrderContext: buildWorkOrderContext({
       store, query, appId: currentWo.appId, threadId: primaryThreadId, workOrderId: currentWo.id,
       worker: { linkedThreadIds: linkedThreads, logger },
@@ -198,8 +199,7 @@ export async function prepareWorkerPromptContext(opts: {
     priorErrorHandling: priorErrorHandling || undefined,
     imageManifestLines: media?.manifestLines, hasNonInlineAttachments: media?.hasNonInlineAttachments,
     linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint, ownerAnswers,
-  }), priorDecisions.length && 'Earlier operator notes (history only; newer decisions take precedence):\n' +
-    JSON.stringify(priorDecisions), evidence].filter(Boolean).join('\n\n');
+  }), evidence].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
   return { primaryThreadId, promptText, promptBlocks, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
 }
@@ -260,10 +260,11 @@ export function buildWorkerPrompt(opts: {
       ? `ATTACHMENTS RULE: Use MCP feedback_get(id="${threadId}") to read omitted attachments before implementing.`
       : attachments.length && 'ATTACHMENTS RULE: Inspect every image in order, including follow-ups.',
     opts.reporterNotes,
-    operatorPrompt?.trim() && 'operatorInstructions:\n' + operatorPrompt.trim(),
     researchBrief,
-    opts.discussionBrief,
     previous && 'previousRoundSummary (verify current state):\n' + previous,
+    opts.discussionBrief,
+    operatorPrompt?.trim() && 'operatorInstructions:\n' + operatorPrompt.trim(),
+    (previous || opts.discussionBrief) && 'Check branch commits, staged, unstaged and untracked changes before editing. Preserve previous work, apply current instructions over conflicting history and continue only what remains.',
     ...diagnostics,
     diagnostics.length && 'DIAGNOSTICS SCOPE RULE: Investigate relevant request IDs and fingerprints. Report unrelated failures as SIDE_DIAGNOSTIC: <id> <observation> without expanding the fix.',
     workOrderContext && 'Internal references only. Check current behavior before relying on prior results:\n' + workOrderContext,
@@ -288,9 +289,10 @@ export function buildWorkerPrompt(opts: {
     '- When operatorInstructions or the reporter asks to see a design before you build it, change no code. Render each option with the project\'s own styles, save it as a PNG at phone width, and return needs_info with audience "owner": embed every picture as ![<option name>](<absolute path>), recommend one, and put the option names in quickReplies. Once the owner picks one, build it and deliver.',
     'UNSTATED STANDARD: the request relies on a business standard that people already apply (a limit, a range, who qualifies, which cases count), and neither the conversation, operatorInstructions, ownerAnswers, the code nor the docs state it. The reporter works by it, so do not invent it. Look up what the records show people actually do, then return needs_info with audience "reporter" and "standard", show what you found in the question for them to correct, and ask only what the standard is. This asks for a fact. Whether to widen access or change pay still follows the defer rule below.',
     OWNER_DECISION_RULE,
-    opts.ownerAnswers?.length && 'ownerAnswers: what the owner decided on other orders in this app. When one of them settles the same question for the same data and the same people, follow it and say so in "decided" instead of asking again. It never covers a wider case.\n'
+    opts.ownerAnswers?.length && 'ownerAnswers: what the owner decided on other orders in this app. When one settles the same question for the same data and people, follow it and say so in "decided" instead of asking again. It never overrides this order or covers a wider case.\n'
       + opts.ownerAnswers.map(({ question, answer }) => `- ${cleanOneLine(question, 400)} => ${cleanOneLine(answer, 200)}`).join('\n'),
     WORKER_PROTOCOL_PROMPT,
+    operatorPrompt?.trim() && 'Respect explicit owner limits on edits, commits and stopping points over the default delivery workflow. Do not extend a request for a report into additional development.',
     languageRule(opts.language ?? 'auto'),
   ].filter(Boolean).join('\n');
 }

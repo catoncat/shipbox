@@ -47,7 +47,9 @@ export function cliAgentCommand(runner: 'claude' | 'codex', { model, resume, pro
   if (runner === 'claude') {
     return [process.env.SHIPBOX_CLAUDE_BIN?.trim() || 'claude', ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...last];
   }
-  return [process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', ...(resume ? ['resume'] : []), ...(model ? ['-m', model] : []),
+  // Keep a handoff from the local ACP server in the same environment, outside the shared daemon.
+  const local = resume && process.env.SHIPBOX_CODEX_ACP_BIN?.trim();
+  return [process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', ...(resume ? ['resume'] : []), ...(local ? ['--no-daemon'] : []), ...(model ? ['-m', model] : []),
     ...(resume ? [resume] : []), ...last];
 }
 

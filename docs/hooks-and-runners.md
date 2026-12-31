@@ -151,3 +151,22 @@ export default {
   },
 };
 ```
+
+## Optional worktree index
+
+If a trusted project defines an `agent:find` package script, enable it by app ID in the worker machine's `~/.config/shipbox/daemon.json`. Add this key beside `repoPaths`. Use `true` to query only product code, a customer Git directory for additional references, or `false` to turn it off. An absent entry is off. These local settings do not enable automatic dispatch or shipping.
+
+```json
+{
+  "agentFind": {
+    "demo-web": true,
+    "demo-west": "~/projects/workspace-west"
+  }
+}
+```
+
+After checkout setup, Shipbox runs `bun run agent:find --json [--route <page>] [--workspace <directory>] -- <search text>` in the order worktree. The search text combines the title, page label, latest reporter note and original message. Orders without a report use the triage summary. The widget keeps only a single `tab` query value that starts with a letter and consists of at most 64 ASCII letters, digits, underscores or hyphens. Historic reports without a saved tab remain usable.
+
+The script writes one JSON object to stdout. `action` has an `id`, `label`, and arrays of `files` and `checks` with `path` and `line`. Optional `candidates` give other operation IDs. The optional `customer` object names the workspace through `title` and marks edited sources with `dirty`. Its `cases` entries have a `title`, a `line` in the workspace README and an `evidence` array of paths. Only selected identifiers, titles, paths, lines and an uncommitted change flag enter the worker prompt. Leave raw customer data out of these fields. The worker can rerun the command with narrower terms or use `bun run agent:find --changed` to inspect its edits.
+
+Missing scripts, failures and timeouts leave ordinary route and diagnostic hints available. A missing workspace directory allows product lookup alone. The separate project research hook still runs.

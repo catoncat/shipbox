@@ -225,6 +225,7 @@ export function sanitizeDaemonConfigPatch(raw: unknown): DaemonLocalConfig {
   return defined({
     ...appPatch(raw), httpPort: integer(raw.httpPort, 1024, 65535), remoteUsers: strings(raw.remoteUsers), remoteDevices: strings(raw.remoteDevices), consoleFeedback: bool(raw.consoleFeedback), selfHeal: selfHealPatch(raw.selfHeal),
     repoPaths: entries(raw.repoPaths, trimmed), perApp: entries(raw.perApp, appPatch),
+    agentFind: entries(raw.agentFind, value => bool(value) ?? trimmed(value)),
     ...(splitLimits ? { splitLimits } : {}),
   }) ?? {};
 }
@@ -247,6 +248,7 @@ export function mergeDaemonConfig(base: DaemonLocalConfig, patch: DaemonLocalCon
   for (const [id, app] of Object.entries(patch.perApp ?? {})) perApp[id] = mergeApp(perApp[id], app);
   return defined({
     ...mergeApp(base, patch), httpPort: patch.httpPort ?? base.httpPort, remoteUsers: patch.remoteUsers ?? base.remoteUsers, remoteDevices: patch.remoteDevices ?? base.remoteDevices, consoleFeedback: patch.consoleFeedback ?? base.consoleFeedback, perApp: defined(perApp),
+    agentFind: defined({ ...base.agentFind, ...patch.agentFind }),
     repoPaths: defined({ ...base.repoPaths, ...patch.repoPaths }), selfHeal: defined({ ...base.selfHeal, ...patch.selfHeal }),
   }) ?? {};
 }

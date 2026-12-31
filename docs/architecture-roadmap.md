@@ -50,3 +50,7 @@ A researcher can ask one signed reporter a separate question through the [admin 
 An optional [project research hook](../packages/daemon/src/project-research.ts) supplies private, project-scoped evidence at triage, requirement digest and investigation, intake check, discussion and worker startup. A local provider can index the same evidence for many orders. Triage and requirement analysis can suggest a reusable question through `suggestResearch`. This records a private lead only. Sending a message remains a separate decision. A missing hook, error or timeout leaves intake routing unchanged. Pending research has no lease on a worker. Each new prompt reads the current evidence independently.
 
 A signed host can use the widget's `getPendingInquiries()` and `markInquiriesRead()` to display the recipient's questions with its own notifications. A read receipt does not count as an answer. The inbox supplies `isInquiry` only for the recipient of an actual inquiry.
+
+## From a report to the code
+
+The widget records a short `tab` identifier with the page route and omits other query parameters. A [local app binding](hooks-and-runners.md#optional-worktree-index) lets a worker ask its own checkout for code, tests and references to that app's customer workspace. The [boundary test](../packages/daemon/test/agent-find.test.ts) uses two app IDs in one checkout and a disposable index command. The index supplies reading suggestions. It cannot decide a requirement, establish an installed version or certify a test result.

@@ -39,13 +39,15 @@ test('blank cards and unannotated images stay local until a meaningful batch can
   expect(fx.revoked).toEqual(['blob:preview-1']);
   expect(fx.active('detail')).toBe(true);
 
+  Object.assign(fx.window.location, { search: '?id=92&tab=by_person&token=private', hash: '#list?key=private' });
   await handle.open('cart');
   fx.get('[data-act="text"]').click();
   const text = 'Please add a photographer filter';
   fx.input('[data-role="overall"]', text);
   fx.role('cart-send').click();
   await flush();
-  expect(submission(fx)).toMatchObject({ message: text, items: [{ kind: 'text', note: text }] });
+  const route = '/dashboard?tab=by_person#list';
+  expect(submission(fx)).toMatchObject({ message: text, route, items: [{ kind: 'text', route, note: text }] });
 });
 
 test('default placeholder and punctuation cannot create feedback, requirements or replies', async () => {

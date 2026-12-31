@@ -634,6 +634,8 @@ export interface DaemonLocalConfig extends AppPolicyOverride {
   /** Opt in to sending console feedback through the configured inbox. */
   readonly consoleFeedback?: boolean;
   readonly repoPaths?: Readonly<Record<string, string>>;
+  /** Local per-app opt-in. True runs the product index alone, a path also selects its customer workspace. */
+  readonly agentFind?: Readonly<Record<string, boolean | string>>;
   readonly perApp?: Readonly<Record<string, AppPolicyOverride>>;
   readonly selfHeal?: SelfHealPolicyPatch;
 }

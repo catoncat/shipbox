@@ -1,3 +1,4 @@
+import { feedbackRoute } from '../../core/src/feedback-route.ts';
 import type {
   ElementAnchor,
   FeedbackContext,
@@ -190,7 +191,8 @@ export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 export function currentRouteString(): string {
   if (typeof window === 'undefined') return '/';
-  return `${window.location.pathname}${window.location.hash}` || '/';
+  const { pathname, search, hash } = window.location;
+  return feedbackRoute(pathname + (search || '') + hash);
 }
 
 export function currentPageLabel(i18n: WidgetI18n = DEFAULT_WIDGET_I18N): string {

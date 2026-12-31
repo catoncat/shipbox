@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isImageAssetExt, type FeedbackDetailRecord, type FeedbackEvidenceRecord } from '@shipbox/core';
+import { feedbackRoute, isImageAssetExt, type FeedbackDetailRecord, type FeedbackEvidenceRecord } from '@shipbox/core';
 import type { AcpContentBlock } from './acp-client';
 import type { InboxAdminClient } from './inbox-client';
 import type { DaemonLogger } from './types';
@@ -62,7 +62,7 @@ export function collectFeedbackAttachments(feedback: FeedbackDetailRecord | null
         };
         byId.set(asset.id, entry);
       }
-      entry.sources.push({ index, stage, kind: attachmentNames[kind], route: cleanOneLine(route, 160) });
+      entry.sources.push({ index, stage, kind: attachmentNames[kind], route: route ? feedbackRoute(route).slice(0, 160) : '' });
     }
   }
   const entries = [...byId.values()];
@@ -70,7 +70,7 @@ export function collectFeedbackAttachments(feedback: FeedbackDetailRecord | null
     const ext = feedback.screenshotExt ?? 'png';
     entries.unshift({
       assetId: feedback.primaryAssetId ?? '', ext, originalName: 'screenshot.' + ext, sizeBytes: 0, isImage: true,
-      sources: [{ index: 0, stage: '首次反馈', kind: attachmentNames.frame, route: cleanOneLine(feedback.route, 160) }],
+      sources: [{ index: 0, stage: '首次反馈', kind: attachmentNames.frame, route: feedbackRoute(feedback.route).slice(0, 160) }],
     });
   }
   return entries;

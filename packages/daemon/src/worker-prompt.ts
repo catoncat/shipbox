@@ -1,6 +1,7 @@
 import { projectResearch } from './project-research';
 import { MAX_BRIEF_CHARS } from './requirement-brief';
-import { reporterNote } from '@shipbox/core';
+import { feedbackRoute, reporterNote } from '@shipbox/core';
+import { findWorkerContext } from './agent-find';
 import type { AcpContentBlock } from './acp-client';
 import {
   fetchThreadImageBlocks, formatFeedbackAttachmentsLines, formatFeedbackConversationLines, formatSecondaryThreadLines,
@@ -99,7 +100,8 @@ export async function prepareWorkerPromptContext(opts: {
     route: currentWo.triageRoute ?? 'auto_acp', policySkills: currentWo.injectedSkills, catalog,
   });
   const diagnostics = formatFeedbackDiagnosticsLines(feedback);
-  const query = [currentWo.title, currentWo.triageSummary, feedback?.route, diagnostics.join(' '), feedback?.message]
+  const route = feedback?.route ? feedbackRoute(feedback.route) : null;
+  const query = [currentWo.title, currentWo.triageSummary, route, diagnostics.join(' '), feedback?.message]
     .map(value => cleanOneLine(value, 900)).join(' ');
   const combinedOperatorPrompt = [operatorPrompt, formatOperatorNotes(pendingNotes, false)].filter(Boolean).join('\n\n');
   const includeExisting = shouldIncludeExistingOrders(currentWo, feedback, combinedOperatorPrompt);
@@ -132,9 +134,16 @@ export async function prepareWorkerPromptContext(opts: {
         ...duplicateCandidates.map(o => `- ${o.id} [${o.status}/${o.kind ?? 'feedback'}] ${o.title}`)].join('\n')
       : '';
   }
+  const [index, evidence] = await Promise.all([
+    findWorkerContext({
+      appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
+      homeDir: opts.homeDir, worktreePath: opts.worktreePath, feedback, logger,
+    }),
+    projectResearch({ stage: 'worker', order: currentWo, feedback, focus: operatorPrompt, homeDir: opts.homeDir, logger }),
+  ]);
   const fileHints = await resolveWorkerFileHints({
     worktreePath: opts.worktreePath,
-    route: feedback?.route,
+    route: index?.hasCode ? null : route,
     diagnostics,
   });
   const priorErrorHandling = isErrorOrder(currentWo)
@@ -151,8 +160,6 @@ export async function prepareWorkerPromptContext(opts: {
       },
     )
     : '';
-  const evidence = await projectResearch({ stage: 'worker', order: currentWo, feedback,
-    focus: operatorPrompt, homeDir: opts.homeDir, logger });
   const promptText = [buildWorkerPrompt({
     ...opts, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
     operatorPrompt: combinedOperatorPrompt,
@@ -164,10 +171,10 @@ export async function prepareWorkerPromptContext(opts: {
     }),
     priorErrorHandling: priorErrorHandling || undefined,
     imageManifestLines: media?.manifestLines, hasNonInlineAttachments: media?.hasNonInlineAttachments,
-    linkedThreadsLines, existingWorkOrders, fileHints, ownerAnswers,
+    linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint, ownerAnswers,
   }), evidence].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
-  return { primaryThreadId, promptText, promptBlocks, noteIds: pendingNotes.map(n => n.id), feedbackRoute: feedback?.route ?? null };
+  return { primaryThreadId, promptText, promptBlocks, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
 }
 
 export function buildWorkerPrompt(opts: {
@@ -191,6 +198,7 @@ export function buildWorkerPrompt(opts: {
   readonly linkedThreadsLines?: readonly string[];
   readonly existingWorkOrders?: string;
   readonly fileHints?: readonly string[];
+  readonly indexHint?: string;
   readonly ownerAnswers?: readonly { readonly question: string; readonly answer: string }[];
 }): string {
   const { workOrder: wo, feedback, worktreePath, imageManifestLines, operatorPrompt, workOrderContext, existingWorkOrders } = opts;
@@ -208,7 +216,7 @@ export function buildWorkerPrompt(opts: {
     `RUNTIME OVERRIDE (supersedes only AGENTS.md git-delivery/terminal workflow and any rule to run the full gate before committing; keep all repo coding and release-note rules): Work ONLY in ${worktreePath} on branch ${branchName}. NEVER run git merge, git push, deploy scripts, worktree:new, sync scripts, or Rex terminal commands. Keep edits strictly scoped to this work order.`,
     opts.skillPrompt.trim(),
     `title: ${wo.title}`,
-    feedback?.route && 'route: ' + feedback.route,
+    feedback?.route && 'route: ' + feedbackRoute(feedback.route),
     formatFeedbackSubmitterLine(feedback),
     wo.triageReason && 'triageReason: ' + wo.triageReason,
     wo.triageSummary && wo.triageSummary !== wo.triageReason && 'triageSummary: ' + wo.triageSummary.slice(0, MAX_BRIEF_CHARS),
@@ -217,6 +225,7 @@ export function buildWorkerPrompt(opts: {
     ...formatFeedbackConversationLines(feedback, 'conversationMessages:'), ...attachments,
     ...(opts.linkedThreadsLines ?? []),
     existingWorkOrders,
+    opts.indexHint,
     opts.fileHints?.length
       ? `targetFilesHint (starting points from route/diagnostics; verify actual callers & schema): ${opts.fileHints.join(', ')}`
       : '',

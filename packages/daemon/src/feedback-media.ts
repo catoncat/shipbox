@@ -29,6 +29,7 @@ export interface ThreadImageMediaResult {
   readonly imageBlocks: readonly Extract<AcpContentBlock, { type: 'image' }>[];
   readonly manifestLines: readonly string[];
   readonly hasNonInlineAttachments: boolean;
+  readonly imageRefs?: readonly string[];
 }
 
 export const cleanOneLine = (raw: unknown, maxLen: number): string =>
@@ -220,5 +221,8 @@ export async function fetchThreadImageBlocks(
   if (kept.length) manifestLines.push(`attachedImages (${kept.length} image block(s) attached below in exact order — inspect ALL of them):`);
   kept.forEach((image, i) => manifestLines.push(attachmentLine(image.entries, image.bytes, i + 1)));
   if (omitted.length) manifestLines.push('omittedImages:', ...omitted);
-  return { imageBlocks: kept.map(i => i.block), manifestLines, hasNonInlineAttachments: hasFiles || omitted.length > 0 };
+  return {
+    imageBlocks: kept.map(i => i.block), imageRefs: kept.map(i => attachmentLine(i.entries, i.bytes)),
+    manifestLines, hasNonInlineAttachments: hasFiles || omitted.length > 0,
+  };
 }

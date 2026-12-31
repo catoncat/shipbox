@@ -24,6 +24,7 @@ export * from './skills';
 export * from './acp-client';
 export * from './acp-triage-pool';
 export * from './feedback-media';
+export { previousConversation } from './previous-conversation';
 export * from './worker-activity';
 export * from './worker-timeline';
 export * from './worker-cost';

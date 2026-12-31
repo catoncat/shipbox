@@ -275,7 +275,7 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
     if (!resume) args.push(`SHIPBOX_REX_WORK_ORDER_ID=${wo.id}`);
     args.push(await agyLauncher(opts, {
       appId: wo.appId, workOrderId: wo.id, model: target.launcherModel ?? wo.workerModel,
-      resumeSlot: resume ? wo.accountSlot : null,
+      resumeSlot: resume ? wo.accountSlot : undefined,
     }));
     if (worktree) args.push(...buildAgyTrustedWorkspaceArgs([worktree, customer ?? opts.repoRoot]));
     if (resume) {

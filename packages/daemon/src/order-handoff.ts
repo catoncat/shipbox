@@ -96,6 +96,15 @@ export async function prepareHandback(
   }
   const session = plan.resumeWorkerSession;
   const binding = session && opts.store.runs.executionForSession(wo.id, session);
+  if (binding && plan.runner === 'agy-acp') {
+    // Reopening a closed order can clear its slot. Only the original workers knew it.
+    const slots = new Set(opts.store.runs.list(wo.id)
+      .filter(run => run.acpSessionId === session && (run.ownerKind === 'acp' || run.ownerKind === 'sidecar'))
+      .map(run => run.accountSlot));
+    if (wo.accountSlot != null) slots.add(wo.accountSlot);
+    if (slots.size !== 1) throw new HttpApiError(409, 'handoff_account_changed', '无法确认接管时使用的是原 AGY 账号。请核对账号后重试，或新开会话。');
+    plan.resumeAccountSlot = [...slots][0]!;
+  }
   if (binding && plan.runner === 'codex' && binding.transport === 'acp' && !process.env.SHIPBOX_CODEX_ACP_BIN?.trim()) {
     throw new HttpApiError(409, 'handoff_account_changed', '无法确认原 Codex 账号和工作目录。请核对登录后继续，或明确选择新会话。');
   }

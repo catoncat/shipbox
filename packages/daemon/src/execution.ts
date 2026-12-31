@@ -29,7 +29,10 @@ export interface ExecutionResolveContext {
   readonly fallbackModel?: string | null;
   readonly bypassCache?: boolean;
   readonly activeSlotCounts?: ReadonlyMap<number, number>;
-  readonly excludeSlots?: ReadonlySet<number>;
+  /** Test eligibility as the hook enumerates its own pool. */
+  readonly excludeSlots?: Pick<ReadonlySet<number>, 'has'>;
+  /** A session is bound to its original account. Null means the unslotted default. */
+  readonly requiredSlot?: number | null;
 }
 
 export type ExecutionOverride = Partial<Omit<ResolvedExecution, 'source'>>;
@@ -120,7 +123,10 @@ export async function resolveExecution(
 ): Promise<ResolvedExecution> {
   const bin = ctx.binOverride?.trim() || process.env.SHIPBOX_AGENT_BIN?.trim() || process.env.SHIPBOX_AGY_BIN?.trim();
   if (bin) return defaultExecution(ctx.model, bin);
-  const chosen = await hookResolver?.(ctx);
+  // Hooks predating requiredSlot already filter their pool with excludeSlots.has().
+  const chosen = await hookResolver?.(ctx.requiredSlot == null ? ctx : {
+    ...ctx, excludeSlots: { has: slot => slot !== ctx.requiredSlot || !!ctx.excludeSlots?.has(slot) },
+  });
   if (!chosen) return defaultExecution(ctx.model);
   return {
     model: chosen.model ?? ctx.model,

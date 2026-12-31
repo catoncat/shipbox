@@ -11,7 +11,7 @@ import path from 'node:path';
 import { BoundaryValidationError, normalizeAssetExt, sanitizeOriginalFilename, verifyAssetBytes } from '@shipbox/core';
 
 export type OperatorNoteDelivery = 'live' | 'next_round';
-export type OperatorNoteOrigin = 'merge';
+export type OperatorNoteOrigin = 'merge' | 'request';
 
 export interface OperatorNote {
   readonly id: number;
@@ -37,7 +37,7 @@ const toNote = (r: NoteRow): OperatorNote => ({
   id: r.id, workOrderId: r.work_order_id, body: r.body, createdAt: r.created_at, deliveredAt: r.delivered_at,
   ...(r.files_json ? { files: JSON.parse(r.files_json) as string[] } : {}),
   ...(r.source_thread_id ? { sourceThreadId: r.source_thread_id } : {}),
-  ...(r.origin === 'merge' ? { origin: r.origin } : {}),
+  ...(r.origin === 'merge' || r.origin === 'request' ? { origin: r.origin } : {}),
   ...(r.delivery === 'unconfirmed' ? { unconfirmed: true } : {}),
   delivery: r.delivery === 'live' || r.delivery === 'next_round' ? r.delivery : null,
 });
@@ -76,6 +76,11 @@ export class OperatorNotesRepo {
       'INSERT INTO operator_notes (work_order_id, body, created_at, source_thread_id, files_json, origin) VALUES (?, ?, ?, ?, ?, ?) RETURNING *',
     ).get(workOrderId, body, nowIso, sourceThreadId ?? null, files.length ? JSON.stringify(files) : null, origin ?? null)!;
     return toNote(row);
+  }
+
+  // Keep explicit run/takeover instructions, without treating them as reusable answers to other orders.
+  request(workOrderId: string, text: string) {
+    return this.add(workOrderId, text.trim(), undefined, undefined, [], 'request');
   }
 
   list(workOrderId: string): OperatorNote[] {

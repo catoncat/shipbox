@@ -170,10 +170,15 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     const started = transitionWorkOrder(store, {
       id, appId, title, track, status: 'in_progress', worktreePath, workerError: null,
     }, { expectedEpoch });
-    const { primaryThreadId, promptBlocks, feedbackRoute, noteIds, customerWorkspace } = await prepareWorkerPromptContext({
-      wo: started, worktreePath, repoRoot, branchName, allowAutoShip, verifyCommand: opts.verifyCommand, language: opts.language,
+    const preparePrompt = (retry = false) => prepareWorkerPromptContext({
+      retry,
+      resumeWorkerSession: opts.resumeWorkerSession,
+      wo: started, worktreePath: worktreePath!, repoRoot, branchName, allowAutoShip, verifyCommand: opts.verifyCommand, language: opts.language,
       operatorPrompt, homeDir, catalog: opts.skillsCatalog ?? discoverInstalledSkills(homeDir), store, inbox, logger,
     });
+    const initial = await preparePrompt();
+    const { primaryThreadId, promptBlocks, feedbackRoute, customerWorkspace } = initial;
+    let { handback, noteIds } = initial;
     const blocks: readonly AcpContentBlock[] = runner === 'amp-orb'
       ? [...promptBlocks, { type: 'text', text: buildAmpOrbDeliveryNote(branchName, baseMainHead) }]
       : promptBlocks;
@@ -188,7 +193,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     let modelText: string;
     let attemptBlocks = blocks;
     while (true) {
-      session = new WorkerSession(ctx, account);
+      session ??= new WorkerSession(ctx, account);
       const worker = { accountSlot: account.slot, workerModel: session.model };
       // A takeover may interrupt session/new. Never expose the previous session under the new account.
       const { title, track, status } = check();
@@ -201,7 +206,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       });
       try {
         const result = await session.prompt({
-          ...timeouts, blocks: attemptBlocks, phase: 'worker', noteIds,
+          ...timeouts, blocks: attemptBlocks, phase: 'worker', noteIds, handback,
         });
         modelText = result.text;
         break;
@@ -210,11 +215,17 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
         await session.close();
         session = undefined;
         account = await pickAccount({ account, error });
+        session = new WorkerSession(ctx, account);
+        // A live correction may have been acknowledged after the first prompt was built.
+        // Prepare the replacement account's input from the order, including delivered notes.
+        const replacement = await preparePrompt(true);
+        if (replacement.customerWorkspace !== customerWorkspace) throw new Error('重试时客户工作区已变化。');
+        ({ handback, noteIds } = replacement);
         attemptBlocks = [{ type: 'text', text: [
           'Continuation after a provider interruption in the SAME worktree. Inspect git status, git diff (including staged edits),',
           'commits since ' + (baseMainHead ?? 'the original base') + ' and running checks first. Preserve prior progress.',
           'Resume only the outstanding work below. Never discard changes or replay completed operations.',
-        ].join(' ') }, ...blocks];
+        ].join(' ') }, ...replacement.promptBlocks];
         logger.warn('Retrying ACP worker on another account or model', { workOrderId: id, ...worker, error: String(error) });
       }
     }
@@ -230,6 +241,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       });
       check();
       for (const note of pending) store.operatorNotes.markDelivered(note.id, 'next_round');
+      session.confirmNotes(pending.at(-1)!.id);
       modelText = followup.text;
     }
     /** The first result stands when the worker replies `KEEP` or gives no valid replacement block. */
@@ -250,7 +262,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     const runTrigger = wo.activeRunId ? store.runs.get(wo.activeRunId)?.trigger : undefined;
     // A fresh session also sees the owner's earlier decisions and private discussions.
     const hasOwnerInstructions = (runTrigger !== 'check' && !wo.parentId && Boolean(opts.operatorPrompt?.trim()))
-      || store.operatorNotes.list(id).some(n => !n.origin)
+      || store.operatorNotes.list(id).some(n => n.origin !== 'merge')
       || store.discussions.recent(id, 1).length > 0;
     // A requested report or stop is already an owner decision. A second autonomous
     // prompt here can turn a review-only handback into extra edits and a commit.

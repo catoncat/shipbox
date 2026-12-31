@@ -27,9 +27,10 @@ export async function agyLauncher(opts: InteractiveAgentOptions, { appId = '', w
   const agyModel = normalizeRunnerModel('agy-acp', model);
   const resolved = !override && opts.executionResolver ? await resolveExecution({
     homeDir: opts.homeDir ?? resolveHomeDir(), model: agyModel,
+    ...(resumeSlot !== undefined && { requiredSlot: resumeSlot }),
     ...(selfHeal ? { purpose: 'self_heal' } : { purpose: 'handoff', appId, workOrderId }),
   }, opts.executionResolver) : null;
-  if (resumeSlot != null && resolved?.slot !== resumeSlot) {
+  if (resumeSlot !== undefined && (resolved?.slot ?? null) !== resumeSlot) {
     throw new HttpApiError(409, 'handoff_account_changed', '无法确认接管时使用的是原 AGY 账号。请核对账号后重试，或新开会话。');
   }
   if (selfHeal && resolved?.exhausted) {

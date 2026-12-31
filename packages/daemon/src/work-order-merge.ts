@@ -1,4 +1,5 @@
 import { HttpApiError } from './http-helpers';
+import type { OperatorNote } from './operator-notes';
 import type { ActionContext } from './work-order-eligibility';
 import { isSplitParent, type Blocker } from './work-order-split-schedule';
 import { collectWorkOrderThreadIds } from './work-order-state';
@@ -104,7 +105,7 @@ export function mergeWorkOrders(
     const open = sources.filter(src => !finished.includes(src));
     const noteLines: string[] = open.length ? ['已合并以下工单到本工单统一处理：'] : [];
     const copiedFiles: string[] = [];
-    const migratedNotes: Array<{ body: string; sourceThreadId?: string; files?: readonly string[] }> = [];
+    const migratedNotes: OperatorNote[] = [];
     const mergedSources: WorkOrderRecord[] = [];
     const closureNote = `已合并至工单 ${primary.id}「${primary.title}」`;
 
@@ -133,7 +134,7 @@ export function mergeWorkOrders(
       if (srcAcceptance) itemParts.push(`  验收：${srcAcceptance}`);
       for (const note of pendingNotes) {
         if (note.origin !== 'merge') {
-          migratedNotes.push({ body: note.body, sourceThreadId: note.sourceThreadId, files: note.files });
+          migratedNotes.push(note);
           continue;
         }
         if (note.files?.length) copiedFiles.push(...note.files);
@@ -178,7 +179,7 @@ export function mergeWorkOrders(
     }
     const mergedAt = new Date().toISOString();
     for (const note of migratedNotes) {
-      store.operatorNotes.add(updatedPrimary.id, note.body, mergedAt, note.sourceThreadId, note.files);
+      store.operatorNotes.add(updatedPrimary.id, note.body, mergedAt, note.sourceThreadId, note.files, note.origin);
     }
     store.operatorNotes.add(
       updatedPrimary.id,

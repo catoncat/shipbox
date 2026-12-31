@@ -1,3 +1,5 @@
+import { prepareHandback } from './worker-handback';
+import { previousHint } from './previous-conversation';
 import { projectResearch } from './project-research';
 import { MAX_BRIEF_CHARS } from './requirement-brief';
 import { feedbackRoute, reporterNote } from '@shipbox/core';
@@ -38,6 +40,8 @@ function shouldIncludeExistingOrders(wo: WorkOrderRecord, feedback: FeedbackDeta
 
 export async function prepareWorkerPromptContext(opts: {
   readonly wo: WorkOrderRecord;
+  readonly resumeWorkerSession?: string;
+  readonly retry?: boolean;
   readonly worktreePath: string;
   readonly repoRoot: string;
   readonly branchName: string;
@@ -82,7 +86,7 @@ export async function prepareWorkerPromptContext(opts: {
       }).catch(() => {});
     }
   };
-  if (!binding.bound) await announceStart();
+  if (!binding.bound && !opts.retry) await announceStart();
   const priorMsgIds = new Map(linkedThreads.map(id => [id, store.lastThreadMessageId(wo.id, id)]));
   const { feedback, secondaryFetched } = await readLinkedFeedback(inbox, linkedThreads, paired?.appId);
   const secondaryThreads = secondaryFetched.slice(0, 4).filter((item): item is { id: string; fb: FeedbackDetail } => item.fb !== null);
@@ -108,11 +112,7 @@ export async function prepareWorkerPromptContext(opts: {
     ? await fetchThreadImageBlocks(inbox, primaryThreadId, feedback, logger)
     : null;
   if (wo.activeRunId) assertExecutionOwner(store, wo.id, wo.executionEpoch);
-  // A concurrent receipt must not put the same note in both history and the delivery queue.
-  const { pendingNotes, discussionBrief } = store.atomic(() => ({
-    pendingNotes: store.operatorNotes.pending(currentWo.id),
-    discussionBrief: formatOrderHistory(store, currentWo.id),
-  }));
+  const splitNotes = store.operatorNotes.pending(currentWo.id);
   const ownerAnswers = store.runs.ownerAnswers(currentWo.appId, undefined, currentWo.id);
   const skills = resolveSkillsForRoute({
     route: currentWo.triageRoute ?? 'auto_acp', policySkills: currentWo.injectedSkills, catalog,
@@ -121,8 +121,7 @@ export async function prepareWorkerPromptContext(opts: {
   const route = feedback?.route ? feedbackRoute(feedback.route) : null;
   const query = [currentWo.title, currentWo.triageSummary, route, diagnostics.join(' '), feedback?.message]
     .map(value => cleanOneLine(value, 900)).join(' ');
-  const combinedOperatorPrompt = [operatorPrompt, formatOperatorNotes(pendingNotes, false)].filter(Boolean).join('\n\n');
-  const includeExisting = shouldIncludeExistingOrders(currentWo, feedback, combinedOperatorPrompt);
+  const includeExisting = shouldIncludeExistingOrders(currentWo, feedback, [operatorPrompt, formatOperatorNotes(splitNotes, false)].join('\n'));
   let existingWorkOrders = '';
   if (includeExisting) {
     const bigrams = (text: string) => {
@@ -161,7 +160,7 @@ export async function prepareWorkerPromptContext(opts: {
   ]);
   if (binding.bound) {
     if (wo.activeRunId) assertExecutionOwner(store, wo.id, wo.executionEpoch);
-    await announceStart();
+    if (!opts.retry) await announceStart();
   }
   const fileHints = await resolveWorkerFileHints({
     worktreePath: opts.worktreePath,
@@ -182,8 +181,30 @@ export async function prepareWorkerPromptContext(opts: {
       },
     )
     : '';
+  const skillPrompt = buildSkillInjectionPrompt(skills);
+  const verify = opts.verifyCommand?.trim();
+  const allowAutoShip = !binding.bound && opts.allowAutoShip;
+  // Pending notes and the new watermark must describe the same instant, even with a detached worker.
+  const { pendingNotes, discussionBrief, handback } = store.atomic(() => {
+    const pendingNotes = store.operatorNotes.pending(currentWo.id);
+    const previous = opts.resumeWorkerSession
+      ? store.runs.executionForSession(wo.id, opts.resumeWorkerSession)?.cursor : undefined;
+    const handback = prepareHandback({
+      store, order: currentWo, previous, sessionId: opts.resumeWorkerSession, pending: pendingNotes, operatorPrompt, media, customerWorkspace,
+      threads: [...(primaryThreadId ? [{ id: primaryThreadId, fb: feedback }] : []), ...secondaryFetched.slice(0, 4)],
+      fields: {
+        title: currentWo.title, triage: currentWo.triageSummary ?? undefined, reason: currentWo.triageReason ?? undefined,
+        acceptance: currentWo.acceptance ?? undefined, skills: skillPrompt,
+        verify, language: opts.language, autoShip: String(allowAutoShip), route: route ?? undefined,
+        diagnostics: diagnostics.join('\n'), research: formatResearchBriefContext(currentWo.workerSummary) ?? undefined,
+      },
+    });
+    return { pendingNotes, discussionBrief: formatOrderHistory(store, currentWo.id), handback };
+  });
+  const combinedOperatorPrompt = [operatorPrompt, formatOperatorNotes(pendingNotes, false)].filter(Boolean).join('\n\n');
+  const origin = previousHint(store, currentWo, opts.worktreePath, customerWorkspace);
   const promptText = [buildWorkerPrompt({
-    ...opts, customerWorkspace, allowAutoShip: !binding.bound && opts.allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
+    ...opts, customerWorkspace, allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt,
     operatorPrompt: combinedOperatorPrompt,
     reporterNotes: formatReporterNotes(pendingNotes),
     discussionBrief,
@@ -194,9 +215,9 @@ export async function prepareWorkerPromptContext(opts: {
     priorErrorHandling: priorErrorHandling || undefined,
     imageManifestLines: media?.manifestLines, hasNonInlineAttachments: media?.hasNonInlineAttachments,
     linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint, ownerAnswers,
-  }), evidence].filter(Boolean).join('\n\n');
+  }), evidence, origin].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
-  return { primaryThreadId, promptText, promptBlocks, customerWorkspace, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
+  return { primaryThreadId, promptText, promptBlocks, customerWorkspace, handback, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
 }
 
 export function buildWorkerPrompt(opts: {

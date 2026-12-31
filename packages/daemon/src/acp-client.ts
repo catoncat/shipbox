@@ -49,6 +49,21 @@ interface Reply extends CodexReply {
   stopReason?: string;
 }
 
+class AcpRpcError extends Error {
+  constructor(readonly code: number | undefined, readonly detail: string) { super(`ACP RPC error: ${detail}`); }
+}
+
+// Only an unsupported method or a definite miss for this request permits rebuilding.
+function canRebuildAgySession(error: unknown, sessionId: string) {
+  if (!(error instanceof AcpRpcError)) return false;
+  if (error.code === -32601) return true;
+  const message = error.detail.trim().toLowerCase();
+  const id = sessionId.toLowerCase();
+  return ['session', 'conversation'].some(kind => [
+    `${kind} not found`, `${kind} not found: ${id}`, `${kind} ${id} not found`, `${kind} ${id} does not exist`,
+  ].includes(message));
+}
+
 interface Turn {
   text: string;
   latest?: number;
@@ -155,7 +170,7 @@ export class AcpRpcClient {
 
   private receive(line: string) {
     let msg: {
-      id?: number; method?: string; error?: { message?: string; data?: { details?: string } }; result?: Reply;
+      id?: number; method?: string; error?: { code?: number; message?: string; data?: { details?: string } }; result?: Reply;
       params?: { steerId?: string; sessionId?: string; update?: Record<string, unknown>; toolCall?: Record<string, unknown>; options?: unknown[] };
     };
     try { msg = JSON.parse(line); } catch {
@@ -176,7 +191,7 @@ export class AcpRpcClient {
       // AGY ends the superseded prompt immediately before emitting the next turn.
       // Both may arrive in one read, so reset here, before the next frame.
       if (!this.opts.codexAdapter && this.turn && this.turn.latest !== Number(id)) this.turn.text = '';
-      if (error) request.reject(new Error(`ACP RPC error: ${error.data?.details ?? error.message ?? JSON.stringify(error)}`));
+      if (error) request.reject(new AcpRpcError(error.code, String(error.data?.details ?? error.message ?? JSON.stringify(error))));
       else request.resolve(msg.result ?? {});
       return;
     }
@@ -262,11 +277,11 @@ export class AcpRpcClient {
     finally { await client.dispose(); }
   }
 
-  async openSession({ cwd, model, systemPromptAppend, resume }: {
+  async openSession({ cwd, model, systemPromptAppend, resume, agyResume }: {
     cwd: string; model: string; systemPromptAppend?: string;
-    resume?: CodexResume;
+    resume?: CodexResume; agyResume?: string;
   }) {
-    const retries = this.proc ? 0 : this.opts.authBootRetries ?? 2;
+    const retries = this.proc || agyResume ? 0 : this.opts.authBootRetries ?? 2;
     if (this.proc) await this.closeSession();
     for (let attempt = 0; ; attempt++) {
       if (!this.proc) await this.initialize(cwd);
@@ -278,12 +293,25 @@ export class AcpRpcClient {
         return opened.sessionId;
       }
       try {
-        const { sessionId } = await this.request('session/new', {
+        const params = {
           cwd, mcpServers: this.opts.mcpServers ?? [],
           _meta: systemPromptAppend ? { antigravity: { systemPrompt: { append: systemPromptAppend } } } : undefined,
-        });
-        if (!sessionId?.trim()) throw new Error('ACP session/new did not return a valid sessionId');
-        const id = sessionId.trim();
+        };
+        let id: string | undefined;
+        if (agyResume && this.capabilities?.sessionCapabilities?.resume) {
+          try {
+            const resumed = await this.request('session/resume', { ...params, sessionId: agyResume });
+            // ACP resume can succeed without echoing the requested ID.
+            if (resumed.sessionId !== undefined && resumed.sessionId !== agyResume) throw new Error('AGY resumed another session');
+            id = agyResume;
+          } catch (error) {
+            if (!canRebuildAgySession(error, agyResume)) throw error;
+          }
+        }
+        if (!id) {
+          id = (await this.request('session/new', params)).sessionId?.trim();
+          if (!id || id === agyResume) throw new Error('ACP session/new did not return a valid sessionId');
+        }
         if (model.trim()) await this.request('session/set_model', { sessionId: id, modelId: model });
         this.session = { sessionId: id, model, billedThrough: 0 };
         return id;

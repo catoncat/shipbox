@@ -7,7 +7,7 @@ import { probeDaemonHealth, SERVICE_COMMANDS } from './cmd-daemon-service';
 import {
   AcpWorkerManager, analyzeBacklogInRex, attachWorkOrderRex, awaitInbox, bindDaemonRepo, createDaemonLogger,
   createInboxAdminClient, DaemonStore, DaemonUsageError, getLiveSidecarWorker, hostLocalInbox,
-  loadDaemonLocalConfig, MAX_CONCURRENT_WORKERS_LIMIT, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
+  previousConversation, loadDaemonLocalConfig, MAX_CONCURRENT_WORKERS_LIMIT, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveDaemonHttpPort, resolvePolicyForApp, runShipboxDaemon, runWorkerSidecarFromSpec, sanitizeDaemonConfigPatch, saveDaemonLocalConfig,
   shipWorkOrderAction, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
   AGENT_RUNNERS, isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, WORK_ORDER_STATUSES,
@@ -70,6 +70,7 @@ export function printDaemonHelp(): void {
       'Usage: shipbox daemon <subcommand> [options]',
       '',
       'Subcommands:',
+      '  previous [--before N]     Read previous visible messages inside the current worker checkout',
       '  run                       Stream or poll (--once) feedback events into WorkOrders, ACP, and Rex',
       '  sync                      Import untracked cloud feedbacks into local WorkOrders (--triage, --app, --json)',
       '  triage <id>               Run ACP triage on a WorkOrder or cloud feedback id (--model, --dry-run, --json)',
@@ -556,6 +557,11 @@ async function runDaemonLogsSubcommand(argv: readonly string[]): Promise<number>
 }
 
 const DAEMON_SUBCOMMANDS: Readonly<Record<string, (argv: readonly string[]) => number | Promise<number>>> = {
+  previous: async argv => {
+    const { values } = parseArgs({ args: [...argv], options: { before: { type: 'string' } } });
+    writeJson(await previousConversation(values.before === undefined ? undefined : parsePositiveInt(values.before, '--before')));
+    return 0;
+  },
   run: runDaemonRunSubcommand, sync: runDaemonSyncSubcommand, triage: runDaemonTriageSubcommand,
   'run-acp': runDaemonRunAcpSubcommand, cancel: runDaemonCancelSubcommand, attach: runDaemonAttachSubcommand,
   ship: runDaemonShipSubcommand, analyze: runDaemonAnalyzeSubcommand, policy: runDaemonPolicySubcommand,

@@ -8,7 +8,7 @@ export function startOperatorNotePump(opts: {
   readonly afterId?: number;
   readonly workOrderId: string;
   readonly steer: (blocks: readonly AcpContentBlock[]) => boolean | Promise<boolean>;
-  readonly onDelivered?: (count: number) => void;
+  readonly onDelivered?: (count: number, through: number) => void;
   readonly onQueued?: () => void;
   readonly intervalMs?: number;
   readonly check?: () => void;
@@ -31,7 +31,7 @@ export function startOperatorNotePump(opts: {
     }
     let count = 0;
     for (const note of pending) if (notes.markDelivered(note.id, 'live')) count++;
-    if (count) onDelivered?.(count);
+    if (count) onDelivered?.(count, pending.at(-1)!.id);
   };
   const timer = setInterval(() => {
     if (!active) active = tick().catch(error => {

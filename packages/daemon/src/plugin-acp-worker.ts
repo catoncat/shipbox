@@ -43,6 +43,7 @@ export interface AcpWorkerManagerOptions {
   readonly deploymentCheckCommand?: string | null;
   readonly verifyCommand?: string | null; readonly bootstrapCommand?: string | null; readonly generateCommand?: string | null; readonly afterMergeCommand?: string | null; readonly language?: OwnerLanguage;
   readonly reviewRunner?: AgentRunnerKind; readonly resumeWorkerSession?: string;
+  readonly resumeAccountSlot?: number | null;
   readonly highRiskReview?: boolean; readonly highRiskReviewModel?: string;
   readonly skillsCatalog?: readonly InstalledSkill[];
   readonly executionResolver?: ExecutionResolverFn | null;

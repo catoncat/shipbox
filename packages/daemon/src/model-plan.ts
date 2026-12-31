@@ -1,8 +1,8 @@
 import { resolveEffectiveWorkerTier, selectWorkerModel } from './policy';
-import { harnesses, isModelCompatibleWithRunner } from './runner-models';
+import { CONTINUING_RUNNERS, isModelCompatibleWithRunner } from './runner-models';
 import type { AgentRunnerKind, DispatchPolicyConfig, ModelTarget, WorkOrderRecord } from './types';
 
-type Order = Pick<WorkOrderRecord, 'track' | 'workerTier'> & Partial<Pick<WorkOrderRecord, 'workerModel' | 'workerRunner' | 'acpSessionId'>>;
+type Order = Pick<WorkOrderRecord, 'track' | 'workerTier'> & Partial<Pick<WorkOrderRecord, 'workerModel' | 'workerRunner' | 'acpSessionId' | 'accountSlot'>>;
 interface Override { runner?: AgentRunnerKind; model?: string; handback?: boolean }
 
 /** Resolve a role once before claiming the order. A session belongs to its original adapter. */
@@ -16,6 +16,8 @@ export function planWorker(d: DispatchPolicyConfig, order: Order, override: Over
   const runner = override.runner ?? previous ?? role?.runner ?? d.runner;
   const requested = override.model?.trim();
   const same = previous === runner;
+  const resumeWorkerSession = same && CONTINUING_RUNNERS.has(runner) && (!requested || requested === order.workerModel)
+    ? order.acpSessionId ?? undefined : undefined;
   const workerModel = requested || (same ? order.workerModel ?? '' : role?.runner === runner
     ? role.model : selectWorkerModel(d, order, runner));
   const review: ModelTarget = routes?.review ?? {
@@ -25,8 +27,8 @@ export function planWorker(d: DispatchPolicyConfig, order: Order, override: Over
     runner, workerModel: workerModel === runner ? '' : workerModel,
     workerTier: resolveEffectiveWorkerTier(d, order, workerModel, runner),
     highRiskReviewModel: review.model, reviewRunner: review.runner,
-    resumeWorkerSession: same && harnesses[runner].session === 'cli' && (!requested || requested === order.workerModel)
-      ? order.acpSessionId ?? undefined : undefined,
+    resumeWorkerSession,
+    ...(runner === 'agy-acp' && resumeWorkerSession && { resumeAccountSlot: order.accountSlot ?? null }),
   };
 }
 

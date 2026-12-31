@@ -100,8 +100,17 @@ export function formatDiscussionContext(discussions: readonly WorkOrderDiscussio
 
 /** A new session needs both sides of "go with the recommendation" and the boundary of each closed round. */
 export function formatOrderHistory(store: DaemonStoreApi, workOrderId: string, maxDiscussionChars?: number): string | undefined {
-  const history = discussionEntries(store.discussions.recent(workOrderId, 20), maxDiscussionChars);
-  for (const { kind, createdAt: at, summary, resolutionKind } of store.listWorkOrderEvents(workOrderId)) {
+  return orderHistorySince(store, workOrderId, store.discussions.recent(workOrderId, 20), maxDiscussionChars);
+}
+
+export function orderHistorySince(
+  store: DaemonStoreApi, workOrderId: string, discussions: readonly WorkOrderDiscussion[], maxDiscussionChars?: number,
+  after?: { note: number; event: number }, sessionId?: string,
+): string | undefined {
+  const history = discussionEntries(discussions, maxDiscussionChars);
+  for (const { id, kind, createdAt: at, summary, resolutionKind, acpSessionId } of store.listWorkOrderEvents(workOrderId)) {
+    if (after && id <= after.event) continue;
+    if (sessionId && acpSessionId === sessionId && (kind === 'owner_asked' || kind === 'decided')) continue;
     if (kind === 'owner_asked' && summary) history.push({ at, line: 'question to owner ' + JSON.stringify(summary) });
     if (kind === 'decided' && summary) history.push({ at, line: 'worker choice ' + JSON.stringify(summary) });
     if (kind === 'shipped' || kind === 'dropped') history.push({ at, line: 'closed ' + (resolutionKind ?? 'without a recorded resolution') });
@@ -109,8 +118,8 @@ export function formatOrderHistory(store: DaemonStoreApi, workOrderId: string, m
   }
   // The pending queue is sent separately. Keep the original text, including the end of long decisions.
   for (const note of store.operatorNotes.list(workOrderId)) {
-    if (!note.deliveredAt || note.origin || note.sourceThreadId) continue;
-    history.push({ at: note.createdAt, line: `owner #${note.id} ${JSON.stringify(note.body)}` });
+    if (!note.deliveredAt || note.origin === 'merge' || note.sourceThreadId || (after && note.id <= after.note)) continue;
+    history.push({ at: note.createdAt, line: `owner #${note.id} ${JSON.stringify(note.files?.length ? noteText(note) : note.body)}` });
   }
   if (!history.length) return;
   return [

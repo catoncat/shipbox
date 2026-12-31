@@ -1,3 +1,4 @@
+import type { WorkerCursor } from './worker-handback';
 import { upsertRow } from './store-schema';
 import type { Database } from 'bun:sqlite';
 import type { WorkOrderRun } from './types';
@@ -22,6 +23,8 @@ export interface WorkerExecution {
   cwd: string;
   customerWorkspace?: string;
   inputHash: string;
+  inputKind?: 'full' | 'delta';
+  cursor?: WorkerCursor;
   continuity: 'new' | 'resumed' | 'rebuilt' | 'resume-requested';
 }
 

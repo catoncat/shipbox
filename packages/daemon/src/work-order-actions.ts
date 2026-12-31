@@ -139,7 +139,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   const splitPrompt = parentOrder ? splitChildPrompt(parentOrder, wo) : '';
   const operatorPrompt = [
     opts.handback ? '人工已交还开发。先检查当前分支的提交和未提交改动，保留已有成果，结合最新反馈继续。' : '',
-    splitPrompt, opts.prompt?.trim(),
+    splitPrompt, opts.trigger && opts.prompt?.trim(),
   ].filter(Boolean).join('\n');
   const reopen = isTerminalWorkOrderStatus(wo.status);
   const requirement = wo.kind === 'requirement';
@@ -149,13 +149,17 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   }
   // A takeover can start while the window or Git checks are awaiting a reply.
   if (opts.workerManager.isRunning(wo.id)) return { started: false, workOrder: opts.store.getWorkOrder(wo.id) ?? wo };
-  const targetWo = transitionWorkOrder(opts.store, {
-    id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track === 'C' ? 'B' : wo.track,
-    ...(requirement ? { kind: 'feedback' as const } : {}),
-    injectedSkills: resolvedSkillIds, workerError: null,
-    ...(requestedTier ? { workerTier: requestedTier } : {}),
-    ...(opts.handback || isHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
-  }, { expectedEpoch: wo.executionEpoch, reopen });
+  const targetWo = opts.store.atomic(() => {
+    const queued = transitionWorkOrder(opts.store, {
+      id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track === 'C' ? 'B' : wo.track,
+      ...(requirement ? { kind: 'feedback' as const } : {}),
+      injectedSkills: resolvedSkillIds, workerError: null,
+      ...(requestedTier ? { workerTier: requestedTier } : {}),
+      ...(opts.handback || isHandoffRef(wo.sessionRef) ? { manualControl: false, sessionRef: reopen ? null : wo.acpSessionId } : {}),
+    }, { expectedEpoch: wo.executionEpoch, reopen });
+    if (!opts.trigger && opts.prompt?.trim()) opts.store.operatorNotes.request(wo.id, opts.prompt);
+    return queued;
+  });
   if (requirement) {
     await enqueueCloudSync({
       store: opts.store, inbox: opts.inbox ?? null, workOrderId: wo.id, threadIds: collectWorkOrderThreadIds(targetWo),
@@ -305,6 +309,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       } else {
         takeRexControl(opts.store, latestWo, sessionRef, false, ownerRef, meta);
       }
+      if (opts.prompt?.trim()) pendingNotes.push(opts.store.operatorNotes.request(latestWo.id, opts.prompt));
       // A command handed to a person may never be run. Reconcile those notes on handback.
       if (isTerminalRef(sessionRef)) opts.store.operatorNotes.markSending(pendingNotes, true);
       else for (const n of pendingNotes) opts.store.operatorNotes.markDelivered(n.id, 'live');
@@ -481,7 +486,7 @@ export async function splitWorkOrderAction(opts: OrderAction & {
       try {
         const started = await triggerWorkOrderAcpWorker({
           ...opts, workOrderId: child.id, workerManager: opts.workerManager!,
-          background: false, prompt: splitChildPrompt(result.parent, child),
+          background: false, prompt: undefined,
         });
         if (started.started) dispatched.push(child.id);
       } catch (err) {

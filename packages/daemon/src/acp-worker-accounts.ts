@@ -14,7 +14,7 @@ export type WorkerOptions = StartWorkOrderAcpWorkerOptions & {
   readonly workerModel: string;
 };
 
-type Selection = Pick<ExecutionResolveContext, 'model' | 'fallbackModel' | 'excludeSlots' | 'bypassCache'> & {
+type Selection = Pick<ExecutionResolveContext, 'model' | 'fallbackModel' | 'excludeSlots' | 'bypassCache' | 'requiredSlot'> & {
   purpose?: 'worker' | 'review';
 };
 interface Context {
@@ -40,6 +40,10 @@ export class WorkerAccounts {
       }, opts.executionResolver);
       check();
       if (account.exhausted) throw new QuotaExhaustedError(model, fallbackModel ?? null, account.exhaustedReason);
+      // Older hooks may ignore the requested slot. Never pass a thread to a different account.
+      if (request.requiredSlot !== undefined && account.slot !== request.requiredSlot) {
+        throw new Error('无法确认接管时使用的是原 AGY 账号。请核对账号后重试，或新开会话。');
+      }
       if (account.slot !== null) this.active.set(account.slot, (this.active.get(account.slot) ?? 0) + 1);
       return account;
     });
@@ -68,6 +72,7 @@ export interface AccountPickerOptions {
 export function workerAccountPicker(ctx: Context, override?: AccountPickerOptions) {
   const { runner } = ctx.opts;
   const purpose = override?.purpose ?? 'worker';
+  const resume = purpose === 'worker' && runner === 'agy-acp' && ctx.opts.resumeWorkerSession;
   const model = override?.model ?? ctx.opts.workerModel;
   const fallbackModel = override && 'fallbackModel' in override
     ? override.fallbackModel
@@ -77,6 +82,10 @@ export function workerAccountPicker(ctx: Context, override?: AccountPickerOption
   const failedSlots = new Set<number>();
 
   return async (failure?: { account: ResolvedExecution; error: unknown }) => {
+    if (resume) {
+      if (failure) throw failure.error;
+      return ctx.accounts.reserve(ctx, { purpose, model, requiredSlot: ctx.opts.resumeAccountSlot ?? null });
+    }
     if (!failure) return ctx.accounts.reserve(ctx, { purpose, model, fallbackModel });
     const { account, error } = failure;
     const reason = error instanceof WorkerProviderError ? classifyModelFamily(account.model)

@@ -10,7 +10,9 @@ import { computeTurnUsd, isAmpThreadId, resolvePrice, type GlobalShipboxConfig }
 import { buildSanitizedChildEnv, resolveHomeDir } from './env';
 import { killProcessTree } from './exec';
 import { pricePrompts } from './prompt-cost';
+import { checkResumeFailure, resumeId, type StartupResult } from './runner-resume';
 import { createPromptIdleWatchdog, type ActivityProbe } from './worker-activity';
+export { MissingRunnerSession } from './runner-resume';
 
 export interface RunnerPromptInput {
   readonly runner: AgentRunnerKind;
@@ -34,6 +36,8 @@ export interface RunnerPromptInput {
   readonly allowWrite?: boolean;
   readonly signal?: AbortSignal;
   readonly onActivity?: (snippet: string) => void;
+  /** First observable assistant output or tool action, never just a session header. */
+  readonly onReceived?: () => void;
   readonly onSessionId?: (sessionId: string) => void;
   /** Called once when a Pi, Codex or Amp process ends, also after a timeout. Null means the cost is unknown. */
   readonly onUsage?: (turns: number, cny: number | null) => void;
@@ -105,22 +109,16 @@ export async function readAgentStream(
   if (tail.trim()) onLine?.(tail.trim());
 }
 
-interface OutputEvent {
-  type?: string;
-  subtype?: string;
+interface OutputEvent extends StartupResult {
   id?: string;
-  session_id?: string;
   agent_mode?: string;
   sessionId?: string;
-  total_cost_usd?: number;
   costUsd?: number;
   result?: string;
   text?: string;
   thread_id?: string;
   item?: { type?: string; text?: string };
   error?: { message?: string };
-  errors?: string[];
-  is_error?: boolean;
   toolName?: string;
   args?: Record<string, unknown>;
   message?: {
@@ -150,6 +148,8 @@ function lastLine(text: string) {
 
 // Amp and Claude both emit newline-delimited Claude Code events.
 class RunnerOutput {
+  lines = 0;
+  startup?: StartupResult;
   sessionId: string | null = null;
   costCny: number | null = null;
   private result?: string;
@@ -163,6 +163,7 @@ class RunnerOutput {
   constructor(private readonly input: RunnerPromptInput) {}
 
   consume(line: string) {
+    this.lines++;
     if (this.result == null && !this.assistant.length) this.raw += line + '\n';
     let event: OutputEvent;
     try { event = JSON.parse(line); } catch {
@@ -179,6 +180,7 @@ class RunnerOutput {
     }
     if (this.input.runner === 'codex') return this.consumeCodex(event);
     if (event.type === 'tool_execution_start') {
+      this.input.onReceived?.();
       const args = event.args ?? {};
       const file = args.file_path ?? args.path;
       const cmd = args.command ?? args.pattern;
@@ -223,12 +225,14 @@ class RunnerOutput {
         this.isError = true;
         this.result = msg.errorMessage || text || `Pi agent stopped: ${msg.stopReason}`;
       } else {
+        this.input.onReceived?.();
         // Pi retries transient provider errors inside one run; only the final assistant message decides success.
         this.isError = false;
       }
       return;
     }
-    const sid = event.session_id ?? event.sessionId;
+    if (event.startup_failure_reason) this.startup = event;
+    const sid = event.startup_failure_reason ? null : event.session_id ?? event.sessionId;
     if (typeof sid === 'string' && sid.trim() && sid.trim() !== this.sessionId) {
       if (this.input.runner === 'amp' && !isAmpThreadId(sid)) throw new Error('无法核实本工单的 Amp 会话。');
       this.sessionId = sid.trim();
@@ -265,12 +269,14 @@ class RunnerOutput {
       }
     }
     if (this.result != null || this.assistant.length) this.raw = '';
+    if (tool || this.assistant.length) this.input.onReceived?.();
     const activity = tool ?? summary;
     if (activity) this.input.onActivity?.(activity.slice(0, 140));
   }
 
   private consumeCodex({ type, thread_id: thread, item, error }: OutputEvent) {
     this.raw = '';
+    if (item?.type && (type === 'item.started' || type === 'item.completed')) this.input.onReceived?.();
     if (type === 'thread.started' && thread?.trim()) {
       this.sessionId = thread.trim();
       this.input.onSessionId?.(this.sessionId);
@@ -302,7 +308,7 @@ function launch(input: RunnerPromptInput, dir: string, ampSettings?: string) {
   const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n\n');
   const prompt = [isPi ? '' : input.systemPrompt?.trim(), text, images].filter(Boolean).join('\n\n');
   const model = input.model?.trim();
-  const resume = input.resumeSessionId?.trim();
+  const resume = resumeId(input);
   const writable = input.allowWrite && input.tools !== 'none' && input.tools !== 'readonly';
   const env: Record<string, string | undefined> = {
     ...input.env, SHIPBOX_CWD: cwd, SHIPBOX_PROMPT_FILE: path.join(dir, 'prompt.md'),
@@ -435,6 +441,7 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
     if (!stream) output.consume(stdout.trim());
     const { text, sessionId, costCny, isError } = output;
     if (exitCode || (stream && isError)) {
+      checkResumeFailure(input, exitCode, stderr, output.lines, output.startup);
       const code = exitCode ? ` (${exitCode})` : '';
       const detail = (exitCode ? stderr.trim() || text : text || stderr.trim()) || `exit code ${exitCode}`;
       throw new Error(`Runner '${runner}' failed${code}: ${detail.slice(-400)}`);

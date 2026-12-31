@@ -79,6 +79,8 @@ Setup detects an installed Amp CLI as `amp`. Both Amp runners use the available 
 
 Initial triage prompts have a four-minute deadline. ACP, Pi, Claude and Amp also stop after 90 seconds without activity. For an eligible reporter message, the daemon retries a timeout once in the background using the current app policy. A previous worker run prevents automatic redispatch or closure during recovery. A second failure goes to manual review. Notify-only and shadow modes do not launch recovery.
 
+A [handback](architecture-roadmap.md#returning-to-a-conversation) to a known AGY session passes `ctx.requiredSlot` to the execution hook. Match the original numeric slot or the default account when it is null. An absent property permits normal selection. Check `ctx.excludeSlots?.has(slot)` when considering a candidate. A mismatch stops the handback before the worker sends any input.
+
 Detached workers publish their selected account before the next worker calls `resolveExecution`. Use `ctx.activeSlotCounts` to prefer less busy accounts among those eligible for the requested model. When a provider interrupts work, the next account receives the original task and instructions to resume from the existing checkout, not the previous account’s private session.
 
 Example custom runner command:

@@ -16,6 +16,7 @@ interface Turn {
 }
 type Answer = { text?: string; usage?: Record<string, number> };
 type Options = {
+  onResume?: (sessionId: string) => { sessionId?: string };
   onNewSession?: (args: { spawnIndex: number; env?: Env }) => string | null;
   configOptions?: { id: string; currentValue: string }[];
   holdInitialize?: Promise<void>;
@@ -55,8 +56,10 @@ export function mockAcp(answer: (turn: Turn) => Answer | Promise<Answer>, option
       if (!method) return; // Client response to a permission request.
       if (method === 'initialize') {
         await options.holdInitialize;
-        return send({ id, result: { protocolVersion: 1 } });
+        const agentCapabilities = options.onResume && { sessionCapabilities: { resume: {} } };
+        return send({ id, result: { protocolVersion: 1, agentCapabilities } });
       }
+      if (method === 'session/resume' && options.onResume) return send({ id, result: options.onResume(params!.sessionId!) });
       if (method === 'session/new') {
         const message = options.onNewSession?.({ spawnIndex, env });
         if (message) throw new Error(message);

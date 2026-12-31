@@ -252,6 +252,12 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
   const plan = await classify({ ...ctx, existing: pendingInitial ? null : existing }, title, globalConfig, repoRoot);
   const { modelResult, injectedSkills, duplicate, pairCandidates, rex, ownerAlive } = plan;
   let { verdict, route, track } = plan;
+  // Keep the project's normal incident handling. A design suggestion alone does not authorize new work.
+  if (feedback?.context?.extra?.pageState === 'trial' && track !== 'A' && !prior?.activeRunId
+      && (route === 'auto_acp' || route === 'escalate_rex' || route === 'append_rex')) {
+    route = 'needs_human';
+    verdict = { ...verdict, route, reason: '请评估试用建议。' + verdict.reason };
+  }
   if (checking && (verdict.route !== 'reply_user' && verdict.route !== 'needs_human' || verdict.replyDraft?.plan)) {
     route = 'needs_human';
     verdict = { title, track: 'C', route, reason: '需求核查不能转为开发，请复核。' + verdict.reason };

@@ -10,6 +10,7 @@ import { createPerfObserver } from './perf-observer.ts';
 import { HistoryController } from './history-controller.ts';
 import { FeedbackNotifierController } from './notifier.ts';
 import { FeedbackSheetController } from './sheet.ts';
+import { capturePageVersion } from './page-version.ts';
 import { AnnotationStageController } from './stage.ts';
 import { WIDGET_STYLES } from './styles.ts';
 import {
@@ -69,6 +70,7 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
   }
 
   let contextOverride: FeedbackContext | undefined;
+  const capturePage = () => capturePageVersion(mergeContext(options.getContext?.(), contextOverride));
   let onOpenReleaseNote = options.onOpenReleaseNote;
   let resolveReleaseNote = options.resolveReleaseNote;
   let assertionOverride: string | undefined = options.reporterAssertion;
@@ -232,6 +234,8 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
   const addFiles = (files: FileList | File[], target: UploadTarget): void => {
     const created = buildFileCartItems(files, (msg) => dock.showToast(msg), i18n);
     if (created.length === 0) return;
+    const page = capturePage();
+    for (const item of created) item.page = page;
     drafts.addFileItems(created, target);
     syncUi();
     if (target === 'followup') sheet.renderFollowupStaged();
@@ -347,6 +351,7 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     );
 
   const stage = new AnnotationStageController({
+    capturePage,
     getActiveItems: () => {
       const target = dock.getTarget();
       if (target?.kind === 'req') return drafts.getReqStaged();
@@ -414,7 +419,7 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     onCartMutated: () => { drafts.markCartMutated(); syncUi(); },
     onAddMarkCurrentPage: () => { sheet.close(); void dock.open('mark', null); },
     onAddTextItem: () => {
-      drafts.addTextItem();
+      drafts.addTextItem(capturePage());
       syncUi();
       sheet.showPane('cart');
       sheet.focusLastCartNote();

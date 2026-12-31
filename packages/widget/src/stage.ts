@@ -33,6 +33,7 @@ import {
 
 export interface StageCallbacks {
   getActiveItems: () => CartItem[];
+  capturePage?: () => CartItem['page'];
   isFollowupTarget: () => boolean;
   onPushUndo: () => void;
   onItemsMutated: () => void;
@@ -321,6 +322,7 @@ export class AnnotationStageController {
       id: makeClientId('it'),
       kind: 'frame',
       route: currentRouteString(),
+      page: this.cb.capturePage?.(),
       pageTitle: currentPageLabel(this.i18n),
       anchorLabel: meta.anchorLabel,
       note: '',

@@ -183,11 +183,11 @@ export class DraftStore {
   markFollowupMutated(): void { this.invalidateFollowupIdempotency(); }
   markReqMutated(): void { this.invalidateReqIdempotency(); }
 
-  addTextItem(): CartItem {
+  addTextItem(page?: CartItem['page']): CartItem {
     this.pushUndo();
     const item: CartItem = {
       id: makeClientId('txt'),
-      kind: 'text',
+      kind: 'text', page,
       route: currentRouteString(),
       pageTitle: currentPageLabel(this.i18n),
       anchorLabel: this.i18n.strings.textIdeaLabel,

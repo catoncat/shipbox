@@ -1,3 +1,4 @@
+import { submissionPage } from './page-version.ts';
 import { isPlaceholderFeedbackText } from '../../core/src/placeholder.ts';
 import type {
   FeedbackContext,
@@ -387,7 +388,7 @@ export async function submitCartItems(
   if (!token) return;
   deps.syncUi();
   const submitStorageKey = deps.drafts.getCartStorageKey();
-  const submitContext = deps.getContext();
+  const { context: submitContext } = submissionPage(deps.getContext(), validation.items);
   const trimmedOverall = overallNote.trim();
   const effectiveItems = validation.items;
   const allConsumedIds = new Set<string>([
@@ -463,7 +464,7 @@ export async function submitRequirementEntry(
   deps.syncUi();
   const snapshotStaged = [...staged];
   const sentIds = new Set(snapshotStaged.map(i => i.id));
-  const submitContext = deps.getContext();
+  const { context: submitContext } = submissionPage(deps.getContext(), snapshotStaged);
   const clientMessageId = deps.drafts.getOrCreateReqClientMsgId();
   const submitStorageKey = deps.drafts.getCartStorageKey();
   const firstFrame = snapshotStaged.find(i => i.viewport);

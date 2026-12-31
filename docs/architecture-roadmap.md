@@ -51,6 +51,10 @@ An optional [project research hook](../packages/daemon/src/project-research.ts) 
 
 A signed host can use the widget's `getPendingInquiries()` and `markInquiriesRead()` to display the recipient's questions with its own notifications. A read receipt does not count as an answer. The inbox supplies `isInquiry` only for the recipient of an actual inquiry.
 
+## Page trials
+
+The existing widget retains the URL of each mark. A product may include a page key, version, state and scene in its feedback context. The widget keeps those labels from the first mark even if the user switches pages before sending. A URL never sets permissions or selects an intake policy. Sharing, replies and incident handling follow the existing workflow. An ordinary trial design suggestion needs review before work starts.
+
 ## From a report to the code
 
 The widget records a short `tab` identifier with the page route and omits other query parameters. A [local app binding](hooks-and-runners.md#optional-worktree-index) lets a worker ask its own checkout for code, tests and references to that app's customer workspace. The [boundary test](../packages/daemon/test/agent-find.test.ts) uses two app IDs in one checkout and a disposable index command. The index supplies reading suggestions. It cannot decide a requirement, establish an installed version or certify a test result.

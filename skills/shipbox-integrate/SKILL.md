@@ -48,6 +48,8 @@ const assertion = signReporterAssertion(process.env.SHIPBOX_REPORTER_SECRET!, {
 
 Return the assertion only to its user. After mount call `window.ShipboxFeedback.setReporterAssertion(assertion)`. Refresh before expiry and clear it on logout. Require assertions on the inbox only after checking supported clients. For backend errors use `signServerErrorAuth` over the exact request bytes and send `X-Shipbox-Server-Auth` on `POST /v1/errors` with `source: "backend"`.
 
+Use the existing widget on both pages. Routes and selected tabs are captured automatically. Optional context.extra labels pageKey, pageVersion, pageState (original, trial, available or default) and pageScene use short product identifiers without personal data. Check the original URL after switching before submission. Preserve normal audience controls and incident handling. Scope decisions require explicit operator approval.
+
 ## Verify the workflow
 
 1. Submit a synthetic annotated report. Inspect it with `shipbox feedback list --app demo-web` and `shipbox feedback get <id>` in a private terminal. Review which data left the page.

@@ -1,3 +1,4 @@
+import { trialSummary } from './trial-summary';
 import path from 'node:path';
 import { checkProduct, customerArgs, type CustomerBinding, localBinding } from './customer-binding';
 import { type DeliveryAttempt } from './delivery-attempt';
@@ -27,14 +28,17 @@ async function mainTip(git: Git) {
   return { remote, tip };
 }
 
-async function runtimeAt(worker: Git, binding: CustomerBinding, sha: string, home: string): Promise<string> {
+async function runtimeAt(worker: Git, binding: CustomerBinding, sha: string, home: string) {
   const checked = await worker.exec('bun', [
     '--no-env-file', 'run', '--silent', 'customer:check', ...customerArgs(binding), '--customer-revision', sha,
   ], { cwd: worker.cwd, env: { HOME: home }, timeoutMs: 30_000 });
   if (!checked.exitCode) {
     const c = JSON.parse(checked.stdout);
     if (c.id === binding.id && c.appId === binding.appId && c.product === binding.product &&
-        c.customerRevision === sha && digest(c.runtimeRevision)) return c.runtimeRevision;
+        c.customerRevision === sha && digest(c.runtimeRevision)
+        && (c.pageDecision === undefined || digest(c.pageDecision))) {
+      return { revision: c.runtimeRevision, trials: trialSummary(c.pageTrials), decision: c.pageDecision as string | undefined };
+    }
   }
   throw new ShipFailure('deploy_failed', '请用本工单的产品和客户快照核实运行内容。', { outputTail: checked.stderr.slice(-500) });
 }
@@ -109,40 +113,47 @@ export async function shipCustomerOrder(
   if (changed && !await repo.contains(productMain.tip, sha)) {
     throw new ShipFailure('merge_conflict', '产品主干已更新，请在工单中合入并重新验收。');
   }
-  const runtimeRevision = await runtimeAt(worker, paired, customerRevision, home);
-  const sourceOnly = !changed && !reconcile && runtimeRevision === await runtimeAt(worker, paired, base, home);
+  const { revision: runtimeRevision, trials, decision } = await runtimeAt(worker, paired, customerRevision, home);
+  const before = customerChanged ? await runtimeAt(worker, paired, base, home) : null;
+  const sourceOnly = !changed && !reconcile && runtimeRevision === before?.revision;
+  const pages = !!before && decision !== before.decision;
+  if (pages && (!decision || !trials || !projectScripts(worker.cwd).script('customer:pages'))) {
+    throw new ShipFailure('nothing_to_ship', '请明确结束或调整范围，并核对本产品的页面发布入口。');
+  }
   if (!reconcile) {
     const { tip } = await mainTip(root);
     if (!await customer.contains(tip, customerRevision)) {
       // Parallel research may advance the source commit without changing any deployed bytes.
       if (customerChanged || !await customer.contains(customerRevision, tip) ||
-          runtimeRevision !== await runtimeAt(worker, paired, tip, home)) {
+          runtimeRevision !== (await runtimeAt(worker, paired, tip, home)).revision) {
         throw new ShipFailure('merge_conflict', '本户主干已更新，请在客户工作树合入最新提交后验收。');
       }
     }
   }
   const { dispatch } = localBinding(home, appId, repo.cwd);
   const probe = opts.deploymentCheckCommand ?? '';
-  if (!sourceOnly && (opts.shipCommand !== CUSTOMER_ADOPT || dispatch?.shipCommand !== CUSTOMER_ADOPT ||
+  if ((!sourceOnly || pages) && (opts.shipCommand !== CUSTOMER_ADOPT || dispatch?.shipCommand !== CUSTOMER_ADOPT ||
       !path.isAbsolute(probe) || dispatch.deploymentCheckCommand !== probe || !projectScripts(worker.cwd).script('customer:adopt'))) {
     throw new ShipFailure('nothing_to_ship', '本应用尚未配置独立的采用和版本核对入口。');
   }
   const observe = () => observeCustomer(repo.exec, probe, home, repo.cwd, appId);
-  const current = sourceOnly || reconcile ? null : await observe();
-  const revision = reconcile?.head ?? (changed || sourceOnly ? sha : current?.revision);
+  const current = (sourceOnly && !pages) || reconcile ? null : await observe();
+  if (pages && sourceOnly && (!current || current.runtimeRevision !== runtimeRevision || current.customerId !== paired.id || current.appId !== appId || current.product !== paired.product))
+    throw new ShipFailure('deployment_unknown', '在役应用与本次范围决定不匹配。');
+  const revision = reconcile?.head ?? (changed || (sourceOnly && !pages) ? sha : current?.revision);
   if (!revision) throw new ShipFailure('deployment_unknown', '无法核实本户运行版本，本户更新不会顺带升级产品。');
   const candidate: CustomerCandidate = {
     appId, product: binding.product, customerId: binding.id, revision, customerRevision, runtimeRevision,
   };
   if (reconcile && reconcile.customer?.runtimeRevision !== runtimeRevision) throw mismatch();
-  const description = sourceOnly ? '合入本户改动，运行内容未变，无需发布' : reconcile ? '核对上次交付，不重复发布'
+  const description = pages && sourceOnly ? '仅更新页面范围，无需重新部署' : sourceOnly ? '合入本户改动，运行内容未变，无需发布' : reconcile ? '核对上次交付，不重复发布'
     : changed ? '采用产品和本户运行内容' : '仅更新本户运行内容，保留当前产品版本';
-  const command = sourceOnly ? null : CUSTOMER_ADOPT;
+  const command = sourceOnly ? (pages ? 'bun run customer:pages' : null) : CUSTOMER_ADOPT;
   const result = { mainBranch: 'main', deployCommand: command, outputTail: null };
   owner();
   if (opts.dryRun) return {
     ...result, ok: true, code: 'dry_run', workOrder: owner(), merged: false, deployed: false,
-    worktreeCleaned: false, message: description + ' · ' + revision.slice(0, 8) + ' / ' + customerRevision.slice(0, 8),
+    worktreeCleaned: false, message: description + ' · ' + revision.slice(0, 8) + ' / ' + customerRevision.slice(0, 8) + (pages ? trials : ''),
   };
 
   const attempt = start(sha);
@@ -159,11 +170,29 @@ export async function shipCustomerOrder(
         await worker.cleanHead(branch) !== sha || await customer.cleanHead(branch) !== customerRevision) throw mismatch();
     owner();
   };
+  const applyPages = async (releaseId: string) => {
+    if (!pages) return;
+    await assertPair();
+    const result = await repo.exec('bun', [
+      '--no-env-file', 'run', '--silent', 'customer:pages', ...customerArgs(paired),
+      '--customer-revision', customerRevision, '--page-decision', decision!,
+      '--previous-decision', before?.decision ?? 'none', '--expected-release', releaseId,
+    ], { cwd: worker.cwd, env }).catch(() => null);
+    if (result && !result.exitCode) {
+      try {
+        const ack = JSON.parse(result.stdout);
+        if (ack.appId === appId && ack.customerId === paired.id && ack.product === paired.product &&
+            ack.customerRevision === customerRevision && ack.releaseId === releaseId && ack.digest === decision) return;
+      } catch { /* missing proof below */ }
+    }
+    throw new ShipFailure('deployment_unknown', '本户提交已合入，页面范围尚未核实。核对原决定后再继续。');
+  };
   await assertPair();
   if (sourceOnly) {
     await land(root, customerRevision, true, owner);
+    if (pages) await applyPages(current!.releaseId);
     attempt.save({ status: 'succeeded', merged: true, pushed: !!await root.origin(), endedAt: new Date().toISOString(),
-      receipt: JSON.stringify({ format: 'shipbox-knowledge-v1', ...candidate }) });
+      receipt: JSON.stringify({ format: 'shipbox-knowledge-v1', ...candidate, ...(pages ? { pageDecision: decision, pageSummary: trials } : {}) }) });
   } else {
     const receipt = reconcile ?? { ...newDeploymentReceipt(revision), customer: candidate, previousReleaseId: current?.releaseId ?? null };
     attempt.save({ status: 'deploying', deployCommand: command, receipt: JSON.stringify(receipt) });
@@ -198,8 +227,9 @@ export async function shipCustomerOrder(
     }
     await land(repo, revision, false, owner);
     await land(root, customerRevision, false, owner);
+    await applyPages(live.releaseId);
     attempt.save({ status: 'deploying', merged: true, deployed: true, pushed: !!productMain.remote,
-      receipt: JSON.stringify({ ...proof, releaseId: live.releaseId }) });
+      receipt: JSON.stringify({ ...proof, releaseId: live.releaseId, ...(pages ? { pageDecision: decision, pageSummary: trials } : {}) }) });
   }
   await assertPair();
   const closed = await finishShipment(opts, repo, home, revision, false, !sourceOnly, sha, owner, true, watermark, {
@@ -207,5 +237,6 @@ export async function shipCustomerOrder(
     releaseNoteId: customerChanged && !sourceOnly ? await customerReleaseNote(customer, base, customerRevision) : null,
   });
   return { ...result, ...closed, ok: true, code: 'shipped', merged: true, deployed: !sourceOnly, message:
-    sourceOnly ? '本户改动已合入，运行内容未变，未发布应用。' : '本户已上线并核实产品、本户运行内容和制品版本。' };
+    pages && sourceOnly ? '已核实页面范围，未重新部署应用。' + trials
+      : sourceOnly ? '本户改动已合入，运行内容未变，未发布应用。' : '本户已上线并核实产品、本户运行内容和制品版本。' + (pages ? trials : '') };
 }

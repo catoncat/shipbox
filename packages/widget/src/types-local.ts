@@ -31,6 +31,7 @@ export interface BoxRect {
 }
 
 export interface CartItem {
+  page?: Record<string, string>;
   id: string;
   kind: 'frame' | 'file' | 'text';
   route: string;

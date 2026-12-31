@@ -203,7 +203,8 @@ test('triage system/user prompts carry Track A economy examples, and no context.
   expect(sys).toContain('failedRequests/correlatedBackendErrors');
   expect(sys).toContain('upstream/model/provider generation failures');
   expect(sys).toContain('already present in the API/store');
-  expect(sys).toContain('display fields needing backend/sync verification');
+  expect(sys).toContain('existing module calculation and table-config pattern');
+  expect(sys).toContain('new external/ERP sync fields needing backend/sync verification');
   expect(sys).toContain('needs_info follow-ups with already-located files on standard');
 
   const feedback = makeFeedback('fb_extra', {

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createDefaultGlobalConfig } from '../packages/core/src/config';
 import { defaultExecCmd } from '../packages/daemon/src/exec';
+import { prepareOrderCustomer } from '../packages/daemon/src/order-customer';
 import { projectScripts } from '../packages/daemon/src/package-manager';
 import { resolveDaemonConfigPath, sanitizeDaemonConfigPatch, resolvePolicyForApp, saveDaemonLocalConfig } from '../packages/daemon/src/policy';
 import { runSingleFeedbackTriage } from '../packages/daemon/src/plugin-acp-triage';
@@ -55,6 +56,7 @@ async function verify() {
   const apps = customers.map((source, i) => {
     const workspace = join(scratch, 'customer ' + i);
     disposableClone(source, workspace);
+    if (git(workspace, 'branch', '--show-current') !== 'main') git(workspace, 'switch', '-C', 'main');
     const identity = read(join(workspace, 'customer.json'));
     assert.equal(identity.product, product);
     return { appId: String(identity.appId), name: String(identity.name), workspace, customer: String(identity.id), product };
@@ -85,6 +87,8 @@ async function verify() {
     const prepared = await ensureWorktree(repoRoot, worktreePath, branchName, defaultExecCmd);
     assert.ok(prepared.created && !prepared.installError, prepared.installError ?? 'checkout failed');
     assert.ok(!existsSync(join(worktreePath, '.env')));
+    const pair = await prepareOrderCustomer(homeDir, appId, id, repoRoot);
+    assert.ok(pair && pair.workspace !== workspace);
     const wo = store.seed(id, 'ready_review', { appId, title: query, primaryThreadId: thread, threadIds: [thread], worktreePath });
     const prompt = (reportedApp = appId) => prepareWorkerPromptContext({
       wo, repoRoot, homeDir, worktreePath, branchName, allowAutoShip: false, catalog: [], store,
@@ -95,7 +99,7 @@ async function verify() {
     });
     const { promptText, feedbackRoute } = await prompt();
     const hint = JSON.parse(promptText.split('\n').find(l => l.startsWith('{') && l.includes('"customerId"'))!);
-    assert.equal(hint.workspace, workspace);
+    assert.equal(hint.workspace, pair.workspace);
     assert.equal(hint.customer, name);
     assert.equal(hint.customerId, customer);
     assert.equal(hint.appId, appId);

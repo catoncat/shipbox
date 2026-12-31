@@ -2,6 +2,7 @@ import { parseGlobalConfig } from '@shipbox/core';
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { prepareOrderCustomer } from '../src/order-customer';
 import { observeDeployment } from '../src/deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { assertRemotePolicyPatch } from '../src/http-helpers';
@@ -54,9 +55,11 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   initGitRepo(workspace);
   const identity = { appId, name: 'Northern Store', id, product };
   writeFileSync(join(workspace, 'customer.json'), JSON.stringify(identity));
+  git(workspace, 'add', 'customer.json');
+  git(workspace, 'commit', '-m', 'customer identity');
   writeFileSync(join(repoRoot, 'product.json'), JSON.stringify({ id: product, shipbox: { requireCustomer: true } }));
   writeFileSync(join(repoRoot, 'package.json'), JSON.stringify({ scripts: {
-    'agent:find': 'bun lookup.ts', 'customer:adopt': 'bun adopt.ts', sync: 'exit 99',
+    'agent:find': 'bun lookup.ts', 'customer:check': 'bun check.ts', 'customer:adopt': 'bun adopt.ts', sync: 'exit 99',
   } }));
   writeFileSync(join(repoRoot, '.gitignore'), '.env\n.env.local\n');
   writeFileSync(join(repoRoot, '.env'), 'REPORTER=not_for_checkout\n');
@@ -71,18 +74,30 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
       ...(args.includes('--customer-only') ? {} : {raw:'worker only'})
     }}));
   `);
+  writeFileSync(join(repoRoot, 'check.ts'), `
+    const flags = process.argv.slice(2);
+    const workspace = flags[flags.indexOf('--workspace') + 1];
+    const identity = await Bun.file(workspace + '/customer.json').json();
+    console.log(JSON.stringify({ ...identity, runtimeRevision: 'a'.repeat(64), customerRevision: flags[flags.indexOf('--customer-revision')+1] }));
+  `);
   writeFileSync(join(repoRoot, 'adopt.ts'), `
     import { execFileSync } from 'node:child_process';
     const args = process.argv.slice(2);
     const target = args[args.indexOf('--workspace')+1];
     const revision = execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
-    await Bun.write(target + '/adopted.json', JSON.stringify({args, revision}));
+    const c = await Bun.file(target + '/customer.json').json();
+    const release = {revision, appId:c.appId, customerId:c.id, product:c.product, releaseId:'b'.repeat(64),
+      customerRevision: args[args.indexOf('--customer-revision')+1], runtimeRevision: args[args.indexOf('--runtime-revision')+1]};
+    await Bun.write(process.env.HOME + '/adopted.json', JSON.stringify({args, release}));
+    console.log(JSON.stringify(release));
   `);
   git(repoRoot, 'add', '-A');
   git(repoRoot, 'commit', '-m', 'product');
   const woId = 'wo-north', branchName = sanitizeWorktreeBranch(woId);
   const worktreePath = resolveWorktreePath(homeDir, appId, woId);
   await ensureWorktree(repoRoot, worktreePath, branchName, defaultExecCmd);
+  const pair = await prepareOrderCustomer(homeDir, appId, woId, repoRoot);
+  expect(pair?.workspace).not.toBe(workspace);
   expect(existsSync(join(worktreePath, '.env'))).toBe(false);
   const wo = store.seed(woId, 'ready_review', { appId, worktreePath, primaryThreadId: 'fb1', threadIds: ['fb1', 'fb2'] });
   let legacyCalls = 0;
@@ -140,10 +155,10 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   expect(await observeDeployment(staleProbe, probe, homeDir, repoRoot, appId)).toBeNull();
   const execCmd: ExecCmdFn = async (cmd, args, opts) => {
     if (cmd !== probe) return defaultExecCmd(cmd, args, opts);
-    const data = await Bun.file(join(workspace, 'adopted.json')).json();
+    const data = await Bun.file(join(homeDir, 'adopted.json')).json();
     expect(args).toEqual(['--app', appId, '--workspace', workspace]);
-    expect(data.args).toEqual(args);
-    return receipt(appId, data.revision);
+    expect(data.args.slice(0, 4)).toEqual(['--app', appId, '--workspace', pair!.workspace]);
+    return { exitCode: 0, stderr: '', stdout: JSON.stringify(data.release) };
   };
   const result = await shipWorkOrder({ homeDir, store, workOrder: wo, repoRoot, ...dispatch, execCmd });
   expect(result.code, result.message).toBe('shipped');

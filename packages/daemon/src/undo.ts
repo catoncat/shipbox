@@ -1,7 +1,9 @@
 import { reporterNote } from '@shipbox/core';
 import type { WorkOrderIssueCode } from './client';
 import { flushCloudOutbox } from './cloud-outbox';
-import { localBinding } from './customer-binding';
+import { customerArgs, localBinding } from './customer-binding';
+import { digest, observeCustomer, parseCustomerRelease, readDeploymentReceipt } from './deployment-receipt';
+import { CUSTOMER_ADOPT, projectScripts } from './package-manager';
 import { DeliveryAttempt, newDelivery } from './delivery-attempt';
 import { verifyCandidate } from './delivery-checks';
 import { errMsg } from './env';
@@ -100,8 +102,45 @@ async function commitUndo(git: Git, merges: readonly string[], { id, title }: Wo
 
 async function publishUndo(opts: UndoWorkOrderOptions, assertOwner: () => WorkOrderRecord) {
   const { workOrder, repoRoot, store, homeDir, logger, execCmd = defaultExecCmd } = opts;
-  if (localBinding(homeDir, workOrder.appId, repoRoot).bound) {
-    throw new ShipFailure('nothing_to_ship', '请在客户环境回退采用版本，不能撤回共享产品的提交。');
+  const { bound, dispatch } = localBinding(homeDir, workOrder.appId, repoRoot);
+  if (bound) {
+    const probe = dispatch?.deploymentCheckCommand;
+    const prior = store.deliveries.list(workOrder.id).findLast(d => d.deployed && d.status === 'succeeded');
+    const receipt = readDeploymentReceipt(prior?.receipt ?? null);
+    if (!prior || !probe || probe !== opts.deploymentCheckCommand || opts.shipCommand !== CUSTOMER_ADOPT ||
+        dispatch.shipCommand !== CUSTOMER_ADOPT || !projectScripts(repoRoot).script('customer:rollback') ||
+        !digest(receipt?.releaseId) || !digest(receipt?.previousReleaseId) ||
+        receipt.customer?.appId !== bound.appId || receipt.customer.customerId !== bound.id ||
+        receipt.customer.product !== bound.product) {
+      throw new ShipFailure('nothing_to_ship', '缺少本工单可回退的分户制品记录。');
+    }
+    const release = await acquireCrossProcessRepoShipLock(repoRoot, homeDir, true, assertOwner);
+    if (!release) throw new ShipFailure('already_shipping', '其他工单正在交付，请稍后重试。');
+    try {
+      const observe = () => observeCustomer(execCmd, probe, homeDir, repoRoot, bound.appId);
+      const live = await observe();
+      if (receipt.rollbackRequested && live?.releaseId === receipt.previousReleaseId) {
+        assertOwner();
+        return;
+      }
+      if (live?.releaseId !== receipt.releaseId || live.previousReleaseId !== receipt.previousReleaseId) {
+        throw new ShipFailure('deployment_unknown', '本户已切换版本，不能用旧工单撤回后续交付。');
+      }
+      assertOwner();
+      store.deliveries.save({ ...prior, receipt: JSON.stringify({ ...receipt, rollbackRequested: true }) });
+      const result = await execCmd('bun', [
+        '--no-env-file', 'run', '--silent', 'customer:rollback', ...customerArgs(bound), '--expected-release', live.releaseId,
+      ], { cwd: repoRoot, env: { HOME: homeDir } });
+      const restored = parseCustomerRelease(result.stdout, bound);
+      const actual = await observe();
+      if (result.exitCode || restored?.releaseId !== receipt.previousReleaseId ||
+          actual?.releaseId !== restored.releaseId || actual.revision !== restored.revision ||
+          actual.runtimeRevision !== restored.runtimeRevision || actual.customerRevision !== restored.customerRevision) {
+        throw new ShipFailure('deployment_unknown', '未核实本户上一份制品，已保留工单。');
+      }
+      assertOwner();
+      return;
+    } finally { release(); }
   }
   const key = `undo-${workOrder.id}`;
   const repo = new Git(repoRoot, execCmd);

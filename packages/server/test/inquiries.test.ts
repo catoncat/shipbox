@@ -86,6 +86,12 @@ test('a signed delivery address reaches only the intended first-time reporter an
   const receipt = store.getFeedback(id);
   expect(receipt).toMatchObject({ status: 'resolved', messages: [{ role: 'agent' }, { role: 'reporter' }] });
   expect(JSON.stringify(receipt)).not.toContain('sbi1.');
+  const followUp = { body: 'Who confirms the appointment?' };
+  const second = await json<{ id: string }>(ask(followUp, 'second'), 201);
+  expect(second.id).not.toBe(id);
+  expect(await json(ask(followUp, 'second'))).toMatchObject({ id: second.id, replayed: true });
+  await json(ask({}, 'third'), 429);
+  expect(await json(get(list + '&scope=team', manager))).toMatchObject({ items: [] });
   expect(store.countFeedback()).toBe(0);
   expect(events).toEqual([]);
 });

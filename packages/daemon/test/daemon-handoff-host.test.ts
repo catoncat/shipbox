@@ -6,6 +6,7 @@ import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { handoffProbe } from '../src/handoff-host';
 import { terminalHost, terminalState, terminalTakeover } from '../src/handoff-terminal';
 import { takesMessages, type HandoffHost, type HandoffTarget } from '../src/handoff-window';
+import { orderCustomerPath } from '../src/order-customer';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { PluginBus } from '../src/plugin-bus';
 import { createRexAgyCodexPlugin } from '../src/plugin-rex';
@@ -17,6 +18,7 @@ import { ShipboxSelfHealer } from '../src/self-heal';
 import { focusSelfHealSession, readSelfHealStatus } from '../src/self-heal-status';
 import type { DaemonLocalConfig } from '../src/types';
 import { workOrderTakeover } from '../src/work-order-eligibility';
+import { claimWorkOrderExecution } from '../src/work-order-transitions';
 import { cleanupWorktreeIfSafe, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness } from './helpers';
 import { mockAcp } from './mock-acp';
@@ -138,6 +140,88 @@ test('a missing worktree never redirects a takeover into the project checkout', 
   await expect(attachWorkOrderRex({ workOrderId: id, store, homeDir, handoffHost: host, logger: silentLogger })).rejects.toThrow('工作区');
   expect(open.size).toBe(0);
   expect(store.getWorkOrder(id)).toEqual(order);
+});
+
+test('a handback keeps both drafts and refuses another checkout even with the same customer identity', async () => {
+  using store = new TestStore();
+  const { homeDir, repoRoot, cfg } = setup();
+  const { host, open } = webTerminals();
+  const id = 'wo_pair', appId = 'demo', product = 'checkout', customer = 'north';
+  const source = path.join(homeDir, 'north');
+  const paired = orderCustomerPath(homeDir, appId, id);
+  const worktree = resolveWorktreePath(homeDir, appId, id);
+  const receipt = path.join(homeDir, 'received');
+  initGitRepo(source);
+  writeFileSync(path.join(source, 'customer.json'), JSON.stringify({ appId, id: customer, product, name: 'North' }));
+  writeFileSync(path.join(repoRoot, 'product.json'), JSON.stringify({ id: product, shipbox: { requireCustomer: true } }));
+  writeFileSync(path.join(repoRoot, 'package.json'), JSON.stringify({ scripts: { 'agent:find': 'bun lookup.ts' } }));
+  writeFileSync(path.join(repoRoot, 'lookup.ts'), `
+    const workspace = process.argv[process.argv.indexOf('--workspace') + 1];
+    const identity = await Bun.file(workspace + '/customer.json').json();
+    console.log(JSON.stringify({ metadata: { root: process.cwd() }, customer: { ...identity, title: identity.name, workspace, cases: [] } }));
+  `);
+  for (const root of [repoRoot, source]) {
+    git(root, 'add', '-A');
+    git(root, 'commit', '-m', 'identity');
+  }
+  const bind = (workspace: string) => saveDaemonLocalConfig({
+    ...cfg, agentFind: { demo: { workspace, customer, product } },
+    dispatch: { runner: 'command', runnerCommand: `cat >/dev/null &&
+      test "$SHIPBOX_APP_ID" = demo && cat draft "$SHIPBOX_CUSTOMER_WORKSPACE/draft" > '${receipt}' &&
+      echo '{"text":"Read the drafts"}'` },
+  }, path.join(homeDir, '.config/shipbox/daemon.json'));
+  bind(source);
+  store.seed(id, 'needs_human', { appId, workerRunner: 'codex' });
+  const workerManager = new AcpWorkerManager({ homeDir });
+  const opts = { workOrderId: id, store, homeDir, handoffHost: host, logger: silentLogger, workerManager };
+  try {
+    await attachWorkOrderRex(opts);
+    const held = store.getWorkOrder(id)!;
+    expect(held.worktreePath).toBe(worktree);
+    open.clear();
+    const handback = () => triggerWorkOrderAcpWorker({ ...opts, handback: true, runner: 'command' });
+    await expect(triggerWorkOrderAcpWorker({ ...opts, handback: true, runner: 'amp-orb' })).rejects.toThrow('分户');
+    writeFileSync(path.join(worktree, 'draft'), 'product ');
+    writeFileSync(path.join(paired, 'draft'), 'north');
+    const other = path.join(homeDir, 'other');
+    git(homeDir, 'clone', source, other);
+    bind(other);
+    await expect(handback()).rejects.toThrow('客户工作树');
+    bind(source);
+    git(worktree, 'switch', '--detach');
+    await expect(handback()).rejects.toThrow('工单分支');
+    expect(store.getWorkOrder(id)).toEqual(held);
+    expect(existsSync(receipt)).toBe(false);
+    git(worktree, 'switch', sanitizeWorktreeBranch(id));
+    const resumed = await handback();
+    expect(resumed.workOrder.manualControl).toBe(false);
+    expect(readFileSync(receipt, 'utf8')).toBe('product north');
+    expect(store.runs.get(held.activeRunId!)?.status).toBe('cancelled');
+  } finally {
+    await workerManager.dispose();
+  }
+}, 15000);
+
+test('a release in progress cannot be replaced by another takeover or handback', async () => {
+  using store = new TestStore();
+  const { homeDir } = setup();
+  const { host, open } = webTerminals();
+  const id = store.seed('wo_ship', 'ready_review', { appId: 'demo' }).id;
+  const workerManager = new AcpWorkerManager({ homeDir, spawnImpl: () => { throw new Error('unexpected agent'); } });
+  const opts = { workOrderId: id, store, homeDir, handoffHost: host, logger: silentLogger, workerManager };
+  try {
+    await attachWorkOrderRex(opts);
+    open.clear();
+    const shipping = claimWorkOrderExecution(store, id, {
+      ownerKind: 'manual', trigger: 'manual', expectedEpoch: store.getWorkOrder(id)!.executionEpoch,
+    });
+    await expect(attachWorkOrderRex(opts)).rejects.toThrow('发布');
+    await expect(triggerWorkOrderAcpWorker({ ...opts, handback: true })).rejects.toThrow('发布');
+    expect(store.getWorkOrder(id)).toEqual(shipping);
+    expect(open.size).toBe(0);
+  } finally {
+    await workerManager.dispose();
+  }
 });
 
 test('handback to an orb cannot discard local edits or commits', async () => {

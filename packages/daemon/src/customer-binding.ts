@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { loadDaemonLocalConfig, resolveDaemonConfigPath } from './policy';
 import { existingDirectory } from './repo';
+import type { InboxAdminClient } from './inbox-client';
 import type { DaemonLocalConfig } from './types';
 
 function manifest(root: string, name: string) {
@@ -17,6 +18,12 @@ export function requiresCustomer(root: string) {
   // Unrelated repositories may already use product.json for other formats.
   try { return manifest(root, 'product')?.shipbox?.requireCustomer === true; }
   catch { return false; }
+}
+
+/** A product commit alone cannot establish what any individual customer runs. */
+export function usesCustomer(homeDir: string, appId: string | undefined, repoRoot: string) {
+  return requiresCustomer(repoRoot) || Boolean(appId &&
+    typeof loadDaemonLocalConfig(resolveDaemonConfigPath(homeDir)).agentFind?.[appId] === 'object');
 }
 
 export interface CustomerBinding {
@@ -59,7 +66,15 @@ function bindCustomer(config: DaemonLocalConfig, home: string, appId: string, ro
   if (!workspace || !setting.customer || !existsSync(path.join(workspace, '.git')) || realpathSync(workspace) === realpathSync(root)) {
     throw new Error('客户工作仓未就绪。');
   }
-  const customer = manifest(workspace, 'customer');
+  return readCustomer(workspace, appId, setting);
+}
+
+export function readCustomer(
+  workspace: string, appId: string, setting: Pick<CustomerSetting, 'customer' | 'product'>, committed?: string | null,
+): CustomerBinding {
+  let customer;
+  try { customer = committed === undefined ? manifest(workspace, 'customer') : JSON.parse(committed || 'null'); }
+  catch { throw new Error('客户仓缺少可识别的 customer.json。'); }
   if (customer?.appId !== appId || customer.id !== setting.customer || customer.product !== setting.product
     || typeof customer.name !== 'string' || !customer.name.trim()) {
     throw new Error('客户仓与工单应用或产品不一致。');
@@ -82,4 +97,14 @@ export interface CustomerSetting {
   readonly workspace: string;
   readonly product: string;
   readonly customer: string;
+}
+
+export async function readLinkedFeedback(inbox: InboxAdminClient | null | undefined, threads: readonly string[], appId?: string) {
+  const items = await Promise.all(threads.slice(0, appId ? undefined : 5).map(async id => ({
+    id, fb: await inbox?.getFeedback(id).catch(() => null) ?? null,
+  })));
+  if (appId && items.some(({ id, fb }) => fb?.appId !== appId || fb.id !== id)) {
+    throw new Error('无法确认本工单的所有反馈来自同一应用。');
+  }
+  return { feedback: items[0]?.fb ?? null, secondaryFetched: items.slice(1) };
 }

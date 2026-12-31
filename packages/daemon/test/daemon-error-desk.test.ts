@@ -124,7 +124,7 @@ test('Error Desk clusters upstream waves, shields Layer 2 check quota, syncs pro
   const origin = 'https://example.test', adminToken = 'local-errdesk-admin';
   const cloud = createInboxApp({
     dataDir: homeDir, adminToken,
-    initialApps: ['kada', 'shiguang'].map(appId => ({ appId, name: appId, allowedOrigins: [origin] })),
+    initialApps: ['atlas', 'canvas'].map(appId => ({ appId, name: appId, allowedOrigins: [origin] })),
   });
   const inbox = createInboxAdminClient(origin, adminToken, ((url: string, init?: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
   using store = new TestStore();
@@ -137,55 +137,55 @@ test('Error Desk clusters upstream waves, shields Layer 2 check quota, syncs pro
   }));
 
   try {
-    // Seed realistic kada upstream 502 wave (3 endpoints) + calm noise + shiguang real parameter defect (39 hits).
-    for (let i = 0; i < 6; i++) ingest('kada', { route: '/api/health', message: 'GET /api/health failed with HTTP 502', sessionHash: 's' + (i % 2) });
-    for (let i = 0; i < 5; i++) ingest('kada', { route: '/api/inference', message: 'POST /api/inference failed with HTTP 502', sessionHash: 's1' });
-    for (let i = 0; i < 4; i++) ingest('kada', { route: '/api/shiguang/jev', message: 'Upstream service temporarily unavailable', ts: agoMin(45) });
-    ingest('kada', { source: 'frontend', kind: 'network_fail', errorName: 'TypeError', route: '/home', message: 'TypeError: Failed to fetch', ts: agoMin(60) });
+    // Atlas has a 502 wave across three endpoints and one network failure. Canvas has 39 parameter errors.
+    for (let i = 0; i < 6; i++) ingest('atlas', { route: '/api/health', message: 'GET /api/health failed with HTTP 502', sessionHash: 's' + (i % 2) });
+    for (let i = 0; i < 5; i++) ingest('atlas', { route: '/api/inference', message: 'POST /api/inference failed with HTTP 502', sessionHash: 's1' });
+    for (let i = 0; i < 4; i++) ingest('atlas', { route: '/api/atlas/render', message: 'Upstream service temporarily unavailable', ts: agoMin(45) });
+    ingest('atlas', { source: 'frontend', kind: 'network_fail', errorName: 'TypeError', route: '/home', message: 'TypeError: Failed to fetch', ts: agoMin(60) });
     for (let i = 0; i < 39; i++) {
-      ingest('shiguang', {
+      ingest('canvas', {
         errorName: 'InvalidParamError', route: '/api/generate',
         message: "gpt-image-2: invalid_input_fidelity_model. The model does not support 'input_fidelity'",
         sessionHash: 'u' + (i % 4), ts: agoMin(3),
       });
     }
 
-    const kadaFams = (await listErrorFamilies(inbox.errors!, ['kada'])).items;
-    const shiguangFams = (await listErrorFamilies(inbox.errors!, ['shiguang'])).items;
-    const kadaWaveIds = kadaFams.filter(f => !f.title.includes('Failed to fetch')).map(f => f.id);
-    const kadaNoiseId = kadaFams.find(f => f.title.includes('Failed to fetch'))!.id;
-    const shiguangBugId = shiguangFams[0]!.id;
+    const atlasFams = (await listErrorFamilies(inbox.errors!, ['atlas'])).items;
+    const canvasFams = (await listErrorFamilies(inbox.errors!, ['canvas'])).items;
+    const atlasWaveIds = atlasFams.filter(f => !f.title.includes('Failed to fetch')).map(f => f.id);
+    const atlasNoiseId = atlasFams.find(f => f.title.includes('Failed to fetch'))!.id;
+    const canvasBugId = canvasFams[0]!.id;
 
     let responseForApp: Record<string, string> = {
-      kada: JSON.stringify({
+      atlas: JSON.stringify({
         incidents: [
           {
             lane: 'upstream', title: '第三方推理与网关 502 波动', cause: '上游服务短暂不可用导致多接口 502',
-            recommendation: '观察是否持续，无需改代码', priority: 20, familyIds: kadaWaveIds, linkedWorkOrderId: null,
+            recommendation: '观察是否持续，无需改代码', priority: 20, familyIds: atlasWaveIds, linkedWorkOrderId: null,
           },
           {
             lane: 'noise', title: '单次前端断网', cause: '用户端网络瞬断',
-            recommendation: '自动收纳', priority: 90, familyIds: [kadaNoiseId], linkedWorkOrderId: null,
+            recommendation: '自动收纳', priority: 90, familyIds: [atlasNoiseId], linkedWorkOrderId: null,
           },
         ],
       }),
-      shiguang: JSON.stringify({
+      canvas: JSON.stringify({
         incidents: [
           {
             lane: 'fix', title: '生图接口传入模型不支持的 input_fidelity 参数', cause: '参数不兼容导致 39 次生图失败',
-            recommendation: '移除该模型分支的 input_fidelity 参数', priority: 5, familyIds: [shiguangBugId], linkedWorkOrderId: null,
+            recommendation: '移除该模型分支的 input_fidelity 参数', priority: 5, familyIds: [canvasBugId], linkedWorkOrderId: null,
           },
         ],
       }),
     };
 
-    let currentApp = 'kada';
+    let currentApp = 'atlas';
     const spawnCalls: string[] = [];
     const desk = new ErrorDesk({
       store,
       inbox: inbox.errors!,
       homeDir,
-      listApps: () => ['kada', 'shiguang'],
+      listApps: () => ['atlas', 'canvas'],
       resolvePolicy: appId => resolvePolicyForApp({
         mode: 'acp-triage',
         triage: { enabled: true, engine: 'runner', autoCheck: true },
@@ -194,7 +194,7 @@ test('Error Desk clusters upstream waves, shields Layer 2 check quota, syncs pro
       spawnImpl: (_cmd, opts) => {
         const promptFile = opts.env?.SHIPBOX_PROMPT_FILE;
         const promptText = promptFile ? require('node:fs').readFileSync(promptFile, 'utf8') : '';
-        currentApp = promptText.includes('项目：shiguang') ? 'shiguang' : 'kada';
+        currentApp = promptText.includes('项目：canvas') ? 'canvas' : 'atlas';
         spawnCalls.push(currentApp);
         return fakeSpawn(responseForApp[currentApp]!, 0.002).spawnImpl();
       },
@@ -204,7 +204,7 @@ test('Error Desk clusters upstream waves, shields Layer 2 check quota, syncs pro
 
     // Organize both apps via cheap text-only agent.
     await desk.organizeNow();
-    expect(spawnCalls).toEqual(['kada', 'shiguang']);
+    expect(spawnCalls).toEqual(['atlas', 'canvas']);
 
     // Steady-state cooldown: immediate second runOnce makes 0 calls!
     expect(await desk.runOnce()).toBeNull();
@@ -213,47 +213,47 @@ test('Error Desk clusters upstream waves, shields Layer 2 check quota, syncs pro
     // Cost is recorded into Shipbox's shared automatic daily budget.
     expect(store.runs.automaticCostSince(new Date(now - 3600_000).toISOString())).toBeGreaterThan(0);
 
-    // Layer 2 check scan: kada's upstream wave & noise are SKIPPED (0 check quota spent), shiguang's fix defect ENTERS!
-    const kadaDue = await scanInputs({ store, inbox, listCloudFeedback: async () => [], errorDesk: desk, logger: silentLogger }, 'kada', now);
-    expect(kadaDue).toEqual([]);
-    const shiguangDue = await scanInputs({ store, inbox, listCloudFeedback: async () => [], errorDesk: desk, logger: silentLogger }, 'shiguang', now);
-    expect(shiguangDue).toHaveLength(1);
-    expect(shiguangDue[0]!.kind).toBe('error');
+    // Layer 2 check scan: atlas's upstream wave & noise are SKIPPED (0 check quota spent), canvas's fix defect ENTERS!
+    const atlasDue = await scanInputs({ store, inbox, listCloudFeedback: async () => [], errorDesk: desk, logger: silentLogger }, 'atlas', now);
+    expect(atlasDue).toEqual([]);
+    const canvasDue = await scanInputs({ store, inbox, listCloudFeedback: async () => [], errorDesk: desk, logger: silentLogger }, 'canvas', now);
+    expect(canvasDue).toHaveLength(1);
+    expect(canvasDue[0]!.kind).toBe('error');
 
     // Board HTTP API returns hydrated, prioritized incidents with 0 LLM calls.
     using api = controlApi(store, {
       errorInbox: inbox.errors,
       errorDesk: desk,
-      loadConfig: () => ({ repoPaths: { kada: '/k', shiguang: '/s' } }),
+      loadConfig: () => ({ repoPaths: { atlas: '/atlas', canvas: '/canvas' } }),
     });
     const board = (await api.get('errors')).data as unknown as {
       incidents: ErrorIncident[]; muted: MutedErrorItem[]; badgeCount: number; deskStatus: ErrorDeskStatus;
     };
     expect(spawnCalls).toHaveLength(2); // 0 LLM calls on GET /api/errors!
     expect(board.incidents.map(i => [i.appId, i.lane, i.ongoing, i.count, i.members.length])).toEqual([
-      ['shiguang', 'fix', true, 39, 1],
-      ['kada', 'upstream', true, 15, 3],
-      ['kada', 'noise', false, 1, 1],
+      ['canvas', 'fix', true, 39, 1],
+      ['atlas', 'upstream', true, 15, 3],
+      ['atlas', 'noise', false, 1, 1],
     ]);
     // Homepage badge excludes noise (counts only fix + ongoing upstream = 2).
     expect(board.badgeCount).toBe(2);
 
-    // Promoting the shiguang incident creates a work order with human-readable title and removes it from the unbilled drawer!
-    const shiguangInc = board.incidents[0]!;
-    const promoted = await api.post(`errors/${shiguangInc.primaryFingerprint}/promote`, {
-      familyIds: shiguangInc.familyIds, title: shiguangInc.title, cause: shiguangInc.cause,
+    // Promoting the canvas incident creates a work order with human-readable title and removes it from the unbilled drawer!
+    const canvasInc = board.incidents[0]!;
+    const promoted = await api.post(`errors/${canvasInc.primaryFingerprint}/promote`, {
+      familyIds: canvasInc.familyIds, title: canvasInc.title, cause: canvasInc.cause,
     });
     expect(promoted.status).toBe(200);
-    expect(store.getWorkOrder(promoted.data.workOrderId as string)?.title).toBe(shiguangInc.title);
+    expect(store.getWorkOrder(promoted.data.workOrderId as string)?.title).toBe(canvasInc.title);
 
     const afterPromote = (await api.get('errors')).data as unknown as { incidents: ErrorIncident[]; badgeCount: number };
-    expect(afterPromote.incidents.some(i => i.appId === 'shiguang')).toBe(false);
+    expect(afterPromote.incidents.some(i => i.appId === 'canvas')).toBe(false);
     expect(afterPromote.badgeCount).toBe(1);
 
-    // Muting kada's 3-member upstream wave for 'release' mutes all 3 families at once and is restorable.
-    const kadaWave = afterPromote.incidents.find(i => i.lane === 'upstream')!;
-    const muteRes = await api.post(`errors/${kadaWave.primaryFingerprint}/resolve`, {
-      mode: 'release', familyIds: kadaWave.familyIds, title: kadaWave.title,
+    // Muting atlas's 3-member upstream wave for 'release' mutes all 3 families at once and is restorable.
+    const atlasWave = afterPromote.incidents.find(i => i.lane === 'upstream')!;
+    const muteRes = await api.post(`errors/${atlasWave.primaryFingerprint}/resolve`, {
+      mode: 'release', familyIds: atlasWave.familyIds, title: atlasWave.title,
     });
     expect(muteRes.data.muted).toBe(3);
     const afterMute = (await api.get('errors')).data as unknown as { incidents: ErrorIncident[]; muted: MutedErrorItem[]; badgeCount: number };
@@ -261,18 +261,18 @@ test('Error Desk clusters upstream waves, shields Layer 2 check quota, syncs pro
     expect(afterMute.muted).toHaveLength(3);
 
     // Unmuting restores the family; and a new release (v2) also wakes a release-muted family automatically!
-    ingest('kada', { route: '/api/health', message: 'GET /api/health failed with HTTP 502', release: 'v2', ts: agoMin(0.5) });
-    const afterRegression = (await api.get('errors?app=kada')).data as unknown as { incidents: ErrorIncident[] };
+    ingest('atlas', { route: '/api/health', message: 'GET /api/health failed with HTTP 502', release: 'v2', ts: agoMin(0.5) });
+    const afterRegression = (await api.get('errors?app=atlas')).data as unknown as { incidents: ErrorIncident[] };
     expect(afterRegression.incidents.some(i => i.routes.includes('/api/health'))).toBe(true);
 
     // Manual unmute removes local mute rule.
-    const remainingMuted = afterMute.muted.find(m => m.familyId !== kadaWave.familyIds[0])!;
+    const remainingMuted = afterMute.muted.find(m => m.familyId !== atlasWave.familyIds[0])!;
     expect((await api.post(`errors/${remainingMuted.familyId}/unmute`)).data.unmuted).toBe(true);
 
     // Trigger check: crossing magnitude tier wakes up Error Desk after cooldown.
-    const snap = store.errorDesk.getSnapshot('shiguang');
-    expect(shouldRunErrorDesk(snap, shiguangFams, [], now + 10 * 60_000)).toBe(false);
-    const surged = [{ ...shiguangFams[0]!, count: 55 }];
+    const snap = store.errorDesk.getSnapshot('canvas');
+    expect(shouldRunErrorDesk(snap, canvasFams, [], now + 10 * 60_000)).toBe(false);
+    const surged = [{ ...canvasFams[0]!, count: 55 }];
     expect(shouldRunErrorDesk(snap, surged, [], now + 10 * 60_000)).toBe(true);
   } finally {
     cloud.store.close();
@@ -285,7 +285,7 @@ test('prior error handling memory feeds Error Desk, IntakeCheck, and Worker acro
   const origin = 'https://example.test', adminToken = 'local-errdesk-prec';
   const cloud = createInboxApp({
     dataDir: homeDir, adminToken,
-    initialApps: [{ appId: 'lanli-hub', name: 'lanli-hub', allowedOrigins: [origin] }],
+    initialApps: [{ appId: 'demo-hub', name: 'demo-hub', allowedOrigins: [origin] }],
   });
   const inbox = createInboxAdminClient(origin, adminToken, ((url: string, init?: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
   using store = new TestStore();
@@ -295,14 +295,14 @@ test('prior error handling memory feeds Error Desk, IntakeCheck, and Worker acro
   try {
     // 1. Seed real-world prior dispositions in work_orders + error_mutes.
     store.seed('wo_err_oldchunk11111111', 'shipped', {
-      appId: 'lanli-hub',
+      appId: 'demo-hub',
       title: '旧版页面按需加载分片失败',
       resolutionKind: 'answered_no_code',
       workerSummary: '- 调查发现旧页面在发布 6 天后才加载旧分片。\n\nUSER_SUMMARY: 该问题为旧版本页面缓存过期引起的历史加载失败，线上已具备自动刷新恢复机制，无需修改代码。\n\n[无需改代码 · 已结单]',
       updatedAt: isoAgoHours(3),
     });
     store.seed('wo_err_gateway22222222', 'dropped', {
-      appId: 'lanli-hub',
+      appId: 'demo-hub',
       title: 'POST /v1beta/models/gemini:generateContent failed with HTTP 503',
       triageRoute: 'ignore',
       triageReason: '[核查] 不属实：浏览器直连外部上游网关短暂不可用',
@@ -311,27 +311,27 @@ test('prior error handling memory feeds Error Desk, IntakeCheck, and Worker acro
     });
     // Noise that must NOT pollute precedents: merged duplicate & inbox-closed drop & silent drop.
     store.seed('wo_err_merged33333333', 'dropped', {
-      appId: 'lanli-hub', title: 'duplicate', triageRoute: 'merge', triageReason: '[核查] 与 wo_err_gateway22222222 同因', updatedAt: isoAgoHours(2),
+      appId: 'demo-hub', title: 'duplicate', triageRoute: 'merge', triageReason: '[核查] 与 wo_err_gateway22222222 同因', updatedAt: isoAgoHours(2),
     });
     store.seed('wo_err_inbox44444444', 'dropped', {
-      appId: 'lanli-hub', title: 'closed in inbox', triageReason: '错误已在收件箱关闭', updatedAt: isoAgoHours(1),
+      appId: 'demo-hub', title: 'closed in inbox', triageReason: '错误已在收件箱关闭', updatedAt: isoAgoHours(1),
     });
     // Multi-episode family: older episode should be deduplicated in favor of newer episode.
     store.seed('wo_err_retry55555555', 'shipped', {
-      appId: 'lanli-hub', title: 'ERP 503 old', resolutionKind: 'deployed',
+      appId: 'demo-hub', title: 'ERP 503 old', resolutionKind: 'deployed',
       workerSummary: 'USER_SUMMARY: 旧一轮已加退避重试。', updatedAt: isoAgoHours(48),
     });
     store.seed('wo_err_retry55555555_2', 'shipped', {
-      appId: 'lanli-hub', title: 'ERP 503 latest', resolutionKind: 'answered_no_code',
+      appId: 'demo-hub', title: 'ERP 503 latest', resolutionKind: 'answered_no_code',
       workerSummary: 'USER_SUMMARY: 近期线上无复现，退避重试已覆盖，无需改动。', updatedAt: isoAgoHours(2),
     });
     store.errorDesk.mute({
-      familyId: 'fam_muted_abort', appId: 'lanli-hub', fingerprint: 'fp_muted_abort',
+      familyId: 'fam_muted_abort', appId: 'demo-hub', fingerprint: 'fp_muted_abort',
       title: '页面切换主动取消旧请求', mode: 'forever', nowMs: now,
     });
 
     // Cross-language query (English raw error vs Chinese-titled precedent): still surfaces the no_code precedent!
-    const prec = listErrorPrecedents(store, 'lanli-hub', {
+    const prec = listErrorPrecedents(store, 'demo-hub', {
       query: 'Failed to fetch dynamically imported module: /assets/ReportDrawer-Ab12Cd34.js',
       nowMs: now,
     });
@@ -351,16 +351,16 @@ test('prior error handling memory feeds Error Desk, IntakeCheck, and Worker acro
 
     // 2. Error Desk receives precedents, validates priorWorkOrderId, and hydrates priorWorkOrderTitle.
     cloud.store.ingestErrorEvent(parseErrorEventIngest({
-      appId: 'lanli-hub', source: 'frontend', kind: 'unhandled_rejection', errorName: 'TypeError',
+      appId: 'demo-hub', source: 'frontend', kind: 'unhandled_rejection', errorName: 'TypeError',
       route: '/reports', release: 'v2', ts: isoAgoHours(1),
       message: 'Failed to fetch dynamically imported module: https://app.test/assets/ReportDrawer-Xy99Zz11.js',
     }));
-    const [newFam] = (await listErrorFamilies(inbox.errors!, ['lanli-hub'])).items;
+    const [newFam] = (await listErrorFamilies(inbox.errors!, ['demo-hub'])).items;
     expect(newFam).toBeDefined();
 
     let capturedDeskPrompt = '';
     const desk = new ErrorDesk({
-      store, inbox: inbox.errors!, homeDir, listApps: () => ['lanli-hub'],
+      store, inbox: inbox.errors!, homeDir, listApps: () => ['demo-hub'],
       resolvePolicy: appId => resolvePolicyForApp({
         mode: 'acp-triage', triage: { enabled: true, engine: 'runner', autoCheck: true },
         dispatch: { runner: 'pi', economyWorkerModel: 'google/gemini-2.5-flash' },
@@ -383,13 +383,13 @@ test('prior error handling memory feeds Error Desk, IntakeCheck, and Worker acro
       },
       logger: silentLogger,
     });
-    await desk.organizeNow('lanli-hub');
+    await desk.organizeNow('demo-hub');
     expect(capturedDeskPrompt).toContain('既往报错处置记录');
     expect(capturedDeskPrompt).toContain('wo_err_oldchunk11111111');
     expect(capturedDeskPrompt).toContain('wo_err_gateway22222222');
     expect(capturedDeskPrompt).toContain('页面切换主动取消旧请求');
 
-    const view = await desk.buildBoardView(['lanli-hub'], { nowMs: now });
+    const view = await desk.buildBoardView(['demo-hub'], { nowMs: now });
     expect(view.badgeCount).toBe(0);
     expect(view.incidents[0]).toMatchObject({
       lane: 'noise',
@@ -407,19 +407,19 @@ test('prior error handling memory feeds Error Desk, IntakeCheck, and Worker acro
     expect(parsedBad[0]?.priorWorkOrderId).toBeNull();
 
     // New precedent changes trigger signature so Error Desk knows to refresh after cooldown.
-    const snap = store.errorDesk.getSnapshot('lanli-hub');
-    const prevPrec = listErrorPrecedents(store, 'lanli-hub', { nowMs: now });
+    const snap = store.errorDesk.getSnapshot('demo-hub');
+    const prevPrec = listErrorPrecedents(store, 'demo-hub', { nowMs: now });
     expect(shouldRunErrorDesk(snap, [newFam!], [], now + 10 * 60_000, { precedents: prevPrec })).toBe(false);
     store.seed('wo_err_brandnew66666666', 'shipped', {
-      appId: 'lanli-hub', title: '新排查无需处理', resolutionKind: 'answered_no_code',
+      appId: 'demo-hub', title: '新排查无需处理', resolutionKind: 'answered_no_code',
       workerSummary: 'USER_SUMMARY: 属已知良性取消，无需改动。', updatedAt: new Date(now + 60_000).toISOString(),
     });
-    const nextPrec = listErrorPrecedents(store, 'lanli-hub', { nowMs: now + 10 * 60_000 });
+    const nextPrec = listErrorPrecedents(store, 'demo-hub', { nowMs: now + 10 * 60_000 });
     expect(shouldRunErrorDesk(snap, [newFam!], [], now + 10 * 60_000, { precedents: nextPrec })).toBe(true);
 
     // 3. IntakeCheck prompt includes formatted priorErrorCases block.
     const checkOrder = store.seed(`wo_err_${newFam!.id}`, 'needs_human', {
-      appId: 'lanli-hub', title: 'Failed to fetch dynamically imported module: ReportDrawer',
+      appId: 'demo-hub', title: 'Failed to fetch dynamically imported module: ReportDrawer',
     });
     const checkPrompt = buildCheckPrompt({
       order: checkOrder,
@@ -457,7 +457,7 @@ test('finished error orders stay settled (no zombie resurrection), quiet unorgan
   const origin = 'https://example.test', adminToken = 'local-errdesk-settle';
   const cloud = createInboxApp({
     dataDir: homeDir, adminToken,
-    initialApps: [{ appId: 'kada', name: 'kada', allowedOrigins: [origin] }],
+    initialApps: [{ appId: 'atlas', name: 'atlas', allowedOrigins: [origin] }],
   });
   const inbox = createInboxAdminClient(origin, adminToken, ((url: string, init?: RequestInit) => cloud.app.request(url, init)) as typeof fetch);
   using store = new TestStore();
@@ -469,37 +469,37 @@ test('finished error orders stay settled (no zombie resurrection), quiet unorgan
 
     // 1. Ingest: one 5-day-old stale error (must be excluded by 3-day since filter), one error just fixed 1 min ago, one quiet brand-new error, one surging brand-new error.
     cloud.store.ingestErrorEvent(parseErrorEventIngest({
-      appId: 'kada', source: 'backend', kind: 'http_5xx', errorName: 'HTTP 502', route: '/api/old',
+      appId: 'atlas', source: 'backend', kind: 'http_5xx', errorName: 'HTTP 502', route: '/api/old',
       release: 'v1', ts: new Date(now - 5 * DAY).toISOString(), message: 'old stale 502',
     }));
     cloud.store.ingestErrorEvent(parseErrorEventIngest({
-      appId: 'kada', source: 'backend', kind: 'http_5xx', errorName: 'InvalidParamError', route: '/api/gen',
+      appId: 'atlas', source: 'backend', kind: 'http_5xx', errorName: 'InvalidParamError', route: '/api/gen',
       release: 'v1', ts: new Date(now - 2 * 60_000).toISOString(), message: 'invalid_input_fidelity_model',
     }));
     cloud.store.ingestErrorEvent(parseErrorEventIngest({
-      appId: 'kada', source: 'frontend', kind: 'unhandled_rejection', errorName: 'AbortError', route: '/studio',
+      appId: 'atlas', source: 'frontend', kind: 'unhandled_rejection', errorName: 'AbortError', route: '/studio',
       release: 'v1', ts: new Date(now - 60_000).toISOString(), message: 'quiet new abort',
     }));
     for (let i = 0; i < 3; i++) {
       cloud.store.ingestErrorEvent(parseErrorEventIngest({
-        appId: 'kada', source: 'backend', kind: 'http_5xx', errorName: 'TypeError', route: '/api/boom',
+        appId: 'atlas', source: 'backend', kind: 'http_5xx', errorName: 'TypeError', route: '/api/boom',
         release: 'v1', ts: new Date(now - 30_000).toISOString(), sessionHash: 's' + i, message: 'live crash',
       }));
     }
 
-    const { items } = await listErrorFamilies(inbox.errors!, ['kada'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
+    const { items } = await listErrorFamilies(inbox.errors!, ['atlas'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
     // 5-day-old error is excluded at server `since` query level.
     expect(items.some(f => f.title.includes('old stale 502'))).toBe(false);
 
     const fixedFam = items.find(f => f.title.includes('invalid_input_fidelity_model'))!;
     // Simulate that wo_err_<fixedFam.id> just shipped 1 minute ago (after the error's lastSeenAt).
     store.seed(`wo_err_${fixedFam.id}`, 'shipped', {
-      appId: 'kada', title: '已修保真度参数', resolutionKind: 'deployed',
+      appId: 'atlas', title: '已修保真度参数', resolutionKind: 'deployed',
       updatedAt: new Date(now - 60_000).toISOString(),
     });
 
     const desk = new ErrorDesk({
-      store, inbox: inbox.errors!, homeDir, listApps: () => ['kada'],
+      store, inbox: inbox.errors!, homeDir, listApps: () => ['atlas'],
       resolvePolicy: appId => resolvePolicyForApp({
         mode: 'acp-triage', triage: { enabled: true, engine: 'runner', autoCheck: true },
         dispatch: { runner: 'pi', economyWorkerModel: 'google/gemini-2.5-flash' },
@@ -512,7 +512,7 @@ test('finished error orders stay settled (no zombie resurrection), quiet unorgan
     // - fixedFam does NOT resurrect into the board!
     // - quiet new abort (count15m=1) stays out of "fix" & badge while Error Desk is enabled!
     // - surging live crash (count15m=3, sessions=3) immediately surfaces in "fix" & badge!
-    const view = await desk.buildBoardView(['kada'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
+    const view = await desk.buildBoardView(['atlas'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
     expect(view.incidents.some(i => i.familyIds.includes(fixedFam.id))).toBe(false);
     const quietInc = view.incidents.find(i => i.title.includes('quiet new abort'));
     const liveInc = view.incidents.find(i => i.title.includes('live crash'));
@@ -523,7 +523,7 @@ test('finished error orders stay settled (no zombie resurrection), quiet unorgan
     // Running Error Desk once settles fixedFam in the inbox so it stops occupying open rows.
     await desk.runOnce();
     await desk.settle();
-    const afterSettle = await listErrorFamilies(inbox.errors!, ['kada'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
+    const afterSettle = await listErrorFamilies(inbox.errors!, ['atlas'], { maxAgeMs: DEFAULT_BOARD_ERROR_WINDOW_DAYS * DAY, nowMs: now });
     expect(afterSettle.items.some(f => f.id === fixedFam.id)).toBe(false);
   } finally {
     cloud.store.close();

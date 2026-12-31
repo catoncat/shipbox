@@ -171,6 +171,7 @@ export async function finishShipment(
   deployed: boolean, branchSha: string, assertOwner: () => WorkOrderRecord,
   guardPendingNotes = Boolean(opts.delivery),
   noteWatermark?: number,
+  customerDelivery?: { sourceCommit: string; releaseNoteId: string | null },
 ) {
   const { store, inbox, logger, workOrder: { id, appId } } = opts;
   const modeNote = isolated ? '（隔离 worktree，主目录未动）' : '';
@@ -192,7 +193,7 @@ export async function finishShipment(
     const cleanupWorkspace = async (checkOwner: () => WorkOrderRecord): Promise<boolean> => {
       if (worktreePath) {
         const result = await cleanupWorktreeIfSafe({
-          homeDir, repoRoot: repo.cwd, worktreePath, branchName, sessionRef, expectedHead: sha, assertOwner: checkOwner, execCmd: repo.exec, logger,
+          homeDir, order: { appId, id: orderId }, repoRoot: repo.cwd, worktreePath, branchName, sessionRef, expectedHead: sha, assertOwner: checkOwner, execCmd: repo.exec, logger,
         });
         return result.cleaned;
       }
@@ -206,21 +207,25 @@ export async function finishShipment(
     if (!guardNotes) worktreeCleaned = await cleanupWorkspace(owner);
 
     const current = owner();
-    const note = (primary && deployed && opts.resolutionNote?.trim())
+    const sourceOnly = customerDelivery && !deployed;
+    const note = sourceOnly ? (opts.resolutionNote?.trim() || '已完成核对，无需更新应用。') : (primary && deployed && opts.resolutionNote?.trim())
       || extractUserFacingResolutionNote(current.workerSummary, current.title, deployed);
     const badge = primary ? `已合入主分支并部署上线${modeNote}` : `已随同仓后续部署（${id}）一并上线`;
-    const formatSummary = (cleaned: boolean) => deployed
+    const formatSummary = (cleaned: boolean) => sourceOnly ? '[已合入本户改动，运行内容未变，无需发布]' : deployed
       ? `[${badge}${cleaned ? ' · worktree 已清理' : ''}]`
       : '[已合入主分支（未配置部署命令）]';
     const reply = primary && opts.replyPrimaryThread;
-    const releaseNoteId = await detectShippedReleaseNoteId(repo, head, sha);
-    const resolvedCommit = head ? head.slice(0, 8) : undefined;
-    const closureExtra = {
-      ...(resolvedCommit ? { resolvedCommit } : {}),
+    // A reopened thread retains old fields when the API omits them. Clear stale customer links explicitly.
+    const releaseNoteId = customerDelivery ? null : await detectShippedReleaseNoteId(repo, head, sha);
+    const closureExtra = customerDelivery ? {
+      resolvedCommit: deployed ? customerDelivery.sourceCommit.slice(0, 8) : null,
+      releaseNoteId: customerDelivery.releaseNoteId,
+    } : {
+      ...(head ? { resolvedCommit: head.slice(0, 8) } : {}),
       ...(releaseNoteId ? { releaseNoteId } : {}),
     };
     let { workOrder } = await closeWorkOrderAndSyncCloud({
-      store, workOrder: current, status: 'shipped', resolutionKind: deployed ? 'deployed' : 'merged_only',
+      store, workOrder: current, status: 'shipped', resolutionKind: sourceOnly ? 'answered_no_code' : deployed ? 'deployed' : 'merged_only',
       deliveryGit, workerError: null, worktreePath: worktreeCleaned ? null : worktreePath,
       workerSummary: [current.workerSummary?.trim(), formatSummary(worktreeCleaned)].filter(Boolean).join('\n\n'),
       inbox, updateStatusPayload: { status: 'resolved', resolutionNote: note, ...closureExtra },
@@ -255,6 +260,7 @@ export async function finishShipment(
 
   const evidence = (key: string, sha: string | null) => readDeliveryGit(repo.cwd, head, key, sha, repo.exec);
   const primary = await close(assertOwner, branchSha, await evidence(id, branchSha));
+  if (customerDelivery) return { ...primary, modeNote };
   const convergedWorkOrderIds: string[] = [];
   for (const order of deployed ? store.listWorkOrders({ appId, status: 'ready_review' }) : []) {
     if (order.id === id || !available(order)) continue;

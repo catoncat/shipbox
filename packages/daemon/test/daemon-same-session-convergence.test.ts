@@ -6,7 +6,7 @@ import { QuotaExhaustedError } from '../src/execution';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { createTestHarness } from './helpers';
 import { mockAcp } from './mock-acp';
-import { controlApi, git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
+import { controlApi, git, inbox, initGitRepo, makeFeedback, silentLogger, TestStore } from './worker-fixture';
 
 const { makeTempDir, cleanupAll } = createTestHarness();
 afterEach(cleanupAll);
@@ -111,6 +111,50 @@ test('a worker reconsiders a question before the owner sees it, and the owner ge
   const shown = await fetch(api.url + url);
   expect([shown.status, shown.headers.get('content-type')]).toEqual([200, 'image/png']);
   expect((await fetch(`${api.url}/api/work-orders/wo_design/note-assets/..%2F..%2F..%2Frepo/index.ts`)).status).toBe(404);
+});
+
+test.each(['note', 'discussion', 'offline', 'other app', 'late instruction'])('a runner switch protects owner context and rechecks the recipient (%s)', async scenario => {
+  using store = new TestStore();
+  const homeDir = makeTempDir('private-history-');
+  const repoRoot = path.join(homeDir, 'repo');
+  initGitRepo(repoRoot);
+  const order = store.seed('history', 'queued', {
+    workerRunner: 'codex', acpSessionId: 'previous', primaryThreadId: 'fb', threadIds: ['fb'],
+  });
+  const privateText = '核对未公开的分成方案，先报告。';
+  if (scenario === 'discussion') store.discussions.ask({ workOrderId: order.id, question: privateText });
+  else store.operatorNotes.markDelivered(store.operatorNotes.add(order.id, privateText).id, 'live');
+  const needsInfo = {
+    body: '分成方案如何计算？', audience: scenario === 'discussion' ? 'owner' : 'reporter',
+    standard: scenario === 'note' || scenario === 'discussion' ? undefined : '提成标准',
+  };
+  const fake = mockAcp(() => ({
+    text: ['```shipbox-worker', JSON.stringify({ version: 1, action: 'needs_info', needsInfo }), '```'].join('\n'),
+  }));
+  let replies = 0;
+  const client = inbox({
+    getFeedback: async id => {
+      if (fake.prompts.length) {
+        if (scenario === 'offline') return null;
+        if (scenario === 'other app') return makeFeedback(id, { appId: 'elsewhere', source: 'user' });
+        if (scenario === 'late instruction') store.operatorNotes.add(order.id, '先别问客户。');
+      }
+      return makeFeedback(id, { source: 'user' });
+    },
+    replyFeedback: async () => { replies++; return true; },
+  });
+  const mgr = new AcpWorkerManager({ homeDir, spawnImpl: fake.spawnImpl, executionResolver });
+  try {
+    const { workOrder } = await mgr.runWorkOrder(order, {
+      repoRoot, store, runner: 'agy-acp', inbox: client, autoReplyNeedsInfo: true, logger: silentLogger,
+    });
+    expect(fake.prompts[0]?.promptText).toContain(privateText);
+    expect(fake.prompts).toHaveLength(1);
+    expect(replies).toBe(0);
+    expect(workOrder).toMatchObject({ status: 'needs_human', workerRunner: 'agy-acp' });
+  } finally {
+    await mgr.dispose();
+  }
 });
 
 test('raising the worker cap wakes queued jobs but never allows concurrent deployments', async () => {

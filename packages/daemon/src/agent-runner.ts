@@ -13,6 +13,7 @@ import { createPromptIdleWatchdog, type ActivityProbe } from './worker-activity'
 export interface RunnerPromptInput {
   readonly runner: AgentRunnerKind;
   readonly cwd: string;
+  readonly customerWorkspace?: string;
   readonly blocks: readonly AcpContentBlock[];
   readonly usdToCny: number;
   readonly pricing?: GlobalShipboxConfig;
@@ -290,6 +291,7 @@ function launch(input: RunnerPromptInput, dir: string) {
   const prompt = [isPi ? '' : input.systemPrompt?.trim(), text, images].filter(Boolean).join('\n\n');
   const model = input.model?.trim();
   const resume = input.resumeSessionId?.trim();
+  const writable = input.allowWrite && input.tools !== 'none' && input.tools !== 'readonly';
   const env: Record<string, string | undefined> = {
     ...input.env, SHIPBOX_CWD: cwd, SHIPBOX_PROMPT_FILE: path.join(dir, 'prompt.md'),
   };
@@ -314,8 +316,8 @@ function launch(input: RunnerPromptInput, dir: string) {
   } else if (runner === 'codex') {
     cmd = [bin || process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', 'exec', '--json', '-C', cwd];
     if (model) cmd.push('-m', model);
-    const writable = input.allowWrite && input.tools !== 'none' && input.tools !== 'readonly';
     cmd.push('--sandbox', writable ? 'workspace-write' : 'read-only');
+    if (writable && input.customerWorkspace) cmd.push('--add-dir', input.customerWorkspace);
     for (const file of imagePaths) cmd.push('-i', file);
     if (resume) cmd.push('resume', resume);
     cmd.push('-');
@@ -324,9 +326,13 @@ function launch(input: RunnerPromptInput, dir: string) {
     if (model) cmd.push('--model', model);
     cmd.push('--thinking', input.thinkingLevel?.trim() || 'high');
     if (resume) cmd.push('--session', resume);
-    if (input.allowWrite) cmd.push('--approve');
-    if (input.tools === 'none') cmd.push('--no-tools');
-    else if (input.tools === 'readonly') cmd.push('--tools', 'read,grep,find,ls');
+    if (writable) cmd.push('--approve');
+    else {
+      // Pi's built-in MCP tools survive a normal --tools allowlist.
+      cmd.push('--no-mcp');
+      if (input.tools === 'none') cmd.push('--no-tools');
+      else cmd.push('--tools', 'read,grep,find,ls');
+    }
     const systemPrompt = input.systemPrompt?.trim();
     if (systemPrompt) {
       const systemFile = path.join(dir, 'system-prompt.md');

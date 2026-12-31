@@ -39,18 +39,20 @@ interface CliAgentStart {
   readonly model?: string | null;
   readonly resume?: string | null;
   readonly prompt?: string;
+  readonly customerWorkspace?: string;
 }
 
 /** Claude Code and Codex keep their own permission questions here, because a person is there to answer them. */
-export function cliAgentCommand(runner: 'claude' | 'codex', { model, resume, prompt }: CliAgentStart): string[] {
+export function cliAgentCommand(runner: 'claude' | 'codex', { model, resume, prompt, customerWorkspace }: CliAgentStart): string[] {
   const last = prompt ? ['--', prompt] : [];
+  const extra = customerWorkspace ? ['--add-dir', customerWorkspace] : [];
   if (runner === 'claude') {
-    return [process.env.SHIPBOX_CLAUDE_BIN?.trim() || 'claude', ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...last];
+    return [process.env.SHIPBOX_CLAUDE_BIN?.trim() || 'claude', ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : []), ...extra, ...last];
   }
   // Keep a handoff from the local ACP server in the same environment, outside the shared daemon.
   const local = resume && process.env.SHIPBOX_CODEX_ACP_BIN?.trim();
   return [process.env.SHIPBOX_CODEX_BIN?.trim() || 'codex', ...(resume ? ['resume'] : []), ...(local ? ['--no-daemon'] : []), ...(model ? ['-m', model] : []),
-    ...(resume ? [resume] : []), ...last];
+    ...extra, ...(resume ? [resume] : []), ...last];
 }
 
 /** A new conversation about a prepared brief. */

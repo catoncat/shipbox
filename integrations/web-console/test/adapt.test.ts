@@ -164,7 +164,7 @@ test('auto-collected error titles are summarized for lists while keeping the raw
 
   const deskLeads = toLeads([], [], [
     {
-      id: 'inc1', appId: 'shiguang', lane: 'fix', title: '生图接口参数不兼容', cause: '模型不支持 input_fidelity',
+      id: 'inc1', appId: 'canvas', lane: 'fix', title: '生图接口参数不兼容', cause: '模型不支持 input_fidelity',
       recommendation: '移除该参数', priority: 5, ongoing: true, aiOrganized: true, count: 39, count15m: 6,
       uniqueSessions15m: 3, firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:10:00Z', lastRelease: 'v2',
       routes: ['/api/generate'], primaryFingerprint: 'fp_bug', familyIds: ['fam_bug'],
@@ -172,7 +172,7 @@ test('auto-collected error titles are summarized for lists while keeping the raw
       members: [{ id: 'fam_bug', fingerprint: 'fp_bug', source: 'backend', title: raw, routes: ['/api/generate'], count: 39, count15m: 6, uniqueSessions15m: 3, lastRelease: 'v2', firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:10:00Z' }],
     },
     {
-      id: 'inc2', appId: 'kada', lane: 'upstream', title: '上游推理 502 波动', cause: '第三方服务闪断',
+      id: 'inc2', appId: 'atlas', lane: 'upstream', title: '上游推理 502 波动', cause: '第三方服务闪断',
       recommendation: '暂不改代码', priority: 30, ongoing: false, aiOrganized: true, count: 12, count15m: 0,
       uniqueSessions15m: 0, firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:02:00Z', lastRelease: 'v1',
       routes: ['/api/health', '/api/inference'], primaryFingerprint: 'fp_up', familyIds: ['fam_u1', 'fam_u2'],
@@ -180,7 +180,7 @@ test('auto-collected error titles are summarized for lists while keeping the raw
       members: [],
     },
     {
-      id: 'inc3', appId: 'kada', lane: 'noise', title: '单次前端断网', cause: '网络抖动',
+      id: 'inc3', appId: 'atlas', lane: 'noise', title: '单次前端断网', cause: '网络抖动',
       recommendation: '已收纳', priority: 90, ongoing: false, aiOrganized: true, count: 1, count15m: 0,
       uniqueSessions15m: 0, firstSeenAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:01:00Z', lastRelease: 'v1',
       routes: ['/'], primaryFingerprint: 'fp_noise', familyIds: ['fam_n'],
@@ -248,7 +248,7 @@ test('progress shows the last note in Chinese, not what the agent wrote to itsel
 
 test('toLeads preserves prior error work order reference for Error Desk incidents', () => {
   const leads = toLeads([], [], [{
-    id: 'inc_1', appId: 'lanli-hub', lane: 'noise', title: '旧版页面加载过期分片失败',
+    id: 'inc_1', appId: 'demo-hub', lane: 'noise', title: '旧版页面加载过期分片失败',
     cause: '与此前排查确认的旧版缓存过期同类', recommendation: '自动收纳', priority: 85,
     ongoing: false, aiOrganized: true, count: 1, count15m: 0, uniqueSessions15m: 0,
     firstSeenAt: '2026-12-29T06:00:00Z', lastSeenAt: '2026-12-29T06:00:00Z', lastRelease: 'v1',

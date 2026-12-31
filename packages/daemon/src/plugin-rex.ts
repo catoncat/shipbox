@@ -4,6 +4,7 @@ import path from 'node:path';
 import { errMsg, resolveHomeDir } from './env';
 import { cleanOneLine } from './feedback-media';
 import { formatOperatorNotes, formatReporterNotes, type OperatorNote } from './operator-notes';
+import { projectScripts } from './package-manager';
 import { triageDirectRex, type AcpTriagePluginOptions } from './plugin-acp-triage';
 import { resolvePolicyForApp, type RexInteractiveRunner, type RexTakeoverTarget } from './policy';
 import { existingDirectory } from './repo';
@@ -161,6 +162,7 @@ export function createRexAgyCodexPlugin(options: RexPluginOptions): DaemonPlugin
 export interface AttachWorkOrderInRexOptions extends HandoffHostOptions, InteractiveAgentOptions {
   readonly workOrder: WorkOrderRecord; readonly repoRoot: string;
   readonly ownerRef?: string | null;
+  readonly customerWorkspace?: string;
   readonly forceNew?: boolean; readonly skillPrompt?: string;
   readonly resumePrompt?: string; readonly autoContinue?: boolean; readonly handedOffFromWorker?: boolean;
   readonly allowAutoShip?: boolean;
@@ -248,8 +250,14 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
       : '无法确认原接管窗口已关闭，请核对窗口后重试。');
   }
 
+  const customer = opts.customerWorkspace;
   const target = opts.takeoverTarget;
   const resume = target.resumeSessionId;
+  const task = handoffPrompt(wo, opts, !!resume);
+  const prompt = customer && task
+    ? [`本工单的产品工作树是 ${cwd}，客户工作树是 ${customer}。先核对两处已有改动。通用代码提交到产品工作树，本户模块、测试、配置、资料和更新说明则提交到客户工作树。禁止修改共享目录或自行部署。`,
+      projectScripts(cwd).script('customer:modules') && '修改本户模块后，在产品工作树运行 bun run customer:modules 验证。', task].filter(Boolean).join('\n')
+    : task;
   let effectiveAcpSessionId = resume;
   let args: string[];
   if (target.rexRunner === 'pi') {
@@ -260,19 +268,19 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
       args.push('--session-id', effectiveAcpSessionId);
     }
   } else if (target.rexRunner !== 'agy-acp') {
-    args = cliAgentCommand(target.rexRunner, { model: target.model, resume, prompt: handoffPrompt(wo, opts, !!resume) });
+    args = cliAgentCommand(target.rexRunner, { model: target.model, resume, prompt, customerWorkspace: customer });
   } else {
     args = ['env', '-u', 'SHIPBOX_DAEMON_DB', `SHIPBOX_LEDGER_DB=${resolveDaemonDbPath(opts.homeDir)}`];
     // Fresh AGY sessions choose their own ID after launch. Resumes already have historical billing windows.
     if (!resume) args.push(`SHIPBOX_REX_WORK_ORDER_ID=${wo.id}`);
     args.push(await agyLauncher(opts, { appId: wo.appId, workOrderId: wo.id, model: target.launcherModel ?? wo.workerModel }));
-    if (worktree) args.push(...buildAgyTrustedWorkspaceArgs([worktree, opts.repoRoot]));
+    if (worktree) args.push(...buildAgyTrustedWorkspaceArgs([worktree, customer ?? opts.repoRoot]));
     if (resume) {
       if (target.model) args.push('--model', target.model);
       args.push('-r', resume);
     }
   }
-  const prompt = handoffPrompt(wo, opts, !!resume);
+  if (customer) args.unshift('env', `SHIPBOX_APP_ID=${wo.appId}`, `SHIPBOX_CUSTOMER_WORKSPACE=${customer}`);
   if (prompt && target.rexRunner === 'pi') args.push('--', prompt);
   if (prompt && target.rexRunner === 'agy-acp') args.push('-i', prompt);
   const { windowId, blockId } = await takeoverHost(opts).connect(cwd, wo.appId).open(label, args);

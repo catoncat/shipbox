@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { localBinding } from './customer-binding';
+import { shipCustomerOrder } from './ship-customer';
 import { verifyCandidate } from './delivery-checks';
 import { DeliveryAttempt, startDelivery } from './delivery-attempt';
 import { deploymentToReconcile, observeDeployment, readDeploymentReceipt } from './deployment-receipt';
@@ -154,6 +156,17 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       const saved = pendingDelivery(wo);
       if (!saved) throw new ExecutionOwnershipError(id, epoch);
       if (!opts.dryRun) attempt = new DeliveryAttempt(store, saved);
+    }
+    const { bound } = localBinding(homeDir, wo.appId, repoRoot);
+    if (bound) {
+      mainBranch = 'main';
+      return await shipCustomerOrder(opts, homeDir, repo, bound, assertOwner, sha => {
+        assertOwner();
+        epoch = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: 'manual', expectedEpoch: epoch }).executionEpoch;
+        ownsRun = true;
+        attempt = new DeliveryAttempt(store, startDelivery(store, assertOwner(), sha, 'main', opts.verifyCommand ? ['verify'] : []));
+        return attempt;
+      }, noteWatermark);
     }
     const plan = await prepareCheckout(opts, repo, wo.worktreePath);
     const { branch, base, worker, changes, isolated } = plan;

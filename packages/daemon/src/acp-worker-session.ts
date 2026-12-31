@@ -25,6 +25,7 @@ export interface WorkerRun {
 
 interface WorkerSessionContext extends WorkerRun {
   readonly worktreePath: string;
+  readonly customerWorkspace?: string;
   readonly execCmd: ExecCmdFn;
   readonly check: () => WorkOrderRecord;
   readonly recordCost: (cost: number | null) => void;
@@ -61,6 +62,9 @@ export class WorkerSession {
     return {
       ...this.account.env,
       ...cleared,
+      ...(this.ctx.customerWorkspace && {
+        SHIPBOX_APP_ID: this.ctx.wo.appId, SHIPBOX_CUSTOMER_WORKSPACE: this.ctx.customerWorkspace,
+      }),
       SHIPBOX_WORK_ORDER_ID: this.ctx.wo.id,
       SHIPBOX_LEDGER_DB: resolveDaemonDbPath(this.ctx.opts.homeDir),
     };
@@ -206,7 +210,7 @@ export class WorkerSession {
       const ledger = store.promptLedger;
       let promptId: number | undefined;
       response = await runCliAgentPrompt({
-        ...turn, runner, runnerCommand: opts.runnerCommand, cwd, model, bin,
+        ...turn, runner, runnerCommand: opts.runnerCommand, cwd, model, bin, customerWorkspace: this.ctx.customerWorkspace,
         env: this.workerEnv,
         thinkingLevel: runner === 'pi' ? 'high' : undefined,
         usdToCny: globalConfig.usdToCny, pricing: globalConfig, homeDir: opts.homeDir,

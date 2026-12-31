@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { runDeliveryPipeline, type DeliveryPipelineInput } from './delivery-pipeline';
 import { deploymentToReconcile } from './deployment-receipt';
+import { boundOrderCustomer, orderCustomerBase } from './order-customer';
 import { resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { extractUserFacingResolutionNote } from './ship';
@@ -24,7 +25,7 @@ import {
   capturePartialWorktreeSummary, cleanupWorktreeIfSafe, Git, readGitHead, sanitizeWorktreeBranch, type WorktreeCleanupResult,
 } from './worktree';
 
-type FinalizeWorkerOptions = Omit<DeliveryPipelineInput, 'expectedEpoch' | 'rawSummary'>;
+type FinalizeWorkerOptions = Omit<DeliveryPipelineInput, 'expectedEpoch' | 'rawSummary'> & { customerWorkspace?: string };
 
 function finalizationOwner(opts: FinalizeWorkerOptions): WorkOrderRecord {
   const { store, wo } = opts;
@@ -96,7 +97,9 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const invalid = (reason: string) => park('needs_human', rawSummary, { error: '无法确认 Worker 结果，已暂停发布。' + reason });
   const awaitingInput = () => store.operatorNotes.pending(wo.id).length;
   const hold = () => park('needs_human', rawSummary + '\n\n[还有新补充未处理，已暂停交付]');
-  const autoShip = opts.allowAutoShip && opts.canAutoShipNow;
+  const paired = boundOrderCustomer(homeDir, wo.appId, wo.id, repoRoot);
+  if (opts.customerWorkspace && paired?.workspace !== opts.customerWorkspace) return invalid('本工单的客户工作树已变更。');
+  const autoShip = !paired && opts.allowAutoShip && opts.canAutoShipNow;
   const canDeferNotesToDelivery = Boolean(autoShip && opts.consumePendingNotes && protocol.kind !== 'invalid' && !question && !defer && !noCode);
   if (awaitingInput() && !canDeferNotesToDelivery) return hold();
   if (protocol.kind === 'invalid') return invalid(protocol.reason);
@@ -119,10 +122,17 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     const ownerOnly = asked?.audience === 'owner' || Boolean(opts.hasOwnerInstructions && !asked?.standard);
     let delivered = false;
     if (!ownerOnly && (opts.autoReplyNeedsInfo ?? true) && inbox && threadId) {
+      const expectedMessageId = store.lastThreadMessageId(wo.id, threadId);
       const source = await inbox.getFeedback(threadId).catch(() => null);
-      if (!source || (isPersonReport(source) && source.author !== OWNER_REPLY_AUTHOR)) {
+      const latest = owner();
+      if (awaitingInput()) return hold();
+      // A named standard can cross the private conversation boundary only for a verified recipient.
+      const recipient = source
+        ? source.id === threadId && source.appId === wo.appId && isPersonReport(source) && source.author !== OWNER_REPLY_AUTHOR
+        : !opts.hasOwnerInstructions && !asked?.standard && !paired;
+      if (recipient && (resolvePrimaryThreadId(latest) ?? opts.primaryThreadId) === threadId) {
         delivered = await inbox.replyFeedback(threadId, {
-          body: question.body, status: 'needs_info', expectedMessageId: store.lastThreadMessageId(wo.id, threadId),
+          body: question.body, status: 'needs_info', expectedMessageId,
           ...(question.quickReplies.length ? { quickReplies: question.quickReplies } : {}),
         }).catch(error => {
           logger?.warn('Worker question delivery failed', { workOrderId: wo.id, threadId, error: String(error) });
@@ -144,7 +154,9 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
 
   const head = await readGitHead(worktreePath, execCmd);
   const base = baseMainHead ?? await readGitHead(repoRoot, execCmd);
-  const zeroCommits = Boolean(head && base && (head === base || await new Git(worktreePath, execCmd).contains(head, base)));
+  const customer = paired && new Git(paired.workspace, execCmd);
+  const customerUnchanged = !customer || await customer.rev() === orderCustomerBase(homeDir, wo.appId, wo.id);
+  const zeroCommits = customerUnchanged && Boolean(head && base && (head === base || await new Git(worktreePath, execCmd).contains(head, base)));
   if (defer && protocol.kind === 'valid' && !zeroCommits) {
     const workOrder = await parkForOwner({
       store, workOrder: owner(), ...details, worktreePath: keptPath(), inbox, flushNow: Boolean(inbox), logger,
@@ -158,7 +170,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     if (wo.parentId) return invalid('子工单不能再次拆分');
     if (!zeroCommits) return invalid('拆分方案必须在不改代码的情况下返回');
     const dirty = await execCmd('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd: worktreePath });
-    if (dirty.exitCode !== 0 || dirty.stdout.trim()) return invalid('拆分方案必须在不改代码的情况下返回');
+    if (dirty.exitCode !== 0 || dirty.stdout.trim() || (customer && await customer.status() !== '')) return invalid('拆分方案必须在不改代码的情况下返回');
     try {
       const parsed = parseSplitProposal({ version: 1, items: protocol.result.splitItems });
       validateSplitPlanForStore(store, wo, parsed);
@@ -171,10 +183,11 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   }
 
   owner();
-  const cleanup = await cleanupWorktreeIfSafe({
-    homeDir, repoRoot, worktreePath, branchName, baseHead: base, logger,
+  // Even an already-merged customer change may still need to be adopted. Keep the pair until review.
+  const cleanup: WorktreeCleanupResult = customerUnchanged ? await cleanupWorktreeIfSafe({
+    order: wo, homeDir, repoRoot, worktreePath, branchName, baseHead: base, logger,
     execCmd, assertOwner: owner, expectedHead: head,
-  });
+  }) : { cleaned: false, reason: 'kept_unmerged', mergedIntoHead: false };
   const fresh = owner();
   if (cleanup.dirtyStatus) rawSummary += '\n\ngit status:\n' + cleanup.dirtyStatus.slice(0, 500);
   if (awaitingInput() && !(canDeferNotesToDelivery && cleanup.reason === 'kept_unmerged')) return hold();
@@ -324,7 +337,7 @@ export async function cleanupWorkOrderWorktreeIfSafe(
     const current = assertOwner();
     if (!wo.worktreePath) return { workOrder: current, cleanup: null };
     const cleanup = await cleanupWorktreeIfSafe({
-      homeDir: opts.homeDir ?? resolveHomeDir(), repoRoot: opts.repoRoot, worktreePath: wo.worktreePath, sessionRef: wo.sessionRef, assertOwner,
+      order: wo, homeDir: opts.homeDir ?? resolveHomeDir(), repoRoot: opts.repoRoot, worktreePath: wo.worktreePath, sessionRef: wo.sessionRef, assertOwner,
       branchName: sanitizeWorktreeBranch(wo.id), execCmd: opts.execCmd ?? defaultExecCmd, logger: opts.logger, handoffHost: opts.handoffHost,
     });
     const workOrder = cleanup.cleaned

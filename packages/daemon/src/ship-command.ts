@@ -1,9 +1,9 @@
 import { reporterNote } from '@shipbox/core';
-import { Git, resolveWorktreePath } from './worktree';
+import { Git } from './worktree';
 import { legacyWorkerResult } from './worker-directives';
 import { defaultExecCmd } from './exec';
-import { CUSTOMER_ADOPT, projectScripts } from './package-manager';
-import { checkProduct, customerArgs, localBinding, requiresCustomer } from './customer-binding';
+import { projectScripts } from './package-manager';
+import { localBinding, requiresCustomer } from './customer-binding';
 import type { ShipWorkOrderOptions, ShipWorkOrderCode, ShipWorkOrderResult } from './ship';
 import { detectDeployLockContention, dirtyTree, isNonFastForwardOutput, releaseGateIssue } from './deploy-classifier';
 
@@ -50,36 +50,20 @@ export async function resolveShipCommand(
 
 type OrderTarget = Pick<ShipWorkOrderOptions, 'repoRoot' | 'workOrder' | 'shipCommand' | 'deploymentCheckCommand' | 'delivery' | 'trigger'>;
 
-function customerDelivery(opts: OrderTarget, homeDir: string, checkout: string) {
-  const { repoRoot, workOrder: { id, appId, worktreePath } } = opts;
-  const { bound, dispatch } = localBinding(homeDir, appId, repoRoot);
-  if (!bound) return null;
-  if (worktreePath && worktreePath !== resolveWorktreePath(homeDir, appId, id)) {
-    throw new ShipFailure('worktree_dirty', '不能从其他工单的工作树发布。');
+function checkSingleRepo(opts: OrderTarget, home: string) {
+  if (localBinding(home, opts.workOrder.appId, opts.repoRoot).bound) {
+    throw new ShipFailure('nothing_to_ship', '分户交付必须使用工单的产品和客户快照。');
   }
-  checkProduct(checkout, bound.product);
-  if (opts.delivery || opts.trigger === 'recover') throw new ShipFailure('deploy_failed', '分户发布需要手动选择。');
-  const check = dispatch?.deploymentCheckCommand;
-  if (!check || check !== opts.deploymentCheckCommand || dispatch?.shipCommand !== CUSTOMER_ADOPT || opts.shipCommand !== CUSTOMER_ADOPT
-    || !projectScripts(checkout).script('customer:adopt')) {
-    throw new ShipFailure('nothing_to_ship', '本应用尚未配置独立的采用和版本核对入口，不能发布共享产品。');
-  }
-  const args = ['--no-env-file', 'run', 'customer:adopt', ...customerArgs(bound)];
-  return { cmd: ['bun', ...args].map(Bun.$.escape).join(' '), args };
 }
 
 export async function resolveOrderShipCommand(opts: OrderTarget, home: string, cwd: string, main: string, origin: boolean) {
-  const customer = customerDelivery(opts, home, cwd);
-  if (customer) return { cmd: customer.cmd, deploys: true };
+  checkSingleRepo(opts, home);
   return resolveShipCommand(cwd, opts.shipCommand, main, origin);
 }
 
 export function runShipCommand(opts: OrderTarget, home: string, git: Git, cmd: string) {
-  const customer = customerDelivery(opts, home, git.cwd);
-  if (customer && customer.cmd !== cmd) throw new ShipFailure('deploy_failed', '客户仓绑定已变化。');
-  // Keep workspace paths out of shell syntax, even when they include spaces or quotes.
-  const run = customer ? git.exec('bun', customer.args, { cwd: git.cwd }) : git.exec('sh', ['-lc', cmd], { cwd: git.cwd });
-  return run.catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
+  checkSingleRepo(opts, home);
+  return git.exec('sh', ['-lc', cmd], { cwd: git.cwd }).catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
 }
 
 export function summarizeDeployFailure(cmd: string, exitCode: number, outputTail: string): string {

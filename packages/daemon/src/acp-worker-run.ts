@@ -14,6 +14,7 @@ import type { DaemonLogger, WorkOrderRecord } from './types';
 import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
 import { createSidecarSpec, getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
 import { localBinding } from './customer-binding';
+import { prepareOrderCustomer } from './order-customer';
 import { prepareWorkerPromptContext } from './worker-prompt';
 import { OWNER_QUESTION_CHECK, parseWorkerProtocol, stopsForOwner } from './worker-protocol';
 import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
@@ -149,6 +150,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     check();
     progress.update({ phase: 'worktree', lastActivity: '正在准备工作区 worktree' });
     const { bound } = localBinding(homeDir, appId, repoRoot);
+    if (bound && runner === 'amp-orb') throw new Error('分户工单需要本机客户工作树，请改用本地执行器，如 codex 或 agy-acp。');
     const allowAutoShip = !bound && Boolean(opts.allowAutoShip);
     worktreePath = resolveWorktreePath(homeDir, appId, id);
     const branchName = sanitizeWorktreeBranch(id);
@@ -158,6 +160,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     if (recoveryNote) ensured = await prepare();
     const { installError } = ensured;
     if (installError && blocksNextRun(installError, store.runs.list(id).at(-2)?.error)) throw new InstallFailedError(installError);
+    if (bound) await prepareOrderCustomer(homeDir, appId, id, repoRoot, guardedExec);
     const operatorPrompt = [recoveryNote, opts.operatorPrompt].filter(Boolean).join('\n\n') || undefined;
     const baseMainHead = ensured.baseHead ?? await readGitHead(repoRoot, guardedExec);
     if (runner === 'amp-orb' && !await canTransferToOrb(worktreePath, branchName, guardedExec, baseMainHead)) {
@@ -167,10 +170,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     const started = transitionWorkOrder(store, {
       id, appId, title, track, status: 'in_progress', worktreePath, workerError: null,
     }, { expectedEpoch });
-    const previouslyDeliveredOwnerNoteIds = new Set(
-      store.operatorNotes.list(id).filter(n => n.deliveredAt !== null).map(n => n.id),
-    );
-    const { primaryThreadId, promptBlocks, feedbackRoute, noteIds } = await prepareWorkerPromptContext({
+    const { primaryThreadId, promptBlocks, feedbackRoute, noteIds, customerWorkspace } = await prepareWorkerPromptContext({
       wo: started, worktreePath, repoRoot, branchName, allowAutoShip, verifyCommand: opts.verifyCommand, language: opts.language,
       operatorPrompt, homeDir, catalog: opts.skillsCatalog ?? discoverInstalledSkills(homeDir), store, inbox, logger,
     });
@@ -181,7 +181,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       timeoutMs: opts.promptTimeoutMs ?? DEFAULT_WORKER_TIMEOUT_MS,
       idleTimeoutMs: opts.idleTimeoutMs ?? DEFAULT_WORKER_IDLE_TIMEOUT_MS,
     };
-    const ctx = { ...run, worktreePath, check, execCmd, recordCost };
+    const ctx = { ...run, worktreePath, customerWorkspace, check, execCmd, recordCost };
     const pickAccount = workerAccountPicker(ctx);
     progress.update({ phase: 'resolving_account', lastActivity: '正在选择执行账号' });
     let account = await pickAccount();
@@ -244,8 +244,10 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
       await reconsider('正在修正结果格式', `Your final \`\`\`shipbox-worker JSON block failed validation (${protocolCheck.reason}). Do not redo your work; reply with only a valid \`\`\`shipbox-worker JSON block that fixes this error.`);
     }
     const runTrigger = wo.activeRunId ? store.runs.get(wo.activeRunId)?.trigger : undefined;
+    // A fresh session also sees the owner's earlier decisions and private discussions.
     const hasOwnerInstructions = (runTrigger !== 'check' && !wo.parentId && Boolean(opts.operatorPrompt?.trim()))
-      || store.operatorNotes.list(id).some(n => n.deliveredAt !== null && !previouslyDeliveredOwnerNoteIds.has(n.id));
+      || store.operatorNotes.list(id).some(n => !n.origin)
+      || store.discussions.recent(id, 1).length > 0;
     // A requested report or stop is already an owner decision. A second autonomous
     // prompt here can turn a review-only handback into extra edits and a commit.
     if (!hasOwnerInstructions && stopsForOwner(modelText) && canContinue) await reconsider('正在核对是否需要负责人决定', OWNER_QUESTION_CHECK);
@@ -253,7 +255,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     releaseSlot?.();
     releaseSlot = undefined;
     return await finalizeWorkerRun({
-      wo: check(), repoRoot, homeDir, worktreePath, branchName, baseMainHead, installError, costsPosted,
+      wo: check(), repoRoot, homeDir, worktreePath, customerWorkspace, branchName, baseMainHead, installError, costsPosted,
       acpSessionId: session.sid, activeAccountSlot: session.account.slot, activeModel: session.model, modelText, costCny: runCostCny,
       allowAutoShip, autoRecover: opts.autoRecover, autoReplyNeedsInfo: opts.autoReplyNeedsInfo ?? false, hasOwnerInstructions, replyOnShip: opts.replyOnShip,
       shipCommand: opts.shipCommand, deploymentCheckCommand: opts.deploymentCheckCommand, verifyCommand: opts.verifyCommand, generateCommand: opts.generateCommand, afterMergeCommand: opts.afterMergeCommand, canAutoShipNow: !signal.aborted,

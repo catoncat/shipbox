@@ -23,7 +23,8 @@ import { assertExecutionOwner } from './work-order-transitions';
 import { languageRule, OWNER_DECISION_RULE, WORKER_PROTOCOL_PROMPT } from './worker-protocol';
 import { defaultExecCmd } from './exec';
 import { checkCustomerWorktree, Git, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
-import { checkProduct, localBinding } from './customer-binding';
+import { checkProduct, localBinding, readLinkedFeedback } from './customer-binding';
+import { boundOrderCustomer } from './order-customer';
 
 function shouldIncludeExistingOrders(wo: WorkOrderRecord, feedback: FeedbackDetail | null, operatorPrompt?: string): boolean {
   const message = feedback?.message ?? '';
@@ -58,6 +59,8 @@ export async function prepareWorkerPromptContext(opts: {
   const linkedThreads = collectWorkOrderThreadIds(currentWo);
   const primaryThreadId = linkedThreads[0] ?? null;
   const binding = localBinding(opts.homeDir, currentWo.appId, opts.repoRoot);
+  const paired = boundOrderCustomer(opts.homeDir, currentWo.appId, currentWo.id, opts.repoRoot);
+  const customerWorkspace = paired?.workspace;
   if (binding.bound) {
     checkProduct(opts.worktreePath, binding.bound.product);
     if (opts.worktreePath !== resolveWorktreePath(opts.homeDir, currentWo.appId, currentWo.id)
@@ -65,6 +68,7 @@ export async function prepareWorkerPromptContext(opts: {
       throw new Error('工作树或分支与本工单不一致。');
     }
     await checkCustomerWorktree(new Git(opts.repoRoot, defaultExecCmd), opts.worktreePath, opts.branchName);
+    if (!paired) throw new Error('本工单的客户工作树尚未准备好。');
   }
   const announceStart = async () => {
     const trigger = currentWo.activeRunId ? store.runs.get(currentWo.activeRunId)?.trigger : undefined;
@@ -80,16 +84,7 @@ export async function prepareWorkerPromptContext(opts: {
   };
   if (!binding.bound) await announceStart();
   const priorMsgIds = new Map(linkedThreads.map(id => [id, store.lastThreadMessageId(wo.id, id)]));
-  const [feedback, secondaryFetched] = inbox
-    ? await Promise.all([
-      primaryThreadId ? inbox.getFeedback(primaryThreadId).catch(() => null) : Promise.resolve(null),
-      Promise.all(linkedThreads.slice(1, binding.bound ? undefined : 5).map(async id => ({ id, fb: await inbox.getFeedback(id).catch(() => null) }))),
-    ])
-    : [null, []];
-  if (binding.bound && primaryThreadId && (feedback?.appId !== currentWo.appId || feedback.id !== primaryThreadId
-      || secondaryFetched.some(({ id, fb }) => fb?.appId !== currentWo.appId || fb.id !== id))) {
-    throw new Error('无法确认本工单的所有反馈来自同一应用。');
-  }
+  const { feedback, secondaryFetched } = await readLinkedFeedback(inbox, linkedThreads, paired?.appId);
   const secondaryThreads = secondaryFetched.slice(0, 4).filter((item): item is { id: string; fb: FeedbackDetail } => item.fb !== null);
   if (wo.activeRunId) {
     store.atomic(() => {
@@ -159,7 +154,7 @@ export async function prepareWorkerPromptContext(opts: {
   }
   const [index, evidence] = await Promise.all([
     findWorkerContext({
-      binding, appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
+      binding: { ...binding, bound: paired }, appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
       homeDir: opts.homeDir, worktreePath: opts.worktreePath, feedback, logger,
     }),
     projectResearch({ stage: 'worker', order: currentWo, feedback, focus: operatorPrompt, homeDir: opts.homeDir, logger }),
@@ -188,7 +183,7 @@ export async function prepareWorkerPromptContext(opts: {
     )
     : '';
   const promptText = [buildWorkerPrompt({
-    ...opts, allowAutoShip: !binding.bound && opts.allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
+    ...opts, customerWorkspace, allowAutoShip: !binding.bound && opts.allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
     operatorPrompt: combinedOperatorPrompt,
     reporterNotes: formatReporterNotes(pendingNotes),
     discussionBrief,
@@ -201,13 +196,14 @@ export async function prepareWorkerPromptContext(opts: {
     linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint, ownerAnswers,
   }), evidence].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
-  return { primaryThreadId, promptText, promptBlocks, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
+  return { primaryThreadId, promptText, promptBlocks, customerWorkspace, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
 }
 
 export function buildWorkerPrompt(opts: {
   readonly workOrder: WorkOrderRecord;
   readonly worktreePath: string;
   readonly repoRoot?: string;
+  readonly customerWorkspace?: string;
   readonly branchName?: string;
   readonly allowAutoShip?: boolean;
   readonly verifyCommand?: string | null;
@@ -230,6 +226,8 @@ export function buildWorkerPrompt(opts: {
 }): string {
   const { workOrder: wo, feedback, worktreePath, imageManifestLines, operatorPrompt, workOrderContext, existingWorkOrders } = opts;
   const branchName = opts.branchName ?? sanitizeWorktreeBranch(wo.id);
+  const workspaces = opts.customerWorkspace
+    ? `product ${worktreePath} and customer ${opts.customerWorkspace}, both` : worktreePath;
   const threadId = wo.primaryThreadId ?? wo.threadIds[0] ?? 'unknown';
   const diagnostics = opts.diagnostics ?? formatFeedbackDiagnosticsLines(feedback);
   const attachments = imageManifestLines ?? formatFeedbackAttachmentsLines(feedback);
@@ -240,7 +238,8 @@ export function buildWorkerPrompt(opts: {
 
   return [
     `[Shipbox ACP Worker] workOrder=${wo.id} | appId=${wo.appId} | threadId=${threadId} | track=${wo.track}`,
-    `RUNTIME OVERRIDE (supersedes only AGENTS.md git-delivery/terminal workflow and any rule to run the full gate before committing; keep all repo coding and release-note rules): Work ONLY in ${worktreePath} on branch ${branchName}. NEVER run git merge, git push, deploy scripts, worktree:new, sync scripts, or Rex terminal commands. Keep edits strictly scoped to this work order.`,
+    `RUNTIME OVERRIDE (supersedes only AGENTS.md git-delivery/terminal workflow and any rule to run the full gate before committing; keep all repo coding and release-note rules): Work ONLY in ${workspaces} on branch ${branchName}. NEVER run git merge, git push, deploy scripts, worktree:new, sync scripts, or Rex terminal commands. Keep edits strictly scoped to this work order.`,
+    opts.customerWorkspace && 'Keep shared code in the product checkout. Keep customer modules, tests, configuration, evidence and customer release notes in the paired customer checkout. Inspect git status in both and preserve prior work. Commit separately in each changed checkout. Use deliver even when only the customer checkout changed. Never copy customer details into the product or edit the shared source directories.',
     opts.skillPrompt.trim(),
     `title: ${wo.title}`,
     feedback?.route && 'route: ' + feedbackRoute(feedback.route),
@@ -274,6 +273,7 @@ export function buildWorkerPrompt(opts: {
     '- Decide which checks this change needs. Run those that could fail because of it: the tests of the behavior you changed, a typecheck after changing a type others use, nothing beyond a look at the diff for a text-only edit. Run the full gate only if the change can break most of the project, such as a dependency, build or shared schema change.',
     opts.verifyCommand?.trim()
       ? `- Before merging, Shipbox runs \`${opts.verifyCommand.trim()}\` on your commit, so leave that run to it.`
+      : opts.customerWorkspace ? '- Shipbox waits for manual review before delivery.'
       : '- If the project\'s publish script runs the full gate, leave that run to it. Shipbox starts that script after you commit.',
     '- Preserve every part of a mixed request. Do not report the entire request solved while any part remains.',
     wo.workerTier === 'heavy'
@@ -287,7 +287,7 @@ export function buildWorkerPrompt(opts: {
       : '- Worktree-only mode: wait for human review unless resumed interactively in Rex and asked to ship.',
     '- needs_info: with audience "reporter", only for a fact that the reporter knows and you cannot find, such as which record, what they meant or an unstated standard; ask in plain words about a visible page, button or number, with no internal context. With audience "owner", to answer or clarify operatorInstructions; it is never sent to the reporter.',
     '- When operatorInstructions or the reporter asks to see a design before you build it, change no code. Render each option with the project\'s own styles, save it as a PNG at phone width, and return needs_info with audience "owner": embed every picture as ![<option name>](<absolute path>), recommend one, and put the option names in quickReplies. Once the owner picks one, build it and deliver.',
-    'UNSTATED STANDARD: the request relies on a business standard that people already apply (a limit, a range, who qualifies, which cases count), and neither the conversation, operatorInstructions, ownerAnswers, the code nor the docs state it. The reporter works by it, so do not invent it. Look up what the records show people actually do, then return needs_info with audience "reporter" and "standard", show what you found in the question for them to correct, and ask only what the standard is. This asks for a fact. Whether to widen access or change pay still follows the defer rule below.',
+    'UNSTATED STANDARD: the request relies on a business standard that people already apply (a limit, a range, who qualifies, which cases count), and neither the conversation, order history, operatorInstructions, ownerAnswers, the code nor the docs state it. The reporter works by it, so do not invent it. Look up what the records show people actually do, then return needs_info with audience "reporter" and "standard", show what you found in the question for them to correct, and ask only what the standard is. Keep private notes and discussions out of questions and quick replies to the reporter. Whether to widen access or change pay still follows the defer rule below.',
     OWNER_DECISION_RULE,
     opts.ownerAnswers?.length && 'ownerAnswers: what the owner decided on other orders in this app. When one settles the same question for the same data and people, follow it and say so in "decided" instead of asking again. It never overrides this order or covers a wider case.\n'
       + opts.ownerAnswers.map(({ question, answer }) => `- ${cleanOneLine(question, 400)} => ${cleanOneLine(answer, 200)}`).join('\n'),

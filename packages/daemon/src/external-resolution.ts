@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { usesCustomer } from './customer-binding';
 import { observeDeployment } from './deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { liveRevisionMatch } from './ship-execute';
@@ -66,7 +67,7 @@ export async function verifyExternalCommitResolution(
 ): Promise<VerifyExternalCommitResult> {
   const rawCommit = opts.resolvedCommit?.trim();
   const repoRoot = opts.repoRoot?.trim();
-  if (!rawCommit || !repoRoot || !existsSync(repoRoot)) {
+  if (!rawCommit || !repoRoot || !existsSync(repoRoot) || usesCustomer(opts.homeDir, opts.appId, repoRoot)) {
     return { resolutionKind: opts.fallback, commitSha: null, observedSha: null };
   }
 

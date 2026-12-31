@@ -1,4 +1,4 @@
-import { customerArgs, localBinding, requiresCustomer } from './customer-binding';
+import { type CustomerBinding, customerArgs, localBinding, requiresCustomer } from './customer-binding';
 import { CUSTOMER_ADOPT } from './package-manager';
 import type { ExecCmdFn } from './exec';
 import type { WorkOrderDelivery } from './types';
@@ -18,6 +18,10 @@ export interface DeploymentReceipt {
   readonly outputTail: string | null;
   /** This publish repeated one that never took effect. It is not repeated again. */
   readonly republished?: boolean;
+  readonly customer?: CustomerCandidate;
+  readonly rollbackRequested?: boolean;
+  readonly releaseId?: string;
+  readonly previousReleaseId?: string | null;
 }
 
 export function newDeploymentReceipt(head: string): DeploymentReceipt {
@@ -49,21 +53,55 @@ export function deploymentToReconcile(records: readonly WorkOrderDelivery[], exc
   return null;
 }
 
+export interface CustomerCandidate {
+  readonly appId: string;
+  readonly customerId: string;
+  readonly product: string;
+  readonly revision: string;
+  readonly customerRevision: string;
+  readonly runtimeRevision: string;
+}
+
+export interface CustomerRelease extends CustomerCandidate {
+  readonly releaseId: string;
+  readonly previousReleaseId?: string | null;
+}
+
+export const digest = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
+
+export function parseCustomerRelease(raw: string, target: CustomerBinding): CustomerRelease | null {
+  try {
+    const r = JSON.parse(raw);
+    if (r?.appId !== target.appId || r.product !== target.product || r.customerId !== target.id ||
+        !GIT_SHA.test(r.revision) || !GIT_SHA.test(r.customerRevision) || !digest(r.runtimeRevision) ||
+        !digest(r.releaseId) || (r.previousReleaseId != null && !digest(r.previousReleaseId))) return null;
+    const { appId, product, customerId, revision, customerRevision, runtimeRevision, releaseId, previousReleaseId } = r;
+    return { appId, product, customerId, revision, customerRevision, runtimeRevision, releaseId, previousReleaseId };
+  } catch { return null; }
+}
+
+// The driver's live receipt refers to a fixed artifact. A later commit of research is unrelated.
+export async function observeCustomer(
+  exec: ExecCmdFn, executable: string, homeDir: string, repoRoot: string, appId: string,
+) {
+  try {
+    const { bound, dispatch } = localBinding(homeDir, appId, repoRoot);
+    if (!bound || dispatch?.shipCommand !== CUSTOMER_ADOPT || dispatch.deploymentCheckCommand !== executable) return null;
+    const result = await exec(executable, customerArgs(bound), { cwd: homeDir, env: { HOME: homeDir }, timeoutMs: 20_000 });
+    return result.exitCode === 0 ? parseCustomerRelease(result.stdout, bound) : null;
+  } catch { return null; }
+}
+
 export async function observeDeployment(
   exec: ExecCmdFn, executable: string, homeDir: string, repoRoot: string, appId?: string,
 ) {
   try {
     if (!appId && requiresCustomer(repoRoot)) return null;
-    const binding = appId ? localBinding(homeDir, appId, repoRoot) : null;
-    const target = binding?.bound;
-    if (target && (binding?.dispatch?.shipCommand !== CUSTOMER_ADOPT
-      || binding.dispatch.deploymentCheckCommand !== executable)) return null;
-    const result = await exec(executable, target ? customerArgs(target) : [], { cwd: homeDir, timeoutMs: 20_000 });
-    if (result.exitCode !== 0) return null;
-    // A revision alone cannot distinguish two customers using the same release.
-    const observed = target ? JSON.parse(result.stdout) : null;
-    if (target && (observed?.appId !== appId || observed?.product !== target.product || observed?.customerId !== target.id)) return null;
-    const sha = target ? observed.revision : result.stdout.trim();
-    return typeof sha === 'string' && GIT_SHA.test(sha) ? sha : null;
+    if (appId && localBinding(homeDir, appId, repoRoot).bound) {
+      return (await observeCustomer(exec, executable, homeDir, repoRoot, appId))?.revision ?? null;
+    }
+    const result = await exec(executable, [], { cwd: homeDir, timeoutMs: 20_000 });
+    const sha = result.stdout.trim();
+    return !result.exitCode && GIT_SHA.test(sha) ? sha : null;
   } catch { return null; }
 }

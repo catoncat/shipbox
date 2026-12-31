@@ -12,6 +12,9 @@ import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef, takesMessages, t
 import { enqueueCloudSync } from './cloud-outbox';
 import { awaitsRestart, collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 import type { InboxAdminClient } from './inbox-client';
+import { checkProduct, usesCustomer } from './customer-binding';
+import { prepareCustomerHandoff } from './order-handoff';
+import { boundOrderCustomer } from './order-customer';
 import { formatFeedbackDiagnosticsLines } from './triage-prompt';
 import { formatOrderHistory } from './work-order-discussions';
 import type { AcpWorkerManager, AcpWorkerRunResult } from './plugin-acp-worker';
@@ -21,7 +24,7 @@ import {
   resolvePolicyForApp, resolveRexTakeoverTarget,
 } from './policy';
 import { existingDirectory, resolveRepoRootForApp } from './repo';
-import { canTransferToOrb, ORB_LOCAL_WORK, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
+import { canTransferToOrb, checkCustomerWorktree, Git, ORB_LOCAL_WORK, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
 import { isRexContextBloated } from './prompt-cost';
 import { shipWorkOrder, type ShipWorkOrderOptions } from './ship';
 import { isUndoing, undoWorkOrder } from './undo';
@@ -83,6 +86,9 @@ function resolveOrderSkills(
 function assertExecutionEligible(store: OrderAction['store'], wo: WorkOrderRecord) {
   const blocker = isUndoing(wo.id) ? UNDO_ACTIVE : splitExecutionBlocker(store, wo);
   if (blocker) throw new HttpApiError(409, blocker.code, blocker.message);
+  if (wo.activeRunId && store.runs.get(wo.activeRunId)?.ownerKind === 'manual') {
+    throw new HttpApiError(409, 'worker_active', '工单正在发布，请完成后再转交。');
+  }
 }
 
 function assertHandoffDirectory(wo: WorkOrderRecord, homeDir: string, handback = false) {
@@ -91,6 +97,13 @@ function assertHandoffDirectory(wo: WorkOrderRecord, homeDir: string, handback =
   if (!path || (handback && path !== resolveWorktreePath(homeDir, wo.appId, wo.id))) {
     throw new HttpApiError(409, 'worktree_changed', '无法确认原工作区，请先核对工单的工作目录。');
   }
+}
+
+/** A handback must reuse the exact pair. A new checkout would hide the person's edits. */
+function heldCustomer(wo: WorkOrderRecord, homeDir: string, repoRoot: string) {
+  const paired = boundOrderCustomer(homeDir, wo.appId, wo.id, repoRoot);
+  if (!paired && usesCustomer(homeDir, wo.appId, repoRoot)) throw new Error('无法确认原客户工作树，请先核对工单目录。');
+  return paired;
 }
 
 const EXPLICIT_HEAVY_TIER_RE = /(?:高思考|深度思考|高配模型|重型模型|升[级档].{0,4}(?:高配|重型|heavy)|(?:use|switch\s+to|escalate\s+to)\s+(?:a\s+)?(?:heavy|high[- ]?(?:thinking|effort|reasoning))|heavy[\s-]?tier|high[\s-]?(?:thinking|effort)\s+model)/gi;
@@ -117,9 +130,35 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   if (wo.manualControl && !opts.handback) {
     throw new HttpApiError(409, 'manual_control', '工单已由人工接管。请先关闭接管窗口，再确认交还自动开发（--handback）。');
   }
+  if (opts.handback && !wo.manualControl) throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
+  if (wo.activeRunId && !opts.handback) return { started: false, workOrder: wo };
+  assertExecutionEligible(opts.store, wo);
+  const requestedTier = opts.workerTier ?? (
+    !opts.model?.trim() && (dispatch.heavyWorkerModel || dispatch.modelRoutes?.heavy)
+      ? inferRequestedWorkerTier([opts.prompt, ...opts.store.operatorNotes.pending(wo.id).map(n => n.body)])
+      : undefined
+  );
+  const plan = planWorker(dispatch, {
+    ...wo, track: wo.track === 'C' ? 'B' : wo.track, workerTier: requestedTier ?? wo.workerTier,
+  }, opts);
+  if (!validModel({ runner: plan.runner, model: plan.workerModel })) {
+    throw new HttpApiError(400, 'invalid_model', '所选模型与当前工具不匹配。');
+  }
+  if (plan.runner === 'amp-orb' && usesCustomer(homeDir, wo.appId, repoRoot)) {
+    throw new HttpApiError(409, 'local_work', '分户工单需要本机客户工作树，请改用本地执行器。');
+  }
   if (opts.handback) {
-    if (!wo.manualControl) throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
     assertHandoffDirectory(wo, homeDir, true);
+    try {
+      const paired = heldCustomer(wo, homeDir, repoRoot);
+      if (paired) {
+        if (!wo.worktreePath) throw new Error('无法确认原产品工作树，请先核对工单目录。');
+        checkProduct(wo.worktreePath, paired.product);
+        await checkCustomerWorktree(new Git(repoRoot, opts.execCmd ?? defaultExecCmd), wo.worktreePath, sanitizeWorktreeBranch(wo.id));
+      }
+    } catch (error) {
+      throw new HttpApiError(409, 'worktree_changed', errMsg(error));
+    }
     const ownerRef = latestHandoffOwnerRef(opts.store, wo.id);
     const host = hostOf(wo.sessionRef, { ...opts, homeDir });
     const probe = () => handoffProbe(host, homeDir)(wo.sessionRef, ownerRef);
@@ -145,10 +184,6 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
       throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
     }
   }
-  if ((wo.activeRunId && !opts.handback) || opts.workerManager.isRunning(wo.id)) {
-    return { started: false, workOrder: opts.store.getWorkOrder(wo.id) ?? wo };
-  }
-  assertExecutionEligible(opts.store, wo);
   const { catalog, skills } = resolveOrderSkills(wo, dispatch, homeDir, 'auto_acp', opts.skills);
   const resolvedSkillIds = opts.skills === undefined && wo.injectedSkills.length > 0 ? wo.injectedSkills : skills.map(s => s.id);
   const parentOrder = wo.parentId ? opts.store.getWorkOrder(wo.parentId) : null;
@@ -159,21 +194,12 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   ].filter(Boolean).join('\n');
   const reopen = isTerminalWorkOrderStatus(wo.status);
   const requirement = wo.kind === 'requirement';
-  const requestedTier = opts.workerTier ?? (
-    !opts.model?.trim() && (dispatch.heavyWorkerModel || dispatch.modelRoutes?.heavy)
-      ? inferRequestedWorkerTier([opts.prompt, ...opts.store.operatorNotes.pending(wo.id).map(n => n.body)])
-      : undefined
-  );
-  const plan = planWorker(dispatch, {
-    ...wo, track: wo.track === 'C' ? 'B' : wo.track, workerTier: requestedTier ?? wo.workerTier,
-  }, opts);
-  if (!validModel({ runner: plan.runner, model: plan.workerModel })) {
-    throw new HttpApiError(400, 'invalid_model', '所选模型与当前工具不匹配。');
-  }
   if (plan.runner === 'amp-orb' && (opts.handback || wo.worktreePath)) {
     const safe = wo.worktreePath && await canTransferToOrb(wo.worktreePath, sanitizeWorktreeBranch(wo.id), opts.execCmd ?? defaultExecCmd);
     if (!safe) throw new HttpApiError(409, 'local_work', ORB_LOCAL_WORK);
   }
+  // A takeover can start while the window or Git checks are awaiting a reply.
+  if (opts.workerManager.isRunning(wo.id)) return { started: false, workOrder: opts.store.getWorkOrder(wo.id) ?? wo };
   const targetWo = transitionWorkOrder(opts.store, {
     id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track === 'C' ? 'B' : wo.track,
     ...(requirement ? { kind: 'feedback' as const } : {}),
@@ -222,6 +248,7 @@ export async function startAnsweredOrders(
 }
 
 interface RexTakeoverMeta {
+  readonly worktreePath?: string | null;
   readonly acpSessionId?: string | null;
   readonly workerRunner?: AgentRunnerKind | null;
   readonly workerModel?: string | null;
@@ -237,7 +264,7 @@ function takeRexControl(
       return transitionWorkOrder(store, { id, appId, title, track, status, sessionRef }, { expectedEpoch, eventKind: 'rex_attached' });
     }
     const order = reopen
-      ? transitionWorkOrder(store, { id, appId, title, track, status: 'in_progress' }, { expectedEpoch, reopen })
+      ? transitionWorkOrder(store, { id, appId, title, track, status: 'in_progress', worktreePath: meta?.worktreePath }, { expectedEpoch, reopen })
       : wo;
     if (order.activeRunId && order.manualControl && order.sessionRef === sessionRef) return order;
     return claimWorkOrderExecution(store, id, {
@@ -268,6 +295,8 @@ export async function forwardOperatorNoteToRex(opts: OrderAction & { readonly bo
   assertExecutionEligible(opts.store, wo);
   const { homeDir, repoRoot, policy } = orderContext(opts, wo);
   if (!repoRoot) return { delivered: false };
+  const paired = boundOrderCustomer(homeDir, wo.appId, wo.id, repoRoot);
+  if (!paired && usesCustomer(homeDir, wo.appId, repoRoot)) return { delivered: false };
   const baseLine = buildRexNotesPrompt(wo, [{ body: opts.body }], policy.dispatch.allowAutoShip);
   if (!baseLine) return { delivered: false };
   const liveRex = opts.store.promptLedger.liveRexUsage(wo.id);
@@ -277,7 +306,7 @@ export async function forwardOperatorNoteToRex(opts: OrderAction & { readonly bo
   const line = baseLine + bloatHint;
   if (!await sendToHandoff({ ...opts, homeDir, repoRoot, ref: wo.sessionRef, line })) return { delivered: false };
   const updatedWo = isTerminalWorkOrderStatus(wo.status)
-    ? await reopenInRex(opts, wo, wo.sessionRef)
+    ? await reopenInRex(opts, wo, wo.sessionRef, wo.sessionRef, paired ? { worktreePath: wo.worktreePath } : undefined)
     : opts.store.getWorkOrder(wo.id) ?? wo;
   return { delivered: true, workOrder: updatedWo };
 }
@@ -302,12 +331,16 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
   let handedOffFromWorker = false;
   try {
     handedOffFromWorker = opts.workerManager ? await opts.workerManager.handoffWorkOrderToRex(wo.id) : false;
-    const latestWo = opts.store.getWorkOrder(wo.id) ?? wo;
-    const owner = latestWo.activeRunId && opts.store.runs.get(latestWo.activeRunId)?.ownerKind;
-    if ((owner === 'acp' || owner === 'sidecar') && (!handedOffFromWorker || latestWo.activeRunId !== wo.activeRunId)) {
+    const current = opts.store.getWorkOrder(wo.id) ?? wo;
+    if (current.executionEpoch !== wo.executionEpoch) assertExecutionEligible(opts.store, current);
+    const owner = current.activeRunId && opts.store.runs.get(current.activeRunId)?.ownerKind;
+    if ((owner === 'acp' || owner === 'sidecar') && (!handedOffFromWorker || current.activeRunId !== wo.activeRunId)) {
       throw new HttpApiError(409, 'worker_active', '后台任务尚未停止，请稍后再接管');
     }
-    assertHandoffDirectory(latestWo, homeDir);
+    assertHandoffDirectory(current, homeDir);
+    if (current.manualControl) heldCustomer(current, homeDir, repoRoot);
+    const paired = await prepareCustomerHandoff(opts, current, homeDir, repoRoot, policy.dispatch.bootstrapCommand);
+    const latestWo = paired?.order ?? current;
     const existingTerminal = isTerminalRef(latestWo.sessionRef) && terminalState(homeDir, latestWo.sessionRef) === 'open';
     const quiet = !opts.prompt?.trim() && (opts.autoContinue === false || existingTerminal);
     const { pendingNotes, discussionBrief } = opts.store.atomic(() => ({
@@ -318,7 +351,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
     const effectivePrompt = [opts.prompt?.trim(), notePrompt].filter(Boolean).join(' ') || undefined;
     const takeControl = async (sessionRef: string | null, ownerRef = sessionRef, meta?: RexTakeoverMeta) => {
       if (isTerminalWorkOrderStatus(latestWo.status) && effectivePrompt) {
-        await reopenInRex(opts, latestWo, sessionRef, ownerRef, meta);
+        await reopenInRex(opts, latestWo, sessionRef, ownerRef, paired ? { ...meta, worktreePath: latestWo.worktreePath } : meta);
       } else {
         takeRexControl(opts.store, latestWo, sessionRef, false, ownerRef, meta);
       }
@@ -341,7 +374,8 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
     const { skills } = resolveOrderSkills(latestWo, policy.dispatch, homeDir, 'escalate_rex');
     const threadId = resolvePrimaryThreadId(latestWo);
     const target = resolveRexTakeoverTarget(latestWo, policy.dispatch, Boolean(opts.forceNew));
-    const diagnosticLines = !target.resumeSessionId && opts.inbox && threadId
+    const diagnosticLines = paired ? formatFeedbackDiagnosticsLines(paired.feedback)
+      : !target.resumeSessionId && opts.inbox && threadId
       ? await opts.inbox.getFeedback(threadId).then(formatFeedbackDiagnosticsLines).catch(err => {
         opts.logger.warn('Failed to fetch feedback diagnostics for the takeover', {
           workOrderId: latestWo.id, threadId, error: errMsg(err),
@@ -349,7 +383,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
         return [];
       }) : undefined;
     const res = await attachWorkOrderInRex({
-      workOrder: latestWo, repoRoot, homeDir, forceNew: opts.forceNew,
+      workOrder: latestWo, repoRoot, homeDir, forceNew: opts.forceNew, customerWorkspace: paired?.customerWorkspace,
       takeoverTarget: target,
       ownerRef: latestWo.manualControl ? latestHandoffOwnerRef(opts.store, latestWo.id) : null,
       resumePrompt: effectivePrompt, autoContinue: opts.autoContinue, handedOffFromWorker,

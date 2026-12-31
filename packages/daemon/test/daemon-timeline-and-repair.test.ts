@@ -160,8 +160,8 @@ describe('read-only activity timeline & same-worker deploy-gate self-repair', ()
 
     const intrinsicGateOutput = [
       '[check-repo] violation (--strict-450): 478 server/finance/editions.ts',
-      '[SuxuanTruth] AGENTS.md route registry out of sync',
-      '[SuxuanTruth] PASS: packages/other/AGENTS.md ok',
+      '[registryCheck] AGENTS.md route registry out of sync',
+      '[registryCheck] PASS: packages/other/AGENTS.md ok',
     ].join('\n');
     expect(extractGateFailurePaths(intrinsicGateOutput)).toEqual([
       'server/finance/editions.ts',

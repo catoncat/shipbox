@@ -56,6 +56,16 @@ export async function listOrders(filter: { appId?: string; bucket?: string; q?: 
   };
 }
 
+export async function getOwnerHistory(id: string, appId: string) {
+  const data = await api<ReturnType<typeof import('@shipbox/daemon').readOwnerHistory>>(
+    orderPath(id) + '?' + query({ appId, ownerHistoryOnly: '1' }),
+  );
+  if (data.id !== id || data.appId !== appId || !Array.isArray(data.ownerHistory)) {
+    throw new CliUsageError('Owner history unavailable for this order.');
+  }
+  return { id, appId, title: data.title, threadIds: data.threadIds, ownerHistory: data.ownerHistory };
+}
+
 export async function getOrder(id: string, appId?: string) {
   const path = orderPath(id) + (appId ? '?appId=' + encodeURIComponent(appId) : '');
   const { workOrder, actions, notes, deliveries } = await api<OrderResponse>(path);

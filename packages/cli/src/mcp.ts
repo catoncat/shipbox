@@ -20,7 +20,7 @@ import { reporterEvidence } from './reporter-evidence';
 import { buildRequirementsDigestView } from './cmd-requirements';
 import { computeProjectCostReport } from './cost-report';
 import {
-  changeSettings, getOrder, getSettings, listFaults, listOrders, resolveError, resumeFault, reviewLead, runOrderAction, splitOrder,
+  changeSettings, getOrder, getOwnerHistory, getSettings, listFaults, listOrders, resolveError, resumeFault, reviewLead, runOrderAction, splitOrder,
 } from './daemon-client';
 import { MAX_QUICK_REPLIES, readOptionalNullableString, readOptionalString, readReply } from './feedback-input';
 import {
@@ -254,6 +254,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         id: { type: 'string', description: 'Work order ID from orders_list.' },
         appId: { type: 'string', description: 'Only return an order belonging to this app.' },
+        ownerHistoryOnly: { type: 'boolean', description: 'Read only the private timeline of questions, operator notes, corrections and discussions. Requires appId. For reporter messages use feedback_get.' },
       },
       additionalProperties: false,
     },
@@ -624,7 +625,10 @@ async function callTool(name: string, rawArgs: unknown): Promise<unknown> {
   if (name === 'order_get' || name === 'order_act' || name === 'order_split' || name === 'fault_resume' || name === 'lead_review') {
     const id = readOptionalString(args.id, 'id');
     if (!id) throw new Error('id is required');
-    if (name === 'order_get') return getOrder(id, args.appId !== undefined ? parseAppId(args.appId) : undefined);
+    if (name === 'order_get') {
+      if (readOptionalBoolean(args.ownerHistoryOnly, 'ownerHistoryOnly', false)) return getOwnerHistory(id, parseAppId(args.appId));
+      return getOrder(id, args.appId !== undefined ? parseAppId(args.appId) : undefined);
+    }
     if (name === 'fault_resume') return resumeFault(id);
     if (name === 'order_split') return splitOrder(id, args.items, readOptionalString(args.mode, 'mode'));
     if (name === 'lead_review') return reviewLead(id, readOptionalString(args.decision, 'decision') ?? '');

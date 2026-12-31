@@ -113,7 +113,6 @@ export async function prepareWorkerPromptContext(opts: {
     : null;
   if (wo.activeRunId) assertExecutionOwner(store, wo.id, wo.executionEpoch);
   const splitNotes = store.operatorNotes.pending(currentWo.id);
-  const ownerAnswers = store.runs.ownerAnswers(currentWo.appId, undefined, currentWo.id);
   const skills = resolveSkillsForRoute({
     route: currentWo.triageRoute ?? 'auto_acp', policySkills: currentWo.injectedSkills, catalog,
   });
@@ -220,7 +219,7 @@ export async function prepareWorkerPromptContext(opts: {
     }),
     priorErrorHandling: priorErrorHandling || undefined,
     imageManifestLines: media?.manifestLines, hasNonInlineAttachments: media?.hasNonInlineAttachments,
-    linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint, ownerAnswers,
+    linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint,
   }), index?.update, evidence, origin].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
   return { primaryThreadId, promptText, promptBlocks, customerWorkspace, handback, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
@@ -249,7 +248,6 @@ export function buildWorkerPrompt(opts: {
   readonly existingWorkOrders?: string;
   readonly fileHints?: readonly string[];
   readonly indexHint?: string;
-  readonly ownerAnswers?: readonly { readonly question: string; readonly answer: string }[];
 }): string {
   const { workOrder: wo, feedback, worktreePath, imageManifestLines, operatorPrompt, workOrderContext, existingWorkOrders } = opts;
   const branchName = opts.branchName ?? sanitizeWorktreeBranch(wo.id);
@@ -314,10 +312,9 @@ export function buildWorkerPrompt(opts: {
       : '- Worktree-only mode: wait for human review unless resumed interactively in Rex and asked to ship.',
     '- needs_info: with audience "reporter", only for a fact that the reporter knows and you cannot find, such as which record, what they meant or an unstated standard; ask in plain words about a visible page, button or number, with no internal context. With audience "owner", to answer or clarify operatorInstructions; it is never sent to the reporter.',
     '- When operatorInstructions or the reporter asks to see a design before you build it, change no code. Render each option with the project\'s own styles, save it as a PNG at phone width, and return needs_info with audience "owner": embed every picture as ![<option name>](<absolute path>), recommend one, and put the option names in quickReplies. Once the owner picks one, build it and deliver.',
-    'UNSTATED STANDARD: the request relies on a business standard that people already apply (a limit, a range, who qualifies, which cases count), and neither the conversation, order history, operatorInstructions, ownerAnswers, the code nor the docs state it. The reporter works by it, so do not invent it. Look up what the records show people actually do, then return needs_info with audience "reporter" and "standard", show what you found in the question for them to correct, and ask only what the standard is. Keep private notes and discussions out of questions and quick replies to the reporter. Whether to widen access or change pay still follows the defer rule below.',
+    'UNSTATED STANDARD: the request relies on a business standard that people already apply (a limit, a range, who qualifies, which cases count), and neither the conversation, order history, operatorInstructions, the code nor the docs state it. The reporter works by it, so do not invent it. Look up what the records show people actually do, then return needs_info with audience "reporter" and "standard", show what you found in the question for them to correct, and ask only what the standard is. Keep private notes and discussions out of questions and quick replies to the reporter. Whether to widen access or change pay still follows the defer rule below.',
     OWNER_DECISION_RULE,
-    opts.ownerAnswers?.length && 'ownerAnswers: what the owner decided on other orders in this app. When one settles the same question for the same data and people, follow it and say so in "decided" instead of asking again. It never overrides this order or covers a wider case.\n'
-      + opts.ownerAnswers.map(({ question, answer }) => `- ${cleanOneLine(question, 400)} => ${cleanOneLine(answer, 200)}`).join('\n'),
+    `For private history on a related order, shipbox daemon work-orders --app ${wo.appId} --id <orderId> --owner-history shows questions, notes and later corrections in time order (MCP order_get with appId and ownerHistoryOnly=true). Search older orders with --app ${wo.appId} --q <term>. Prior notes apply to their own order. Reporter conversations are separate (feedback_get by threadId).`,
     WORKER_PROTOCOL_PROMPT,
     operatorPrompt?.trim() && 'Respect explicit owner limits on edits, commits and stopping points over the default delivery workflow. Do not extend a request for a report into additional development.',
     languageRule(opts.language ?? 'auto'),

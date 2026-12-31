@@ -274,7 +274,7 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
     const head = ctx.git('rev-parse', 'HEAD');
     const when = new Date().toISOString();
     const workOrderId = 'wo_history';
-    store.upsertWorkOrder({ id: workOrderId, appId: 'demo', title: 'Earlier', status: 'shipped', track: 'B' });
+    store.upsertWorkOrder({ id: workOrderId, appId: 'demo', title: 'Earlier', status: 'shipped', track: 'B', primaryThreadId: 'fb_earlier' });
     store.runs.save({ runId: 'prior', workOrderId, epoch: 1, trigger: 'initial', ownerKind: 'sidecar', ownerRef: null,
       status: 'shipped', accountSlot: null, acpSessionId: null, model: null, costCny: null, error: null, startedAt: when, endedAt: when });
     store.deliveries.save({ deliveryId: 'earlier', runId: 'prior', workOrderId, candidateSha: base, baseRef: 'main',
@@ -293,6 +293,35 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
     expect(history.deliveries[0]).toEqual({ ...prior, localSources: [{ repo: ctx.repoDir, parents: [base] }] });
     expect((await ctx.json(args)).deliveries).toEqual(history.deliveries);
     expect((await ctx.run(args)).stdout).toContain(ctx.repoDir);
+
+    const start = '2026-01-02T12:00:00.000Z';
+    const later = '2026-01-02T12:00:12.000Z';
+    const question = '背景'.repeat(300) + '是否改用另一种计费方式？';
+    store.recordWorkOrderEvent({
+      workOrderId, kind: 'owner_asked', summary: question, createdAt: start,
+      fromStatus: null, toStatus: null, model: null, accountSlot: null, costCny: null, acpSessionId: null, error: null,
+    });
+    store.operatorNotes.add(workOrderId, '同意', start);
+    store.operatorNotes.addFeedback(workOrderId, 'fb', { body: '员工建议', origin: 'reporter' });
+    store.operatorNotes.add(workOrderId, '合并说明', later, undefined, [], 'merge');
+    const correction = store.operatorNotes.add(workOrderId, '原因'.repeat(150) + '点错了，别切换', later);
+    store.operatorNotes.markSending([correction], true);
+    const params = { id: workOrderId, appId: 'demo', ownerHistoryOnly: true };
+    const [conversation, wrongApp, unscoped] = await mcp(['order_get', params],
+      ['order_get', { ...params, appId: 'other-hub' }], ['order_get', { id: workOrderId, ownerHistoryOnly: true }]);
+    expect(wrongApp.error).toContain('not found');
+    expect(unscoped.error).toContain('appId');
+    expect(conversation).toEqual(await ctx.json([...args, '--owner-history']));
+    expect(conversation.threadIds).toEqual(['fb_earlier']);
+    expect(conversation.ownerHistory).toMatchObject([
+      { kind: 'questionToOwner', text: question },
+      { kind: 'operatorNote', text: '同意', createdAt: start },
+      { kind: 'merge', createdAt: later },
+      { kind: 'operatorNote', text: correction.body, createdAt: later, deliveredAt: null, unconfirmed: true },
+    ]);
+    expect(conversation.ownerHistory).toHaveLength(4);
+    expect(JSON.stringify(conversation)).not.toMatch(/员工建议|合并说明/);
+    expect(conversation.deliveries).toBeUndefined();
 
     const [list, ship, close, note, busy, digest, typo, stray] = await mcp(
       ['orders_list', { q: 'wo_ship' }],

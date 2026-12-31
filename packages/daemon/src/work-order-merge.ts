@@ -179,7 +179,7 @@ export function mergeWorkOrders(
     }
     const mergedAt = new Date().toISOString();
     for (const note of migratedNotes) {
-      store.operatorNotes.add(updatedPrimary.id, note.body, mergedAt, note.sourceThreadId, note.files, note.origin);
+      store.operatorNotes.add(updatedPrimary.id, note.body, note.createdAt, note.sourceThreadId, note.files, note.origin);
     }
     store.operatorNotes.add(
       updatedPrimary.id,

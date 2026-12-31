@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
+import { collectWorkOrderThreadIds } from './work-order-state';
 import { noteText } from './operator-notes';
-import type { DaemonStoreApi, WorkOrderDiscussion } from './types';
+import type { DaemonStoreApi, WorkOrderDiscussion, WorkOrderRecord } from './types';
 
 interface DiscussionRow {
   id: number;
@@ -78,6 +79,33 @@ export class WorkOrderDiscussionsRepo {
       'SELECT * FROM work_order_discussions WHERE work_order_id = ? ORDER BY id DESC LIMIT ?',
     ).all(workOrderId, safeLimit).reverse().map(toDiscussion);
   }
+}
+
+/** The same order may have several questions, follow-ups and corrections. Keep their sources and times without pairing by proximity. */
+export function readOwnerHistory(store: DaemonStoreApi, order: WorkOrderRecord) {
+  const { id, appId, title } = order;
+  return store.atomic(() => {
+    const events = store.listWorkOrderEvents(id)
+      .filter(e => ['owner_asked', 'decided', 'shipped', 'reopened', 'dropped'].includes(e.kind))
+      .map(({ id: eventId, kind, createdAt, summary, resolutionKind }) => ({
+        createdAt, eventId, kind: kind === 'owner_asked' ? 'questionToOwner' : kind === 'decided' ? 'workerChoice' : kind,
+        ...(kind === 'owner_asked' || kind === 'decided' ? { text: summary } : { resolutionKind }),
+      }));
+    const notes = store.operatorNotes.list(id)
+      .filter(n => !n.origin || n.origin === 'request' || n.origin === 'merge')
+      .map(({ createdAt, id: noteId, body, files, deliveredAt, unconfirmed, origin }) => {
+        if (origin === 'merge') return { createdAt, noteId, kind: 'merge' };
+        return {
+          createdAt, noteId, kind: origin === 'request' ? 'runInstruction' : 'operatorNote', text: body,
+          attachmentCount: files?.length, deliveredAt, unconfirmed,
+        };
+      });
+    const discussions = store.discussions.list(id).map(({ createdAt, id: discussionId, question, answer, files }) => ({
+      createdAt, discussionId, kind: 'discussion', ownerQuestion: question, agentReply: answer, attachmentCount: files?.length,
+    }));
+    const ownerHistory = [...events, ...notes, ...discussions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return { id, appId, title, threadIds: collectWorkOrderThreadIds(order), ownerHistory };
+  });
 }
 
 /** The conversation an idea grew out of is its specification, so it is passed on whole. Only the oldest answers give way when it is too long. */

@@ -109,7 +109,7 @@ Runs over stdio supporting both newline-delimited JSON-RPC and LSP-style `Conten
 | `error_get` | Fetch full error group stack trace & recent occurrences | `key`, `cwd?`, `appId?` |
 | `dev_cost_summary` | Calculate multi-agent (AGY / Claude Code / Codex) token & cost totals | `cwd?`, `sinceLast?`, `sinceDay?`, `untilDay?`, `convIds?`, `project?` |
 | `orders_list` | List work orders with the actions each allows now. Covers every app by default | `appId?`, `bucket?`, `q?`, `limit?` |
-| `order_get` | Read one work order, its delivery attempts, notes and blocked actions. `appId` limits the lookup to one application | `id`, `appId?` |
+| `order_get` | Read one work order, its delivery attempts, notes and blocked actions. `appId` scopes the lookup. `ownerHistoryOnly: true` requires `appId` and returns only the local timeline described below | `id`, `appId?`, `ownerHistoryOnly?` |
 | `order_act` | Run any published action, including `ship`, `undo` and `close`. There is no extra confirmation | `id`, `action`, `text?`, `idempotencyKey?` |
 | `faults_list` | List stopped work orders by cause | `appId?` |
 | `fault_resume` | Resume every work order with one cause | `id` |
@@ -163,6 +163,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `POST` | `/api/faults/:id/resume` | Continue every order with that cause. One goes first. Returns `404` when none is left, `409` when each needs its own decision |
 | `GET` | `/api/work-orders?app=<id>&status=<status>&bucket=<bucket>` | List local work orders. An unknown status or bucket returns `400` |
 | `GET` | `/api/work-orders/:id` | Optional `appId` filter. Detailed work order, its `deliveries` (as in `shipbox daemon work-orders --id ID --json`, historical candidate, merge target and observed SHA. Plain receipts only record the target. Missing values are null), `actions`, `questions` that the agent stopped to ask you, `discussions`, screenshot URLs, rounds ledger, live progress, and cloud thread |
+| `GET` | `/api/work-orders/:id?appId=APP&ownerHistoryOnly=1` | Local record for an exact order ID, also available from `shipbox daemon work-orders --app APP --id ORDER --owner-history`. Includes stored questions, operator notes, discussions, worker choices and round boundaries by recorded time. A note is a record, its author and meaning can be uncertain. Use the returned `threadIds` with `feedback_get` for the separate reporter conversations. No cloud fetch, attachment contents or inferred approvals |
 | `GET` | `/api/work-orders/:id/activity` | Structured worker timeline (steps, milestones, subagents, changed files) |
 | `POST` | `/api/assets` | Upload an attachment with `{ appId, name, data }`, where `data` is base64 of up to 5 MiB. Pass the returned `assetId` to `POST /api/feedback` or to a reply |
 | `GET` | `/api/assets/:assetId` | Proxy/cache asset image for local UI clients |

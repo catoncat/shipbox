@@ -6,6 +6,7 @@ export * from './agent-runner';
 export * from './hooks';
 export * from './types';
 export * from './work-order-state';
+export { readOwnerHistory } from './work-order-discussions';
 export * from './cloud-outbox';
 export * from './work-order-split';
 export { deliveryEvidence } from './deployment-receipt';

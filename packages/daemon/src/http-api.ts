@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readOwnerHistory } from './work-order-discussions';
 import { intakeEnabled } from './intake-step';
 import { registerWorkOrderActions } from './http-work-orders';
 import { isClosedFeedbackStatus, isUnconfirmedObservation, parseGlobalConfig, saveGlobalConfig, type GlobalShipboxConfig } from '@shipbox/core';
@@ -437,6 +438,10 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
 
   app.get('/api/work-orders/:id', async c => {
     const wo = requireWorkOrder(c.req.param('id'), c.req.query('appId'));
+    if (c.req.query('ownerHistoryOnly') === '1') {
+      if (!c.req.query('appId')) throw new HttpApiError(400, 'invalid_app', 'appId is required for owner history');
+      return c.json({ ok: true, ...readOwnerHistory(deps.store, wo) });
+    }
     const threads = collectWorkOrderThreadIds(wo).slice(0, 11);
     const [primaryThread = null, ...others] = await Promise.all(threads.map(safeCloudDetail));
     const linkedThreads = others.filter(t => t !== null);

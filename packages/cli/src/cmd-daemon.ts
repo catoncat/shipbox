@@ -11,7 +11,7 @@ import {
   previousConversation, loadDaemonLocalConfig, MAX_CONCURRENT_WORKERS_LIMIT, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveDaemonHttpPort, resolvePolicyForApp, runShipboxDaemon, runWorkerSidecarFromSpec, sanitizeDaemonConfigPatch, saveDaemonLocalConfig,
   shipWorkOrderAction, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
-  AGENT_RUNNERS, deliveryEvidence, isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, WORK_ORDER_STATUSES,
+  AGENT_RUNNERS, deliveryEvidence, readOwnerHistory, isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, WORK_ORDER_STATUSES,
   type AgentRunnerKind, type AppPolicyOverride, type AttachWorkOrderInRexResult, type DaemonMode, type TriageEngine, type TriagePolicyConfig, type WorkOrderRecord, type WorkOrderStatus,
 } from '@shipbox/daemon';
 import {
@@ -93,6 +93,7 @@ export function printDaemonHelp(): void {
       '  adopt-repair <branch>     Check a self-heal repair, switch the running daemon to it, and go back if it does not recover',
       '  logs                      Show recent shipboxd stdout/stderr logs (--tail <n>)',
       '  work-orders               List or inspect orders (--app, --status, --kind, --open, --q, --limit, --offset, --full). --id <order or feedback> --json includes delivery attempts and observed revisions',
+      '                            --app <app> --id <order> --owner-history shows the private conversation as JSON',
       '  bind-repo <appId> <path>  Save explicit appId -> repoPath mapping in ~/.config/shipbox/daemon.json',
       '',
     ].join('\n'),
@@ -497,6 +498,7 @@ async function runDaemonWorkOrdersSubcommand(argv: readonly string[]): Promise<n
     args: [...argv], allowPositionals: true, strict: true,
     options: {
       app: { type: 'string' }, status: { type: 'string' }, kind: { type: 'string' },
+      'owner-history': { type: 'boolean' },
       open: { type: 'boolean', default: false }, q: { type: 'string' }, id: { type: 'string' },
       limit: { type: 'string' }, offset: { type: 'string' }, full: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
@@ -506,14 +508,19 @@ async function runDaemonWorkOrdersSubcommand(argv: readonly string[]): Promise<n
   const status = parseWorkOrderStatusFlag(parsed.values.status);
   const kind = parsed.values.kind ? parseFeedbackKind(parsed.values.kind) : undefined;
   const targetId = parseNonEmptyFlag(parsed.values.id, '--id') ?? parsed.positionals[0]?.trim() ?? undefined;
+  if (parsed.values['owner-history'] && (!appId || !targetId)) throw new CliUsageError('--owner-history requires --app and --id.');
   const limit = parsePositiveInt(parsed.values.limit, '--limit', MAX_WORK_ORDERS_LIMIT) ?? DEFAULT_WORK_ORDERS_LIMIT;
   const offset = parseNonNegativeOffset(parsed.values.offset);
   const q = parsed.values.q?.trim() || undefined;
   return withDaemonStore(resolveHomeDir(), store => {
     if (targetId) {
       const wo = store.getWorkOrder(targetId)
-        ?? findWorkOrderByIdOrThread(store.listWorkOrders({ appId }), targetId);
+        ?? (parsed.values['owner-history'] ? null : findWorkOrderByIdOrThread(store.listWorkOrders({ appId }), targetId));
       if (!wo || (appId && wo.appId !== appId)) throw new CliUsageError(`WorkOrder not found for '${targetId}'.`);
+      if (parsed.values['owner-history']) {
+        writeJson(readOwnerHistory(store, wo));
+        return 0;
+      }
       const deliveries = withLocalSources(wo.appId, store.deliveries.list(wo.id).map(deliveryEvidence));
       if (parsed.values.json) writeJson({ workOrder: wo, deliveries });
       else process.stdout.write(formatWorkOrderDetailLines(wo, deliveries.at(-1)));

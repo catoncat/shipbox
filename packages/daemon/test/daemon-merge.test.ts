@@ -28,7 +28,7 @@ test('merges multiple eligible work orders into primary, transfers threads and n
     triageReason: '记住排序原因',
   });
   store.recordThreadMessage(src1.id, 'fb_s1', 'msg_101');
-  store.operatorNotes.add(src1.id, '请一并支持移动端');
+  const original = store.operatorNotes.add(src1.id, '请一并支持移动端', '2025-04-07T09:00:00.000Z');
 
   const closedIds: string[] = [];
   const cloudUpdates: Array<{ threadId: string; status?: string }> = [];
@@ -75,6 +75,7 @@ test('merges multiple eligible work orders into primary, transfers threads and n
   expect(summary.body).toContain('补充筛选项');
   expect(summary.body).toContain('筛选后记住排序');
   const instruction = notes.find(note => note.origin !== 'merge')!;
+  expect(instruction.createdAt).toBe(original.createdAt);
   expect(instruction.body).toBe('请一并支持移动端');
   expect(store.operatorNotes.pendingInstructions(primary.id).map(note => note.body)).toContain('请一并支持移动端');
 

@@ -216,7 +216,7 @@ test('an answer given while the daemon drains starts the order once afterwards, 
   expect(await startAnsweredOrders(opts)).toEqual([]);
 });
 
-test('the week counts each question once, and an answer reaches later orders of the same app', () => {
+test('the week counts each question once without sending the first note as permission to other workers', async () => {
   using store = new TestStore();
   const ask = (id: string, issue: string, at: string, appId = 'shop-web') => transitionWorkOrder(store, {
     id, appId, title: id, track: 'B', status: 'needs_human', updatedAt: at, nextStep: { kind: 'owner', issue, since: at, messageId: '' },
@@ -233,8 +233,12 @@ test('the week counts each question once, and an answer reaches later orders of 
   store.operatorNotes.add('d', '按推荐处理', '2026-12-20T05:00:00.000Z');
   expect(store.runs.ownerLoadSince('2026-12-20T00:30:00.000Z', 'shop-web')).toMatchObject({ asked: 3, accepted: 1, decided: 0 });
   expect(store.runs.ownerLoadSince('2026-12-20T01:30:00.000Z')).toMatchObject({ asked: 3, accepted: 1 });
-  expect(store.runs.ownerAnswers('shop-web')).toEqual([
-    { question: '提成按实收算吗？推荐是。', answer: '不，按定金算' },
-    { question: '店员能看成本价吗？推荐不能。', answer: '按推荐处理' },
-  ]);
+  store.operatorNotes.add('a', '取消上次的选择，暂时不改。', '2026-12-20T06:00:00.000Z');
+  const homeDir = harness.makeTempDir('cross-order');
+  const { promptText } = await prepareWorkerPromptContext({
+    wo: store.getWorkOrder('c')!, homeDir, store, repoRoot: homeDir, worktreePath: homeDir,
+    branchName: 'test', allowAutoShip: false, catalog: [], inbox: null,
+  });
+  expect(promptText).toContain('work-orders --app shop-web --id <orderId> --owner-history');
+  expect(promptText).not.toMatch(/ownerAnswers|按推荐处理|按定金算|取消上次的选择/);
 });

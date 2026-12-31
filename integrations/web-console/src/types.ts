@@ -60,6 +60,7 @@ export interface Order {
   /** 拆成了子单，自己不占位置。 */
   split: boolean;
   can: WorkOrderAction[];
+  lastRunner?: AgentRunnerKind;
   /** 内容变了才重新读详情。 */
   stamp: string;
 }
@@ -203,6 +204,7 @@ export interface Rules {
   num: Record<Num, number>;
   text: Record<Text, string>;
   runner: AgentRunnerKind;
+  customCommand: boolean;
   discovery?: AvailableModelsSnapshot['modelDiscovery'];
   routes: NonNullable<ResolvedDaemonPolicy['dispatch']['modelRoutes']>;
   choices: Partial<Record<AgentRunnerKind, readonly string[]>>;
@@ -213,4 +215,5 @@ export interface Rules {
   /** 只在这个项目里改过的项。 */
   own: string[];
 }
+export type ModelChoice = NonNullable<Rules['routes']['bug']>;
 export interface Patch { routes?: Rules['routes']; on?: Partial<Rules['on']>; pick?: Partial<Rules['pick']>; num?: Partial<Rules['num']>; text?: Partial<Rules['text']> }

@@ -155,6 +155,21 @@ test('operator notes reopen shipped work once, then reach the owning Rex block w
   expect(dispatched).toEqual(['idle', 'req', 'parked']);
 });
 
+test('a late terminal receipt after handback cannot confirm delivery to a new worker', async () => {
+  using store = new TestStore();
+  store.seed('race', 'in_progress', { manualControl: true, sessionRef: 'block:old' });
+  using api = controlApi(store, {
+    onForwardOperatorNoteToRex: async id => {
+      const prior = store.getWorkOrder(id)!;
+      store.seed(id, 'needs_human', { manualControl: false, sessionRef: null });
+      return { delivered: true, workOrder: prior };
+    },
+  });
+  const reply = await api.post('work-orders/race/notes', { body: 'Use the revised schedule' });
+  expect(reply.data).toMatchObject({ delivery: 'queued', note: { unconfirmed: true } });
+  expect(store.operatorNotes.pending('race')).toHaveLength(1);
+});
+
 test('an answer given while the daemon drains starts the order once afterwards, as ordinary work', async () => {
   using store = new TestStore();
   const homeDir = harness.makeTempDir('answered');

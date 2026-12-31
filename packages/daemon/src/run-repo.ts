@@ -20,6 +20,7 @@ export interface WorkerExecution {
   requested: string;
   accountRef: string | null;
   cwd: string;
+  customerWorkspace?: string;
   inputHash: string;
   continuity: 'new' | 'resumed' | 'rebuilt' | 'resume-requested';
 }

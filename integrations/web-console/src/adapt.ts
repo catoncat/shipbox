@@ -167,6 +167,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
     state, label, trouble, ...where, advised: where.gate === 'owner' && i.nextStep?.kind === 'owner', quickReplies, resolution: i.resolutionKind ?? null,
     undoFailed: i.undo?.state === 'failed' ? { error: fromDaemon(i.undo.error ?? ''), conflict: i.undo.code === 'merge_conflict' } : undefined,
     stage: stageAt[i.stage], at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt: ms(i.updatedAt),
+    lastRunner: i.workerRunner ?? undefined,
     round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: isStoppedByOwner(i) ? undefined : fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),
   };
@@ -272,7 +273,7 @@ function storyOf(r: OrderResponse): Entry[] {
       const holder = n.deliveredAt ? undefined : done.find(x => x.ownerKind !== 'manual' && !x.endedAt && x.startedAt >= n.createdAt);
       return {
         at: ms(n.createdAt), kind: 'say', from: 'owner', channel: 'private', name: tr`你`, text: n.body, files: noteFiles(n),
-        seen: reader ? tr`AI 已读 · 第 ${reader.round} 轮` : n.deliveredAt ? tr`AI 已读` : holder ? tr`已发送给 AI · 第 ${holder.round} 轮` : idea ? tr`开始处理时发送给 AI` : tr`AI 未读`,
+        seen: n.unconfirmed ? tr`送达未确认` : reader ? tr`AI 已读 · 第 ${reader.round} 轮` : n.deliveredAt ? tr`AI 已读` : holder ? tr`已发送给 AI · 第 ${holder.round} 轮` : idea ? tr`开始处理时发送给 AI` : tr`AI 未读`,
       };
     }),
     ...splitNote(wo),

@@ -41,7 +41,7 @@ export function readRules({ config, resolved, selfRepairable, availableModels, m
     ...(mine?.economyWorkerModel !== undefined ? ['light'] : []), ...(mine?.heavyWorkerModel !== undefined ? ['heavy'] : []), ...(mine?.highRiskReviewModel !== undefined ? ['review-model'] : []),
   ];
   return {
-    selfRepairable, routes, discovery: modelDiscovery, choices: modelsByRunner ?? { [d.runner]: models }, labels: modelLabels ?? {},
+    selfRepairable, routes, customCommand: !!d.runnerCommand?.trim(), discovery: modelDiscovery, choices: modelsByRunner ?? { [d.runner]: models }, labels: modelLabels ?? {},
     on: {
       judge: resolved.mode === 'acp-triage' && t.enabled && t.engine !== 'heuristic', append: t.autoAppendRex, autoCheck: t.autoCheck, answer: t.autoReplyNeedsInfo, noise: t.autoCloseNoise,
       shots: t.includeScreenshot, fixBugs: t.autoRunBugfix, improve: t.autonomousDefault, review: d.highRiskReview, autoShip: d.allowAutoShip, recover: d.autoRecover,

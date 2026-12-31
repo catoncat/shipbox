@@ -1,6 +1,8 @@
 // 英文界面。键是源码里的中文原文，缺一条或多一条 `bun run lint` 都会报。
 // Terms: 工单 order · 想法 idea · 反馈 feedback · 线索 finding · 客户 customer · 轮 run · 上线 ship / live · 合并 merge / combine
 export const en = {
+  '工单暂未开始，请刷新后重试': 'The order did not start. Refresh and try again', 仅重试此工单: 'Retry this order only',
+  切换工具或模型: 'Switch tool or model', 仅选择工具: 'Choose tool only', 仅本次处理: 'This run only', 送达未确认: 'Delivery unconfirmed',
   默认工具: 'Default tool', 调查模型: 'Investigation model', 沿用项目设置: 'Use project settings',
   工具默认模型: 'Tool default model', 选择工具: 'Choose tool', 搜索模型或输入完整名称: 'Search or enter a model ID',
   使用输入的名称: 'Use entered ID', '未在目录中': 'Not listed', '远程运行': 'Runs in the cloud',

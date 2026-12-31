@@ -3,6 +3,13 @@
 import { reporterNoteToEnglish } from '../../../packages/core/src/reporter-notes'
 
 export const system = {
+  'Pi 未确认恢复原会话，请先核对工作区和会话。': 'Pi could not confirm the original session. Check the worktree and session.',
+  '工单工作目录或客户工作树已变化，无法继续原会话。': 'The worktree changed. Check the product and customer folders before resuming.',
+  '分户工单需要本机客户工作树，请改用本地执行器。': 'Choose a local tool for this customer worktree.',
+  '工单正在发布，请完成后再转交。': 'Wait for the release to finish before handing over.',
+  '无法确认原产品工作树，请先核对工单目录。': 'Check the original product worktree for this order.',
+  '无法确认原客户工作树，请先核对工单目录。': 'Check the original customer worktree for this order.',
+  '无法确认接管时使用的是原 AGY 账号。请核对账号后重试，或新开会话。': 'Check the original AGY account or start a new session.',
   '所选模型与当前工具不匹配。': 'The selected model does not match this tool.',
   '无法确认原工作区，请先核对工单的工作目录。': 'Check the original worktree before continuing.',
   '远端工具无法接续本地改动或未合入的提交，请先在本地继续。': 'Continue locally to keep your changes and unmerged commits.',

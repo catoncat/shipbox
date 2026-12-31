@@ -4,6 +4,7 @@ import { answersOf } from './answers'
 import { orderContextMenu } from './context-actions'
 import { bindContextMenu } from './context-menu'
 import { Markdown } from './markdown'
+import { RunWith } from './run-with'
 import { toneOf, useConsole } from './state'
 import type { Order } from './types'
 import { Icon, TerminalCommand } from './ui'
@@ -11,13 +12,19 @@ import { accept } from './words'
 import { tr } from './lang'
 
 /** 可以直接点的答案。AI 给的答案可能很长，一行一个，别的按钮排在一行里。 */
-export function Answers(props: { order: Order }) {
+export function Answers(props: { order: Order; detail?: boolean }) {
   const c = useConsole()
   const o = () => props.order
   const list = () => answersOf(o(), c.faultOf(o()))
+  const single = () => {
+    if (!props.detail) return
+    for (const a of list()) if ('act' in a && (a.act === 'run' || a.act === 'handback')) return { act: a.act, name: a.name }
+    // A group retry would resume every order. A model change applies to this order alone.
+    if (o().state === 'you' && o().trouble && o().can.includes('run')) return { act: 'run' as const, name: tr`仅重试此工单` }
+  }
   const long = () => list().some((a) => 'text' in a && a.text === a.name && a.text !== accept)
   return (
-    <Show when={list().length}>
+    <Show when={list().length || single()}>
       <div class={long() ? 'choices' : 'acts'}>
         <For each={list()} keyed={(a) => a.name}>
           {(a) => (
@@ -26,6 +33,9 @@ export function Answers(props: { order: Order }) {
             </button>
           )}
         </For>
+        <Show when={single()}>
+          {(action) => <RunWith order={o()} action={action()} />}
+        </Show>
       </div>
     </Show>
   )

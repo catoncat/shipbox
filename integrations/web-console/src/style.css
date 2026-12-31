@@ -872,3 +872,11 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
 .menu:has(.model-choices) { width: min(23rem, calc(100vw - 24px)); overflow-wrap: anywhere; }
 .model-choices { position: sticky; top: -6px; display: grid; gap: 7px; padding: 8px; background: var(--pop); }
 .model-choices :is(input, select) { font: inherit; width: 100%; padding: 7px; border-radius: 8px; color: var(--label); background: var(--bg); border: 1px solid var(--sep); }
+.halt .acts > .filter { align-self: center; }
+.run-once { position: sticky; bottom: -6px; display: grid; gap: 10px; padding: 10px 8px; border-top: 1px solid var(--sep); background: var(--pop); font-size: var(--note); color: var(--label-2); }
+.run-once > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.run-once strong { text-align: right; max-width: 68%; color: var(--label); }
+.run-once p { color: var(--red); }
+.run-once button { font-size: var(--body); }
+.run-once .plain { flex: none; white-space: nowrap; }
+.menu .run-once .primary { min-width: 0; width: auto; margin: 0; white-space: normal; }

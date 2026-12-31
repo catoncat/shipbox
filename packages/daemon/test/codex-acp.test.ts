@@ -106,3 +106,23 @@ test('Codex progress before a tool cannot hide a streamed request to stop for th
     await client.close();
   }
 });
+
+test('only Codex writers receive the paired customer root, including resume and rebuild', async () => {
+  const seen: unknown[] = [];
+  const request = async (method: string, params: Record<string, unknown>): Promise<CodexReply> => {
+    if (method === 'auth/status') return { state: 'authenticated', accounts: [{ active: true, email: 'test@example.invalid' }] };
+    if (method === 'session/resume' || method === 'session/new') seen.push([method, params._meta]);
+    return { sessionId: 's', configOptions: [
+      { id: 'model', currentValue: 'chosen' }, { id: 'mode', currentValue: params._meta ? 'agent' : 'read-only' },
+    ] };
+  };
+  const caps = { sessionCapabilities: { resume: {} } };
+  const opts = { cwd: '/worktree', model: 'chosen', customerWorkspace: '/customer/order' };
+  await openCodexSession(request, caps, opts);
+  const writer = { ...opts, writable: true };
+  const resume = await openCodexSession(request, caps, writer);
+  await openCodexSession(request, caps, { ...writer, resume });
+  await openCodexSession(request, caps, { ...writer, resume: { ...resume, rebuild: true } });
+  const meta = { additionalRoots: [opts.customerWorkspace] };
+  expect(seen).toEqual([['session/new', undefined], ['session/new', meta], ['session/resume', meta], ['session/new', meta]]);
+});

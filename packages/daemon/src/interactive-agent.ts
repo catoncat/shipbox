@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir } from './env';
 import { QuotaExhaustedError, resolveExecution, type ExecutionResolverFn } from './execution';
+import { HttpApiError } from './http-helpers';
 import { normalizeRunnerModel, type RexInteractiveRunner } from './policy';
 
 /** Which agent runs inside a handoff window. The window's program only receives the finished command. */
@@ -15,21 +16,25 @@ interface AgyLaunch {
   readonly appId?: string;
   readonly workOrderId?: string;
   readonly model?: string | null;
+  readonly resumeSlot?: number | null;
   /** A self-heal session stops when every account is out of quota. A person may still open a takeover. */
   readonly selfHeal?: boolean;
 }
 
-export async function agyLauncher(opts: InteractiveAgentOptions, { appId = '', workOrderId, model, selfHeal }: AgyLaunch = {}): Promise<string> {
-  if (opts.agentBin?.trim()) return opts.agentBin.trim();
+export async function agyLauncher(opts: InteractiveAgentOptions, { appId = '', workOrderId, model, resumeSlot, selfHeal }: AgyLaunch = {}): Promise<string> {
+  const override = opts.agentBin?.trim();
   const agyModel = normalizeRunnerModel('agy-acp', model);
-  const resolved = opts.executionResolver && await resolveExecution({
+  const resolved = !override && opts.executionResolver ? await resolveExecution({
     homeDir: opts.homeDir ?? resolveHomeDir(), model: agyModel,
     ...(selfHeal ? { purpose: 'self_heal' } : { purpose: 'handoff', appId, workOrderId }),
-  }, opts.executionResolver);
+  }, opts.executionResolver) : null;
+  if (resumeSlot != null && resolved?.slot !== resumeSlot) {
+    throw new HttpApiError(409, 'handoff_account_changed', '无法确认接管时使用的是原 AGY 账号。请核对账号后重试，或新开会话。');
+  }
   if (selfHeal && resolved?.exhausted) {
     throw new QuotaExhaustedError(agyModel, resolved.fallbackFromModel, resolved.exhaustedReason);
   }
-  return resolved?.launcherPath || resolved?.bin || process.env.SHIPBOX_REX_AGENT_BIN?.trim() || 'agy';
+  return override || resolved?.launcherPath || resolved?.bin || process.env.SHIPBOX_REX_AGENT_BIN?.trim() || 'agy';
 }
 
 export const piCommand = (model?: string | null): string[] =>

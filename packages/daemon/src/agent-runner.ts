@@ -152,6 +152,7 @@ class RunnerOutput {
   private result?: string;
   private assistant: string[] = [];
   private piCostUsd = 0;
+  observedModel?: string;
   turns = 0;
   isError = false;
   private raw = '';
@@ -192,6 +193,9 @@ class RunnerOutput {
       this.result = text;
       this.raw = '';
       if (text) this.input.onActivity?.(lastLine(text) ?? '');
+      if (this.input.runner === 'pi' && msg.provider?.trim() && msg.model?.trim()) {
+        this.observedModel = msg.provider.trim() + '/' + msg.model.trim();
+      }
       const usage = msg.usage;
       const tokens = {
         inputTokens: tokenCount(usage?.input),
@@ -418,7 +422,7 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
       const detail = (exitCode ? stderr.trim() || text : text || stderr.trim()) || `exit code ${exitCode}`;
       throw new Error(`Runner '${runner}' failed${code}: ${detail.slice(-400)}`);
     }
-    return { text, sessionId, costCny };
+    return { text, sessionId, costCny, ...(output.observedModel && { observedModel: output.observedModel }) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

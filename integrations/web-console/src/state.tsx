@@ -9,7 +9,7 @@ import type { MergePlan } from './merge-logic'
 import { createRouter, type Route } from './router'
 import { play } from './sound'
 import { states, verbs, type Verb } from './words'
-import type { Detail, Fault, Lead, LeadsState, Live, Order, Patch, Place, Rules, Snapshot, State, Stats, Tone } from './types'
+import type { Detail, Fault, Lead, LeadsState, Live, ModelChoice, Order, Patch, Place, Rules, Snapshot, State, Stats, Tone } from './types'
 import { tr } from './lang'
 import { desktopView, isPhoneLayout, narrow, setDesktopView } from './viewport'
 
@@ -298,9 +298,13 @@ function createConsole() {
     void refresh(board)
     return told
   })
-  async function run(id: string, name: Verb, text?: string, files?: File[]) {
+  async function run(id: string, name: Verb, text?: string, files?: File[], once?: ModelChoice) {
     setBusy((b) => ({ ...b, [id]: name }))
-    const ok = await attempt(() => send(id, name, text, files), { text: verbs[name].said }, name === 'ship' ? tr`正在上线` : undefined)
+    // Keep the one-run selection mounted until the daemon accepts it.
+    const perform = once && (name === 'run' || name === 'handback')
+      ? () => api.act(id, name, text, files, once)
+      : () => send(id, name, text, files)
+    const ok = await attempt(perform, { text: verbs[name].said }, name === 'ship' ? tr`正在上线` : undefined)
     setBusy((b) => ({ ...b, [id]: undefined }))
     return ok
   }

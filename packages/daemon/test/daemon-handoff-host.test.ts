@@ -332,6 +332,44 @@ test('without a terminal program, a person continues a Claude order with one com
   }
 });
 
+test('withdrawing an unused Pi command drops a reserved ID, keeps a real ID and rejects a different one', async () => {
+  using store = new TestStore();
+  const { homeDir, cfg } = setup();
+  saveDaemonLocalConfig({ ...cfg, dispatch: { runner: 'pi' } }, path.join(homeDir, '.config/shipbox/daemon.json'));
+  const workOrderId = store.seed('pi-unused', 'needs_human', { appId: 'demo' }).id;
+  const pi = path.join(homeDir, 'pi');
+  const log = path.join(homeDir, 'args');
+  const savedBin = process.env.SHIPBOX_PI_BIN;
+  const workerManager = new AcpWorkerManager({ homeDir });
+  const opts = { store, homeDir, workOrderId, workerManager, logger: silentLogger, handoffHost: null };
+  try {
+    process.env.SHIPBOX_PI_BIN = pi;
+    const run = async (id: string) => {
+      const text = ['```shipbox-worker', JSON.stringify({ version: 1, action: 'needs_info', needsInfo: { audience: 'owner', body: 'Confirm scope' } }), '```'].join('\n');
+      const response = { type: 'message_end', message: { role: 'assistant', provider: 'sample', model: 'local', content: [{ type: 'text', text }] } };
+      writeFileSync(pi, `#!/bin/sh\ncat >/dev/null\necho "$@" > '${log}'\necho '{"type":"session","id":"${id}"}'\nprintf '%s\\n' '${JSON.stringify(response)}'\n`, { mode: 0o755 });
+      return triggerWorkOrderAcpWorker({ ...opts, handback: true });
+    };
+    const fresh = await attachWorkOrderRex(opts);
+    expect(fresh.terminal?.started).toBeFalse();
+    expect(fresh.acpSessionId).toBeTruthy();
+    const first = await run('recorded');
+    expect(readFileSync(log, 'utf8')).not.toContain('--session');
+    expect(first.workOrder.acpSessionId).toBe('recorded');
+    expect(store.runs.executionForSession(workOrderId, 'recorded')).toMatchObject({ model: 'sample/local', continuity: 'new' });
+    const held = await attachWorkOrderRex(opts);
+    expect(held.acpSessionId).toBe('recorded');
+    const rejected = await run('different');
+    expect(readFileSync(log, 'utf8')).toContain('--session recorded');
+    expect(rejected.workOrder.workerError).toContain('Pi 未确认恢复原会话');
+    expect(store.runs.executionForSession(workOrderId, 'different')).toBeNull();
+  } finally {
+    if (savedBin === undefined) delete process.env.SHIPBOX_PI_BIN;
+    else process.env.SHIPBOX_PI_BIN = savedBin;
+    await workerManager.dispose();
+  }
+});
+
 test.skipIf(process.platform === 'win32')('a foreground agent still owns the terminal after losing its launcher', async () => {
   const home = harness.makeTempDir('terminal-owner');
   const { blockId } = await terminalHost(home).connect(home).open('test', [

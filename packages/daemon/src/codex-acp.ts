@@ -47,6 +47,14 @@ async function accountReference(request: Request, cwd: string) {
   return null;
 }
 
+export async function requireCodexAccount(request: Request, cwd: string, expected: string | null) {
+  if (expected) {
+    await request('session/options', { cwd });
+    if (await accountReference(request, cwd) === expected) return expected;
+  }
+  throw new Error('无法确认原 Codex 账号和工作目录。请核对登录后继续，或明确选择新会话。');
+}
+
 export function missingCodexThread(error: unknown, id: string) {
   if (!(error instanceof Error)) return false;
   const message = error.message.replace(/^ACP RPC error: /, '');
@@ -56,18 +64,19 @@ export function missingCodexThread(error: unknown, id: string) {
 export interface CodexResume { sessionId: string; accountRef: string | null; rebuild?: boolean }
 
 export async function openCodexSession(request: Request, capabilities: CodexReply['agentCapabilities'], opts: {
-  cwd: string; model: string; writable?: boolean; resume?: CodexResume;
+  cwd: string; model: string; writable?: boolean; resume?: CodexResume; customerWorkspace?: string;
 }): Promise<CodexSession> {
   const { cwd, model, resume } = opts;
-  const params = { cwd: path.resolve(cwd), mcpServers: [] };
+  // Only the verified, per-order checkout may accompany a writer. ACP v1
+  // preserves extension metadata even when it strips unknown top-level fields.
+  const roots = opts.writable && opts.customerWorkspace ? [path.resolve(opts.customerWorkspace)] : undefined;
+  const params = { cwd: path.resolve(cwd), mcpServers: [], ...(roots && { _meta: { additionalRoots: roots } }) };
   // Wake the native app server before asking who is signed in. Never open an unverified thread.
-  if (resume) await request('session/options', { cwd: params.cwd });
   let opened: CodexReply | undefined;
   if (!resume) opened = await request('session/new', params);
-  const accountRef = await accountReference(request, params.cwd);
-  if (resume && (!accountRef || accountRef !== resume.accountRef)) {
-    throw new Error('无法确认原 Codex 账号和工作目录。请核对登录后继续，或明确选择新会话。');
-  }
+  const accountRef = resume
+    ? await requireCodexAccount(request, params.cwd, resume.accountRef)
+    : await accountReference(request, params.cwd);
   if (resume && !resume.rebuild && capabilities?.sessionCapabilities?.resume) {
     try {
       opened = await request('session/resume', { ...params, sessionId: resume.sessionId });

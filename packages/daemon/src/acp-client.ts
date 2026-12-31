@@ -5,7 +5,7 @@ import { computeTurnUsd, resolvePrice, type GlobalShipboxConfig } from '@shipbox
 import { errMsg, isPlainObject, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { pricePrompts, type PromptCharge, type PromptLedger } from './prompt-cost';
 import { terminalAcpError } from './execution';
-import { codexAcpCommand, CodexSteering, openCodexSession, type CodexReply, type CodexResume, type CodexSession } from './codex-acp';
+import { codexAcpCommand, CodexSteering, openCodexSession, requireCodexAccount, type CodexReply, type CodexResume, type CodexSession } from './codex-acp';
 import type { DaemonLogger } from './types';
 import { createPromptIdleWatchdog, type ActivityProbe } from './worker-activity';
 import { hasTerminalWorkerDirective } from './worker-orphaned-task';
@@ -31,6 +31,7 @@ export interface AcpMcpServerConfig {
 }
 export interface AcpRpcClientOptions {
   readonly codexAdapter?: string;
+  readonly customerWorkspace?: string;
   readonly agyBin?: string; readonly homeDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly writable?: boolean;
@@ -240,6 +241,27 @@ export class AcpRpcClient {
     }
   }
 
+  private async initialize(cwd: string) {
+    this.start(cwd);
+    const initialized = await this.request('initialize', {
+      protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'shipboxd', version: '0.4.0' },
+    });
+    this.capabilities = initialized.agentCapabilities;
+  }
+
+  /** Verify the login before giving a terminal a native thread ID. Never opens that thread. */
+  static async verifyCodexLogin(cwd: string, accountRef: string | null) {
+    const codexAdapter = process.env.SHIPBOX_CODEX_ACP_BIN?.trim();
+    if (!codexAdapter || !accountRef) return false;
+    const client = new AcpRpcClient({ codexAdapter, requestTimeoutMs: 10_000 });
+    try {
+      await client.initialize(cwd);
+      await requireCodexAccount(client.request.bind(client), cwd, accountRef);
+      return true;
+    } catch { return false; }
+    finally { await client.dispose(); }
+  }
+
   async openSession({ cwd, model, systemPromptAppend, resume }: {
     cwd: string; model: string; systemPromptAppend?: string;
     resume?: CodexResume;
@@ -247,15 +269,9 @@ export class AcpRpcClient {
     const retries = this.proc ? 0 : this.opts.authBootRetries ?? 2;
     if (this.proc) await this.closeSession();
     for (let attempt = 0; ; attempt++) {
-      if (!this.proc) {
-        this.start(cwd);
-        const initialized = await this.request('initialize', {
-          protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'shipboxd', version: '0.4.0' },
-        });
-        this.capabilities = initialized.agentCapabilities;
-      }
+      if (!this.proc) await this.initialize(cwd);
       if (this.opts.codexAdapter) {
-        const opened = await openCodexSession(this.request.bind(this), this.capabilities, { cwd, model, resume, writable: this.opts.writable });
+        const opened = await openCodexSession(this.request.bind(this), this.capabilities, { cwd, model, resume, writable: this.opts.writable, customerWorkspace: this.opts.customerWorkspace });
         this.codexSession = opened;
         this.session = { sessionId: opened.sessionId, model: opened.model, billedThrough: 0 };
         this.steering = this.capabilities?._meta?.lody?.steering?.version === 1 ? new CodexSteering() : undefined;

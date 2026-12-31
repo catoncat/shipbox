@@ -44,6 +44,7 @@ interface WorkerTurn {
 export class WorkerSession {
   private client?: AcpRpcClient;
   private received = false;
+  private observedModel?: string;
   private readonly onAbort = () => { void this.client?.dispose(); };
   sid: string | null = null;
 
@@ -52,7 +53,7 @@ export class WorkerSession {
   private readonly adapter = process.env.SHIPBOX_CODEX_ACP_BIN?.trim() || undefined;
   get codexAdapter() { return this.ctx.opts.runner === 'codex' ? this.adapter : undefined; }
   get usesAcp() { return this.ctx.opts.runner === 'agy-acp' || Boolean(this.codexAdapter); }
-  get model() { return this.client?.codexSession?.model || this.account.model || this.ctx.opts.runner; }
+  get model() { return this.client?.codexSession?.model || this.observedModel || this.account.model || this.ctx.opts.runner; }
   get canResume() { return !this.usesAcp || (!!this.sid && !this.client?.closed); }
 
   private get workerEnv() {
@@ -85,22 +86,24 @@ export class WorkerSession {
     const { opts, progress } = this.ctx;
     return new AcpRpcClient({
       agyBin: this.account.bin ?? opts.agyBin, codexAdapter: this.codexAdapter, homeDir: opts.homeDir, env: this.workerEnv,
-      writable: turn.phase !== 'review', onActivity: lastActivity => progress.update({ lastActivity }),
+      customerWorkspace: this.ctx.customerWorkspace, writable: turn.phase !== 'review',
+      onActivity: lastActivity => progress.update({ lastActivity }),
       requestTimeoutMs: turn.timeoutMs, killGraceMs: opts.killGraceMs, logger: opts.logger, spawnImpl: opts.spawnImpl,
     });
   }
 
-  private recordInput(turn: WorkerTurn) {
+  private recordInput(turn: WorkerTurn, confirmedSession?: string | null) {
     if (turn.phase !== 'worker') return;
     const { opts, worktreePath: cwd, check } = this.ctx;
     const { activeRunId } = check();
     const native = this.client?.codexSession;
     opts.store.runs.recordExecution(activeRunId!, {
       runner: opts.runner, transport: this.usesAcp ? 'acp' : 'cli', requested: opts.workerModel,
-      model: this.model, accountRef: native?.accountRef ?? null, cwd,
+      model: this.model, accountRef: native?.accountRef ?? null, cwd, customerWorkspace: this.ctx.customerWorkspace,
       mode: native?.mode ?? 'worker',
       inputHash: createHash('sha256').update(JSON.stringify(turn.blocks)).digest('hex'),
-      continuity: native?.continuity ?? (opts.resumeWorkerSession ? 'resume-requested' : 'new'),
+      continuity: native?.continuity ?? (!opts.resumeWorkerSession ? 'new'
+        : confirmedSession === opts.resumeWorkerSession ? 'resumed' : 'resume-requested'),
     });
   }
 
@@ -112,7 +115,10 @@ export class WorkerSession {
     signal.addEventListener('abort', this.onAbort, { once: true });
     const previous = writable && this.codexAdapter && opts.resumeWorkerSession;
     const binding = previous && opts.store.runs.executionForSession(wo.id, previous);
-    const resume = previous && binding && binding.cwd === cwd && binding.runner === 'codex'
+    if (binding && (binding.cwd !== cwd || binding.customerWorkspace !== this.ctx.customerWorkspace)) {
+      throw new Error('工单工作目录或客户工作树已变化，无法继续原会话。');
+    }
+    const resume = previous && binding && binding.runner === 'codex'
       ? { sessionId: previous, accountRef: binding.accountRef, rebuild } : undefined;
     const sessionId = await client.openSession({ cwd, model: this.account.model, resume });
     this.remember(sessionId, !writable);
@@ -201,6 +207,14 @@ export class WorkerSession {
         }
       }
     } else {
+      const requestedSession = phase === 'worker' ? opts.resumeWorkerSession : phase === 'repair' && !turn.fresh ? this.sid : null;
+      const binding = requestedSession && store.runs.executionForSession(wo.id, requestedSession);
+      if (binding && (binding.runner !== runner || binding.cwd !== cwd || binding.customerWorkspace !== this.ctx.customerWorkspace)) {
+        throw new Error('工单工作目录或客户工作树已变化，无法继续原会话。');
+      }
+      if (binding && runner === 'codex' && binding.transport === 'acp') {
+        throw new Error('无法确认原 Codex 账号和工作目录。请核对登录后继续，或明确选择新会话。');
+      }
       this.recordInput(turn);
       const globalConfig = loadDaemonGlobalConfig(false, opts.homeDir);
       const started = Date.now();
@@ -209,14 +223,17 @@ export class WorkerSession {
       const follows = runner === 'amp-orb';
       const ledger = store.promptLedger;
       let promptId: number | undefined;
-      response = await runCliAgentPrompt({
+      const cli = await runCliAgentPrompt({
         ...turn, runner, runnerCommand: opts.runnerCommand, cwd, model, bin, customerWorkspace: this.ctx.customerWorkspace,
         env: this.workerEnv,
         thinkingLevel: runner === 'pi' ? 'high' : undefined,
         usdToCny: globalConfig.usdToCny, pricing: globalConfig, homeDir: opts.homeDir,
         tools: phase === 'review' ? 'readonly' : 'default',
-        resumeSessionId: phase === 'worker' ? opts.resumeWorkerSession : phase === 'repair' && !turn.fresh ? this.sid : null, allowWrite: phase !== 'review',
+        resumeSessionId: requestedSession, allowWrite: phase !== 'review',
         signal, onActivity, onSessionId: id => {
+          if (runner === 'pi' && requestedSession && id !== requestedSession) {
+            throw new Error('Pi 未确认恢复原会话，请先核对工作区和会话。');
+          }
           if (!turn.fresh) this.remember(id, phase === 'review');
           if (metered) promptId ??= ledger.start(wo.id, id, phase, started, wo.activeRunId!, follows);
         },
@@ -232,6 +249,14 @@ export class WorkerSession {
         probeActivity,
         logger, spawnImpl: opts.spawnImpl,
       });
+      if (phase === 'worker' && runner === 'pi') {
+        this.observedModel = cli.observedModel;
+        this.recordInput(turn, cli.sessionId);
+        if (opts.resumeWorkerSession && cli.sessionId !== opts.resumeWorkerSession) {
+          throw new Error('Pi 未确认恢复原会话，请先核对工作区和会话。');
+        }
+      }
+      response = cli;
     }
     check();
     const { text, costCny } = response;

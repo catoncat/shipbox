@@ -166,6 +166,14 @@ export function registerWorkOrderActions(
         deps.logger?.warn('Failed forwarding operator note to live Rex block', { workOrderId: wo.id, error: errMsg(err) });
         return { delivered: false as const };
       });
+      const current = store.getWorkOrder(wo.id);
+      const expected = forwarded.delivered && forwarded.workOrder || wo;
+      if (!sameExecution(expected, current)) {
+        // The former terminal could have received this before a handback.
+        store.operatorNotes.markSending([note], true);
+        const saved = store.operatorNotes.list(wo.id).find(n => n.id === note.id) ?? note;
+        return { ...queued, note: saved, workOrder: current ?? wo };
+      }
       if (forwarded.delivered) {
         store.operatorNotes.markDelivered(note.id, 'live');
         const deliveredNote = store.operatorNotes.list(wo.id).find(n => n.id === note.id) ?? note;

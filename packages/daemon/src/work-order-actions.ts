@@ -6,14 +6,14 @@ import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { loadDaemonHooks } from './hooks';
 import { HttpApiError } from './http-helpers';
-import { handoffProbe, hostOf, sendToHandoff, takeoverHost } from './handoff-host';
+import { sendToHandoff, takeoverHost } from './handoff-host';
 import { isTerminalRef, terminalState } from './handoff-terminal';
 import { handoffWindowRef, isHandoffRef, latestHandoffOwnerRef, takesMessages, type HandoffHost } from './handoff-window';
 import { enqueueCloudSync } from './cloud-outbox';
-import { awaitsRestart, collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
+import { awaitsRestart, collectWorkOrderThreadIds, resolvePrimaryThreadId, sameExecution } from './work-order-state';
 import type { InboxAdminClient } from './inbox-client';
-import { checkProduct, usesCustomer } from './customer-binding';
-import { prepareCustomerHandoff } from './order-handoff';
+import { usesCustomer } from './customer-binding';
+import { assertHandoffDirectory, prepareHandback, checkNativeHandoff, heldCustomer, prepareCustomerHandoff } from './order-handoff';
 import { boundOrderCustomer } from './order-customer';
 import { formatFeedbackDiagnosticsLines } from './triage-prompt';
 import { formatOrderHistory } from './work-order-discussions';
@@ -23,8 +23,8 @@ import {
   resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
   resolvePolicyForApp, resolveRexTakeoverTarget,
 } from './policy';
-import { existingDirectory, resolveRepoRootForApp } from './repo';
-import { canTransferToOrb, checkCustomerWorktree, Git, ORB_LOCAL_WORK, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
+import { resolveRepoRootForApp } from './repo';
+import { canTransferToOrb, ORB_LOCAL_WORK, sanitizeWorktreeBranch } from './worktree';
 import { isRexContextBloated } from './prompt-cost';
 import { shipWorkOrder, type ShipWorkOrderOptions } from './ship';
 import { isUndoing, undoWorkOrder } from './undo';
@@ -91,21 +91,6 @@ function assertExecutionEligible(store: OrderAction['store'], wo: WorkOrderRecor
   }
 }
 
-function assertHandoffDirectory(wo: WorkOrderRecord, homeDir: string, handback = false) {
-  if (!wo.worktreePath) return;
-  const path = existingDirectory(wo.worktreePath, homeDir);
-  if (!path || (handback && path !== resolveWorktreePath(homeDir, wo.appId, wo.id))) {
-    throw new HttpApiError(409, 'worktree_changed', '无法确认原工作区，请先核对工单的工作目录。');
-  }
-}
-
-/** A handback must reuse the exact pair. A new checkout would hide the person's edits. */
-function heldCustomer(wo: WorkOrderRecord, homeDir: string, repoRoot: string) {
-  const paired = boundOrderCustomer(homeDir, wo.appId, wo.id, repoRoot);
-  if (!paired && usesCustomer(homeDir, wo.appId, repoRoot)) throw new Error('无法确认原客户工作树，请先核对工单目录。');
-  return paired;
-}
-
 const EXPLICIT_HEAVY_TIER_RE = /(?:高思考|深度思考|高配模型|重型模型|升[级档].{0,4}(?:高配|重型|heavy)|(?:use|switch\s+to|escalate\s+to)\s+(?:a\s+)?(?:heavy|high[- ]?(?:thinking|effort|reasoning))|heavy[\s-]?tier|high[\s-]?(?:thinking|effort)\s+model)/gi;
 /** Words right before or after a match that turn it into a refusal. "级别" and "特别" only end in a refusing word. */
 const REFUSED_BEFORE = /(?:不用|不要|不必|不需要|不想|无需|无须|没必要|禁止|(?<![特级分区个类判])别)(?:再|去|给我|任何|使用|用|开启|启用|开|切换到|切到|换成|换|上|走|选|做|搞|进行){0,3}\s*$|\b(?:don['’]?t|do not|not|never|no|without|avoid)(?:\s+(?:need|want|to|use|using|switch|escalate|a|the|any)){0,4}\s+$/i;
@@ -147,43 +132,7 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
   if (plan.runner === 'amp-orb' && usesCustomer(homeDir, wo.appId, repoRoot)) {
     throw new HttpApiError(409, 'local_work', '分户工单需要本机客户工作树，请改用本地执行器。');
   }
-  if (opts.handback) {
-    assertHandoffDirectory(wo, homeDir, true);
-    try {
-      const paired = heldCustomer(wo, homeDir, repoRoot);
-      if (paired) {
-        if (!wo.worktreePath) throw new Error('无法确认原产品工作树，请先核对工单目录。');
-        checkProduct(wo.worktreePath, paired.product);
-        await checkCustomerWorktree(new Git(repoRoot, opts.execCmd ?? defaultExecCmd), wo.worktreePath, sanitizeWorktreeBranch(wo.id));
-      }
-    } catch (error) {
-      throw new HttpApiError(409, 'worktree_changed', errMsg(error));
-    }
-    const ownerRef = latestHandoffOwnerRef(opts.store, wo.id);
-    const host = hostOf(wo.sessionRef, { ...opts, homeDir });
-    const probe = () => handoffProbe(host, homeDir)(wo.sessionRef, ownerRef);
-    let windowState = await probe();
-    if (windowState === 'open' && takesMessages(wo.sessionRef)) {
-      const windows = host!.connect(repoRoot, wo.appId);
-      if (windows.close) {
-        const { target } = await windows.find(wo.sessionRef);
-        if (target && (await windows.close(target)).ok) windowState = await probe();
-      }
-    }
-    const targetRef = wo.sessionRef ?? ownerRef;
-    const state = windowState ?? (targetRef ? await loadDaemonHooks(policy.hooksModule, repoRoot)
-      .then(hooks => hooks?.onHandoffStatus?.({ workOrder: wo, targetRef, repoRoot, policy }))
-      .catch(error => opts.logger.warn('Cannot verify the handoff owner', { workOrderId: wo.id, error: errMsg(error) })) : undefined);
-    if (state !== 'closed') {
-      throw new HttpApiError(409, 'manual_control', state === 'open'
-        ? '请先关闭该工单的接管窗口，再交还自动开发。'
-        : '无法确认接管窗口已关闭。请核对原接管窗口及连接后重试。');
-    }
-    const latest = opts.store.getWorkOrder(wo.id);
-    if (!latest?.manualControl || latest.sessionRef !== wo.sessionRef || latest.executionEpoch !== wo.executionEpoch) {
-      throw new HttpApiError(409, 'work_order_changed', '工单已变化，请刷新后再确认交还。');
-    }
-  }
+  if (opts.handback) await prepareHandback(opts, wo, homeDir, repoRoot, policy, plan);
   const { catalog, skills } = resolveOrderSkills(wo, dispatch, homeDir, 'auto_acp', opts.skills);
   const resolvedSkillIds = opts.skills === undefined && wo.injectedSkills.length > 0 ? wo.injectedSkills : skills.map(s => s.id);
   const parentOrder = wo.parentId ? opts.store.getWorkOrder(wo.parentId) : null;
@@ -305,6 +254,7 @@ export async function forwardOperatorNoteToRex(opts: OrderAction & { readonly bo
     : '';
   const line = baseLine + bloatHint;
   if (!await sendToHandoff({ ...opts, homeDir, repoRoot, ref: wo.sessionRef, line })) return { delivered: false };
+  if (!sameExecution(wo, opts.store.getWorkOrder(wo.id))) return { delivered: false };
   const updatedWo = isTerminalWorkOrderStatus(wo.status)
     ? await reopenInRex(opts, wo, wo.sessionRef, wo.sessionRef, paired ? { worktreePath: wo.worktreePath } : undefined)
     : opts.store.getWorkOrder(wo.id) ?? wo;
@@ -360,6 +310,8 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       else for (const n of pendingNotes) opts.store.operatorNotes.markDelivered(n.id, 'live');
     };
 
+    const target = resolveRexTakeoverTarget(latestWo, policy.dispatch, Boolean(opts.forceNew));
+    if (!existingTerminal) await checkNativeHandoff(opts, latestWo, target, paired?.customerWorkspace);
     const hooks = await loadDaemonHooks(policy.hooksModule, repoRoot).catch(() => null);
     const handoff = await hooks?.onHandoff?.({
       workOrder: latestWo, repoRoot, worktreePath: latestWo.worktreePath,
@@ -373,7 +325,6 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
 
     const { skills } = resolveOrderSkills(latestWo, policy.dispatch, homeDir, 'escalate_rex');
     const threadId = resolvePrimaryThreadId(latestWo);
-    const target = resolveRexTakeoverTarget(latestWo, policy.dispatch, Boolean(opts.forceNew));
     const diagnosticLines = paired ? formatFeedbackDiagnosticsLines(paired.feedback)
       : !target.resumeSessionId && opts.inbox && threadId
       ? await opts.inbox.getFeedback(threadId).then(formatFeedbackDiagnosticsLines).catch(err => {

@@ -474,6 +474,26 @@ test('fresh pi takeover records a session id and bills the Rex session', async (
   expect(store.runs.list(order.id).at(-1)?.costCny ?? 0).toBeGreaterThan(0);
 });
 
+test('AGY cannot send an existing session to a different or unidentified account', async () => {
+  using store = new TestStore();
+  const { homeDir, repoRoot } = checkout();
+  const hooksModule = path.join(homeDir, 'hooks.ts');
+  writeFileSync(hooksModule, `export default { resolveExecution({ workOrderId }) {
+    return { launcherPath: '/mock/agy', slot: workOrderId === 'changed' ? 6 : null };
+  } };`);
+  saveDaemonLocalConfig({ hooksModule, repoPaths: { demo: repoRoot } }, path.join(homeDir, '.config/shipbox/daemon.json'));
+  const attach = (workOrderId: string, forceNew = false) =>
+    attachWorkOrderRex({ workOrderId, homeDir, store, forceNew, handoffHost: null, logger: silentLogger });
+  for (const id of ['changed', 'unknown']) {
+    const original = store.seed(id, 'needs_human', { appId: 'demo', workerRunner: 'agy-acp', accountSlot: 4, acpSessionId: 'private-session' });
+    await expect(attach(id)).rejects.toMatchObject({ status: 409, code: 'handoff_account_changed' });
+    expect(store.getWorkOrder(id)).toEqual(original);
+  }
+  const fresh = await attach('changed', true);
+  expect(fresh.acpSessionId).toBeNull();
+  expect(readFileSync(fresh.terminal!.command.slice(4, -1), 'utf8')).not.toContain('private-session');
+});
+
 test('reconciliation waits for Rex handoff, with no false alarm if creating the window fails', async () => {
   using store = new TestStore();
   const { homeDir, repoRoot } = checkout();
@@ -484,7 +504,9 @@ test('reconciliation waits for Rex handoff, with no false alarm if creating the 
     writeFileSync(p, '#!/bin/sh\nexit 0\n', 'utf8');
     chmodSync(p, 0o755);
   }
-  saveDaemonLocalConfig({ repoPaths: { 'shop-web': repoRoot } }, path.join(homeDir, '.config', 'shipbox', 'daemon.json'));
+  const hooksModule = path.join(homeDir, 'hooks.ts');
+  writeFileSync(hooksModule, `export default { resolveExecution() { return { launcherPath: '/mock/agy', slot: 11 }; } };`);
+  saveDaemonLocalConfig({ hooksModule, repoPaths: { 'shop-web': repoRoot } }, path.join(homeDir, '.config', 'shipbox', 'daemon.json'));
 
   const mgr = new AcpWorkerManager({ homeDir, logger: silentLogger });
   async function handingOff(id: string) {

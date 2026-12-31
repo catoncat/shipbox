@@ -60,7 +60,7 @@ function Halt(props: { order: Order; detail: Detail }) {
         <Show when={fault()?.error ?? o().undoFailed?.error}>{(error) => <details class="work"><summary>{tr`报错原文`}<Icon name="down" size={13} /></summary><code class="error">{error()}</code></details>}</Show>
         <Show when={props.detail.plan.length}><Plan parts={props.detail.plan} /></Show>
         <TerminalCommand of={o().hand?.terminal} say={c.say} />
-        <Answers order={o()} />
+        <Answers order={o()} detail />
       </article>
     </Show>
   )

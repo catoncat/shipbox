@@ -177,7 +177,7 @@ export function Long(props: { text: string }) {
 }
 
 /** 菜单。电脑上贴着按钮弹出，手机上是底部面板。层级、点外面关闭和 Esc 都由浏览器的 Popover 负责。 */
-export function Menu(props: { label: string; class?: JSX.HTMLAttributes<HTMLButtonElement>['class']; side?: 'up'; disabled?: boolean; trigger: JSX.Element; children: JSX.Element }) {
+export function Menu(props: { label: string; class?: JSX.HTMLAttributes<HTMLButtonElement>['class']; side?: 'up'; disabled?: boolean; trigger: JSX.Element; children: JSX.Element; onToggle?: (panel?: HTMLDivElement) => void }) {
   const id = createUniqueId()
   let panel!: HTMLDivElement
   return (
@@ -185,6 +185,7 @@ export function Menu(props: { label: string; class?: JSX.HTMLAttributes<HTMLButt
       <button type="button" class={props.class} aria-label={props.label} disabled={props.disabled} popovertarget={id}>{props.trigger}</button>
       <div
         id={id} popover="auto" class={['menu', props.side]} ref={[(el: HTMLDivElement) => { panel = el }, sheet]}
+        onToggle={(e) => props.onToggle?.(e.newState === 'open' ? panel : undefined)}
         onClick={(e) => { if ((e.target as Element).closest('[data-close]')) panel.hidePopover() }}
       >
         {props.children}

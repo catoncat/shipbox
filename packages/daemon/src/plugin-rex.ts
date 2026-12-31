@@ -273,12 +273,18 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
     args = ['env', '-u', 'SHIPBOX_DAEMON_DB', `SHIPBOX_LEDGER_DB=${resolveDaemonDbPath(opts.homeDir)}`];
     // Fresh AGY sessions choose their own ID after launch. Resumes already have historical billing windows.
     if (!resume) args.push(`SHIPBOX_REX_WORK_ORDER_ID=${wo.id}`);
-    args.push(await agyLauncher(opts, { appId: wo.appId, workOrderId: wo.id, model: target.launcherModel ?? wo.workerModel }));
+    args.push(await agyLauncher(opts, {
+      appId: wo.appId, workOrderId: wo.id, model: target.launcherModel ?? wo.workerModel,
+      resumeSlot: resume ? wo.accountSlot : null,
+    }));
     if (worktree) args.push(...buildAgyTrustedWorkspaceArgs([worktree, customer ?? opts.repoRoot]));
     if (resume) {
       if (target.model) args.push('--model', target.model);
       args.push('-r', resume);
     }
+  }
+  if (resume && target.rexRunner === 'codex' && process.env.SHIPBOX_CODEX_ACP_BIN?.trim()) {
+    args.unshift('env', 'CODEX_HOME=' + (process.env.CODEX_HOME || path.join(homeDir, '.codex')));
   }
   if (customer) args.unshift('env', `SHIPBOX_APP_ID=${wo.appId}`, `SHIPBOX_CUSTOMER_WORKSPACE=${customer}`);
   if (prompt && target.rexRunner === 'pi') args.push('--', prompt);

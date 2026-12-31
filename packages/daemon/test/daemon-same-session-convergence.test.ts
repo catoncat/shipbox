@@ -208,6 +208,44 @@ test('raising the worker cap wakes queued jobs but never allows concurrent deplo
   for (const name of ['a', 'b']) expect(git(repoRoot, 'show', 'main:' + name)).toBe(name);
 });
 
+test('AGY never associates the old session with a replacement account, even when it cannot start', async () => {
+  using store = new TestStore();
+  const homeDir = makeTempDir('account-switch-');
+  const repoRoot = path.join(homeDir, 'repo');
+  initGitRepo(repoRoot);
+  const order = store.seed('account-switch', 'queued');
+  const snapshot = () => {
+    const { accountSlot, acpSessionId, sessionRef } = store.getWorkOrder(order.id)!;
+    const run = store.runs.list(order.id).at(-1)!;
+    return [accountSlot, acpSessionId, sessionRef, run.accountSlot, run.acpSessionId];
+  };
+  const states: ReturnType<typeof snapshot>[] = [];
+  const fake = mockAcp(({ cwd }) => {
+    states.push(snapshot());
+    writeFileSync(path.join(cwd, 'draft'), 'first account');
+    return { text: '⚠ Quota exceeded for Gemini on slot 1.' };
+  }, { onNewSession({ spawnIndex }) {
+    if (spawnIndex === 1) return null;
+    states.push(snapshot());
+    return 'second session unavailable';
+  } });
+  const mgr = new AcpWorkerManager({
+    homeDir, logger: silentLogger, spawnImpl: fake.spawnImpl,
+    executionResolver: ({ excludeSlots }) => ({ bin: '/mock/agy', slot: excludeSlots?.has(1) ? 2 : 1 }),
+  });
+  try {
+    const { workOrder } = await mgr.runWorkOrder(order, { repoRoot, store, logger: silentLogger, workerModel: 'gemini-test' });
+    const first = fake.sessions[0]!;
+    expect(first).toBeTruthy();
+    expect(states).toEqual([[1, first, first, 1, first], [2, null, null, 2, null]]);
+    expect(snapshot()).toEqual([2, null, null, 2, null]);
+    expect(workOrder.workerError).toContain('second session unavailable');
+    expect(readFileSync(path.join(workOrder.worktreePath!, 'draft'), 'utf8')).toBe('first account');
+  } finally {
+    await mgr.dispose();
+  }
+});
+
 test('a quota failure retries only the independent review and its verdict still gates shipping', async () => {
   using store = new TestStore();
   const homeDir = makeTempDir('review-');

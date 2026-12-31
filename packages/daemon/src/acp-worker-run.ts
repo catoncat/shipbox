@@ -11,7 +11,7 @@ import { CONTINUING_RUNNERS } from './runner-models';
 import { formatLiveNotes } from './operator-notes';
 import { discoverInstalledSkills } from './skills';
 import type { DaemonLogger, WorkOrderRecord } from './types';
-import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
+import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder } from './work-order-transitions';
 import { createSidecarSpec, getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
 import { localBinding } from './customer-binding';
 import { prepareOrderCustomer } from './order-customer';
@@ -190,7 +190,11 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     while (true) {
       session = new WorkerSession(ctx, account);
       const worker = { accountSlot: account.slot, workerModel: session.model };
-      updateWorkOrderMetadata(store, id, worker, expectedEpoch);
+      // A takeover may interrupt session/new. Never expose the previous session under the new account.
+      const { title, track, status } = check();
+      transitionWorkOrder(store, {
+        id, appId, title, track, status, ...worker, acpSessionId: null, sessionRef: null,
+      }, { expectedEpoch });
       progress.update({
         phase: session.usesAcp ? 'starting_acp' : 'running', accountSlot: account.slot, model: session.model,
         lastActivity: session.usesAcp ? '正在启动 ACP 会话' : '正在运行 ' + runner,

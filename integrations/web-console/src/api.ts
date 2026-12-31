@@ -7,7 +7,7 @@ import { toDetail, toFault, toLeads, toLive, toOrder, type OrderResponse } from 
 import type { MergePlan } from './merge-logic';
 import { readRules, writeRules, type PolicyResponse } from './rules';
 import { refusalOf, resolutionOf, states, verbs } from './words';
-import type { Detail, Fault, Lead, LeadsState, Live, Order, Patch, Rules, Snapshot, Stats } from './types';
+import type { Detail, Fault, Lead, LeadsState, Live, ModelChoice, Order, Patch, Rules, Snapshot, Stats } from './types';
 import { lang, tr, setRate } from './lang';
 
 /** 连不上 Shipbox，和它拒绝了某个操作是两回事。 */
@@ -164,7 +164,7 @@ async function upload(files: File[], path: string, appId: string): Promise<strin
 /** 同一条回复失败后再发，用同一个编号，提交人不会收到两遍。 */
 const sending = new Map<string, string>();
 /** 能不能做、发到哪里，都以守护进程当时给的为准。返回值代替默认提示。 */
-export async function act(id: string, name: WorkOrderAction, text = '', files: File[] = [], more: { mayStart?: boolean } = {}): Promise<string | undefined> {
+export async function act(id: string, name: WorkOrderAction, text = '', files: File[] = [], more: { mayStart?: boolean } | ModelChoice = {}): Promise<string | undefined> {
   const { workOrder, actions } = await call<OrderResponse>(order(id));
   const info = actions.find(a => a.action === name);
   if (!info) throw new Error(tr`当前版本不支持此操作`);
@@ -174,8 +174,9 @@ export async function act(id: string, name: WorkOrderAction, text = '', files: F
   const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));
   // 补充说明和问 AI 只有负责人能看，附件留在运行 Shipbox 的电脑上，不进收件箱。
   const assetIds = await upload(files, name === 'note' || name === 'discuss' ? `${order(id)}/note-assets` : '/api/assets', workOrder.appId);
-  const result = await post<{ message?: string; dispatched?: boolean; startsAfterRestart?: boolean; workOrder?: { resolutionKind?: ResolutionKind | null } }>(info.path, { ...info.body, ...input, ...more, ...(assetIds.length ? { assetIds } : {}) }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
+  const result = await post<{ message?: string; started?: boolean; dispatched?: boolean; startsAfterRestart?: boolean; workOrder?: { resolutionKind?: ResolutionKind | null } }>(info.path, { ...info.body, ...input, ...more, ...(assetIds.length ? { assetIds } : {}) }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
   sending.delete(reply);
+  if ((name === 'run' || name === 'handback') && result.started === false) throw new Error(tr`工单暂未开始，请刷新后重试`);
   if (name === 'ship') return resolutionOf(result.workOrder?.resolutionKind);
   if (name !== 'note' && name !== 'discuss') return;
   // 守护进程只在说明已保存、但工单暂时不能开始时才附带说明。

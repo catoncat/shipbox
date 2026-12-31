@@ -56,8 +56,13 @@ export function terminalTakeover(homeDir: string, ref: string | null): TerminalT
 /** Withdraw a command that nobody has run. False once it is running, or while it is younger than `minAgeMs`. */
 export function withdrawTerminal(homeDir: string, ref: string, minAgeMs = 0): boolean {
   const { script, ready } = files(homeDir, ref);
-  const written = statSync(ready, { throwIfNoEntry: false })?.mtimeMs;
-  if (written === undefined || Date.now() - written < minAgeMs || !remove(ready)) return false;
+  // Filesystem timestamps may be fractional milliseconds ahead of Date.now().
+  // An explicit handback needs only the atomic claim, never a minimum age.
+  if (minAgeMs > 0) {
+    const written = statSync(ready, { throwIfNoEntry: false })?.mtimeMs;
+    if (written === undefined || Date.now() - written < minAgeMs) return false;
+  }
+  if (!remove(ready)) return false;
   rmSync(script, { force: true });
   return true;
 }

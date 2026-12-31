@@ -3,6 +3,7 @@
 import { reporterNoteToEnglish } from '../../../packages/core/src/reporter-notes'
 
 export const system = {
+  '无法核实本工单的 Amp 会话。': 'Cannot verify this order’s Amp thread.',
   'Pi 未确认恢复原会话，请先核对工作区和会话。': 'Pi could not confirm the original session. Check the worktree and session.',
   '工单工作目录或客户工作树已变化，无法继续原会话。': 'The worktree changed. Check the product and customer folders before resuming.',
   '分户工单需要本机客户工作树，请改用本地执行器。': 'Choose a local tool for this customer worktree.',

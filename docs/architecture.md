@@ -2,7 +2,7 @@
 
 Shipbox records what someone needs, routes the request and reports the result. A useful answer can finish a request without changing code. A deployment, its checks and its cost must be traceable to the work that produced them.
 
-Start with the inbox alone. Add the CLI or the local daemon when the project needs them. The daemon defaults to `notify`, heuristic triage, `autoRunBugfix: false` and `allowAutoShip: false`. Projects can configure a runner, a local `hooks.ts` file and [agent skills](../skills). See [engineering principles](engineering-principles.md) for the review checklist.
+Start with the inbox alone. Add the CLI or the local daemon when the project needs them. The daemon defaults to `notify`, heuristic triage, `autoRunBugfix: false` and `allowAutoShip: false`. Projects can configure a [default tool and stage overrides](architecture-roadmap.md#stage-choices-and-handback), a local `hooks.ts` file and [agent skills](../skills). See [engineering principles](engineering-principles.md) for the review checklist.
 
 ## Three Composable Layers
 

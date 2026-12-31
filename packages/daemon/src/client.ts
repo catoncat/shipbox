@@ -24,6 +24,7 @@ export type { SelfHealSessionState, SelfHealStatusSnapshot } from './self-heal-s
 export type { WorkOrderActivityTimeline } from './worker-timeline';
 export type {
   AgentRunnerKind, AppPolicyOverride, DaemonLocalConfig, DaemonMode, InboxLeadBucket, InboxOverviewHighlight, InboxOverviewStats, IntakeStep,
+  ModelPreset, ModelRole, RunnerModelProfilePatch,
   ResolutionKind, ResolvedDaemonPolicy, SplitProposal, SplitProposalItem, TriageRoute, WorkerLivePhase, WorkerLiveProgress, PendingWorkOrderDiscussion, WorkOrderDiscussion, WorkOrderMetrics, WorkOrderProofRecord,
   WorkOrderProofScreenshot, WorkOrderRound, WorkOrderRoundOutcome, WorkOrderRoundTrigger, WorkOrderStatus,
 } from './types';

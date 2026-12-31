@@ -61,16 +61,19 @@ Short status texts that Shipbox itself writes are stored in Chinese. The widget 
 
 ## Built-in Agent Runners
 
-Set `triage.engine` (`heuristic | runner | agy-acp`) and `dispatch.runner` (`claude | codex | agy-acp | command | amp-orb | pi`):
+Choose the default `dispatch.runner` in [Tools and models](../integrations/web-console/README.md#tools-and-models) or with `shipbox daemon policy --runner`. Keep `triage.engine` at `heuristic` for rule-based triage. Model triage follows the selected tool unless `dispatch.modelRoutes.triage` names a different one. See [model settings and presets](api-reference.md#tools-and-models) for the remaining stages.
 
 | Runner | Binary / Invocation | Notes |
 | :--- | :--- | :--- |
 | `claude` | `claude -p --output-format stream-json --verbose` | Write-enabled runs add `--dangerously-skip-permissions` |
 | `codex` | `codex exec --json -C <cwd> [-m <model>] [--sandbox workspace-write] -` | OpenAI Codex CLI |
 | `agy-acp` | `agy acp --disable-telemetry` (JSON-RPC 2.0 over stdio) | Persistent streaming ACP session with soft-failure detection & live progress |
-| `amp-orb` | `amp -ox --stream-json --no-archive-after-execute [--model <provider/name>]` | Runs the fix in an [Amp orb](https://ampcode.com/docs/orbs) of the Amp project matching the repo's Git remote. The orb pushes its commits to the work order branch; the daemon fetches it into the worktree and verifies, ships, and bills it (by Amp thread ID) like any other worker. Models without a `/` fall back to `anthropic/claude-opus-5-5`. Pick it per app with `dispatch.runner`, or per work order with `POST /api/work-orders/:id/run-acp {"runner":"amp-orb"}` or `shipbox daemon run-acp <id> --runner amp-orb`. |
+| `amp` | `amp --executor local` | Runs in the order's local worktree using the native Amp login. Read-only tasks use MCP tools. Workers can edit files. Shipbox records the native `T-` thread ID to resume the conversation. Amp still contacts its service and can use credits. |
+| `amp-orb` | `amp -ox --stream-json --no-archive-after-execute` | Existing remote configurations run in an [Amp orb](https://ampcode.com/docs/orbs). The orb pushes the order branch for the daemon to fetch and verify. It cannot continue local edits or work in paired customer checkouts. |
 | `pi` | `pi --mode json --model <model> --thinking <level> [--session <id>] [--approve]` | Pi coding agent (JSON event stream). Set a provider/model ID or use the Pi installation’s own default. See [defaults](../packages/daemon/src/policy.ts); triage uses `--thinking low`, workers/reviews use `high`. |
 | `command` | Custom shell template via `dispatch.runnerCommand` / `--runner-command` | Runs via `sh -lc` in the working directory. Read `SHIPBOX_PROMPT_FILE`, `SHIPBOX_CWD` and optional `SHIPBOX_MODEL` |
+
+Setup detects an installed Amp CLI as `amp`. Both Amp runners use the available provider/model IDs from `amp models --json`. Finding the CLI does not establish access to an Orb.
 
 Initial triage prompts have a four-minute deadline. ACP, Pi, Claude and Amp also stop after 90 seconds without activity. For an eligible reporter message, the daemon retries a timeout once in the background using the current app policy. A previous worker run prevents automatic redispatch or closure during recovery. A second failure goes to manual review. Notify-only and shadow modes do not launch recovery.
 
@@ -117,7 +120,9 @@ For custom terminals, return `targetRef` from `onHandoff` and implement `onHando
 
 ### Take over an order
 
-**人工接管** (`shipbox daemon attach <id>`) stops the worker and lets you continue the same conversation. The agent that worked on the order continues it: Claude Code, Codex, Pi or agy. After a `command` or `amp-orb` run, which have no terminal interface, Shipbox uses the agent of the project, or the first one it finds installed. Claude Code and Codex start with your own permission settings.
+**人工接管** (`shipbox daemon attach <id>`) stops the worker and lets you continue the same conversation with Claude Code, Codex, Pi, agy or local Amp. After a `command` or `amp-orb` run, Shipbox opens a fresh local conversation using the project's interactive tool or one it finds installed. Claude Code and Codex start with your own permission settings.
+
+Close the interactive session before running `shipbox daemon run-acp <id> --handback`. To switch tools or models for that action alone, pass `--runner` or `--model`. Switching tools starts another conversation in the same worktree. Record decisions from the terminal on the order so the next tool can read them.
 
 If [Rex](../packages/daemon/src/rex-live.ts) is installed, a window opens. Otherwise the console and the CLI show one command to run in any terminal on the computer that runs Shipbox. It works once. The order stays yours until that terminal session ends, and then you can hand it back. If you hand it back without running the command, the command stops working. Shipbox cannot type into your terminal, so new feedback waits in the console. Automatic wake-up and self-heal still need Rex.
 

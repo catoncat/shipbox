@@ -10,7 +10,7 @@ export interface Check { readonly name: string; readonly state: 'ok' | 'todo' | 
 
 export const agents: Readonly<Partial<Record<AgentRunnerKind, { readonly name: string; readonly command: string; readonly signIn?: string }>>> = {
   claude: { name: 'Claude Code', command: 'claude', signIn: 'claude auth login' }, codex: { name: 'Codex', command: 'codex', signIn: 'codex login' },
-  'agy-acp': { name: 'agy', command: 'agy' }, pi: { name: 'pi', command: 'pi' }, 'amp-orb': { name: 'Amp', command: 'amp' },
+  'agy-acp': { name: 'agy', command: 'agy' }, pi: { name: 'pi', command: 'pi' }, amp: { name: 'Amp (local)', command: 'amp' },
 };
 
 const folderProblems: Readonly<Record<NonNullable<SetupProject['problem']>, readonly [detail: string, fix: (p: SetupProject, console: string) => string]>> = {
@@ -21,17 +21,20 @@ const folderProblems: Readonly<Record<NonNullable<SetupProject['problem']>, read
 };
 
 function checkAgent(runner: AgentRunnerKind, state: SetupState, daemonAnswered: boolean, inTerminal: SetupState['agents']): Check {
-  const agent = agents[runner];
+  const local = runner === 'amp-orb' ? 'amp' : runner;
+  const agent = agents[local];
   if (!agent) return { name: 'Agent', state: 'ok', detail: 'your own command' };
-  const found = state.agents.find(item => item.runner === runner);
+  const found = state.agents.find(item => item.runner === local || item.runner === runner);
   if (!found) {
     // The service keeps the PATH of the terminal that installed it.
     const here = daemonAnswered && Bun.which(agent.command);
+    const name = runner === 'amp-orb' ? 'the Amp CLI for Amp Orb (remote)' : agent.name;
     return {
-      name: 'Agent', state: 'fail', detail: here ? `the background service cannot find ${agent.command}, but this terminal can` : `${agent.name} is not installed`,
-      fix: here ? 'Run here: shipbox daemon install' : `Install ${agent.name}, or choose another agent in the console`,
+      name: 'Agent', state: 'fail', detail: here ? `the background service cannot find ${agent.command}, but this terminal can` : `${name} is not installed`,
+      fix: here ? 'Run here: shipbox daemon install' : `Install ${name}, or choose another agent in the console`,
     };
   }
+  if (runner === 'amp-orb') return { name: 'Agent', state: 'ok', detail: 'Amp Orb (remote). The Amp CLI is installed. Orb access was not checked.' };
   // The service gets no other variables of the terminal, so a key that is only exported there does not reach it.
   if (found.signedIn === false && inTerminal.some(item => item.runner === runner && item.signedIn)) return {
     name: 'Agent', state: 'fail', detail: `${agent.name} is signed in for this terminal, but not for the background service`,

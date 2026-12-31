@@ -209,6 +209,9 @@ export class WorkerSession {
     } else {
       const requestedSession = phase === 'worker' ? opts.resumeWorkerSession : phase === 'repair' && !turn.fresh ? this.sid : null;
       const binding = requestedSession && store.runs.executionForSession(wo.id, requestedSession);
+      if (requestedSession && runner === 'amp' && !binding && phase === 'worker') {
+        throw new Error('无法核实本工单的 Amp 会话。');
+      }
       if (binding && (binding.runner !== runner || binding.cwd !== cwd || binding.customerWorkspace !== this.ctx.customerWorkspace)) {
         throw new Error('工单工作目录或客户工作树已变化，无法继续原会话。');
       }
@@ -219,7 +222,7 @@ export class WorkerSession {
       const globalConfig = loadDaemonGlobalConfig(false, opts.homeDir);
       const started = Date.now();
       const metered = runner !== 'claude' && runner !== 'command';
-      // The Amp thread stays open for replies, so its later usage still belongs to this order.
+      // A remote Orb thread stays open for replies, so its later usage still belongs to this order.
       const follows = runner === 'amp-orb';
       const ledger = store.promptLedger;
       let promptId: number | undefined;
@@ -231,8 +234,8 @@ export class WorkerSession {
         tools: phase === 'review' ? 'readonly' : 'default',
         resumeSessionId: requestedSession, allowWrite: phase !== 'review',
         signal, onActivity, onSessionId: id => {
-          if (runner === 'pi' && requestedSession && id !== requestedSession) {
-            throw new Error('Pi 未确认恢复原会话，请先核对工作区和会话。');
+          if ((runner === 'pi' || runner === 'amp') && requestedSession && id !== requestedSession) {
+            throw new Error(runner === 'pi' ? 'Pi 未确认恢复原会话，请先核对工作区和会话。' : '无法核实本工单的 Amp 会话。');
           }
           if (!turn.fresh) this.remember(id, phase === 'review');
           if (metered) promptId ??= ledger.start(wo.id, id, phase, started, wo.activeRunId!, follows);
@@ -249,11 +252,11 @@ export class WorkerSession {
         probeActivity,
         logger, spawnImpl: opts.spawnImpl,
       });
-      if (phase === 'worker' && runner === 'pi') {
+      if (phase === 'worker' && (runner === 'pi' || runner === 'amp')) {
         this.observedModel = cli.observedModel;
         this.recordInput(turn, cli.sessionId);
         if (opts.resumeWorkerSession && cli.sessionId !== opts.resumeWorkerSession) {
-          throw new Error('Pi 未确认恢复原会话，请先核对工作区和会话。');
+          throw new Error(runner === 'pi' ? 'Pi 未确认恢复原会话，请先核对工作区和会话。' : '无法核实本工单的 Amp 会话。');
         }
       }
       response = cli;

@@ -12,7 +12,7 @@ export interface Route {
   setupApp: string
 }
 
-const PLACES = new Set<string>(['orders', 'ideas', 'stats', 'flow', 'setup'] satisfies Place[])
+const PLACES = new Set<string>(['orders', 'ideas', 'stats', 'flow', 'models', 'setup'] satisfies Place[])
 /** 以前的页面，收藏和通知里的链接还会用到。 */
 const MOVED: Readonly<Record<string, Place>> = { live: 'orders', needs: 'ideas' }
 const NODES = new Set(['in', 'check', 'judge', 'fix', 'test', 'merge', 'ship', 'need', 'split', 'reply', 'close', 'tell', 'heal'])

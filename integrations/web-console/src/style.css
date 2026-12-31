@@ -614,9 +614,9 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .subpage > header .plain { height: 34px; padding-inline: 12px; font-size: 13.5px; }
   .subpage > .scroll { padding: 12px 16px calc(var(--bottom) + 32px); scrollbar-width: none; }
 
-  .tabs { position: fixed; z-index: 3; bottom: var(--bottom); left: 50%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(20rem, 100% - 24px); padding: 4px; border-radius: 32px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); translate: -50%; transition: translate 0.5s var(--spring); }
+  .tabs { position: fixed; z-index: 3; bottom: var(--bottom); left: 50%; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); width: min(24rem, 100% - 24px); padding: 4px; border-radius: 32px; background: var(--glass); backdrop-filter: var(--blur); box-shadow: var(--float); translate: -50%; transition: translate 0.5s var(--spring); }
   [data-open] > .tabs { translate: -50% 160%; }
-  .tabs::before { content: ''; position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / 4); border-radius: 28px; background: var(--press); translate: calc(var(--i) * 100%); transition: translate 0.5s var(--spring); }
+  .tabs::before { content: ''; position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / var(--n)); border-radius: 28px; background: var(--press); translate: calc(var(--i) * 100%); transition: translate 0.5s var(--spring); }
   .tabs:not(:has([aria-current]))::before { display: none; }
   .tabs > button { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; height: 50px; font-size: 11px; font-weight: 500; }
   .tabs [aria-current] { color: var(--tint); }

@@ -1,5 +1,5 @@
 import type {
-  CloudFeedbackDetailLite, DaemonLocalConfig, DataStatus, ErrorDeskStatus, ErrorFamily, ErrorIncident, ErrorMuteMode, InboxItem, InboxOverviewStats, MutedErrorItem, PersonData, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, TelegramStatus, WorkOrderAction, WorkOrderActivityTimeline,
+  CloudFeedbackDetailLite, DataStatus, ErrorDeskStatus, ErrorFamily, ErrorIncident, ErrorMuteMode, InboxItem, InboxOverviewStats, MutedErrorItem, PersonData, PipelineFault, PipelineFaultResumed, ResolutionKind, SetupAgent, SetupState, TelegramStatus, WorkOrderAction, WorkOrderActivityTimeline,
 } from '@shipbox/daemon/client';
 import { compressImageFileForUpload } from '../../../packages/widget/src/image-compress';
 import { MAX_UPLOAD_BYTES } from '../../../packages/widget/src/types-local';
@@ -47,9 +47,11 @@ interface HealthResponse { needsInbox?: boolean; version: string; sseConnected: 
 
 let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; stopped: Fault[] } | undefined;
 const statsCache = new Map<string, Stats>();
-const rulesCache = new Map<string, Rules>();
+type PolicySettings = Pick<PolicyResponse, 'config' | 'resolved'>;
+const rulesCache = new Map<string, { item: Rules; catalog: Omit<PolicyResponse, keyof PolicySettings> }>();
+const ruleReads = new Map<string, Promise<Rules>>();
 export const cachedStats = (app: string): Stats | undefined => statsCache.get(app);
-export const cachedRules = (app: string): Rules | undefined => rulesCache.get(app);
+export const cachedRules = (app: string): Rules | undefined => rulesCache.get(app)?.item;
 
 export async function snapshot(): Promise<Snapshot> {
   const reading = Promise.all([conditional<InboxResponse>('/api/inbox'), conditional<{ items: PipelineFault[] }>('/api/faults')]);
@@ -206,12 +208,40 @@ export async function combine(plan: MergePlan, text: string, later: boolean): Pr
   return id;
 }
 
-export const rules = async (app: string): Promise<Rules> => {
-  const next = readRules(await call<PolicyResponse>(inApp('/api/policy', app)), app);
-  rulesCache.set(app, next);
-  return next;
-};
-export const save = (app: string, patch: Patch, now: Rules) => call<{ config: DaemonLocalConfig }>(inApp('/api/policy', app), { method: 'PATCH', body: writeRules(patch, now, app) });
+export function rules(app: string): Promise<Rules> {
+  const pending = ruleReads.get(app);
+  if (pending) return pending;
+  const request: Promise<Rules> = call<PolicyResponse>(inApp('/api/policy', app)).then(policy => {
+    // A PATCH may already have replaced the snapshot this GET observed.
+    if (ruleReads.get(app) !== request) return cachedRules(app) ?? rules(app);
+    const { selfRepairable, availableModels, modelLabels, modelsByRunner, modelDiscovery } = policy;
+    const item = readRules(policy, app);
+    rulesCache.set(app, { item, catalog: { selfRepairable, availableModels, modelLabels, modelsByRunner, modelDiscovery } });
+    return item;
+  }).finally(() => { if (ruleReads.get(app) === request) ruleReads.delete(app); });
+  ruleReads.set(app, request);
+  return request;
+}
+
+function invalidateRules() {
+  rulesCache.clear();
+  ruleReads.clear();
+}
+
+export async function save(app: string, patch: Patch) {
+  // A preceding global change can invalidate this project's inherited profile.
+  const now = cachedRules(app) ?? await rules(app);
+  const body = writeRules(patch, now, app);
+  const saved = await call<PolicySettings>(inApp('/api/policy', app), { method: 'PATCH', body });
+  const catalog = rulesCache.get(app)!.catalog;
+  const item = readRules({ ...catalog, ...saved }, app);
+  const shared = !app || !!body.selfHeal;
+  if (shared) invalidateRules();
+  else ruleReads.delete(app);
+  rulesCache.set(app, { item, catalog });
+  return shared;
+}
+
 export const restart = async () => { await post('/api/daemon/restart', { drain: true }); };
 export const watchHealing = () => post('/api/self-heal/focus');
 
@@ -233,7 +263,10 @@ export const erasePerson = async (feedback: string) => { await call(personOf('',
 export const setup = (app: string, fresh = false) => call<SetupState>(`/api/setup?${new URLSearchParams({ ...(app ? { app } : {}), ...(fresh ? { fresh: '1' } : {}) })}`);
 export const folders = async (path: string) => (await call<{ folders: string[] }>(`/api/setup/folders?${new URLSearchParams({ path })}`)).folders;
 export const addProject = async (input: { path: string; appId: string; site: string }) => (await post<{ project: { appId: string } }>('/api/setup/projects', input)).project.appId;
-export const chooseAgent = async (runner: SetupAgent['runner']) => { await call('/api/policy', { method: 'PATCH', body: { dispatch: { runner } } }); };
+export const chooseAgent = async (runner: SetupAgent['runner']) => {
+  await call('/api/policy', { method: 'PATCH', body: { dispatch: { runner } } });
+  invalidateRules();
+};
 /** 保存后 Shipbox 换成正常服务，要等它重新应答。 */
 export async function connectInbox(input: { local: true } | { url: string; adminToken: string }) {
   await post('/api/setup/inbox', input);

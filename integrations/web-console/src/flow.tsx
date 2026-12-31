@@ -1,19 +1,19 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
-import { ModelMenu, modelName } from './model-menu'
+import { modelName } from './model-menu'
 import { DataCare } from './data'
 import { Leads } from './leads'
 import { Beads, Rows } from './rows'
 import { Board } from './shell'
 import { Telegram } from './telegram'
 import { useConsole } from './state'
-import type { Flip, Num, Pick, Rules, Text } from './types'
+import type { Flip, Num, Rules, Text } from './types'
 import { Icon, Menu, Switch } from './ui'
 import { agents } from './words'
 import { tr, currency, money, perUnit } from './lang'
 
 type Field =
   | { kind: 'flip'; key: Flip; name: string; on: string; off: string }
-  | { kind: 'pick'; key: Pick; name: string; none?: string; note?: string }
+  | { kind: 'pick'; key: 'language'; name: string; note?: string }
   | { kind: 'num'; key: Num; name: string; note?: string; unit: string; min: number; max: number; step?: number }
   | { kind: 'text'; key: Text; name: string; note: string; hint: string; must?: boolean }
 interface Node { id: string; name: string; icon: string; stage?: number; small?: boolean; about: string; line: (r: Rules) => string; off?: (r: Rules) => boolean; fields: Field[]; fix: [string, string][] }
@@ -32,8 +32,6 @@ const nodes: Node[] = [
   { id: 'judge', name: tr`分诊`, icon: 'bulb', stage: 2, about: tr`确定处理方式和验收标准`, line: (r) => (r.on.judge ? triageName(r) : tr`手动分诊`), off: (r) => !r.on.judge,
     fields: [
       { kind: 'flip', key: 'judge', name: tr`自动分诊`, on: tr`收到反馈后自动分诊`, off: tr`仅通知，不调用模型` },
-      { kind: 'pick', key: 'triage', name: tr`分诊模型` },
-      { kind: 'pick', key: 'investigate', name: tr`调查模型` },
       { kind: 'pick', key: 'language', name: tr`AI 说明的语言`, note: tr`标题、原因和问题，回复客户时始终用对方的语言` },
       { kind: 'flip', key: 'answer', name: tr`自动回复`, on: tr`自动解答用法、追问缺失信息`, off: tr`手动回复` },
       { kind: 'flip', key: 'noise', name: tr`自动关闭无效反馈`, on: tr`自动关闭误触和测试反馈`, off: tr`手动关闭` },
@@ -43,9 +41,6 @@ const nodes: Node[] = [
     fields: [
       { kind: 'flip', key: 'fixBugs', name: tr`自动修复缺陷`, on: tr`分诊后自动开始`, off: tr`手动开始` },
       { kind: 'flip', key: 'improve', name: tr`自动开发小改进`, on: tr`分诊后自动开始`, off: tr`手动开始` },
-      { kind: 'pick', key: 'runner', name: tr`默认工具` },
-      { kind: 'pick', key: 'bug', name: tr`缺陷修复模型` }, { kind: 'pick', key: 'improve', name: tr`小改进模型` },
-      { kind: 'pick', key: 'light', name: tr`简单工单模型`, none: tr`默认` }, { kind: 'pick', key: 'heavy', name: tr`复杂工单模型`, none: tr`默认` },
       { kind: 'num', key: 'workers', name: tr`并行工单数`, unit: tr`个`, min: 1, max: 10 }, { kind: 'num', key: 'timeout', name: tr`单轮时限`, unit: tr`分钟`, min: 5, max: 120, step: 5 },
       { kind: 'text', key: 'setup', name: tr`依赖安装命令`, note: tr`开发前执行`, hint: tr`例如 bun install` }],
     fix: [[tr`模型额度不足`, tr`等待后重试 1 个工单，成功后恢复其余`], [tr`模型响应中断`, tr`稍后从中断处继续`], [tr`依赖安装失败`, tr`网络问题自动重试，其余停止并等待处理`], [tr`多次失败`, tr`基于最新主分支重做，使用复杂工单模型`]] },
@@ -53,7 +48,7 @@ const nodes: Node[] = [
     fields: [
       { kind: 'text', key: 'generate', name: tr`构建命令`, note: tr`检查前同步主分支，再更新构建文件`, hint: tr`例如 bun run build` },
       { kind: 'text', key: 'verify', name: tr`检查命令`, note: tr`通过后才能合并`, hint: tr`例如 bun run check`, must: true },
-      { kind: 'flip', key: 'review', name: tr`AI 复查`, on: tr`改动涉及权限、数据库或依赖时复查`, off: tr`仅执行检查命令` }, { kind: 'pick', key: 'review', name: tr`复查模型` }],
+      { kind: 'flip', key: 'review', name: tr`AI 复查`, on: tr`改动涉及权限、数据库或依赖时复查`, off: tr`仅执行检查命令` }],
     fix: [[tr`AI 复查未通过`, tr`在原会话中修改后重新检查`], [tr`AI 复查未完成`, tr`自动重试，最多 3 次`]] },
   { id: 'merge', name: tr`合并`, icon: 'merge', stage: 5, about: tr`合并到主分支`, line: (r) => (r.on.autoShip ? tr`自动合并` : tr`手动上线`), off: (r) => !r.on.autoShip,
     fields: [{ kind: 'flip', key: 'autoShip', name: tr`自动合并和上线`, on: tr`检查通过后自动合并和上线`, off: tr`手动上线` },
@@ -189,17 +184,12 @@ function Row(props: { field: Field; rules: Rules }) {
   const c = useConsole()
   const f = props.field
   const r = () => props.rules
-  // 开关和模型各有一个叫 improve、review 的，记录里用后缀分开。
-  const mark = f.kind === 'pick' && (f.key === 'improve' || f.key === 'review') ? `${f.key}-model` : f.key
-  const own = () => !!c.app() && r().own.includes(mark)
+  const own = () => !!c.app() && r().own.includes(f.key)
   const locked = () => !!c.app() && shared.includes(f.key)
   const Name = () => <strong>{f.name}<Show when={own()}><em class="own">{tr`项目设置`}</em></Show><Show when={locked()}><em class="own">{tr`全局设置`}</em></Show></strong>
   if (f.kind === 'flip') return <div class="line-row"><span><Name /><small>{r().on[f.key] ? f.on : f.off}</small></span><Switch label={f.name} on={r().on[f.key]} onFlip={(on) => c.change({ on: { [f.key]: on } }, on ? tr`已开启` : tr`已关闭`)} /></div>
-  if (f.kind === 'pick' && f.key !== 'runner' && f.key !== 'language') {
-    return <div class="line-row"><span><Name /></span><ModelMenu role={f.key} label={f.name} rules={r()} /></div>
-  }
   if (f.kind === 'pick') {
-    const fixed: Record<string, string> = f.key === 'runner' ? agents : languages
+    const fixed: Record<string, string> = languages
     const from = () => Object.entries(fixed).map(([id, name]) => ({ id, name }))
     const shown = () => fixed[r().pick[f.key]] ?? tr`未设置`
     return (
@@ -247,7 +237,9 @@ function Inspector(props: { rules: Rules }) {
               <h1>{n.name}</h1>
             </header>
             <div class="scroll">
-              <p class="prose">{n.about}</p>
+              <div class="stage-info"><p class="prose">{n.about}</p>
+                <Show when={['judge', 'fix', 'test'].includes(n.id)}><button type="button" class="plain" onClick={() => c.visit('models')}>{tr`工具与模型`}<Icon name="right" size={14} /></button></Show>
+              </div>
               <Show when={n.id === 'check' && (c.leads().length || c.mutedErrors().length)}><section><h2>{tr`未创建工单`}<span>{tr`${c.actionableLeads().length} 条`}</span></h2><Leads /></section></Show>
               <Show when={n.id === 'need'}><button type="button" class="primary" onClick={() => c.visit('ideas')}>{tr`打开想法`}</button></Show>
               <Show when={n.id === 'tell'}><Telegram /></Show>

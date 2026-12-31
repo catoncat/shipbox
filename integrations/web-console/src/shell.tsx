@@ -246,10 +246,10 @@ export function Sidebar() {
 export function Tabs() {
   const c = useConsole()
   return (
-    <nav class="tabs" aria-label={tr`主导航`} style={{ '--i': places.findIndex((p) => p.id === c.place()) }}>
+    <nav class="tabs" aria-label={tr`主导航`} style={{ '--n': places.length, '--i': places.findIndex((p) => p.id === c.place()) }}>
       {places.map((p) => (
         <button type="button" aria-current={c.place() === p.id ? 'page' : undefined} onClick={() => c.visit(p.id)}>
-          <Icon name={p.icon} size={22} /><span>{p.name}</span><Badge place={p.id} />
+          <Icon name={p.icon} size={22} /><span>{p.id === 'models' ? tr`模型` : p.name}</span><Badge place={p.id} />
         </button>
       ))}
     </nav>

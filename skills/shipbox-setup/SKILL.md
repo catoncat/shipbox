@@ -38,7 +38,7 @@ It needs no root access. If `shipbox` is not found afterwards, use `~/.local/bin
 
 ## 4. Connect the project
 
-Run this in the project folder. `--agent` says who will change the code: `claude`, `codex`, `agy`, `pi` or `amp`. Use your own name if you are one of them. Add `--site https://example.com` if the page is live, or the inbox refuses its reports.
+Run this in the project folder. Choose the default tool with `--agent` from `claude`, `codex`, `agy`, `pi` or `amp`. Use your own name if you are one of them. `amp` runs locally and connects to the Amp service. Keep the remote `amp-orb` runner separate. Add `--site https://example.com` if the page is live, or the inbox refuses its reports.
 
 ```sh
 shipbox setup --local-inbox --agent claude
@@ -77,6 +77,7 @@ Tell the person:
 
 - what you changed in the project,
 - where their orders are: the console address in the `Daemon` line of `shipbox doctor`, not the inbox address,
+- where to choose the default tool, mix tools by stage and preview saved presets under **Tools and models** (`#/models`),
 - that they turn on automatic work there under Flow, and that agents then use their plan or credits.
 
 Offer to add this line to the `AGENTS.md` or `CLAUDE.md` of the project, so that agents find the reports later. Add it only after a yes.

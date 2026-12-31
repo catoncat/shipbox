@@ -12,7 +12,7 @@ import {
 import {
   TRIAGE_ROUTES, WORK_ORDER_TRACKS,
   type AgentRunnerKind, type AppPolicyOverride, type DaemonLocalConfig, type DaemonLogger,
-  type DispatchPolicyConfig, type DispatchPolicyPatch,
+  type DispatchPolicyConfig, type DispatchPolicyPatch, type ModelPreset,
   type ResolvedDaemonPolicy, type RunnerModelProfile, type RunnerModelProfilePatch,
   type SelfHealPolicyConfig, type SelfHealPolicyPatch,
   type TriagePolicyConfig,
@@ -103,7 +103,7 @@ export function resolveOrderRunner(
   if (wo.workerRunner && isAgentRunnerKind(wo.workerRunner)) return wo.workerRunner;
   const model = wo.workerModel?.trim();
   if (model) {
-    if (isPiModel(model)) return fallback === 'amp-orb' ? 'amp-orb' : 'pi';
+    if (isPiModel(model)) return fallback === 'amp-orb' || fallback === 'amp' ? fallback : 'pi';
     if (!isModelCompatibleWithRunner(fallback, model)) {
       if (isModelCompatibleWithRunner('agy-acp', model)) return 'agy-acp';
       if (isOpenAiModel(model)) return 'codex';
@@ -135,6 +135,7 @@ function entries<T>(raw: unknown, parse: (value: unknown) => T | undefined, keys
   return pairs.length ? Object.fromEntries(pairs) as Record<string, T> : undefined;
 }
 
+const modelRoles = ['triage', 'investigate', 'bug', 'improve', 'light', 'heavy', 'review'];
 function modelTarget(raw: unknown) {
   if (raw === null) return null;
   if (!isPlainObject(raw) || typeof raw.runner !== 'string' || !isAgentRunnerKind(raw.runner)) return;
@@ -143,16 +144,16 @@ function modelTarget(raw: unknown) {
   return { runner: raw.runner, model };
 }
 
-function profilePatch(raw: unknown): RunnerModelProfilePatch | undefined {
+function profilePatch(raw: unknown, preset = false): RunnerModelProfilePatch | undefined {
   if (!isPlainObject(raw)) return;
   return defined({
     triageModel: modelName(raw.triageModel),
     investigateModel: modelName(raw.investigateModel),
     economyWorkerModel: raw.economyWorkerModel === null ? null : modelName(raw.economyWorkerModel),
     heavyWorkerModel: raw.heavyWorkerModel === null ? null : modelName(raw.heavyWorkerModel),
-    workerModelByTrack: entries(raw.workerModelByTrack, modelName, WORK_ORDER_TRACKS),
+    workerModelByTrack: entries(raw.workerModelByTrack, modelName, preset ? ['A', 'B'] : WORK_ORDER_TRACKS),
     highRiskReviewModel: modelName(raw.highRiskReviewModel)?.slice(0, 120),
-    selfHealModel: modelName(raw.selfHealModel),
+    selfHealModel: preset ? undefined : modelName(raw.selfHealModel),
   });
 }
 
@@ -175,7 +176,7 @@ function mergeProfiles(
   return defined(merged);
 }
 
-function appPatch(raw: unknown): AppPolicyOverride | undefined {
+function appPatch(raw: unknown, parseRoute = modelTarget): AppPolicyOverride | undefined {
   if (!isPlainObject(raw)) return;
   const t = raw.triage, d = raw.dispatch;
   const triage = isPlainObject(t) ? defined({
@@ -193,7 +194,7 @@ function appPatch(raw: unknown): AppPolicyOverride | undefined {
     investigateModel: modelName(d.investigateModel),
     economyWorkerModel: nullable(d.economyWorkerModel), heavyWorkerModel: nullable(d.heavyWorkerModel),
     workerModelByTrack: entries(d.workerModelByTrack, modelName, WORK_ORDER_TRACKS),
-    modelRoutes: entries(d.modelRoutes, modelTarget, ['triage', 'investigate', 'bug', 'improve', 'light', 'heavy', 'review']),
+    modelRoutes: entries(d.modelRoutes, parseRoute, modelRoles),
     runnerProfiles: entries(d.runnerProfiles, profilePatch, runners),
     injectSkillsByRoute: entries(d.injectSkillsByRoute, strings, TRIAGE_ROUTES),
     maxConcurrentWorkers: integer(d.maxConcurrentWorkers, 1, MAX_CONCURRENT_WORKERS_LIMIT),
@@ -209,6 +210,26 @@ function appPatch(raw: unknown): AppPolicyOverride | undefined {
     mode: oneOf(raw.mode, ['acp-triage', 'notify', 'direct-rex']), autoWakeRex: bool(raw.autoWakeRex),
     hooksModule: text(raw.hooksModule ?? raw.policyModule)?.trim(), triage, dispatch,
   });
+}
+
+// Parse saved choices only for storage. They never participate in resolving a running policy.
+function storedAppPatch(raw: unknown): AppPolicyOverride | undefined {
+  const app = isPlainObject(raw) ? defined({ ...appPatch(raw), selectedModelPreset: text(raw.selectedModelPreset)?.trim() }) : undefined;
+  if (!isPlainObject(raw) || !isPlainObject(raw.modelPresets)) return app;
+  const presets: Record<string, ModelPreset | null> = {};
+  for (const [key, value] of Object.entries(raw.modelPresets)) {
+    const name = key.trim();
+    if (!name || [...name].length > 60 || name === 'prototype' || Object.hasOwn(Object.prototype, name)) continue;
+    if (value === null) { presets[name] = null; continue; }
+    if (!isPlainObject(value) || !isPlainObject(value.runnerProfiles) || !isPlainObject(value.modelRoutes)) continue;
+    const runner = oneOf(value.runner, runners);
+    if (runner) presets[name] = {
+      runner,
+      runnerProfiles: entries(value.runnerProfiles, p => profilePatch(p, true), runners) ?? {},
+      modelRoutes: entries(value.modelRoutes, modelTarget, modelRoles) ?? {},
+    };
+  }
+  return defined({ ...app, modelPresets: defined(presets) });
 }
 
 function selfHealPatch(raw: unknown): SelfHealPolicyPatch | undefined {
@@ -231,8 +252,8 @@ export function sanitizeDaemonConfigPatch(raw: unknown): DaemonLocalConfig {
     maxSummaryLength: integer(splitRaw.maxSummaryLength, 200, 10000),
   }) : undefined;
   return defined({
-    ...appPatch(raw), httpPort: integer(raw.httpPort, 1024, 65535), remoteUsers: strings(raw.remoteUsers), remoteDevices: strings(raw.remoteDevices), consoleFeedback: bool(raw.consoleFeedback), selfHeal: selfHealPatch(raw.selfHeal),
-    repoPaths: entries(raw.repoPaths, trimmed), perApp: entries(raw.perApp, appPatch),
+    ...storedAppPatch(raw), httpPort: integer(raw.httpPort, 1024, 65535), remoteUsers: strings(raw.remoteUsers), remoteDevices: strings(raw.remoteDevices), consoleFeedback: bool(raw.consoleFeedback), selfHeal: selfHealPatch(raw.selfHeal),
+    repoPaths: entries(raw.repoPaths, trimmed), perApp: entries(raw.perApp, storedAppPatch),
     agentFind: entries(raw.agentFind, value => isPlainObject(value) ? {
       workspace: trimmed(value.workspace) ?? '', product: trimmed(value.product) ?? '', customer: trimmed(value.customer) ?? '',
     } : bool(value) ?? trimmed(value)),
@@ -242,6 +263,8 @@ export function sanitizeDaemonConfigPatch(raw: unknown): DaemonLocalConfig {
 
 function mergeApp(base: AppPolicyOverride = {}, patch: AppPolicyOverride = {}): AppPolicyOverride {
   const a = base.dispatch, b = patch.dispatch;
+  const presets = { ...base.modelPresets, ...patch.modelPresets };
+  for (const [name, value] of Object.entries(presets)) if (value === null) delete presets[name];
   const dispatch: DispatchPolicyPatch | undefined = !a || !b ? b ?? a : defined({
     ...a, ...b,
     workerModelByTrack: defined({ ...a.workerModelByTrack, ...b.workerModelByTrack }),
@@ -251,6 +274,7 @@ function mergeApp(base: AppPolicyOverride = {}, patch: AppPolicyOverride = {}): 
   });
   return defined({
     ...base, ...patch, triage: defined({ ...base.triage, ...patch.triage }), dispatch,
+    modelPresets: defined(presets),
   }) ?? {};
 }
 
@@ -288,7 +312,9 @@ function completeProfile(runner: AgentRunnerKind, patch?: RunnerModelProfilePatc
 
 export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): ResolvedDaemonPolicy {
   const id = appId?.trim() || null;
-  const app = mergeApp(appPatch(cfg), id ? appPatch(cfg.perApp?.[id]) : undefined);
+  // PATCH keeps null to clear a stored choice. When resolving, only a target overrides the parent.
+  const activeRoute = (value: unknown) => modelTarget(value) ?? undefined;
+  const app = mergeApp(appPatch(cfg, activeRoute), id ? appPatch(cfg.perApp?.[id], activeRoute) : undefined);
   const customer = id && typeof cfg.agentFind?.[id] === 'object';
   const adoption = customer && cfg.perApp?.[id]?.dispatch?.shipCommand === CUSTOMER_ADOPT
     ? cfg.perApp[id].dispatch : undefined;
@@ -296,7 +322,8 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
   const dispatch = app.dispatch;
   const runner = dispatch?.runner ?? (triage.engine === 'agy-acp' ? 'agy-acp' : DEFAULT_AGENT_RUNNER);
   const legacySelfHeal = { ...DEFAULT_SELF_HEAL_POLICY, ...selfHealPatch(cfg.selfHeal) };
-  const legacyProfile: RunnerModelProfilePatch | undefined = dispatch?.runnerProfiles?.[runner]
+  // Local Amp has no legacy profile. Old provider/name fields belong to other tools such as Pi.
+  const legacyProfile: RunnerModelProfilePatch | undefined = runner === 'amp' || dispatch?.runnerProfiles?.[runner]
     ? undefined
     : {
       triageModel: triage.model,
@@ -317,14 +344,15 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
   const activeProfile = profiles[runner] ?? completeProfile(runner, legacyProfile);
   profiles[runner] = activeProfile;
   const judge = dispatch?.modelRoutes?.triage;
-  const selfHealModel = activeProfile.selfHealModel || normalizeRunnerModel(runner, legacySelfHeal.model);
+  // A previous AGY engine selects the default only when no runner was configured.
+  const engine = triage.engine === 'heuristic' ? 'heuristic' : (judge?.runner ?? runner) === 'agy-acp' ? 'agy-acp' : 'runner';
+  const selfHealModel = activeProfile.selfHealModel || (runner === 'amp' ? '' : normalizeRunnerModel(runner, legacySelfHeal.model));
   return {
     appId: id, mode: app.mode ?? 'notify', autoWakeRex: !customer && (app.autoWakeRex ?? false),
     httpPort: integer(cfg.httpPort, 1024, 65535) ?? DEFAULT_DAEMON_HTTP_PORT,
     // A shared working directory alone can never identify the right customer or Rex conversation.
     hooksModule: customer ? null : app.hooksModule || null,
-    triage: { ...triage, model: judge?.model ?? activeProfile.triageModel,
-      engine: judge && triage.engine !== 'heuristic' ? (judge.runner === 'agy-acp' ? 'agy-acp' : 'runner') : triage.engine, autoAppendRex: !customer && triage.autoAppendRex },
+    triage: { ...triage, engine, model: judge?.model ?? activeProfile.triageModel, autoAppendRex: !customer && triage.autoAppendRex },
     dispatch: {
       ...DEFAULT_DISPATCH_POLICY, ...dispatch, runner,
       ...(customer ? {
@@ -363,7 +391,7 @@ export async function resolveHooksExecution(cfgPath: string, appId: string | nul
 }
 
 /** Agents that a person can continue in a terminal, in the order to look for one when the project uses none of them. */
-const interactiveBins = { 'agy-acp': 'agy', claude: 'claude', codex: 'codex', pi: 'pi' } as const satisfies Partial<Record<AgentRunnerKind, string>>;
+const interactiveBins = { 'agy-acp': 'agy', claude: 'claude', codex: 'codex', pi: 'pi', amp: 'amp' } as const satisfies Partial<Record<AgentRunnerKind, string>>;
 export type RexInteractiveRunner = keyof typeof interactiveBins;
 
 const isInteractiveRunner = (runner: AgentRunnerKind): runner is RexInteractiveRunner => runner in interactiveBins;

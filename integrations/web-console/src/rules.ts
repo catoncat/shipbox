@@ -1,5 +1,6 @@
 // 流程图上的开关和 daemon.json 之间的换算。
 import { isModelCompatibleWithRunner, type AppPolicyOverride, type DaemonLocalConfig, type ResolvedDaemonPolicy } from '@shipbox/daemon/client';
+import { modelChanges } from './model-presets';
 import type { Flip, Num, Patch, Pick, Rules, Text } from './types';
 
 export interface PolicyResponse {
@@ -23,6 +24,7 @@ const keys = <T extends object>(o: T) => Object.keys(o) as (keyof T)[];
 export function readRules({ config, resolved, selfRepairable, availableModels, modelLabels, modelsByRunner, modelDiscovery }: PolicyResponse, app: string): Rules {
   const { triage: t, dispatch: d, selfHeal: h } = resolved;
   const local = config.perApp?.[app];
+  const scope = app ? local : config;
   const mine = local?.dispatch?.runnerProfiles?.[d.runner];
   const flip = (map: object, from: object, set: object | undefined) => keys(map).filter(k => Object.hasOwn(set ?? {}, map[k]));
   const models = modelsByRunner?.[d.runner] ?? availableModels.filter(m => isModelCompatibleWithRunner(d.runner, m));
@@ -33,7 +35,7 @@ export function readRules({ config, resolved, selfRepairable, availableModels, m
   const routes = d.modelRoutes ?? {};
   for (const key of keys(routes)) if (routes[key]) pick[key] = routes[key]!.model;
   const own: string[] = [
-    ...keys(local?.dispatch?.modelRoutes ?? {}).filter(key => local?.dispatch?.modelRoutes?.[key] || config.dispatch?.modelRoutes?.[key]).map(key => key === 'improve' || key === 'review' ? key + '-model' : key),
+    ...keys(local?.dispatch?.modelRoutes ?? {}).filter(key => local?.dispatch?.modelRoutes?.[key]).map(key => key === 'improve' || key === 'review' ? key + '-model' : key),
     ...flip(triageFlips, t, local?.triage), ...flip(dispatchFlips, d, local?.dispatch), ...flip(commands, d, local?.dispatch), ...(local?.mode ? ['judge'] : []),
     ...(local?.triage?.promptAppend !== undefined ? ['extra'] : []), ...(local?.dispatch?.runner ? ['runner'] : []), ...(local?.dispatch?.language ? ['language'] : []), ...(local?.dispatch?.maxConcurrentWorkers ? ['workers'] : []),
     ...(local?.dispatch?.workerTimeoutMs ? ['timeout'] : []), ...(local?.dispatch?.recoverBudgetCny ? ['budget'] : []), ...(mine?.triageModel !== undefined ? ['triage'] : []),
@@ -41,6 +43,8 @@ export function readRules({ config, resolved, selfRepairable, availableModels, m
     ...(mine?.economyWorkerModel !== undefined ? ['light'] : []), ...(mine?.heavyWorkerModel !== undefined ? ['heavy'] : []), ...(mine?.highRiskReviewModel !== undefined ? ['review-model'] : []),
   ];
   return {
+    profiles: d.runnerProfiles, selectedPreset: scope?.selectedModelPreset ?? '', presets: scope?.modelPresets ?? {},
+    localRoutes: scope?.dispatch?.modelRoutes ?? {}, parentRoutes: app ? config.dispatch?.modelRoutes ?? {} : {},
     selfRepairable, routes, customCommand: !!d.runnerCommand?.trim(), discovery: modelDiscovery, choices: modelsByRunner ?? { [d.runner]: models }, labels: modelLabels ?? {},
     on: {
       judge: resolved.mode === 'acp-triage' && t.enabled && t.engine !== 'heuristic', append: t.autoAppendRex, autoCheck: t.autoCheck, answer: t.autoReplyNeedsInfo, noise: t.autoCloseNoise,
@@ -61,28 +65,22 @@ const chosen = <K extends string, V>(patch: Partial<Record<K, V>> | undefined, m
 /** 只写改动的那几项。自己恢复里查 Shipbox 的部分所有项目共用。 */
 export function writeRules(patch: Patch, now: Rules, app: string): DaemonLocalConfig {
   const { on, pick, num, text } = patch;
-  const runner = (pick?.runner ?? now.runner) as Rules['runner'];
+  const runner = patch.models?.runner ?? now.runner;
   const engine = runner === 'agy-acp' ? 'agy-acp' as const : 'runner' as const;
   const triage = {
-    ...chosen(on, triageFlips), ...(on?.judge ? { enabled: true, engine } : {}), ...(pick?.runner && now.on.judge ? { engine } : {}),
+    ...chosen(on, triageFlips), ...(on?.judge ? { enabled: true, engine } : {}),
     ...(text?.extra !== undefined ? { promptAppend: text.extra } : {}),
-  };
-  const track = { ...(pick?.bug !== undefined ? { A: pick.bug } : {}), ...(pick?.improve !== undefined ? { B: pick.improve } : {}) };
-  const profile = {
-    ...(pick?.investigate !== undefined ? { investigateModel: pick.investigate } : {}),
-    ...(pick?.triage !== undefined ? { triageModel: pick.triage } : {}), ...(pick?.light !== undefined ? { economyWorkerModel: pick.light || null } : {}),
-    ...(pick?.heavy !== undefined ? { heavyWorkerModel: pick.heavy || null } : {}), ...(pick?.review !== undefined ? { highRiskReviewModel: pick.review } : {}),
-    ...(keys(track).length ? { workerModelByTrack: now.split ? track : { ...now.profile.workerModelByTrack, ...track } } : {}),
   };
   const sizes: Partial<Record<Num, number>> = num ?? {};
   const dispatch = {
-    ...(patch.routes ? { modelRoutes: patch.routes } : {}),
-    ...chosen(on, dispatchFlips), ...Object.fromEntries(Object.entries(chosen(text, commands)).map(([k, v]) => [k, v || null])), ...(pick?.runner ? { runner } : {}), ...(pick?.language ? { language: pick.language as ResolvedDaemonPolicy['dispatch']['language'] } : {}),
+    ...(patch.models ? modelChanges(patch.models, now) : {}),
+    ...chosen(on, dispatchFlips), ...Object.fromEntries(Object.entries(chosen(text, commands)).map(([k, v]) => [k, v || null])), ...(pick?.language ? { language: pick.language as ResolvedDaemonPolicy['dispatch']['language'] } : {}),
     ...(sizes.workers ? { maxConcurrentWorkers: sizes.workers } : {}), ...(sizes.timeout ? { workerTimeoutMs: sizes.timeout * 60_000 } : {}), ...(sizes.budget ? { recoverBudgetCny: sizes.budget } : {}),
-    ...(keys(profile).length ? { runnerProfiles: { [runner]: now.split ? profile : { ...now.profile, ...profile } } } : {}),
   };
   const selfHeal = { ...chosen(on, healFlips), ...(sizes.launches ? { maxLaunchesPerHour: sizes.launches } : {}) };
   const local: AppPolicyOverride = {
+    ...(patch.selectedPreset !== undefined ? { selectedModelPreset: patch.selectedPreset } : {}),
+    ...(patch.presets ? { modelPresets: patch.presets } : {}),
     ...(on?.judge === undefined ? {} : { mode: on.judge ? 'acp-triage' : 'notify' }), ...(keys(triage).length ? { triage } : {}), ...(keys(dispatch).length ? { dispatch } : {}),
   };
   return { ...(app ? (keys(local).length ? { perApp: { [app]: local } } : {}) : local), ...(keys(selfHeal).length ? { selfHeal } : {}) };

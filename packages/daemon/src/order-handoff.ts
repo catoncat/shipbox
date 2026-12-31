@@ -53,6 +53,7 @@ export async function checkNativeHandoff(
 ) {
   if (!target.resumeSessionId) return;
   const prior = opts.store.runs.executionForSession(order.id, target.resumeSessionId);
+  if (!prior && target.rexRunner === 'amp') throw new HttpApiError(409, 'worktree_changed', '无法核实本工单的 Amp 会话。');
   if (!prior) return; // Native CLI sessions created before run snapshots have no binding to compare.
   if (prior.runner !== target.rexRunner || prior.cwd !== order.worktreePath || prior.customerWorkspace !== customerWorkspace) {
     throw new HttpApiError(409, 'worktree_changed', '工单工作目录或客户工作树已变化，无法继续原会话。');

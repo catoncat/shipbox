@@ -19,6 +19,12 @@ shipbox daemon run --app demo-web
 
 Avoid a second daemon on an occupied port. Default mode is `notify` with heuristic triage and automatic fixes and shipping disabled. Check `GET /api/health` at `http://127.0.0.1:4195`, then submit one synthetic report and look for its work order with `shipbox daemon work-orders --app demo-web`.
 
+## Choose tools and models
+
+Use **Tools and models** (`#/models`) in the console to change the default tool and individual stages. Preview a preset, adjust specific stages, then apply the changes together. Save a copy under another name to keep both. [Global and project presets](../../docs/api-reference.md#tools-and-models) live separately in `modelPresets`. Editing them alone leaves active `dispatch` settings unchanged.
+
+For a single start or handback, pass `--runner` and optionally `--model` to `shipbox daemon run-acp <id>`. This leaves project settings alone. `amp` uses the local worktree and the Amp service. The existing `amp-orb` runner works remotely and cannot take over that checkout.
+
 ## Configure only the requested automation
 
 Model calls can send feedback, screenshots and source code to a provider. Confirm the intended provider, spend, allowed projects and whether the agent can reply, edit or deploy. A worktree shares host credentials and is not a sandbox. Review repository scripts, ignored-file links and runner permissions before allowing writes.
@@ -31,7 +37,7 @@ shipbox daemon policy --app demo-web --mode acp-triage \
   --auto-bugfix false --auto-ship false --auto-reply false --auto-close-noise false
 ```
 
-- `--engine` selects the triage mechanism. `--runner` selects the agent. See [runner contracts and hook signatures](../../docs/hooks-and-runners.md). Select installed models with `--triage-model` and `--worker-model`. Economy and heavy overrides apply to selected work orders.
+- `--engine` selects the triage mechanism. `--runner` selects the default agent. Check `dispatch.modelRoutes` for stages that override that choice. See [runner contracts and hook signatures](../../docs/hooks-and-runners.md). Select installed models with `--triage-model` and `--worker-model`. Economy and heavy overrides apply to selected work orders.
 - Start a single authorized worker with `shipbox daemon run-acp <id>`. If a human has taken over, close the interactive session before using `--handback`. Never force a second owner.
 - Check the candidate diff, project verification and the delivery receipt. Only `resolutionKind=deployed` confirms deployment. A screenshot is supporting evidence. Never enable auto-ship just to test connectivity.
 - `--auto-recover true` retries, rebuilds and ships stopped orders without asking. Enable it only when the user wants unattended delivery, and explain [its limits and side effects](../../docs/auto-recovery.md). Leave `selfHeal.autoRepair` off unless the user asks for Shipbox to change its own code.

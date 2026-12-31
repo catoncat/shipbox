@@ -9,7 +9,7 @@ See the [architecture roadmap](docs/architecture-roadmap.md) for current goals a
 Shipbox follows a strict KISS + Unix-layered philosophy:
 1. **Essential complexity only**: Keep `@shipbox/core`, `@shipbox/widget`, `@shipbox/server`, `@shipbox/cli`, and `@shipbox/daemon` minimal, composable, and zero-bloat (Bun + SQLite + local disk).
 2. **Safe by Default**: Never flip autonomous mutation/shipping defaults on without explicit user opt-in.
-3. **Extension over forks**: Custom agent CLIs, model routing, multi-account credential pools, and team-specific workflows belong in user-owned `~/.config/shipbox/hooks.ts`, `--runner`, or `SKILL.md` skills — not hardcoded into core.
+3. **Extension over forks**. Use [dispatch settings](docs/api-reference.md#tools-and-models) to route tools and models by stage. Custom agent CLIs, multi-account credential pools and team-specific workflows belong in user-owned `~/.config/shipbox/hooks.ts`, `--runner` or `SKILL.md` skills.
 4. **Dual-scope license cleanliness**: Changes in `packages/core/` and `packages/widget/` are licensed under **MIT**; changes in the rest of the repository are licensed under **AGPL-3.0-only**. Never copy AGPL code into `packages/core/` or `packages/widget/`.
 
 ## Local Development Setup

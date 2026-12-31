@@ -463,7 +463,7 @@ export interface DaemonPlugin {
 
 export type DaemonMode = 'acp-triage' | 'notify' | 'direct-rex';
 export type TriageEngine = 'runner' | 'agy-acp' | 'heuristic';
-export type AgentRunnerKind = 'claude' | 'codex' | 'agy-acp' | 'command' | 'amp-orb' | 'pi';
+export type AgentRunnerKind = 'claude' | 'codex' | 'agy-acp' | 'command' | 'amp' | 'amp-orb' | 'pi';
 export type DispatchTarget = 'acp-worker' | 'rex' | 'manual';
 
 export interface TriagePolicyConfig {
@@ -504,7 +504,7 @@ export type ModelRole = 'triage' | 'investigate' | 'bug' | 'improve' | 'light' |
 export type ModelRoutes = Readonly<Partial<Record<ModelRole, ModelTarget | null>>>;
 
 export interface DispatchPolicyConfig {
-  /** Explicit per-role bindings. Null restores the project profile, missing entries inherit. */
+  /** A null role clears the local binding. Projects inherit global routes, then use their runner profile. */
   readonly modelRoutes?: ModelRoutes;
   readonly defaultTarget: DispatchTarget;
   readonly runner: AgentRunnerKind;
@@ -543,7 +543,16 @@ export type DispatchPolicyPatch = Partial<Omit<DispatchPolicyConfig, 'workerMode
   readonly runnerProfiles?: Partial<Record<AgentRunnerKind, RunnerModelProfilePatch>>;
 };
 
+export type ModelPreset = Readonly<{
+  runner: AgentRunnerKind;
+  runnerProfiles: NonNullable<DispatchPolicyPatch['runnerProfiles']>;
+  modelRoutes: ModelRoutes;
+}>;
+
 export interface AppPolicyOverride {
+  /** Saved choices stay in this scope. Applying one is a separate edit to dispatch. */
+  readonly selectedModelPreset?: string;
+  readonly modelPresets?: Readonly<Record<string, ModelPreset | null>>;
   readonly mode?: DaemonMode;
   readonly autoWakeRex?: boolean;
   readonly triage?: Partial<TriagePolicyConfig>;

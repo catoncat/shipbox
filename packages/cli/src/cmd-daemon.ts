@@ -10,7 +10,7 @@ import {
   loadDaemonLocalConfig, MAX_CONCURRENT_WORKERS_LIMIT, mergeDaemonConfig, readDaemonLogs, resolveDaemonConfigPath, resolveDaemonDbPath,
   resolveDaemonHttpPort, resolvePolicyForApp, runShipboxDaemon, runWorkerSidecarFromSpec, sanitizeDaemonConfigPatch, saveDaemonLocalConfig,
   shipWorkOrderAction, syncCloudFeedbacksToStore, triageWorkOrderOrFeedback,
-  isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, WORK_ORDER_STATUSES,
+  AGENT_RUNNERS, isAgentRunnerKind, resolutionLabel, triggerWorkOrderAcpWorker, WORK_ORDER_STATUSES,
   type AgentRunnerKind, type AppPolicyOverride, type AttachWorkOrderInRexResult, type DaemonMode, type TriageEngine, type TriagePolicyConfig, type WorkOrderRecord, type WorkOrderStatus,
 } from '@shipbox/daemon';
 import {
@@ -74,6 +74,7 @@ export function printDaemonHelp(): void {
       '  sync                      Import untracked cloud feedbacks into local WorkOrders (--triage, --app, --json)',
       '  triage <id>               Run ACP triage on a WorkOrder or cloud feedback id (--model, --dry-run, --json)',
       '  run-acp <workOrderId>     Run a worker, or --handback after closing the terminal (--runner, --model, --json)',
+      '                            --runner amp runs locally. --runner amp-orb runs remotely in Amp Orb.',
       '  do <id> [action] [text]   Run any console action on a WorkOrder; without an action, list what it allows (--json)',
       '  faults                    List stopped WorkOrders by cause (--app, --json)',
       '  resume <faultId>          Resume every WorkOrder with that cause; one goes first (--json)',
@@ -204,7 +205,7 @@ async function runDaemonRunAcpSubcommand(argv: readonly string[]): Promise<numbe
   const rawRunner = parseNonEmptyFlag(parsed.values.runner, '--runner');
   const runner = rawRunner && isAgentRunnerKind(rawRunner) ? rawRunner : undefined;
   if (!workOrderId || extra.length > 0 || (rawRunner && !runner)) {
-    throw new CliUsageError('Usage: shipbox daemon run-acp <workOrderId> [--handback] [--model <modelId>] [--runner <agy-acp|amp-orb|claude|codex|command|pi>] [--json]');
+    throw new CliUsageError(`Usage: shipbox daemon run-acp <workOrderId> [--handback] [--model <modelId>] [--runner <${AGENT_RUNNERS.join('|')}>] [--json]`);
   }
   const homeDir = resolveHomeDir();
   const options = { model: parseNonEmptyFlag(parsed.values.model, '--model'), runner, handback: parsed.values.handback };
@@ -402,7 +403,7 @@ async function runDaemonPolicySubcommand(argv: readonly string[]): Promise<numbe
   }
   const rawRunner = parseNonEmptyFlag(parsed.values.runner, '--runner');
   if (rawRunner && !isAgentRunnerKind(rawRunner)) {
-    throw new CliUsageError(`Invalid --runner '${rawRunner}'. Expected one of: claude, codex, agy-acp, command, amp-orb, pi`);
+    throw new CliUsageError(`Invalid --runner '${rawRunner}'. Expected one of: ${AGENT_RUNNERS.join(', ')}`);
   }
   const runnerCommand = parseNonEmptyFlag(parsed.values['runner-command'], '--runner-command');
   const hooksModule = parseNonEmptyFlag(parsed.values['hooks-module'], '--hooks-module');

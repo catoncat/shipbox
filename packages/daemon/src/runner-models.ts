@@ -6,6 +6,7 @@ export const harnesses = {
   codex:     { session: 'cli', account: 'native', workspace: 'local' },
   'agy-acp': { session: 'acp', account: 'hook', workspace: 'local' },
   command:   { session: 'none', account: 'hook', workspace: 'custom' },
+  amp:       { session: 'cli', account: 'native', workspace: 'local' },
   'amp-orb': { session: 'none', account: 'native', workspace: 'remote' },
   pi:        { session: 'cli', account: 'native', workspace: 'local' },
 } as const satisfies Record<AgentRunnerKind, {
@@ -30,7 +31,7 @@ export function isOpenAiModel(model: string | null | undefined): boolean {
 export function isModelCompatibleWithRunner(runner: AgentRunnerKind, model: string | null | undefined): boolean {
   const chosen = model?.trim() ?? '';
   if (!chosen || isAgentRunnerKind(chosen)) return false;
-  if (runner === 'pi' || runner === 'amp-orb') return chosen.includes('/');
+  if (runner === 'pi' || runner === 'amp' || runner === 'amp-orb') return chosen.includes('/');
   if (runner === 'command') return true;
   if (chosen.includes('/')) return false;
   if (runner === 'agy-acp') return !OPENAI_MODEL_RE.test(chosen);

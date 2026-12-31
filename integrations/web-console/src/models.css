@@ -1,0 +1,39 @@
+.stage-info, .stage-info button, .plan-bar, .plan-picker, .new-plan, .model-default, .model-select { display: flex; align-items: center; gap: 8px; }
+.stage-info { justify-content: space-between; }
+.stage-info button { flex: none; }
+.model-plans { --page: 56rem; min-inline-size: 0; border: 0; padding: 0; gap: 16px; }
+.plan-bar, .new-plan { flex-wrap: wrap; }
+.plan-bar { position: sticky; top: 0; z-index: 1; padding-block: 6px 10px; background: var(--ground); }
+.plan-title { flex: 1; min-width: 7rem; }
+.plan-title small, .plan-picker b, .model-select span, .model-default > span, .menu:has(.model-choices) .item span { overflow-wrap: anywhere; }
+.plan-picker { min-height: 30px; text-align: left; font-size: 19px; }
+.new-plan input { flex: 1; min-width: 7rem; height: var(--h); background: var(--card); border-radius: 8px; padding-inline: 10px; }
+.new-plan > span { width: 100%; }
+.model-default { flex-wrap: wrap; gap: 8px 18px; padding-inline: 14px; }
+.model-default > span { margin-left: auto; color: var(--label-2); font-size: var(--note); }
+.model-row { display: grid; grid-template-columns: 25% 30% minmax(0, 1fr); align-items: center; gap: 0; padding: 8px 14px; min-height: 58px; }
+.model-row + .model-row { box-shadow: inset 0 0.5px var(--sep); }
+.model-head, .tier-title { color: var(--label-2); font-weight: 500; font-size: var(--note); min-height: 0; padding: 10px 14px; }
+.tier-title { background: var(--fill); }
+.model-head > span + span { padding-left: 10px; }
+.model-row strong, .model-default strong { font-weight: 500; }
+.model-select { justify-content: space-between; min-width: 0; min-height: 36px; text-align: left; padding: 6px 10px; border-radius: 9px; background: var(--fill); }
+.tool-select { margin-right: 18px; }
+.tool-select small { margin-left: auto; white-space: nowrap; }
+.model-select .icon { flex: none; color: var(--label-2); }
+.model-select:hover { background: var(--press); }
+.model-select + .menu, .plan-picker + .menu { overflow-wrap: anywhere; }
+@container (width < 40rem) {
+  .model-row { grid-template-columns: 42% minmax(0, 1fr); gap: 6px 0; padding: 10px 12px; }
+  .model-row strong { grid-column: 1 / -1; }
+  .tool-select { margin-right: 8px; }
+  .model-select { min-height: 40px; gap: 5px; font-size: 14px; }
+  .model-head { display: none; }
+  .model-default { padding-inline: 0; }
+  .model-default > span { width: 100%; }
+  .new-plan { width: 100%; }
+  .new-plan input { width: 100%; }
+  .plan-bar { top: -4px; }
+  .plan-bar button { padding-inline: 9px; }
+  .plan-bar .plan-picker { padding: 0; }
+}

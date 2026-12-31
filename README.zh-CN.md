@@ -62,6 +62,7 @@ bun run demo
 | --- | --- |
 | 在网页里收集反馈和运行错误 | [接入指南](docs/getting-started.zh-CN.md) · [外观和语言](docs/widget-theming.md) |
 | 让编码助手读取和回复反馈 | [CLI 和 MCP](docs/getting-started.zh-CN.md#查看反馈) · [接口参考](docs/api-reference.md) |
+| 按阶段混用不同工具和模型，保存多套方案 | 主导航里的[工具与模型](integrations/web-console/README.md#tools-and-models) |
 | 让编码助手在独立 Git 工作区处理工单 | [执行器、钩子和权限](docs/hooks-and-runners.md) · [自动核查](docs/auto-check.md) · [自动恢复](docs/auto-recovery.md) · [拆分工单](docs/split-merge-design.md) |
 | 在浏览器里回答问题、查看进度、保存想法 | [网页控制台](integrations/web-console/README.md)，地址是 `http://127.0.0.1:4195/console/` |
 | 让助手协助接入、部署或配置 | [按任务选择 Skill](skills/README.md) |

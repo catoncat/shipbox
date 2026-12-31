@@ -31,6 +31,7 @@ test('parseAgyModelsOutput strips spinner noise, ANSI/OSC codes, headers, accoun
 test('createModelCatalog caches live AGY discovery, uses resolver env, and keeps stale cache on refresh failure', async () => {
   let clock = 1_000_000;
   let calls = 0;
+  let ampCalls = 0;
   let shouldFail = false;
   const seenEnvs: Array<Record<string, string | undefined> | undefined> = [];
 
@@ -45,6 +46,7 @@ test('createModelCatalog caches live AGY discovery, uses resolver env, and keeps
     }),
     execCmd: async (cmd, args, opts) => {
       if (args[0] === 'models' && args[1] === '--json') {
+        ampCalls++;
         return { exitCode: 0, stderr: '', stdout: JSON.stringify({ models: [
           { id: 'provider/one', available: true }, { id: 'provider/two', available: false },
         ] }) };
@@ -76,13 +78,17 @@ test('createModelCatalog caches live AGY discovery, uses resolver env, and keeps
   expect(first.modelsByRunner['agy-acp']).not.toContain('gemini-2.5-flash');
   expect(first.availableModels).toContain('gemini-2.5-flash');
   expect(first.modelsByRunner.pi).toEqual(['example/default-pi', 'example/extra-pi', 'anthropic/claude-sonnet-5-5']);
+  expect(first.modelsByRunner.amp).toEqual(['provider/one']);
   expect(first.modelsByRunner['amp-orb']).toEqual(['provider/one']);
+  expect(first.modelDiscovery.amp).toMatchObject({ source: 'live', count: 1 });
+  expect(first.modelDiscovery['amp-orb']).toEqual(first.modelDiscovery.amp);
   expect(first.modelsByRunner.claude).toEqual([]);
   expect(first.modelsByRunner.codex).toEqual([]);
 
   clock += 10_000;
   const cached = await catalog.load();
   expect(calls).toBe(1);
+  expect(ampCalls).toBe(1);
   expect(cached.modelDiscovery.agy).toMatchObject({ source: 'cache', count: 6, error: null });
 
   shouldFail = true;

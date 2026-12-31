@@ -17,8 +17,10 @@ export const places: { id: Place; name: string; icon: string }[] = [
   { id: 'orders', name: tr`工单#页面`, icon: 'inbox' },
   { id: 'ideas', name: tr`想法#页面`, icon: 'spark' },
   { id: 'stats', name: tr`统计`, icon: 'chart' },
-  { id: 'flow', name: tr`流程`, icon: 'flow' }
+  { id: 'flow', name: tr`流程`, icon: 'flow' },
+  { id: 'models', name: tr`工具与模型`, icon: 'wrench' }
 ]
+const usesRules = (place: Place) => place === 'flow' || place === 'models'
 export const toneOf = (o: Order): Tone => o.trouble ? 'fail' : o.resolution === 'deployed' && o.state === 'done' ? 'done' : states[o.state].tone
 
 interface Notice { text: string; fail?: boolean; follow?: string; busy?: boolean }
@@ -89,16 +91,34 @@ function createConsole() {
     })
   }
 
-  const [rulesState, setRulesState] = createSignal<Read<Rules>>({})
+  const [rulesState, setRulesState] = createSignal<Read<Rules> & { app?: string }>({})
+  const [savingRules, setSavingRules] = createSignal(false)
+  const changes: { where: string; patch: Patch }[] = []
   let rulesSeq = 0
+  // 工具、模型和阶段覆盖一起采用后台解析结果。开关、数值和文本先显示尚未保存的改动。
+  const showRules = (where: string) => {
+    const source = api.cachedRules(where)
+    const item = source && { ...source, on: { ...source.on }, num: { ...source.num }, text: { ...source.text } }
+    if (item) for (const change of changes) {
+      if (change.where !== where) continue
+      const { on, num, text } = change.patch
+      Object.assign(item.on, on)
+      Object.assign(item.num, num)
+      Object.assign(item.text, text)
+    }
+    setRulesState({ app: where, item })
+  }
   const loadRules = (where: string, silent = false) => {
-    const cached = api.cachedRules(where)
-    if (cached) setRulesState({ item: cached })
-    else if (!silent) setRulesState({})
     const seq = ++rulesSeq
+    if (where && changes.some(change => !change.where)) {
+      setRulesState({ app: where })
+      return
+    }
+    if (!silent) showRules(where)
+    if (changes.some(change => change.where === where)) return
     void read(api.rules(where)).then((res) => {
-      if (seq !== rulesSeq) return
-      if (res.item || !cached) setRulesState(res)
+      if (seq !== rulesSeq || untrack(app) !== where) return
+      if (res.item || !api.cachedRules(where)) setRulesState({ app: where, ...res })
     })
   }
 
@@ -120,7 +140,10 @@ function createConsole() {
       } else if (!prefetched) {
         prefetched = true
         // 首次快照完成后后台预热流程配置，确保首次点击「流程」也无需等待网络。
-        window.setTimeout(() => void loadRules(untrack(app), true), 120)
+        window.setTimeout(() => {
+          const where = untrack(app)
+          if (!usesRules(untrack(place)) && !api.cachedRules(where)) void read(api.rules(where))
+        }, 120)
       }
       arrived = true
     } catch (error) {
@@ -141,7 +164,7 @@ function createConsole() {
   const [askingMap, setAskingMap] = createSignal<Readonly<Record<string, { question: string; files?: string[]; at: number } | undefined>>>({})
   /** 正在选几条合起来。没在选时是空的。 */
   const [picks, setPicks] = createSignal<string[]>()
-  setAutoReloadGuard(() => !picks()?.length && !Object.values(busy()).some(Boolean) && !Object.values(askingMap()).some(Boolean))
+  setAutoReloadGuard(() => !savingRules() && !picks()?.length && !Object.values(busy()).some(Boolean) && !Object.values(askingMap()).some(Boolean))
 
   const mine = <T extends { app: string }>(list: readonly T[]) => list.filter((x) => !app() || x.app === app())
   const orders = createMemo(() => mine(board.orders).filter((o) => !o.idea))
@@ -209,7 +232,7 @@ function createConsole() {
 
   createEffect(() => [place(), app()] as const, ([p, where]) => {
     if (p === 'stats') loadStats(where)
-    else if (p === 'flow') loadRules(where)
+    else if (usesRules(p)) loadRules(where)
   })
 
   const followSetup = (id: string) => {
@@ -271,7 +294,7 @@ function createConsole() {
     void refresh(board)
     const detail = loadDetail(untrack(currentId), untrack(version), true)
     if (untrack(place) === 'stats') loadStats(untrack(app))
-    if (untrack(place) === 'flow') loadRules(untrack(app), true)
+    if (usesRules(untrack(place))) loadRules(untrack(app), true)
     return detail
   }
   /** 执行一次写操作，点下去就说正在做，失败时说清原因。守护进程有话要说，就用它的话。 */
@@ -407,27 +430,28 @@ function createConsole() {
     }
   }
 
+  // 按点击顺序保存，只让当前项目更新画面。失败时从最后一次保存结果重放后续改动。
+  let saving: Promise<boolean> = Promise.resolve(true)
   const change = (patch: Patch, said = tr`已保存`) => {
-    const was = untrack(() => rulesState().item)
-    if (!was) return Promise.resolve(false)
     const where = untrack(app)
-    const optimistic: Rules = {
-      ...was,
-      on: { ...was.on, ...patch.on },
-      pick: { ...was.pick, ...patch.pick },
-      num: { ...was.num, ...patch.num },
-      text: { ...was.text, ...patch.text },
-    }
-    setRulesState({ item: optimistic })
-    return attempt(async () => {
-      try {
-        await api.save(where, patch, was)
-        loadRules(where, true)
-      } catch (error) {
-        setRulesState({ item: was })
-        throw error
-      }
-    }, { text: said })
+    if (!api.cachedRules(where) || untrack(rulesState).app !== where) return Promise.resolve(false)
+    rulesSeq++
+    changes.push({ where, patch })
+    setSavingRules(true)
+    showRules(where)
+    saving = saving.then(async () => {
+      const { item: shared, error } = await read(api.save(where, patch))
+      changes.shift()
+      setSavingRules(changes.length > 0)
+      const current = untrack(app)
+      if (current === where) showRules(where)
+      else if ((!where || shared) && usesRules(untrack(place))) loadRules(current)
+      if (error !== undefined) say({ text: error, fail: true })
+      else if (!changes.length) say({ text: said })
+      return error === undefined
+    })
+    say({ text: tr`处理中`, busy: true })
+    return saving
   }
 
   const pickApp = (name: string) => {
@@ -438,8 +462,8 @@ function createConsole() {
     if (last.health.needsInbox) to = 'setup'
     if (to !== 'setup') localStorage.removeItem('setup')
     const cur = untrack(route)
-    const nextApp = to !== 'flow' && chosen !== undefined ? chosen : cur.app
-    if (to !== 'flow' && chosen !== undefined) chosen = undefined
+    const nextApp = !usesRules(to) && chosen !== undefined ? chosen : cur.app
+    if (!usesRules(to) && chosen !== undefined) chosen = undefined
     if (to !== 'orders' && to !== 'ideas') setPicks(undefined)
     router.push({
       ...cur,
@@ -526,7 +550,8 @@ function createConsole() {
     stats: () => statsState().item, statsError: () => statsState().error,
     setup: () => preparing().item, setupError: () => preparing().error, setupApp, setSetupApp: followSetup,
     recheck: (again = false) => { fresh = again; void refresh(preparing) }, prepare: () => { known = undefined; setSetupAppSignal(''); localStorage.removeItem('setup'); visit('setup') },
-    open, close, node, inspect, nodeOpen, rules: () => rulesState().item, rulesError: () => rulesState().error, change, run, tell, ask, answer, press, askingFor: (id: string) => askingMap()[id],
+    open, close, node, inspect, nodeOpen, change, savingRules, rules: () => rulesState().app === app() ? rulesState().item : undefined,
+    rulesError: () => rulesState().app === app() ? rulesState().error : undefined, run, tell, ask, answer, press, askingFor: (id: string) => askingMap()[id],
     busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, minute, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }

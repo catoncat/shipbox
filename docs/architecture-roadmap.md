@@ -61,9 +61,17 @@ The [shared product binding](hooks-and-runners.md#several-customer-workspaces-fo
 
 ### Stage choices and handback
 
-The project runner is the default. Choose a tool and model for one stage in the console, or update the corresponding entry of `dispatch.modelRoutes` through `PATCH /api/policy`. Set the entry to `null` to inherit again. [Worker planning](../packages/daemon/src/model-plan.ts) resolves an explicit tool choice, the previous worker on handback, the selected stage and the project default in that order. In the order details, choose **Switch tool or model** for a single start or handback. The [selection](../integrations/web-console/src/run-with.tsx) goes only to that action and leaves project settings alone. Close the menu to discard it. Catalogs show where the names came from. Check the native login and quota separately.
+Open **Tools and models** (`#/models`) from the main navigation. Choose a default tool and assign individual stages to other tools and models. Preview a saved preset, adjust any rows, then apply the choices together. Save a preset under another name to keep both versions. Changing a preset alone leaves the active configuration in place.
+
+The [policy API](api-reference.md#tools-and-models) stores named presets separately for all projects and for each project. Applying the [edited choices](../integrations/web-console/src/model-presets.ts) updates `dispatch`. A project can clear one stage to follow the global choice again. Catalogs show where the names came from. Check the native login and quota separately.
+
+[Worker planning](../packages/daemon/src/model-plan.ts) checks an explicit tool choice, the previous worker on handback, the selected stage and the project default in that order. In the order details, choose **Switch tool or model** for a single start or handback. The [selection](../integrations/web-console/src/run-with.tsx) leaves both the project settings and saved presets alone.
 
 The order owns the worktree. Each [worker run](../packages/daemon/src/run-repo.ts) can record its transport, input digest, product and customer working directories, requested and selected model, permission mode, account reference when available, and how it started. [History](../packages/daemon/src/work-order-discussions.ts) includes full delivered operator notes in order, with pending instructions separate. Record decisions made privately in a terminal on the order before changing tools. A different tool starts a new conversation. A remote tool cannot take over local edits or unpushed commits. [Handoff tests](../packages/daemon/test/daemon-runner-and-hooks.test.ts) use protocol doubles and a disposable Git worktree.
+
+#### Local Amp
+
+The `amp` runner uses `amp --executor local` in the order's worktree and records the native `T-` thread ID for continuation. A real Amp CLI read files through the read-only MCP tools and wrote a change in a separate worker run. Local execution still uses the Amp service. The existing `amp-orb` runner works on a remote branch and cannot take over a local worktree.
 
 #### Optional Codex worker transport
 

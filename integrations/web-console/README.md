@@ -4,13 +4,21 @@ A browser console for a running `shipboxd`. The first page starts with what need
 
 An order is one conversation from the report to the result. Whatever you write in it reaches the AI: a correction, more details, or that a finished change is wrong. **Ideas** are kept apart. You can talk one through with the AI, which only reads the code, and nothing starts until you press **Start**. Select several orders and ideas to combine them into one order.
 
-The flow chart shows each step with its settings.
+**Flow** controls which steps run automatically. **Tools and models** controls which agent handles each step.
 
 Open <http://127.0.0.1:4195/console/> while the daemon runs. There is nothing to install: the built page is in `dashboards/web/` and the daemon serves it.
 
 Without an inbox or a project it opens the setup instead. See [getting started](../../docs/getting-started.md#2-finish-the-setup-on-the-page). The setup changes folders and keys, so it works only on the computer that runs Shipbox.
 
 The page has no rights of its own. It calls the same [daemon control API](../../docs/api-reference.md) as every other console, and the daemon only listens on `127.0.0.1`.
+
+## Tools and models
+
+Open **Tools and models** (`#/models`) in the main navigation. Choose all projects or a single project. Set a default tool, then choose another tool or model for any of the seven roles. You can mix tools for triage, investigation, bug fixes, improvements, review, light work and heavy work. Clear a project override to follow the global choice again.
+
+Save the combination as a named preset. Preview it, change individual rows and save it under a new name to keep the original. Apply all the choices in one step when ready. Global and project presets are [stored separately](../../docs/api-reference.md#tools-and-models). Saving a preset leaves the active selection unchanged.
+
+For just one start or handback, choose **Switch tool or model** on the order. That choice leaves the defaults and presets unchanged.
 
 ## Language and currency
 

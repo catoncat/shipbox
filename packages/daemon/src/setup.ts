@@ -80,7 +80,7 @@ async function findAgents(homeDir: string): Promise<SetupAgent[]> {
     agent('codex', 'codex', codex, () => loggedIn(codex!, ['login', 'status'], out => /not logged in/i.test(out) ? false : /logged in/i.test(out) ? true : null)),
     agent('agy-acp', 'agy', resolveAgyBinary(homeDir)),
     agent('pi', 'pi', find('pi', 'SHIPBOX_PI_BIN')),
-    agent('amp-orb', 'amp', find('amp', 'SHIPBOX_AMP_BIN')),
+    agent('amp', 'amp', find('amp', 'SHIPBOX_AMP_BIN')),
   ])).flat();
 }
 

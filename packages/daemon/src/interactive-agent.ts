@@ -1,3 +1,4 @@
+import { interactiveAmp } from './amp-local';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { resolveHomeDir } from './env';
@@ -47,8 +48,9 @@ interface CliAgentStart {
   readonly customerWorkspace?: string;
 }
 
-/** Claude Code and Codex keep their own permission questions here, because a person is there to answer them. */
-export function cliAgentCommand(runner: 'claude' | 'codex', { model, resume, prompt, customerWorkspace }: CliAgentStart): string[] {
+/** Interactive agents keep their own permission questions here, because a person is there to answer them. */
+export function cliAgentCommand(runner: 'claude' | 'codex' | 'amp', { model, resume, prompt, customerWorkspace }: CliAgentStart): string[] {
+  if (runner === 'amp') return interactiveAmp(model ?? undefined, resume, prompt);
   const last = prompt ? ['--', prompt] : [];
   const extra = customerWorkspace ? ['--add-dir', customerWorkspace] : [];
   if (runner === 'claude') {

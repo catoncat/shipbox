@@ -10,7 +10,7 @@ afterEach(harness.cleanupAll);
 test('an agent connects projects without questions, and a later project keeps the agent of the first', async () => {
   const homeDir = harness.makeTempDir('setup-cli'), bin = path.join(homeDir, 'bin');
   mkdirSync(bin);
-  for (const [name, answer] of [['claude', '{ "loggedIn": true }'], ['codex', 'Logged in']]) {
+  for (const [name, answer] of [['claude', '{ "loggedIn": true }'], ['codex', 'Logged in'], ['amp', '{"models":[]}']]) {
     writeFileSync(path.join(bin, name!), `#!/bin/sh\necho '${answer}'\n`);
     chmodSync(path.join(bin, name!), 0o755);
   }
@@ -38,8 +38,18 @@ test('an agent connects projects without questions, and a later project keeps th
     expect(first.project.code).toContain('data-app="shop"');
     expect(await setup('blog', '--agent', 'codex')).toMatchObject({ code: 0, ok: true, project: { appId: 'blog' } });
     expect((await setup('shop')).project.code).toBe(first.project.code);
-    const saved = JSON.parse(readFileSync(path.join(homeDir, '.config/shipbox/daemon.json'), 'utf8'));
+    const read = () => JSON.parse(readFileSync(path.join(homeDir, '.config/shipbox/daemon.json'), 'utf8'));
+    const saved = read();
     expect([saved.dispatch.runner, saved.perApp.blog.dispatch.runner, saved.perApp.shop]).toEqual(['claude', 'codex', undefined]);
+
+    const state = await (await fetch(`http://127.0.0.1:${port}/api/setup`)).json() as { agents: { runner: string; command: string }[] };
+    expect(state.agents.filter(a => a.command === 'amp').map(a => a.runner)).toEqual(['amp']);
+    for (const [runner, label] of [['amp-orb', 'Amp Orb (remote)'], ['amp', 'Amp (local)']] as const) {
+      const result = await setup('blog', '--agent', runner);
+      expect(result.ok).toBe(true);
+      expect(result.checks.find((c: { name: string }) => c.name === 'Agent').detail).toContain(label);
+      expect(read().perApp.blog.dispatch.runner).toBe(runner);
+    }
   } finally {
     daemon.kill();
     await daemon.exited;

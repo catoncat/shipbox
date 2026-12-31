@@ -60,7 +60,7 @@ export async function promptTriage(input: TriagePrompt) {
     tools: 'none',
     model: execution.model || null, thinkingLevel: runner === 'pi' ? 'low' : undefined,
     bin: execution.bin, env: execution.env, timeoutMs: prompt.timeoutMs ?? TRIAGE_TIMEOUT_MS,
-    idleTimeoutMs: ['pi','claude','amp-orb'].includes(runner) ? IDLE_TIMEOUT_MS : undefined,
+    idleTimeoutMs: ['pi','claude','amp','amp-orb'].includes(runner) ? IDLE_TIMEOUT_MS : undefined,
     allowWrite: false, logger: input.logger, spawnImpl: input.cliSpawnImpl,
   });
   return { ...result, effectiveModel: execution.model, accountSlot: execution.slot };

@@ -80,7 +80,7 @@ An error is checked after it happened three times. When its order ends, the erro
 
 ### What the guards do not cover
 
-- Read-only is enforced for `claude`, `codex`, `pi` and `agy-acp`. With `command` and `amp-orb` it is only a request. Shipbox sees changes in its own copy, not what such a runner does elsewhere.
+- Read-only is enforced for `claude`, `codex`, `pi`, `agy-acp` and local `amp`. Local Amp reads through [read-only MCP tools](hooks-and-runners.md#built-in-agent-runners). With `command` and `amp-orb` it is only a request. Shipbox can detect changes in its own copy only.
 - Two checks can be wrong in the same way. They use the same model.
 - A quote proves that the code exists, not that the conclusion is right.
 - Text from a report can still influence what the check writes, and a worker with write access reads that. Anyone who can report an error can reach this point.

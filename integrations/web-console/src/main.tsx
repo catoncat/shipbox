@@ -5,6 +5,7 @@ import './style.css'
 import { PickBar } from './combine'
 import { ContextMenuHost } from './context-menu'
 import { DetailPane } from './detail'
+import { ModelsPage } from './models'
 import { FlowPage } from './flow'
 import { IdeasPage } from './ideas'
 import { OrdersPage } from './orders'
@@ -56,6 +57,7 @@ function App() {
         <Show when={visited().ideas}><div class="tab-pane" hidden={c.place() !== 'ideas'}><IdeasPage /></div></Show>
         <Show when={visited().stats}><div class="tab-pane" hidden={c.place() !== 'stats'}><StatsPage /></div></Show>
         <Show when={visited().flow}><div class="tab-pane" hidden={c.place() !== 'flow'}><FlowPage /></div></Show>
+        <Show when={visited().models}><div class="tab-pane" hidden={c.place() !== 'models'}><ModelsPage /></div></Show>
         <Show when={c.place() === 'setup'}><SetupPage /></Show>
       </Guard>
       <PickBar />

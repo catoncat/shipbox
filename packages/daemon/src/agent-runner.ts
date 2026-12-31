@@ -1,10 +1,12 @@
+import { localAmpCommand } from './amp-local';
+import { ampReadOnly } from './amp-readonly';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AcpContentBlock } from './acp-client';
 import type { AgentRunnerKind, DaemonLogger } from './types';
-import { computeTurnUsd, resolvePrice, type GlobalShipboxConfig } from '@shipbox/core';
+import { computeTurnUsd, isAmpThreadId, resolvePrice, type GlobalShipboxConfig } from '@shipbox/core';
 import { buildSanitizedChildEnv, resolveHomeDir } from './env';
 import { killProcessTree } from './exec';
 import { pricePrompts } from './prompt-cost';
@@ -108,6 +110,7 @@ interface OutputEvent {
   subtype?: string;
   id?: string;
   session_id?: string;
+  agent_mode?: string;
   sessionId?: string;
   total_cost_usd?: number;
   costUsd?: number;
@@ -145,7 +148,7 @@ function lastLine(text: string) {
   return text.trim().split(/\r?\n/).at(-1)?.trim().slice(0, 140);
 }
 
-// Amp Orb and Claude both emit newline-delimited Claude Code events.
+// Amp and Claude both emit newline-delimited Claude Code events.
 class RunnerOutput {
   sessionId: string | null = null;
   costCny: number | null = null;
@@ -227,6 +230,7 @@ class RunnerOutput {
     }
     const sid = event.session_id ?? event.sessionId;
     if (typeof sid === 'string' && sid.trim() && sid.trim() !== this.sessionId) {
+      if (this.input.runner === 'amp' && !isAmpThreadId(sid)) throw new Error('无法核实本工单的 Amp 会话。');
       this.sessionId = sid.trim();
       this.input.onSessionId?.(this.sessionId);
     }
@@ -241,7 +245,11 @@ class RunnerOutput {
 
     let tool: string | undefined;
     let summary: string | undefined;
-    if (event.type === 'system' && event.subtype === 'init') summary = 'Claude session initialized';
+    if (event.type === 'system' && event.subtype === 'init') {
+      const amp = this.input.runner === 'amp' || this.input.runner === 'amp-orb';
+      if (amp && event.agent_mode?.includes('/')) this.observedModel = event.agent_mode;
+      summary = amp ? 'Amp session initialized' : 'Claude session initialized';
+    }
     if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
       for (const item of event.message.content) {
         if (item.type === 'tool_use' && item.name) {
@@ -280,7 +288,7 @@ class RunnerOutput {
   }
 }
 
-function launch(input: RunnerPromptInput, dir: string) {
+function launch(input: RunnerPromptInput, dir: string, ampSettings?: string) {
   const { runner, cwd, blocks } = input;
   const imagePaths = blocks.filter(b => b.type === 'image').map(({ mimeType, data }, i) => {
     const ext = mimeType.match(/png|webp|jpe?g/i)?.[0].toLowerCase() ?? 'bin';
@@ -313,6 +321,10 @@ function launch(input: RunnerPromptInput, dir: string) {
     if (input.tools === 'none') cmd.push('--tools', '');
     else if (input.tools === 'readonly') cmd.push('--tools', 'Read,Grep,Glob');
     else if (input.allowWrite) cmd.push('--dangerously-skip-permissions');
+  } else if (runner === 'amp') {
+    cmd = [...localAmpCommand(bin, model, resume), '-x', '--stream-json'];
+    if (!resume) cmd.push('--no-archive-after-execute');
+    if (ampSettings) cmd.push('--settings-file', ampSettings);
   } else if (runner === 'amp-orb') {
     cmd = [bin || process.env.SHIPBOX_AMP_BIN?.trim() || 'amp', '-ox', '--stream-json', '--no-archive-after-execute', '--label', 'shipbox'];
     if (model) cmd.push('--model', model);
@@ -358,8 +370,13 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
   if (runner === 'agy-acp') throw new Error("Runner 'agy-acp' must be executed via AcpRpcClient / AcpTriageSessionPool");
   if (signal?.aborted) throw new Error('Aborted by signal');
   const dir = mkdtempSync(path.join(os.tmpdir(), 'shipbox-runner-'));
+  let restricted: Awaited<ReturnType<typeof ampReadOnly>> | undefined;
   try {
-    const { proc, prompt } = launch(input, dir);
+    if (runner === 'amp' && !(input.allowWrite && (!input.tools || input.tools === 'default'))) {
+      restricted = await ampReadOnly(input.cwd, dir, input.tools === 'readonly');
+      if (signal?.aborted) throw new Error('Aborted by signal');
+    }
+    const { proc, prompt } = launch(input, dir, restricted?.settings);
     const stop = Promise.withResolvers<never>();
     const abort = () => stop.reject(new Error('Aborted by signal'));
     signal?.addEventListener('abort', abort, { once: true });
@@ -403,7 +420,7 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
       clearTimeout(timeout);
       idle?.stop();
       signal?.removeEventListener('abort', abort);
-      if ((runner === 'codex' || runner === 'amp-orb') && output.sessionId && input.pricing && !signal?.aborted) {
+      if ((runner === 'codex' || runner === 'amp' || runner === 'amp-orb') && output.sessionId && input.pricing && !signal?.aborted) {
         // Their output has no price. The recorded session names the model and survives a timeout.
         // After an abort the daemon reads it later, so a handoff does not wait for the download.
         const window = { sessionId: output.sessionId, start: startedAt, end: Date.now() };
@@ -424,6 +441,7 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
     }
     return { text, sessionId, costCny, ...(output.observedModel && { observedModel: output.observedModel }) };
   } finally {
+    restricted?.stop();
     rmSync(dir, { recursive: true, force: true });
   }
 }

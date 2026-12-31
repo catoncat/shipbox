@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Tools and models**
+
+- Choose a default tool and mix tools and models by stage from the main navigation. Save named presets for all projects or one project, preview a preset and apply the changes together. A choice made on one order leaves those settings alone.
+- `shipbox setup --agent amp` now selects local Amp. It works in the order's checkout and still uses the Amp service. Existing `amp-orb` settings keep running remotely.
+
 **Merging**
 
 - `dispatch.afterMergeCommand` runs on main after an order is merged and before it is published. A project can use it to settle what Git does not see as a conflict, such as two orders with the same database migration number.

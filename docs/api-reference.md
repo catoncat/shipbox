@@ -166,10 +166,10 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | `GET` | `/api/work-orders/:id/activity` | Structured worker timeline (steps, milestones, subagents, changed files) |
 | `POST` | `/api/assets` | Upload an attachment with `{ appId, name, data }`, where `data` is base64 of up to 5 MiB. Pass the returned `assetId` to `POST /api/feedback` or to a reply |
 | `GET` | `/api/assets/:assetId` | Proxy/cache asset image for local UI clients |
-| `GET` / `PATCH` | `/api/policy?app=<id>` | Inspect or update `~/.config/shipbox/daemon.json` policy (deep-merged & clamped) |
+| `GET` / `PATCH` | `/api/policy?app=<id>` | Read stored `config`, effective `resolved` policy and available models, or update settings in `daemon.json`. See [tools and models](#tools-and-models). |
 | `POST` | `/api/sync-inbox` | Pull open cloud feedback into local daemon store (optional `{ autoTriage: true }`) |
 | `POST` | `/api/work-orders/:id/triage` | Trigger manual triage (`{ model?, dispatch? }`), or check a collected requirement (`{ check: true }`) |
-| `POST` | `/api/work-orders/:id/run-acp` | Start a worker. For `manualControl: true`, close the interactive session first and pass `{ "handback": true }` (CLI: `shipbox daemon run-acp <id> --handback`). Returns `409` if the takeover session is still open or unverifiable. |
+| `POST` | `/api/work-orders/:id/run-acp` | Start a worker. Optional `runner` and `model` apply to this action only. For `manualControl: true`, close the interactive session first and pass `{ "handback": true }` (CLI: `shipbox daemon run-acp <id> --handback`). Returns `409` if the takeover session is still open or unverifiable. |
 | `POST` | `/api/work-orders/:id/cancel` | Cancel a queued/in-progress worker |
 | `POST` | `/api/work-orders/:id/ship` | Check the chosen revision, merge it and run the configured delivery command. See `resolutionKind` for the outcome |
 | `POST` | `/api/work-orders/:id/undo` | Take a deployed change off the live site. Answers at once and runs in the background. `undo` on the order says `running` or `failed` with the reason. See [Undo](architecture.md#undo) |
@@ -253,3 +253,19 @@ With `"local": true` in `inbox`, the daemon runs the inbox itself at `url` and k
 ### `~/.config/shipbox/daemon.json` (local daemon policy)
 
 See [`docs/hooks-and-runners.md`](hooks-and-runners.md) for CLI runners and hooks. [Policy defaults and parsing](../packages/daemon/src/policy.ts) define accepted settings.
+
+### Tools and models
+
+`GET /api/policy` returns the stored configuration in `config`. Use `?app=<id>` to inspect the policy that applies to one project in `resolved`. The [console](../integrations/web-console/README.md#tools-and-models) uses the same JSON fields for editing and applying choices.
+
+| JSON field | What a `PATCH /api/policy` changes |
+| --- | --- |
+| `modelPresets` | Named presets for the global scope |
+| `perApp.<id>.modelPresets` | Named presets for one project, independent of the global names |
+| `dispatch` or `perApp.<id>.dispatch` | The active default tool (`runner`), per-tool models (`runnerProfiles`) and stage overrides (`modelRoutes`) |
+
+Each preset name maps to an object with `runner`, `runnerProfiles` and `modelRoutes`. Names are trimmed and must contain 1–60 characters. The parser skips `prototype` and names defined on `Object.prototype`. Send the complete preset for each name you add or replace. Send `null` for a name to delete it. Omitted names stay in place.
+
+Presets contain only tool and model choices. Saving, replacing or deleting one leaves active policy unchanged. To apply a preview, send the edited fields together under the corresponding `dispatch` key.
+
+The seven route keys are `triage`, `investigate`, `bug`, `improve`, `review`, `light` and `heavy`. Each override holds a `runner` and a `model`. Set one role to `null` to clear it in that scope. A project then follows the global route when present. Without an explicit route, the default tool's profile supplies the models. Worker tiers with no model of their own fall back to the work order's track.

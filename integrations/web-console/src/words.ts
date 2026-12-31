@@ -7,7 +7,7 @@ import type {
 import type { Gate, Source, State, Tone } from './types';
 import { fromDaemon, lang, tr } from './lang';
 
-export const agents: Record<AgentRunnerKind, string> = { claude: 'Claude Code', codex: 'Codex', 'agy-acp': 'agy', command: tr`自定义命令`, 'amp-orb': 'Amp Orb', pi: 'pi' };
+export const agents: Record<AgentRunnerKind, string> = { claude: 'Claude Code', codex: 'Codex', 'agy-acp': 'agy', command: tr`自定义命令`, amp: tr`Amp 本机`, 'amp-orb': 'Amp Orb', pi: 'pi' };
 
 /** 项目接入后又不能用的原因。 */
 export const setupProblems: Record<NonNullable<SetupProject['problem']>, string> = {

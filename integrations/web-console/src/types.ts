@@ -1,6 +1,6 @@
-import type { AgentRunnerKind, AvailableModelsSnapshot, ErrorDeskStatus, ErrorIncidentLane, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
+import type { ModelPreset, AgentRunnerKind, AvailableModelsSnapshot, ErrorDeskStatus, ErrorIncidentLane, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
 
-export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'setup';
+export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'models' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
 export type Stage = 'done' | 'now' | 'fail' | 'todo' | 'skip';
 /** 只分四种：待处理、AI 处理中（包括会自动继续的）、待客户回复、已完成。具体情况写在 `now`。 */
@@ -206,6 +206,11 @@ export interface Rules {
   runner: AgentRunnerKind;
   customCommand: boolean;
   discovery?: AvailableModelsSnapshot['modelDiscovery'];
+  selectedPreset: string;
+  presets: NonNullable<import('@shipbox/daemon/client').AppPolicyOverride['modelPresets']>;
+  profiles: ResolvedDaemonPolicy['dispatch']['runnerProfiles'];
+  parentRoutes: Rules['routes'];
+  localRoutes: Rules['routes'];
   routes: NonNullable<ResolvedDaemonPolicy['dispatch']['modelRoutes']>;
   choices: Partial<Record<AgentRunnerKind, readonly string[]>>;
   labels: Readonly<Record<string, string>>;
@@ -216,4 +221,4 @@ export interface Rules {
   own: string[];
 }
 export type ModelChoice = NonNullable<Rules['routes']['bug']>;
-export interface Patch { routes?: Rules['routes']; on?: Partial<Rules['on']>; pick?: Partial<Rules['pick']>; num?: Partial<Rules['num']>; text?: Partial<Rules['text']> }
+export interface Patch { selectedPreset?: string; models?: ModelPreset; presets?: Rules['presets']; on?: Partial<Rules['on']>; pick?: { language?: string }; num?: Partial<Rules['num']>; text?: Partial<Rules['text']> }

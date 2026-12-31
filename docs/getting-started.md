@@ -32,10 +32,12 @@ To run from a source checkout instead, use `bun install --frozen-lockfile && bun
 
 1. **Inbox.** It keeps the reports. *This computer* starts one right away for pages you open on this computer. For a site that other people use, [run an inbox on a server](../skills/shipbox-selfhost/SKILL.md) and enter its address and admin token.
 2. **Project.** Choose the folder with the code. Enter the live address if the page is already online, or the inbox refuses reports from it.
-3. **Agent.** Choose the program that changes the code. Reports only notify you at first. You turn on automatic work later, under Flow.
+3. **Agent.** Choose the default program that changes the code. Amp runs in a local copy of the code and uses the Amp service. Reports only notify you at first. You turn on automatic work later, under Flow.
 4. **Web page code.** Paste the line into the page before `</body>`, open the page, mark a button and send “Save stays disabled”. The setup page shows when the report arrives.
 
 To add another project later, choose *Set up a project* in the project menu of the page.
+
+Open [Tools and models](../integrations/web-console/README.md#tools-and-models) (`#/models`) from the main navigation to give individual steps their own tools and models. You can save several presets, preview one, adjust a few choices and apply them together. For a one-time change, choose the tool on the order itself.
 
 The line turns automatic error reports off. A submitted screenshot can still contain private information. Use [signed identity](../skills/shipbox-integrate/SKILL.md) for authenticated history and team access.
 

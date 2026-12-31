@@ -423,6 +423,7 @@ export function registerWorkOrderActions(
     const resolvedCommit = optString(payload.resolvedCommit, 'resolvedCommit') ?? optString(payload.commit, 'commit');
     const verified = status === 'shipped' && resolvedCommit
       ? await verifyExternalCommitResolution({
+          appId: wo.appId,
           repoRoot: deps.resolveRepoRoot?.(wo.appId) ?? null,
           resolvedCommit,
           deploymentCheckCommand: deps.resolveDeploymentCheck?.(wo.appId) ?? null,

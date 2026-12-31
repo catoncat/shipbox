@@ -1,6 +1,7 @@
 import { reporterNote } from '@shipbox/core';
 import type { WorkOrderIssueCode } from './client';
 import { flushCloudOutbox } from './cloud-outbox';
+import { localBinding } from './customer-binding';
 import { DeliveryAttempt, newDelivery } from './delivery-attempt';
 import { verifyCandidate } from './delivery-checks';
 import { errMsg } from './env';
@@ -99,6 +100,9 @@ async function commitUndo(git: Git, merges: readonly string[], { id, title }: Wo
 
 async function publishUndo(opts: UndoWorkOrderOptions, assertOwner: () => WorkOrderRecord) {
   const { workOrder, repoRoot, store, homeDir, logger, execCmd = defaultExecCmd } = opts;
+  if (localBinding(homeDir, workOrder.appId, repoRoot).bound) {
+    throw new ShipFailure('nothing_to_ship', '请在客户环境回退采用版本，不能撤回共享产品的提交。');
+  }
   const key = `undo-${workOrder.id}`;
   const repo = new Git(repoRoot, execCmd);
   const branch = sanitizeWorktreeBranch(key), cwd = resolveWorktreePath(homeDir, workOrder.appId, key);
@@ -140,7 +144,7 @@ export async function undoWorkOrder(opts: UndoWorkOrderOptions): Promise<{ reado
   if (active.has(id)) return { ok: false, error: '正在撤回' };
   const assertOwner = () => {
     const current = store.getWorkOrder(id);
-    if (current?.executionEpoch !== executionEpoch || current.status !== 'shipped' || current.resolutionKind !== 'deployed') {
+    if (current?.appId !== opts.workOrder.appId || current.executionEpoch !== executionEpoch || current.status !== 'shipped' || current.resolutionKind !== 'deployed') {
       throw new ExecutionOwnershipError(id, executionEpoch);
     }
     return current;

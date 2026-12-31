@@ -21,7 +21,9 @@ import { enqueueCloudSync } from './cloud-outbox';
 import { collectWorkOrderThreadIds } from './work-order-state';
 import { assertExecutionOwner } from './work-order-transitions';
 import { languageRule, OWNER_DECISION_RULE, WORKER_PROTOCOL_PROMPT } from './worker-protocol';
-import { sanitizeWorktreeBranch } from './worktree';
+import { defaultExecCmd } from './exec';
+import { checkCustomerWorktree, Git, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
+import { checkProduct, localBinding } from './customer-binding';
 
 function shouldIncludeExistingOrders(wo: WorkOrderRecord, feedback: FeedbackDetail | null, operatorPrompt?: string): boolean {
   const message = feedback?.message ?? '';
@@ -54,24 +56,40 @@ export async function prepareWorkerPromptContext(opts: {
     : store.getWorkOrder(wo.id) ?? wo;
   const linkedThreads = collectWorkOrderThreadIds(currentWo);
   const primaryThreadId = linkedThreads[0] ?? null;
-  const trigger = currentWo.activeRunId ? store.runs.get(currentWo.activeRunId)?.trigger : undefined;
-  // The reporter already knows the order is in progress. Automatic runs stay silent until there is a result.
-  if (primaryThreadId && trigger !== 'recover' && trigger !== 'rebuild') {
-    const rework = trigger === 'rework';
-    await enqueueCloudSync({
-      store, inbox, workOrderId: currentWo.id, threadIds: linkedThreads,
-      action: 'update_status', payload: { status: 'in_progress', ...(rework ? { reopen: true } : {}), progressNote: reporterNote('investigating') },
-      flushNow: Boolean(inbox), logger,
-    }).catch(() => {});
+  const binding = localBinding(opts.homeDir, currentWo.appId, opts.repoRoot);
+  if (binding.bound) {
+    checkProduct(opts.worktreePath, binding.bound.product);
+    if (wo.appId !== currentWo.appId || opts.worktreePath !== resolveWorktreePath(opts.homeDir, currentWo.appId, currentWo.id)
+      || opts.worktreePath !== currentWo.worktreePath || opts.branchName !== sanitizeWorktreeBranch(currentWo.id)) {
+      throw new Error('工作树或分支与本工单不一致。');
+    }
+    await checkCustomerWorktree(new Git(opts.repoRoot, defaultExecCmd), opts.worktreePath, opts.branchName);
   }
+  const announceStart = async () => {
+    const trigger = currentWo.activeRunId ? store.runs.get(currentWo.activeRunId)?.trigger : undefined;
+    // The reporter already knows the order is in progress. Automatic runs stay silent until there is a result.
+    if (primaryThreadId && trigger !== 'recover' && trigger !== 'rebuild') {
+      const rework = trigger === 'rework';
+      await enqueueCloudSync({
+        store, inbox, workOrderId: currentWo.id, threadIds: linkedThreads,
+        action: 'update_status', payload: { status: 'in_progress', ...(rework ? { reopen: true } : {}), progressNote: reporterNote('investigating') },
+        flushNow: Boolean(inbox), logger,
+      }).catch(() => {});
+    }
+  };
+  if (!binding.bound) await announceStart();
   const priorMsgIds = new Map(linkedThreads.map(id => [id, store.lastThreadMessageId(wo.id, id)]));
   const [feedback, secondaryFetched] = inbox
     ? await Promise.all([
       primaryThreadId ? inbox.getFeedback(primaryThreadId).catch(() => null) : Promise.resolve(null),
-      Promise.all(linkedThreads.slice(1, 5).map(async id => ({ id, fb: await inbox.getFeedback(id).catch(() => null) }))),
+      Promise.all(linkedThreads.slice(1, binding.bound ? undefined : 5).map(async id => ({ id, fb: await inbox.getFeedback(id).catch(() => null) }))),
     ])
     : [null, []];
-  const secondaryThreads = secondaryFetched.filter((item): item is { id: string; fb: FeedbackDetail } => item.fb !== null);
+  if (binding.bound && primaryThreadId && (feedback?.appId !== currentWo.appId || feedback.id !== primaryThreadId
+      || secondaryFetched.some(({ id, fb }) => fb?.appId !== currentWo.appId || fb.id !== id))) {
+    throw new Error('无法确认本工单的所有反馈来自同一应用。');
+  }
+  const secondaryThreads = secondaryFetched.slice(0, 4).filter((item): item is { id: string; fb: FeedbackDetail } => item.fb !== null);
   if (wo.activeRunId) {
     store.atomic(() => {
       assertExecutionOwner(store, wo.id, wo.executionEpoch);
@@ -136,11 +154,15 @@ export async function prepareWorkerPromptContext(opts: {
   }
   const [index, evidence] = await Promise.all([
     findWorkerContext({
-      appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
+      binding, appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
       homeDir: opts.homeDir, worktreePath: opts.worktreePath, feedback, logger,
     }),
     projectResearch({ stage: 'worker', order: currentWo, feedback, focus: operatorPrompt, homeDir: opts.homeDir, logger }),
   ]);
+  if (binding.bound) {
+    if (wo.activeRunId) assertExecutionOwner(store, wo.id, wo.executionEpoch);
+    await announceStart();
+  }
   const fileHints = await resolveWorkerFileHints({
     worktreePath: opts.worktreePath,
     route: index?.hasCode ? null : route,
@@ -161,7 +183,7 @@ export async function prepareWorkerPromptContext(opts: {
     )
     : '';
   const promptText = [buildWorkerPrompt({
-    ...opts, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
+    ...opts, allowAutoShip: !binding.bound && opts.allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
     operatorPrompt: combinedOperatorPrompt,
     reporterNotes: formatReporterNotes(pendingNotes),
     discussionBrief: formatDiscussionContext(store.discussions.recent(currentWo.id, 20)) ?? undefined,

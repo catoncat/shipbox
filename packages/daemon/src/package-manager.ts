@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+export const CUSTOMER_ADOPT = 'bun run customer:adopt';
+
 type JsPackageManager = 'bun' | 'pnpm' | 'yarn' | 'npm';
 
 export function projectScripts(root: string) {

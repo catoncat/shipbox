@@ -18,6 +18,9 @@ export function resolveRepoRootForApp(appId: string, opts: {
   readonly workspaceSearchDirs?: readonly string[];
 }): string | null {
   const home = opts.homeDir ?? resolveHomeDir();
+  if (typeof opts.daemonConfig.agentFind?.[appId] === 'object') {
+    return existingDirectory(opts.daemonConfig.repoPaths?.[appId], home);
+  }
   const projects = opts.globalConfig.projects;
   const preset = Object.entries(projects).find(([key, p]) => key === appId || p.appId === appId)?.[1];
   const configured = existingDirectory(opts.daemonConfig.repoPaths?.[appId]?.trim(), home)

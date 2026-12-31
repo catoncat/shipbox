@@ -4,7 +4,7 @@ import { readDeliveryGit } from './delivery-git';
 import { newDeploymentReceipt, type deploymentToReconcile, observeDeployment, type DeploymentReceipt, unlandedReceipt } from './deployment-receipt';
 import { detectDeployLockContention, isNonFastForwardOutput } from './deploy-classifier';
 import type { ShipWorkOrderOptions } from './ship';
-import { resolveShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
+import { resolveOrderShipCommand, runShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
 import { changedBranch, onMainline, type Checkout, type ShipPlan } from './ship-main';
 import { runDeployWithRecovery } from './ship-recovery';
 import { readWorkOrderCycleHistory } from './work-order-state';
@@ -58,7 +58,7 @@ export async function executeShip(
   const confirmDeployment = async (
     executable: string, receipt: DeploymentReceipt, landed: boolean, isolated: boolean, knownObservedSha?: string | null,
   ) => {
-    const observedSha = knownObservedSha !== undefined ? knownObservedSha : await observeDeployment(repo.exec, executable, homeDir);
+    const observedSha = knownObservedSha !== undefined ? knownObservedSha : await observeDeployment(repo.exec, executable, homeDir, repo.cwd, opts.workOrder.appId);
     const match = landed && observedSha ? await liveRevisionMatch(repo, receipt.head, observedSha) : false;
     const deployed = match === 'exact' || match === 'descendant';
     attempt.save({
@@ -83,7 +83,7 @@ export async function executeShip(
   /** The previous command did not finish, an older commit on the same line is live, and nobody took the change back. */
   const neverTookEffect = async (receipt: DeploymentReceipt, landed: boolean, pushed: boolean) => {
     if (!opts.republish || !probe || receipt.republished || receipt.exitCode === 0) return false;
-    const live = await observeDeployment(repo.exec, probe, homeDir);
+    const live = await observeDeployment(repo.exec, probe, homeDir, repo.cwd, opts.workOrder.appId);
     if (!live || live === receipt.head) return false;
     if (origin && (await repo.fetch(main)).exitCode) return false;
     const refs = [`refs/heads/${main}`, ...(origin ? [`refs/remotes/origin/${main}`] : [])];
@@ -181,7 +181,7 @@ export async function executeShip(
         if (!merged) throw new ShipFailure('deploy_failed', '无法读取合入后的提交。');
         head = merged;
       }
-      const { cmd, deploys } = await resolveShipCommand(git.cwd, opts.shipCommand, main, Boolean(origin));
+      const { cmd, deploys } = await resolveOrderShipCommand(opts, homeDir, git.cwd, main, Boolean(origin));
       if (!cmd && !count) throw new ShipFailure('nothing_to_ship', '没有待合入提交，也没有部署命令。');
       attempt.save({ merged: true, receipt: cmd && clearedUnlanded ? unlandedReceipt(head) : `head=${head}` });
       if (!cmd) {
@@ -197,8 +197,7 @@ export async function executeShip(
           ...(receipt ? { receipt: JSON.stringify(receipt) } : {}),
         });
         assertOwner();
-        const res = await git.exec('sh', ['-lc', cmd], { cwd: git.cwd })
-          .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
+        const res = await runShipCommand(opts, homeDir, git, cmd);
         const saved = saveFailedOutput(homeDir, id, res);
         outputFile = saved.outputFile;
         const outputTail = saved.output.slice(-1000) || null;
@@ -217,7 +216,7 @@ export async function executeShip(
           const withExit = { ...receipt, exitCode: res.exitCode, outputTail: tail };
           attempt.save({ pushed, receipt: JSON.stringify(withExit) });
           assertOwner();
-          const observedSha = await observeDeployment(repo.exec, probe, homeDir);
+          const observedSha = await observeDeployment(repo.exec, probe, homeDir, repo.cwd, opts.workOrder.appId);
           // A non-zero exit before pushing to origin is a normal failure once the live target proves this merge never activated.
           const unpushedFailure = res.exitCode !== 0 && Boolean(origin) && !pushed
             && !(republished && previousLanded)

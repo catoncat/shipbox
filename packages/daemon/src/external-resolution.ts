@@ -7,12 +7,13 @@ import { Git } from './worktree';
 
 export interface VerifyExternalCommitOptions {
   readonly repoRoot: string | null;
+  readonly appId?: string;
   readonly resolvedCommit?: string | null;
   readonly deploymentCheckCommand?: string | null;
   readonly homeDir: string;
   readonly execCmd?: ExecCmdFn;
   readonly fallback: 'cloud_resolved' | 'manual_closed';
-  /** Per-cycle cache keyed by probe executable path to avoid redundant SSH/HTTP probes. */
+  /** Per-cycle cache keyed by application and probe. */
   readonly observedShaCache?: Map<string, string | null>;
   /** Set false during periodic background re-checks when offline/local check suffices first. */
   readonly allowFetch?: boolean;
@@ -43,11 +44,14 @@ async function probeObservedSha(
   exec: ExecCmdFn,
   probe: string,
   homeDir: string,
+  repoRoot: string,
+  appId?: string,
   cache?: Map<string, string | null>,
 ): Promise<string | null> {
-  if (cache?.has(probe)) return cache.get(probe) ?? null;
-  const observed = await observeDeployment(exec, probe, homeDir);
-  cache?.set(probe, observed);
+  const key = appId ? JSON.stringify([appId, probe]) : probe;
+  if (cache?.has(key)) return cache.get(key) ?? null;
+  const observed = await observeDeployment(exec, probe, homeDir, repoRoot, appId);
+  cache?.set(key, observed);
   return observed;
 }
 
@@ -81,7 +85,7 @@ export async function verifyExternalCommitResolution(
   const probe = opts.deploymentCheckCommand?.trim();
   let observedSha: string | null = null;
   if (probe) {
-    observedSha = await probeObservedSha(exec, probe, opts.homeDir, opts.observedShaCache);
+    observedSha = await probeObservedSha(exec, probe, opts.homeDir, repoRoot, opts.appId, opts.observedShaCache);
     if (observedSha) {
       let match = await liveRevisionMatch(repo, commitSha, observedSha);
       if (!match && hasOrigin && allowFetch && !(await repo.rev(`${observedSha}^{commit}`))) {

@@ -154,6 +154,7 @@ export class PluginBus {
       const payloadCommit = typeof payload.resolvedCommit === 'string' ? payload.resolvedCommit : null;
       const resolvedCommit = await resolveCloudClosureCommit(threads, this.opts.inbox ?? null, payloadCommit);
       const res = await verifyExternalCommitResolution({
+        appId: wo.appId,
         repoRoot: this.opts.resolveRepoRoot?.(wo.appId) ?? null,
         resolvedCommit,
         deploymentCheckCommand: this.opts.resolveDeploymentCheck?.(wo.appId) ?? null,

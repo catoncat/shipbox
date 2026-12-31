@@ -170,3 +170,29 @@ After checkout setup, Shipbox runs `bun run agent:find --json [--route <page>] [
 The script writes one JSON object to stdout. `action` has an `id`, `label`, and arrays of `files` and `checks` with `path` and `line`. Optional `candidates` give other operation IDs. The optional `customer` object names the workspace through `title` and marks edited sources with `dirty`. Its `cases` entries have a `title`, a `line` in the workspace README and an `evidence` array of paths. Only selected identifiers, titles, paths, lines and an uncommitted change flag enter the worker prompt. Leave raw customer data out of these fields. The worker can rerun the command with narrower terms or use `bun run agent:find --changed` to inspect its edits.
 
 Missing scripts, failures and timeouts leave ordinary route and diagnostic hints available. A missing workspace directory allows product lookup alone. The separate project research hook still runs.
+
+### Several customer workspaces for one product
+
+Declare `{"id":"checkout","shipbox":{"requireCustomer":true}}` in the shared repository's `product.json`. Keep each customer's private Git checkout separate, with a root `customer.json` such as `{"id":"west","appId":"demo-west","product":"checkout","name":"West"}`. The product owns its code. A customer's checkout owns observations, decisions and adoption history.
+
+Bind each app on the worker machine. The two entries in `repoPaths` deliberately select the same product. Do not add an app default to the product repository.
+
+```json
+{
+  "repoPaths": { "demo-west": "~/projects/checkout", "demo-east": "~/projects/checkout" },
+  "agentFind": {
+    "demo-west": { "product": "checkout", "customer": "west", "workspace": "~/projects/west" },
+    "demo-east": { "product": "checkout", "customer": "east", "workspace": "~/projects/east" }
+  }
+}
+```
+
+The worker checks the product checkout, registered order branch and feedback app IDs before sending context. The product script receives `--app <appId> --workspace <absolute directory>` and returns the current Git root as `metadata.root`. Its `customer` result includes the manifest fields `id`, `appId`, `product`, plus `workspace`, the customer name as `title` and the linked `cases` above. A missing binding or a mismatched result stops the worker. Shared checkouts do not inherit local environment files. Provision runtime secrets separately.
+
+This binding disables automatic shipping, shared undo and implicit sync, deploy and push. For manual deployment the product must implement the `customer:adopt` package script. Set that app's local `perApp.<appId>.dispatch.shipCommand` to exactly `bun run customer:adopt` and `deploymentCheckCommand` to its absolute revision probe. Shipbox supplies both programs with the verified `--app` and `--workspace` arguments. The probe returns JSON such as `{"appId":"demo-west","customerId":"west","product":"checkout","revision":"<full Git commit>"}`. A bare commit cannot distinguish two installations of the same version. Revert a customer by changing its own adopted version. Leave both commands unset until the independent adopter and probe exist.
+
+Verify a trusted, committed checkout and its installed dependencies with an isolated inbox and temporary Git clones. Pick a query and route with known code, tests and customer cases. When the product provides a `customer:dispatch` package script, Shipbox checks its local configuration fragment against the supplied repositories and uses it for the test. The verification runs the local project setup and index, previews rejected deliveries, and never invokes an adoption script.
+
+```sh
+bun scripts/verify-customer-bindings.ts --query 'checkout totals' --route '/sales?tab=checkout' ~/projects/checkout ~/projects/west ~/projects/east
+```

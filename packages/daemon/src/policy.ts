@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { CUSTOMER_ADOPT } from './package-manager';
 import { parseAppId } from '@shipbox/core';
 import { assertNotLiveStateInTest, DaemonUsageError, errMsg, isPlainObject, resolveHomeDir, resolveHomeScopedEnv } from './env';
 import type { ExecutionResolveContext } from './execution';
@@ -225,7 +226,9 @@ export function sanitizeDaemonConfigPatch(raw: unknown): DaemonLocalConfig {
   return defined({
     ...appPatch(raw), httpPort: integer(raw.httpPort, 1024, 65535), remoteUsers: strings(raw.remoteUsers), remoteDevices: strings(raw.remoteDevices), consoleFeedback: bool(raw.consoleFeedback), selfHeal: selfHealPatch(raw.selfHeal),
     repoPaths: entries(raw.repoPaths, trimmed), perApp: entries(raw.perApp, appPatch),
-    agentFind: entries(raw.agentFind, value => bool(value) ?? trimmed(value)),
+    agentFind: entries(raw.agentFind, value => isPlainObject(value) ? {
+      workspace: trimmed(value.workspace) ?? '', product: trimmed(value.product) ?? '', customer: trimmed(value.customer) ?? '',
+    } : bool(value) ?? trimmed(value)),
     ...(splitLimits ? { splitLimits } : {}),
   }) ?? {};
 }
@@ -278,6 +281,9 @@ function completeProfile(runner: AgentRunnerKind, patch?: RunnerModelProfilePatc
 export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): ResolvedDaemonPolicy {
   const id = appId?.trim() || null;
   const app = mergeApp(appPatch(cfg), id ? appPatch(cfg.perApp?.[id]) : undefined);
+  const customer = id && typeof cfg.agentFind?.[id] === 'object';
+  const adoption = customer && cfg.perApp?.[id]?.dispatch?.shipCommand === CUSTOMER_ADOPT
+    ? cfg.perApp[id].dispatch : undefined;
   const triage = { ...DEFAULT_TRIAGE_POLICY, ...app.triage };
   const dispatch = app.dispatch;
   const runner = dispatch?.runner ?? (triage.engine === 'agy-acp' ? 'agy-acp' : DEFAULT_AGENT_RUNNER);
@@ -310,6 +316,11 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
     triage: { ...triage, model: activeProfile.triageModel },
     dispatch: {
       ...DEFAULT_DISPATCH_POLICY, ...dispatch, runner,
+      ...(customer ? {
+        allowAutoShip: false, afterMergeCommand: null,
+        shipCommand: adoption?.shipCommand ?? null,
+        deploymentCheckCommand: adoption?.deploymentCheckCommand ?? null,
+      } : {}),
       ...(activeProfile.investigateModel ? { investigateModel: activeProfile.investigateModel } : {}),
       economyWorkerModel: activeProfile.economyWorkerModel,
       heavyWorkerModel: activeProfile.heavyWorkerModel,

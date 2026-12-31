@@ -5,7 +5,7 @@ import { deploymentToReconcile, observeDeployment, readDeploymentReceipt } from 
 import { resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import type { InboxAdminClient } from './inbox-client';
-import { resolveShipCommand, ShipFailure } from './ship-command';
+import { resolveOrderShipCommand, ShipFailure } from './ship-command';
 import { executeShip, pendingCommits } from './ship-execute';
 import { acquireCrossProcessRepoShipLock } from './ship-isolated';
 import { syncBeforeChecks } from './generated-files';
@@ -145,6 +145,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
   try {
     releaseLock = await acquireCrossProcessRepoShipLock(repoRoot, homeDir, Boolean(opts.waitForLock), assertOwner);
     const wo = assertOwner();
+    if (wo.appId !== initial.appId) throw new ShipFailure('deploy_failed', '工单应用已变化，已停止发布。');
     if (!releaseLock) {
       throw new ShipFailure('already_shipping', `仓库 ${path.basename(repoRoot)} 正在执行另一次合入部署，请稍候。`);
     }
@@ -167,7 +168,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     if (probe && !path.isAbsolute(probe)) {
       throw new ShipFailure('deploy_failed', '上线核对入口需配置为本机可信可执行文件的绝对路径。');
     }
-    const { cmd, deploys } = await resolveShipCommand(repoRoot, opts.shipCommand, mainBranch, Boolean(plan.origin));
+    const { cmd, deploys } = await resolveOrderShipCommand(opts, homeDir, repoRoot, mainBranch, Boolean(plan.origin));
     const priorMerged = !changes && !opts.delivery && !reconcile
       ? cycle.currentCycleDeliveries.findLast(d => d.candidateSha === plan.sha && d.merged)
       : undefined;
@@ -199,7 +200,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       ownsRun = true;
       shortcutState = { merged: true, deployed: false, deployCommand: mergedDelivery.deployCommand };
       if (mergedDelivery.deployed && probe) {
-        const observedSha = await observeDeployment(repo.exec, probe, homeDir);
+        const observedSha = await observeDeployment(repo.exec, probe, homeDir, repo.cwd, opts.workOrder.appId);
         const liveMatch = observedSha ? await liveRevisionMatch(repo, mergedHead, observedSha) : false;
         if (liveMatch !== 'exact' && liveMatch !== 'descendant') {
           const detail = liveMatch === 'reverted' ? `目标运行 ${observedSha!.slice(0, 7)}，但合入提交 ${mergedHead.slice(0, 7)} 的改动已被回退`

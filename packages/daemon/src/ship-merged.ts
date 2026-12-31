@@ -4,7 +4,7 @@ import { observeDeployment } from './deployment-receipt';
 import { resolveHomeDir } from './env';
 import { defaultExecCmd } from './exec';
 import type { ShipWorkOrderOptions, ShipWorkOrderResult } from './ship';
-import { resolveShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
+import { resolveOrderShipCommand, runShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
 import { liveRevisionMatch } from './ship-execute';
 import { acquireCrossProcessRepoShipLock } from './ship-isolated';
 import { onMainline, type ShipPlan } from './ship-main';
@@ -15,7 +15,7 @@ import { Git, sanitizeWorktreeBranch } from './worktree';
 
 /** Runs the deployment for main as it is. `expectedSha` names a commit that has to be part of it. */
 export function deployMain(
-  plan: ShipPlan, opts: Pick<ShipWorkOrderOptions, 'workOrder' | 'deployRecoveryTiming' | 'logger'>, homeDir: string,
+  plan: ShipPlan, opts: Pick<ShipWorkOrderOptions, 'workOrder' | 'repoRoot' | 'shipCommand' | 'deploymentCheckCommand' | 'deployRecoveryTiming' | 'logger'>, homeDir: string,
   cmd: string, probe: string | undefined, expectedSha: string | null, assertOwner: () => void,
 ) {
   const { repo, main, isolated } = plan;
@@ -25,8 +25,7 @@ export function deployMain(
     }
     let outputFile: string | undefined;
     const { exitCode, outputTail } = await runDeployWithRecovery(git, git !== repo, opts.deployRecoveryTiming, assertOwner, async () => {
-      const res = await git.exec('sh', ['-lc', cmd], { cwd: git.cwd })
-        .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
+      const res = await runShipCommand(opts, homeDir, git, cmd);
       const saved = saveFailedOutput(homeDir, opts.workOrder.id, res);
       outputFile = saved.outputFile;
       return { exitCode: res.exitCode, outputTail: saved.output.slice(-1000) || null };
@@ -35,7 +34,7 @@ export function deployMain(
       throw new ShipFailure('deploy_failed', summarizeDeployFailure(cmd, exitCode, outputTail ?? ''), { outputTail, outputFile });
     }
     if (probe) {
-      const observedSha = await observeDeployment(repo.exec, probe, homeDir);
+      const observedSha = await observeDeployment(repo.exec, probe, homeDir, repo.cwd, opts.workOrder.appId);
       const match = observedSha ? await liveRevisionMatch(repo, expectedSha ?? start, observedSha) : false;
       if (match !== 'exact' && match !== 'descendant') {
         const detail = !observedSha ? '目标版本不可读取' : `目标仍报告 ${observedSha.slice(0, 7)}`;
@@ -70,6 +69,7 @@ export async function shipMergedOnly(opts: ShipWorkOrderOptions): Promise<ShipWo
   try {
     releaseLock = await acquireCrossProcessRepoShipLock(repoRoot, homeDir, Boolean(opts.waitForLock), assertMergedOwner);
     const wo = assertMergedOwner();
+    if (wo.appId !== initial.appId) throw new ShipFailure('deploy_failed', '工单应用已变化，已停止发布。');
     if (!releaseLock) {
       throw new ShipFailure('already_shipping', `仓库 ${path.basename(repoRoot)} 正在执行另一次合入部署，请稍候。`);
     }
@@ -85,7 +85,7 @@ export async function shipMergedOnly(opts: ShipWorkOrderOptions): Promise<ShipWo
       if (currentBranch !== main) throw new ShipFailure('wrong_branch', `主目录当前不在 main/master 分支（${currentBranch}）。`);
       throw new ShipFailure('repo_dirty', '主目录存在未提交改动，已拦截部署。', { outputTail: status?.slice(0, 600) });
     }
-    const { cmd, deploys } = await resolveShipCommand(repoRoot, opts.shipCommand, main, Boolean(origin));
+    const { cmd, deploys } = await resolveOrderShipCommand(opts, homeDir, repoRoot, main, Boolean(origin));
     deployCommand = cmd || null;
     if (!cmd || !deploys) {
       throw new ShipFailure('nothing_to_ship', '未配置部署命令，无法执行手动上线。请在流程设置或 package.json 中配置部署命令。');

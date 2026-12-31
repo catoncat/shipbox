@@ -1,3 +1,5 @@
+import { customerArgs, localBinding, requiresCustomer } from './customer-binding';
+import { CUSTOMER_ADOPT } from './package-manager';
 import type { ExecCmdFn } from './exec';
 import type { WorkOrderDelivery } from './types';
 
@@ -47,8 +49,21 @@ export function deploymentToReconcile(records: readonly WorkOrderDelivery[], exc
   return null;
 }
 
-export async function observeDeployment(exec: ExecCmdFn, executable: string, homeDir: string) {
-  const result = await exec(executable, [], { cwd: homeDir, timeoutMs: 20_000 }).catch(() => null);
-  const sha = result?.stdout.trim();
-  return result?.exitCode === 0 && sha && GIT_SHA.test(sha) ? sha : null;
+export async function observeDeployment(
+  exec: ExecCmdFn, executable: string, homeDir: string, repoRoot: string, appId?: string,
+) {
+  try {
+    if (!appId && requiresCustomer(repoRoot)) return null;
+    const binding = appId ? localBinding(homeDir, appId, repoRoot) : null;
+    const target = binding?.bound;
+    if (target && (binding?.dispatch?.shipCommand !== CUSTOMER_ADOPT
+      || binding.dispatch.deploymentCheckCommand !== executable)) return null;
+    const result = await exec(executable, target ? customerArgs(target) : [], { cwd: homeDir, timeoutMs: 20_000 });
+    if (result.exitCode !== 0) return null;
+    // A revision alone cannot distinguish two customers using the same release.
+    const observed = target ? JSON.parse(result.stdout) : null;
+    if (target && (observed?.appId !== appId || observed?.product !== target.product || observed?.customerId !== target.id)) return null;
+    const sha = target ? observed.revision : result.stdout.trim();
+    return typeof sha === 'string' && GIT_SHA.test(sha) ? sha : null;
+  } catch { return null; }
 }

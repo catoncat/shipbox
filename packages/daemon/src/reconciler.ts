@@ -170,8 +170,7 @@ export class DaemonReconciler {
     const observedShaCache = new Map<string, string | null>();
     const verify = async (order: WorkOrderRecord, resolvedCommit: string | null | undefined, allowFetch: boolean) =>
       verifyExternalCommitResolution({
-        repoRoot: this.opts.resolveRepoRoot?.(order.appId) ?? null,
-        resolvedCommit,
+        appId: order.appId, repoRoot: this.opts.resolveRepoRoot?.(order.appId) ?? null, resolvedCommit,
         deploymentCheckCommand: this.opts.resolveDeploymentCheck?.(order.appId) ?? null,
         homeDir: this.opts.homeDir,
         execCmd: this.opts.execCmd,
@@ -292,8 +291,7 @@ export class DaemonReconciler {
       this.lastVerifiedClosureAt.set(cacheKey, nowMs);
       try {
         const verified = await verifyExternalCommitResolution({
-          repoRoot,
-          resolvedCommit: commit,
+          appId: wo.appId, repoRoot, resolvedCommit: commit,
           deploymentCheckCommand: probe,
           homeDir: this.opts.homeDir,
           execCmd: this.opts.execCmd,

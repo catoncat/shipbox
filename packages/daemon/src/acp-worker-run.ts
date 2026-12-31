@@ -13,6 +13,7 @@ import { discoverInstalledSkills } from './skills';
 import type { DaemonLogger, WorkOrderRecord } from './types';
 import { assertExecutionOwner, ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
 import { createSidecarSpec, getLiveSidecarWorker, isSidecarPublishing, signalSidecarWorker, spawnDetachedWorkerSidecar, type DetachedWorkerConfig } from './worker-sidecar';
+import { localBinding } from './customer-binding';
 import { prepareWorkerPromptContext } from './worker-prompt';
 import { OWNER_QUESTION_CHECK, parseWorkerProtocol, stopsForOwner } from './worker-protocol';
 import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
@@ -123,7 +124,6 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
   const { id, appId, executionEpoch: expectedEpoch } = wo;
   const { repoRoot, homeDir, runner, store, logger, onIncident, inbox = null } = opts;
   const execCmd = opts.execCmd ?? defaultExecCmd;
-  const allowAutoShip = opts.allowAutoShip ?? false;
   const costsPosted = runner !== 'claude' && runner !== 'command';
   const check = () => {
     signal.throwIfAborted();
@@ -145,6 +145,8 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     releaseSlot = await run.acquireSlot?.();
     check();
     progress.update({ phase: 'worktree', lastActivity: '正在准备工作区 worktree' });
+    const { bound } = localBinding(homeDir, appId, repoRoot);
+    const allowAutoShip = !bound && Boolean(opts.allowAutoShip);
     worktreePath = resolveWorktreePath(homeDir, appId, id);
     const branchName = sanitizeWorktreeBranch(id);
     const prepare = () => ensureWorktree(repoRoot, worktreePath!, branchName, guardedExec, logger, { bootstrapCommand: opts.bootstrapCommand });

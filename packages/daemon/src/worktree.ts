@@ -2,6 +2,7 @@ import { constants, existsSync, globSync, lstatSync, mkdirSync, readFileSync, re
 import { cp } from 'node:fs/promises';
 import path from 'node:path';
 import { parseRepoShipboxConfig } from '@shipbox/core';
+import { requiresCustomer } from './customer-binding';
 import { classifyDeployFailure } from './deploy-classifier';
 import type { ExecCmdFn } from './exec';
 import { handoffProbe, resolveHandoffHost } from './handoff-host';
@@ -176,7 +177,11 @@ export async function bootstrapWorktreeDependencies(
   repoRoot: string, cwd: string, exec: ExecCmdFn, logger?: DaemonLogger, opts?: BootstrapWorktreeOptions,
 ): Promise<string | null> {
   const git = new Git(cwd, exec);
-  const links = ['.env', '.env.local', ...trustedLinks(repoRoot)];
+  const shared = requiresCustomer(repoRoot) || requiresCustomer(cwd);
+  if (shared && ['.env', '.env.local'].some(name => lstatSync(path.join(cwd, name), { throwIfNoEntry: false }))) {
+    throw new Error('共享产品工作树中存在实例环境文件，请使用独立的工作树。');
+  }
+  const links = shared ? [] : ['.env', '.env.local', ...trustedLinks(repoRoot)];
   const configured = opts?.bootstrapCommand?.trim();
   const run = (cmd: string, ...args: string[]) => exec(cmd, args, { cwd })
     .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
@@ -228,6 +233,7 @@ export function ensureWorktree(
     const repo = new Git(repoRoot, execCmd);
     const wt = new Git(worktreePath, execCmd);
     const created = !existsSync(path.join(worktreePath, '.git')) || !await wt.rev();
+    if (!created && requiresCustomer(repoRoot)) await checkCustomerWorktree(repo, worktreePath, branchName);
     const main = await repo.main(await repo.branch() ?? '');
     const baseHead = (await resolveLatestMainTarget(repo, main, created))?.sha ?? await repo.rev();
     if (created) {
@@ -361,6 +367,13 @@ export async function findBranchWorktree(repo: Git, branchName: string): Promise
     }
   }
   return null;
+}
+
+export async function checkCustomerWorktree(repo: Git, cwd: string, branch: string) {
+  const registered = await findBranchWorktree(repo, branch);
+  if (!registered || realpathSync(registered) !== realpathSync(cwd)) {
+    throw new Error('工单分支不属于当前产品仓的工作树。');
+  }
 }
 
 export async function findWorkOrderMergeCommit(

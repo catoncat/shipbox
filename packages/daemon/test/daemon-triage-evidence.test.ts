@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDefaultGlobalConfig, type CorrelatedErrorSummary } from '@shipbox/core';
+import { formatLiveNotes } from '../src/operator-notes';
 import { fetchThreadImageBlocks } from '../src/feedback-media';
 import { appId, adminToken, json, openInbox, origin } from '../../server/test/helpers';
 import { flushCloudOutbox } from '../src/cloud-outbox';
@@ -373,7 +374,11 @@ test('active-run replies and duplicate merges forward attachments and secondary 
   expect(replyRes?.action).toBe('ignore');
   const replyNote = store.operatorNotes.pending(active.id).at(-1);
   expect(replyNote?.body).toContain('sheet1.xlsx');
-  expect(replyNote?.body).toContain('feedback_get');
+  expect(replyNote?.body).toContain('messageId=m_xlsx');
+  const live = formatLiveNotes(store.operatorNotes.pending(active.id));
+  expect(live).toContain('feedback_get');
+  expect(live).toContain('shipbox feedback get');
+  expect(live).toContain('sheet1.xlsx');
 
   let triagePrompt = '';
   const mergeRes = await runSingleFeedbackTriage({
@@ -397,6 +402,9 @@ test('active-run replies and duplicate merges forward attachments and secondary 
   const mergeNote = store.operatorNotes.pending(active.id).at(-1);
   expect(mergeNote?.sourceThreadId).toBe('fb_dup');
   expect(mergeNote?.body).toContain('rules.pdf');
+  expect(mergeNote?.origin).toBe('reporter');
+  expect(mergeNote?.body).toContain('补5条规则');
+  expect(mergeNote?.body).not.toContain('同工单补充');
 
   const repoRoot = path.join(homeDir, 'repo');
   initGitRepo(repoRoot);

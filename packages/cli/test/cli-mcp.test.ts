@@ -189,12 +189,24 @@ test('framed MCP and CLI preserve a thread when screenshots expire, with explici
   unlinkSync(path.join(dataDir, 'assets', image.id + '.png'));
   const { ok } = await mcp(ctx, {
     original: ['feedback_get', { id, reporterOnly: true }],
+    selected: ['feedback_get', { id, assetId: log.id }],
     text: ['feedback_get', { id, includeScreenshot: false, includeEvidences: false }],
     full: ['feedback_get', { id }],
   }, true);
   const original = ok('original');
   expect(original).toEqual(await ctx.json([...get, '--reporter-only']));
   expect(original.messages).toHaveLength(1);
+  const select = [...get, '--asset-id'];
+  const selected = ok('selected');
+  expect(selected).toEqual(await ctx.json([...select, log.id]));
+  const files = selected.messages[0].evidence;
+  expect(files[0].assetLocalPath).toBeUndefined();
+  expect(files[1].fileName).toBe('console.txt');
+  expect(files[1].capturedPageText).toBeUndefined();
+  expect(readFileSync(files[1].assetLocalPath, 'utf8')).toBe('stack trace');
+  const unrelated = store.createAsset({ appId, reporterKey, kind: 'attachment', ext: 'txt',
+    originalName: 'unrelated.txt', bytes: Buffer.from('unrelated') });
+  await ctx.run([...select, unrelated.id], { code: 1 });
   expect(original.messages[0].body).toBe('导出卡住了');
   expect(original.messages[0].evidence[0]).toMatchObject({ route: '/export', capturedPageText: ['第 2 行', '合计 31'] });
   expect(JSON.stringify(original)).not.toMatch(/排查中|导出哪种格式|deadbeef|token=private|downloadErrors|assetLocalPaths|selector/);

@@ -8,18 +8,40 @@ import { collectWorkOrderThreadIds, resolvePrimaryThreadId, SECONDARY_REOPEN_MAR
 
 export function reporterMessageFor(feedback: FeedbackDetail | null | undefined, event: DaemonEvent) {
   const messages = feedback?.messages ?? [];
-  const pointed = typeof event.payload.messageId === 'string' ? messages.find(m => m.id === event.payload.messageId) : undefined;
-  return pointed ?? messages.findLast(m => m.role === 'reporter');
+  const { messageId } = event.payload;
+  if (typeof messageId === 'string') return messages.find(m => m.id === messageId && m.role === 'reporter');
+  const timed = messages.find(m => m.role === 'reporter' && m.createdAt === event.createdAt);
+  if (timed || event.payload.bodyPreview || event.payload.body) return timed;
+  return messages.findLast(m => m.role === 'reporter');
 }
 
 export function reporterMessageId(feedback: FeedbackDetail | null | undefined, event: DaemonEvent): string | undefined {
   return reporterMessageFor(feedback, event)?.id ?? (typeof event.payload.messageId === 'string' ? event.payload.messageId : undefined);
 }
 
-export function reporterNoteFor(feedback: FeedbackDetail | null | undefined, event: DaemonEvent): string {
+export function reporterNoteFor(feedback: FeedbackDetail | null | undefined, event: DaemonEvent) {
   const message = reporterMessageFor(feedback, event);
-  const body = message?.body ?? String(event.payload.bodyPreview ?? '');
-  return formatReporterNoteBody(body, message?.evidences).trim();
+  const body = message?.body ?? String(event.payload.bodyPreview ?? event.payload.body ?? '');
+  return {
+    message, body: formatReporterNoteBody(body, message?.evidences, message?.id),
+    createdAt: event.createdAt, origin: message ? 'reporter' as const : undefined,
+  };
+}
+
+/** The order retains the full analysis. A running worker needs the new source and any added acceptance. */
+export function queueLinkedFeedback(store: DaemonStoreApi, order: WorkOrderRecord, threadId: string, input: {
+  feedback?: FeedbackDetail | null; summary: string; acceptance?: string | null; createdAt?: string;
+}) {
+  const { feedback, summary, acceptance, createdAt } = input;
+  const matching = feedback?.id === threadId && feedback.appId === order.appId;
+  const message = matching && feedback.messages?.findLast(m => m.role === 'reporter');
+  if (message) {
+    store.operatorNotes.addFeedback(order.id, threadId, {
+      origin: 'reporter', createdAt: message.createdAt, body: formatReporterNoteBody(message.body, message.evidences, message.id),
+    });
+  }
+  const analysis = message ? acceptance && '验收：' + acceptance : summary;
+  if (analysis) store.operatorNotes.addFeedback(order.id, threadId, { body: analysis, createdAt, origin: 'triage' });
 }
 
 export function keepSecondaryContext(opts: {
@@ -29,10 +51,10 @@ export function keepSecondaryContext(opts: {
 }): WorkOrderRecord {
   const { store, wo, event, feedback, threadId, expectedMessageId, reason, note = true, dryRun } = opts;
   if (dryRun) return wo;
-  const body = reporterNoteFor(feedback, event);
-  const line = `${SECONDARY_REPLY_MARK}${threadId}] ${cleanOneLine(reason || body, 200) || '有新补充'}`;
+  const reply = reporterNoteFor(feedback, event);
+  const line = `${SECONDARY_REPLY_MARK}${threadId}] ${cleanOneLine(reason || reply.body, 200) || '有新补充'}`;
   return store.atomic(() => {
-    if (note && body) store.operatorNotes.add(wo.id, body, event.createdAt, threadId);
+    if (note && reply.body) store.operatorNotes.addFeedback(wo.id, threadId, reply);
     if (expectedMessageId) store.recordThreadMessage(wo.id, threadId, expectedMessageId);
     const latest = store.getWorkOrder(wo.id) ?? wo;
     const prev = latest.triageSummary?.trim() ?? '';
@@ -54,16 +76,16 @@ export function keepDuringManualRun(opts: {
     return run?.ownerKind === 'manual' && run.endedAt === null;
   };
   if (dryRun) return activeManual(wo) ? wo : null;
-  const body = reporterNoteFor(feedback, event);
-  const line = `[交付期间补充] ${cleanOneLine(reason || body, 200) || '有新补充'}`;
+  const reply = reporterNoteFor(feedback, event);
+  const line = `[交付期间补充] ${cleanOneLine(reason || reply.body, 200) || '有新补充'}`;
   return store.atomic(() => {
     const latest = store.getWorkOrder(wo.id);
     if (!latest || !activeManual(latest)) return null;
-    if (!body) return latest;
+    if (!reply.body) return latest;
     if (expectedMessageId && store.lastThreadMessageId(wo.id, threadId) === expectedMessageId) {
       return latest;
     }
-    store.operatorNotes.add(wo.id, body, event.createdAt, threadId);
+    store.operatorNotes.addFeedback(wo.id, threadId, reply);
     if (expectedMessageId) store.recordThreadMessage(wo.id, threadId, expectedMessageId);
     const prev = latest.triageSummary?.trim() ?? '';
     const updatedAt = new Date().toISOString();

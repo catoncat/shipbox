@@ -509,9 +509,19 @@ test('manual publish guard preserves attachment-only replies once and ignores no
   expect(store.lastThreadMessageId('wo_manual', 'fb_1')).toBe('m2');
   const pending = store.operatorNotes.pending('wo_manual');
   expect(pending).toHaveLength(1);
-  expect(pending[0]).toMatchObject({ sourceThreadId: 'fb_1' });
+  expect(pending[0]).toMatchObject({ sourceThreadId: 'fb_1', origin: 'reporter' });
+  expect(pending[0]!.body).toContain('messageId=m2');
   expect(pending[0]!.body).toContain('bug.png');
 
   await runTriage(replyEvent, attachmentMsgs);
   expect(store.operatorNotes.pending('wo_manual')).toHaveLength(1);
+
+  // A stale event must never borrow a later screenshot, even when the filenames match.
+  const later = report('m4', 'different reply', { evidences: [attachment('shot2', 'png', { originalName: 'bug.png' })] });
+  await runTriage({ ...replyEvent, payload: { role: 'reporter', messageId: 'm3', bodyPreview: 'original preview' } },
+    [...attachmentMsgs, later]);
+  const preview = store.operatorNotes.pending('wo_manual').at(-1)!;
+  expect(preview.body).toBe('original preview');
+  expect(preview.origin).toBeUndefined();
+  expect(store.lastThreadMessageId('wo_manual', 'fb_1')).not.toBe('m4');
 });

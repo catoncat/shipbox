@@ -185,7 +185,7 @@ function buildRexShipAction(woId: string, allowAutoShip = false): string {
 }
 
 export function buildRexNotesPrompt(
-  wo: WorkOrderRecord, notes: readonly Pick<OperatorNote, 'body' | 'sourceThreadId' | 'files'>[], allowAutoShip: boolean,
+  wo: WorkOrderRecord, notes: readonly Pick<OperatorNote, 'body' | 'sourceThreadId' | 'files' | 'origin'>[], allowAutoShip: boolean,
 ): string {
   const body = [formatOperatorNotes(notes, true), formatReporterNotes(notes)].filter(Boolean).join(' ');
   if (!body) return '';

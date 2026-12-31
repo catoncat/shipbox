@@ -77,21 +77,21 @@ export function collectFeedbackAttachments(feedback: FeedbackDetailRecord | null
   return entries;
 }
 
-function evidenceTags(evidences: readonly FeedbackEvidenceRecord[] = [], body: string) {
+function evidenceTags(evidences: readonly FeedbackEvidenceRecord[] = [], body: string, messageId?: string) {
   const tags = [];
   for (const { asset, kind, anchorLabel, note } of evidences) {
     const name = cleanOneLine(asset?.originalName || anchorLabel, 80) || (asset && `${asset.id}.${asset.ext}`);
     const text = note && !body.includes(note) ? cleanOneLine(note, Infinity) : '';
-    if (name || text) tags.push([name && `${kind} "${name}"`, text].filter(Boolean).join(' '));
+    if (name || text) tags.push([name && `${kind} "${name}"`, asset && 'assetId=' + asset.id, text].filter(Boolean).join(' '));
   }
-  return tags.length ? ` [附件: ${tags.join('; ')}]` : '';
+  if (!evidences.length) return '';
+  const ref = messageId ? ' messageId=' + messageId : '';
+  return ` [附件${ref}${tags.length ? ': ' + tags.join('; ') : ''}]`;
 }
 
-export function formatReporterNoteBody(body: string, evidences?: readonly FeedbackEvidenceRecord[]): string {
+export function formatReporterNoteBody(body: string, evidences?: readonly FeedbackEvidenceRecord[], messageId?: string): string {
   const trimmed = body.trim();
-  const tags = evidenceTags(evidences, trimmed);
-  if (!tags) return trimmed;
-  return `${trimmed}${tags}（请用 feedback_get 读取最新附件）`;
+  return trimmed + evidenceTags(evidences, trimmed, messageId);
 }
 
 export function formatSecondaryThreadLines(threadId: string, feedback: FeedbackDetailRecord): string[] {
@@ -122,7 +122,7 @@ export function formatFeedbackConversationLines(
   }
   for (const m of msgs) {
     const body = m.body === initial ? initial : cleanOneLine(m.body, Infinity);
-    lines.push(`- [${m.role}/${cleanOneLine(m.author, 60) || 'unknown'}] ${body}${evidenceTags(m.evidences, body)}`);
+    lines.push(`- [${m.role}/${cleanOneLine(m.author, 60) || 'unknown'}] ${body}${evidenceTags(m.evidences, body, m.id)}`);
   }
   return lines;
 }

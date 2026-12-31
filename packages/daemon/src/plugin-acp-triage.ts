@@ -12,8 +12,7 @@ import { checksEnabled } from './intake-check-plan';
 import { isPersonReport } from './requirement-handoff';
 import { isSplitParent } from './work-order-split-schedule';
 import { isLinkedSecondary, isPendingInitialIntake } from './work-order-state';
-import { keepDuringManualRun, keepSecondaryContext, reporterMessageFor, reporterMessageId, reopenForSecondaryReply } from './linked-secondary';
-import { formatFeedbackAttachmentsLines, formatReporterNoteBody } from './feedback-media';
+import { keepDuringManualRun, keepSecondaryContext, queueLinkedFeedback, reporterMessageFor, reporterMessageId, reporterNoteFor, reopenForSecondaryReply } from './linked-secondary';
 import type { loadDaemonHooks } from './hooks';
 import type { discoverLiveRexTargets } from './handoff-host';
 import { planWorker } from './model-plan';
@@ -178,10 +177,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     throw new Error('反馈与应用或会话不一致，已停止分诊。');
   }
   if (event.eventType === 'feedback.replied' && existing && isSplitParent(store, existing)) {
-    const body = feedback?.messages?.findLast(m => m.role !== 'system')?.body
-      ?? (typeof event.payload.bodyPreview === 'string' ? event.payload.bodyPreview : '')
-      ?? (typeof event.payload.body === 'string' ? event.payload.body : '');
-    const routed = routeSplitParentReply(ctx, existing, String(body || '').trim(), undefined, repoRoot);
+    const routed = routeSplitParentReply(ctx, existing, repoRoot);
     if (routed) return routed;
   }
   const manualRun = existing?.activeRunId ? store.runs.get(existing.activeRunId) : null;
@@ -380,8 +376,9 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
       if (order) {
         if (placeholder && order.id !== placeholder.id) store.deleteWorkOrder(placeholder.id);
         if (order.activeRunId && order.status !== 'queued') {
-          const atts = formatFeedbackAttachmentsLines(feedback).join('；');
-          store.operatorNotes.add(order.id, [note, atts && `${atts}（请用 feedback_get 读取附件）`].filter(Boolean).join('\n'), event.createdAt, threadId);
+          queueLinkedFeedback(store, order, threadId, {
+            feedback, summary: note, createdAt: event.createdAt, acceptance: pair ? verdict.acceptance : undefined,
+          });
         }
         record(order, order.status, (!pair ? 'Linked duplicate: ' : order.status === 'queued' ? 'Paired before dispatch: ' : 'Added to the running order: ') + threadId);
       }
@@ -541,17 +538,15 @@ export function createAcpTriagePlugin(options: AcpTriagePluginOptions): DaemonPl
       const input = intake({ ...options, event, feedback, store, logger, dryRun });
       const { policy, existing: owner, threadId } = input;
       if (!owner?.manualControl && event.eventType === 'feedback.replied' && owner?.activeRunId) {
-        const message = feedback?.messages?.find(m => event.payload.messageId ? m.id === event.payload.messageId
-          : m.role === 'reporter' && m.createdAt === event.createdAt);
-        const body = formatReporterNoteBody(message?.body ?? String(event.payload.bodyPreview ?? ''), message?.evidences);
+        const reply = reporterNoteFor(feedback, event);
         const queued = dryRun
           ? (() => { const r = store.runs.get(owner.activeRunId); return r?.ownerKind === 'acp' || r?.ownerKind === 'sidecar'; })()
           : store.atomic(() => {
             const live = store.getWorkOrder(owner.id);
             const run = live?.activeRunId ? store.runs.get(live.activeRunId) : null;
             if (!live || live.manualControl || (run?.ownerKind !== 'acp' && run?.ownerKind !== 'sidecar')) return false;
-            store.operatorNotes.add(live.id, body, event.createdAt, threadId);
-            if (message) store.recordThreadMessage(live.id, threadId, message.id);
+            store.operatorNotes.addFeedback(live.id, threadId, reply);
+            if (reply.message) store.recordThreadMessage(live.id, threadId, reply.message.id);
             return true;
           });
         if (queued) {

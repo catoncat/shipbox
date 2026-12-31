@@ -1,17 +1,19 @@
+import { reporterNoteFor } from './linked-secondary';
 import type { Intake, RunSingleFeedbackTriageResult } from './plugin-acp-triage';
 import type { WorkOrderRecord, AcpTriageVerdict } from './types';
 import { transitionWorkOrder } from './work-order-transitions';
 
 export function routeSplitParentReply(
-  ctx: Intake, parent: WorkOrderRecord, body: string, expectedMessageId: string | undefined, repoRoot: string | null,
+  ctx: Intake, parent: WorkOrderRecord, repoRoot: string | null,
 ): RunSingleFeedbackTriageResult | null {
   const { store, threadId, dryRun, event, id } = ctx;
   const waiting = store.listChildWorkOrders(parent.id)
     .filter(child => child.status === 'needs_info')
     .sort((a, b) => (a.childSeq ?? 0) - (b.childSeq ?? 0));
   if (!waiting.length) return null;
+  const reply = reporterNoteFor(ctx.feedback, event);
   const chosen = new Set<number>();
-  for (const match of body.matchAll(/[Qq](\d+)/g)) {
+  for (const match of (reply.message?.body ?? reply.body).matchAll(/[Qq](\d+)/g)) {
     const index = Number(match[1]) - 1;
     if (index >= 0 && index < waiting.length) chosen.add(index);
   }
@@ -21,11 +23,11 @@ export function routeSplitParentReply(
       for (const index of [...chosen].sort((a, b) => a - b)) {
         const child = store.getWorkOrder(waiting[index]!.id);
         if (!child || child.status !== 'needs_info') continue;
-        store.operatorNotes.add(child.id, `提报人回复：${body}`, event.createdAt, threadId);
+        store.operatorNotes.addFeedback(child.id, threadId, reply);
         transitionWorkOrder(store, {
           id: child.id, appId: child.appId, title: child.title, track: child.track,
           status: 'queued', pendingQuestion: null, workerError: null,
-          triageSummary: [child.triageSummary, `提报人回复：${body}`].filter(Boolean).join('\n'),
+          triageSummary: [child.triageSummary, `关联反馈：${reply.body}`].filter(Boolean).join('\n'),
         }, { expectedEpoch: child.executionEpoch });
       }
       const p = store.getWorkOrder(parent.id);
@@ -40,7 +42,6 @@ export function routeSplitParentReply(
           }, { expectedEpoch: p.executionEpoch });
         }
       }
-      if (expectedMessageId) store.recordThreadMessage(parent.id, threadId, expectedMessageId);
     });
   }
   const updated = dryRun ? parent : store.getWorkOrder(parent.id) ?? parent;

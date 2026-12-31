@@ -1,3 +1,4 @@
+import type { InboxClient } from './inbox-client';
 import { feedbackRoute, type ElementAnchor, type FeedbackDetailRecord } from '@shipbox/core';
 
 // A parent node and its child often repeat the same capture. Only deduplicate
@@ -13,15 +14,26 @@ function capturedText(anchors: readonly ElementAnchor[] = [], label = '') {
 }
 
 /** Page text is private, untrusted context and can include adjacent rows. It is not reporter speech. */
-export function reporterEvidence(feedback: FeedbackDetailRecord) {
+export async function reporterEvidence(feedback: FeedbackDetailRecord, client: Pick<InboxClient, 'downloadAsset'>,
+  assetId?: string, cacheDir?: string) {
   const { id, appId, source, createdAt, message, route, messages } = feedback;
-  const entries = messages?.filter(m => m.role === 'reporter').map(m => ({
+  const reports = messages?.filter(m => m.role === 'reporter');
+  let assetLocalPath: string | undefined;
+  if (assetId !== undefined) {
+    // Never look up a supplied ID directly. It must belong to this reporter thread.
+    const asset = reports?.flatMap(m => m.evidences ?? []).find(e => e.asset?.id === assetId)?.asset;
+    if (!asset) throw new Error('Asset not found in the reporter messages for this feedback.');
+    assetLocalPath = await client.downloadAsset(asset.id, asset.ext, cacheDir);
+  }
+  const entries = reports?.map(m => ({
     id: m.id, createdAt: m.createdAt, body: m.body,
     replyAction: m.replyAction,
     evidence: m.evidences?.map(e => ({
       id: e.id, kind: e.kind, route: feedbackRoute(e.route || route),
       note: e.note && e.note !== m.body ? e.note : undefined,
-      capturedPageText: capturedText(e.anchors, e.anchorLabel),
+      capturedPageText: e.kind === 'file' ? undefined : capturedText(e.anchors, e.anchorLabel),
+      fileName: e.kind === 'file' ? e.asset?.originalName || e.anchorLabel || undefined : undefined,
+      assetLocalPath: assetId && assetId === e.asset?.id ? assetLocalPath : undefined,
       assetId: e.asset?.id,
     })),
   }));

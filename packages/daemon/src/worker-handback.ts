@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AcpContentBlock } from './acp-client';
-import { formatFeedbackConversationLines, formatFeedbackAttachmentsLines, type ThreadImageMediaResult } from './feedback-media';
+import { cleanOneLine, formatReporterNoteBody, formatFeedbackConversationLines, formatFeedbackAttachmentsLines, type ThreadImageMediaResult } from './feedback-media';
 import { formatOperatorNotes, formatReporterNotes, type OperatorNote } from './operator-notes';
 import { readRequirementBrief } from './requirement-brief';
 import type { FeedbackDetail } from './triage-prompt';
@@ -106,7 +106,10 @@ export function prepareHandback(input: Input): HandbackInput {
     if (lines.length) {
       const newMessages = fb.messages?.slice(-lines.length);
       for (const note of pending) {
-        if (note.sourceThreadId === id && newMessages?.some(m => m.role === 'reporter' && m.body === note.body)) repeatedReports.add(note);
+        if (note.sourceThreadId !== id || note.origin === 'triage') continue;
+        if (newMessages?.some(m => m.role === 'reporter'
+          && m.body === cleanOneLine(m.body, Infinity)
+          && formatReporterNoteBody(m.body, m.evidences, m.id) === note.body)) repeatedReports.add(note);
       }
     }
     if (lines.length || revised) extras.push(`Feedback ${id} (${revised ? 'corrected thread, replaces prior version' : 'new'}, evidence only)\n${lines.join('\n')}`);

@@ -9,7 +9,8 @@ import { extractErrorConclusion, formatErrorPrecedentsBlock, listErrorPrecedents
 import { defaultExecCmd } from './exec';
 import { AgentResponseFailureError, sumCostCny, type ExecutionResolverFn } from './execution';
 import { cleanOneLine, fetchThreadImageBlocks } from './feedback-media';
-import { noteText } from './operator-notes';
+import { queueLinkedFeedback } from './linked-secondary';
+import { formatReporterNotes, noteText } from './operator-notes';
 import type { InboxAdminClient } from './inbox-client';
 import {
   CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isOutage, MAX_AGE_MS, planCheck, waitAfter,
@@ -258,9 +259,10 @@ export class IntakeCheck {
     const threadId = resolvePrimaryThreadId(order);
     const shared = {
       order,
-      notes: store.operatorNotes.list(order.id).slice(-5).map(note => noteText({ ...note, body: cleanOneLine(note.body, 500) })),
-      reporterNotes: store.operatorNotes.pending(order.id).filter(note => note.sourceThreadId).slice(-5)
-        .map(note => noteText({ ...note, body: cleanOneLine(note.body, 500) })),
+      notes: store.operatorNotes.list(order.id).slice(-5).map(note =>
+        (note.origin === 'merge' ? '系统合并记录：' : '负责人补充：') + noteText({ ...note, body: cleanOneLine(note.body, 500) })),
+      reporterNotes: formatReporterNotes(store.operatorNotes.pending(order.id).filter(note => note.sourceThreadId).slice(-5)
+        .map(note => ({ ...note, body: cleanOneLine(note.body, 500) }))),
       // An order that nobody has checked yet may turn out to be wrong, and would take this one with it.
       openOrders: store.listOpenWorkOrders(order.appId).filter(o => o.id !== order.id && isMergeableWorkOrder(o)
         && (o.triageRoute === 'auto_acp' || store.runs.list(o.id).length > 0)).slice(0, MAX_OPEN_ORDERS),
@@ -401,7 +403,7 @@ export class IntakeCheck {
       return accept();
     }
     if (target) {
-      if (this.link(order, target, () => conclude(`与 ${target.id} 重复`, { triageRoute: 'merge' }))) return accept();
+      if (this.link(order, target, feedback, () => conclude(`与 ${target.id} 重复`, { triageRoute: 'merge' }))) return accept();
       throw new InputChangedError('核查期间目标工单有更新，结论作废');
     }
     const confirmed = found.verdict === 'confirmed';
@@ -428,7 +430,7 @@ export class IntakeCheck {
   }
 
   /** Move the report to the order that already covers it. False if that order moved on meanwhile. */
-  private link(order: WorkOrderRecord, target: WorkOrderRecord, conclude: () => WorkOrderRecord) {
+  private link(order: WorkOrderRecord, target: WorkOrderRecord, feedback: CheckSubject['feedback'], conclude: () => WorkOrderRecord) {
     const { store } = this.opts;
     try {
       store.atomic(() => {
@@ -439,7 +441,7 @@ export class IntakeCheck {
             appendTriageSummary: note, messageId: store.lastThreadMessageId(order.id, threadId) ?? undefined,
           });
           if (!linked) throw new InputChangedError('The target order moved on');
-          if (linked.activeRunId) store.operatorNotes.add(linked.id, note, new Date().toISOString(), threadId);
+          if (linked.activeRunId) queueLinkedFeedback(store, linked, threadId, { feedback, summary: note });
         }
       });
       return true;

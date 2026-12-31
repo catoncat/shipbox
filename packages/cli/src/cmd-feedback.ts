@@ -111,8 +111,8 @@ async function queryFeedback(action: 'list' | 'count', argv: readonly string[]):
   return 0;
 }
 
-const FEEDBACK_GET_USAGE = 'Usage: shipbox feedback get <id> [--reporter-only] [--no-screenshot] [--no-evidences] [--max-assets <0..50>] [--cache-dir <dir>] [--cwd <dir>] [--json]';
-const REPORTER_ONLY_HELP = '--reporter-only  Reporter messages and captured page text as JSON, without AI replies or downloads.';
+const FEEDBACK_GET_USAGE = 'Usage: shipbox feedback get <id> [--reporter-only] [--asset-id <id>] [--no-screenshot] [--no-evidences] [--max-assets <0..50>] [--cache-dir <dir>] [--cwd <dir>] [--json]';
+const REPORTER_ONLY_HELP = '--reporter-only  Reporter messages and captured page text as JSON, without AI replies. No downloads.\n--asset-id <id>  Reporter messages with just this attachment cached.';
 
 async function runFeedbackGet(argv: readonly string[]): Promise<number> {
   const parsed = parseArgs({
@@ -124,6 +124,7 @@ async function runFeedbackGet(argv: readonly string[]): Promise<number> {
       'cache-dir': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       'reporter-only': { type: 'boolean' },
+      'asset-id': { type: 'string' },
       'no-screenshot': { type: 'boolean', default: false },
       'no-evidences': { type: 'boolean', default: false },
       'max-assets': { type: 'string' },
@@ -139,10 +140,14 @@ async function runFeedbackGet(argv: readonly string[]): Promise<number> {
   if (!id || parsed.positionals.length > 1) throw new CliUsageError(FEEDBACK_GET_USAGE);
 
   const maxAssets = parseNonNegativeInt(parsed.values['max-assets'], '--max-assets', MAX_ASSET_DOWNLOADS_LIMIT);
+  const assetId = parsed.values['asset-id'];
+  if (assetId !== undefined && (parsed.values['no-evidences'] || maxAssets === 0)) {
+    throw new CliUsageError('--asset-id requires evidence downloads enabled');
+  }
   const { client } = requireClient(parsed.values.cwd);
   const feedback = await client.getFeedback(id);
-  if (parsed.values['reporter-only']) {
-    writeJson(reporterEvidence(feedback));
+  if (parsed.values['reporter-only'] || assetId !== undefined) {
+    writeJson(await reporterEvidence(feedback, client, assetId, parsed.values['cache-dir']));
     return 0;
   }
   const media = await downloadFeedbackMedia(client, feedback, {

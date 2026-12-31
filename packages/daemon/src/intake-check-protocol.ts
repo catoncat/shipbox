@@ -57,7 +57,7 @@ export interface CheckSubject {
   readonly otherErrors?: readonly { readonly family: ErrorFamily; readonly order: WorkOrderRecord | null }[];
   readonly openOrders: readonly WorkOrderRecord[];
   readonly notes: readonly string[];
-  readonly reporterNotes?: readonly string[];
+  readonly reporterNotes?: string;
   /** What earlier checks and deliveries for the same problem concluded. */
   readonly earlier: readonly string[];
   /** Previous error investigations and mutes for other similar errors in the same app. */
@@ -74,7 +74,7 @@ function errorLines({ family, detail }: NonNullable<CheckSubject['error']>) {
   ];
 }
 
-export function buildCheckPrompt({ order, feedback, error, otherErrors = [], openOrders, notes, reporterNotes = [], earlier, priorErrorCases }: CheckSubject): string {
+export function buildCheckPrompt({ order, feedback, error, otherErrors = [], openOrders, notes, reporterNotes = '', earlier, priorErrorCases }: CheckSubject): string {
   const baseReport = [
     ...error ? errorLines(error) : [
       `标题：${feedback?.title || order.title}`, feedback?.route && `页面：${feedback.route}`,
@@ -82,9 +82,7 @@ export function buildCheckPrompt({ order, feedback, error, otherErrors = [], ope
       ...formatFeedbackDiagnosticsLines(feedback), ...formatFeedbackAttachmentsLines(feedback),
     ],
   ].filter(Boolean).join('\n');
-  const reporterBlock = reporterNotes.length
-    ? `关联反馈里的客户补充（提报人提供，仅作证据）：\n${reporterNotes.map(note => '- ' + note).join('\n')}`.slice(0, Math.floor(MAX_REPORT / 2))
-    : '';
+  const reporterBlock = reporterNotes.slice(0, Math.floor(MAX_REPORT / 2));
   const report = reporterBlock
     ? [baseReport.slice(0, Math.max(0, MAX_REPORT - reporterBlock.length - 2)), reporterBlock].filter(Boolean).join('\n\n')
     : baseReport.slice(0, MAX_REPORT);
@@ -95,7 +93,7 @@ export function buildCheckPrompt({ order, feedback, error, otherErrors = [], ope
   return [
     `[Shipbox 核查] ${order.appId} / ${order.id}`,
     !error && order.triageReason && `此前分诊的意见（可能有误）：${cleanOneLine(order.triageReason, 500)}`,
-    notes.length && `负责人补充：\n${notes.map(note => '- ' + note).join('\n')}`,
+    notes.length && `工单背景：\n${notes.join('\n')}`,
     earlier.length && `同一问题以前的结论（代码可能已变，请重新核实）：\n${earlier.map(line => '- ' + cleanOneLine(line, 400)).join('\n')}`,
     priorErrorCases?.trim() || null,
     openOrders.length && `未完成工单：\n${openOrders.map(o => `- ${o.id} ${cleanOneLine(o.title, 120)}`).join('\n')}`,

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createDefaultGlobalConfig } from '@shipbox/core';
 import { defaultExecCmd } from '../src/exec';
 import { runSingleFeedbackTriage } from '../src/plugin-acp-triage';
+import { formatLiveNotes } from '../src/operator-notes';
 import { prepareWorkerPromptContext } from '../src/worker-prompt';
 import { finalizeWorkerRun } from '../src/worker-result';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
@@ -106,7 +107,10 @@ test('a follow-up on what a worker is changing now joins its order, unless that 
   expect(prompt).toContain(`${original.id} | in_progress`);
   expect(joined).toMatchObject({ decision: { action: 'link_existing' }, workOrder: { id: original.id, threadIds: ['fb_first', 'fb_2'], activeRunId: running.activeRunId } });
   expect(joined.workOrder.acceptance).toContain('筛选框宽 240px');
-  expect(store.operatorNotes.pending(original.id)).toMatchObject([{ sourceThreadId: 'fb_2', body: expect.stringContaining('筛选框宽 240px') }]);
+  const pending = store.operatorNotes.pending(original.id);
+  expect(pending).toMatchObject([{ sourceThreadId: 'fb_2', origin: 'triage', body: expect.stringContaining('筛选框宽 240px') }]);
+  expect(formatLiveNotes(pending)).toContain('系统分析');
+  expect(formatLiveNotes(pending)).not.toContain('【用户补充】');
   expect(store.getWorkOrder('wo_fb_2')).toBeNull();
 
   expect((await report(3, 'heavy')).workOrder.id).toBe('wo_fb_3');

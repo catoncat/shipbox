@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { BoundaryValidationError, parseAppId } from './validation';
 
 const ASSERTION_PREFIX = 'sba1';
+const RECIPIENT_PREFIX = 'sbi1';
 const SERVER_AUTH_PREFIX = 'sbs1';
 const SERVER_AUTH_SKEW_SECONDS = 300;
 const MAX_ASSERTION_LEN = 2048;
@@ -134,23 +135,22 @@ export function signReporterAssertion(
   return `${signingInput}.${sig}`;
 }
 
-export function verifyReporterAssertion(
-  token: string,
-  secret: string,
-  expectedAppId: string,
-  nowMs = Date.now(),
-): ReporterAssertionPayload | null {
+export function signedReporterKey(appId: string, sub: string): string {
+  return `sub:${appId}:${sub}`;
+}
+
+function readSignedPayload(token: string, secret: string, prefix: string): Record<string, unknown> | null {
   const trimmed = token.trim();
   const cleanSecret = secret.trim();
   if (!trimmed || !cleanSecret || trimmed.length > MAX_ASSERTION_LEN) return null;
 
   const parts = trimmed.split('.');
-  if (parts.length !== 3 || parts[0] !== ASSERTION_PREFIX) return null;
+  if (parts.length !== 3 || parts[0] !== prefix) return null;
   const payloadB64 = parts[1] ?? '';
   const sigB64 = parts[2] ?? '';
   if (!payloadB64 || !sigB64) return null;
 
-  const signingInput = `${ASSERTION_PREFIX}.${payloadB64}`;
+  const signingInput = `${prefix}.${payloadB64}`;
   const expectedSig = createHmac('sha256', cleanSecret).update(signingInput, 'utf8').digest();
   const providedSig = fromBase64Url(sigB64);
   if (!providedSig || providedSig.length !== expectedSig.length) return null;
@@ -166,7 +166,30 @@ export function verifyReporterAssertion(
     return null;
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
-  const rec = parsed as Record<string, unknown>;
+  return parsed as Record<string, unknown>;
+}
+
+/** An address authorizes delivery only. It cannot establish a widget session. */
+export function verifyInquiryRecipient(
+  token: string,
+  secret: string,
+  target: { appId: string; sub: string; name: string },
+  nowMs = Date.now(),
+): boolean {
+  const rec = readSignedPayload(token, secret, RECIPIENT_PREFIX);
+  const now = Math.floor(nowMs / 1000);
+  return !!rec && rec.appId === target.appId && rec.sub === target.sub && rec.name === target.name
+    && typeof rec.exp === 'number' && Number.isSafeInteger(rec.exp) && rec.exp > now && rec.exp <= now + 300;
+}
+
+export function verifyReporterAssertion(
+  token: string,
+  secret: string,
+  expectedAppId: string,
+  nowMs = Date.now(),
+): ReporterAssertionPayload | null {
+  const rec = readSignedPayload(token, secret, ASSERTION_PREFIX);
+  if (!rec) return null;
   const appId = typeof rec.appId === 'string' ? rec.appId.trim().toLowerCase() : '';
   const sub = typeof rec.sub === 'string' ? rec.sub.trim() : '';
   const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim().slice(0, MAX_NAME_LEN) : undefined;

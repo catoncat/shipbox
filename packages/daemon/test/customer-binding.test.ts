@@ -68,7 +68,8 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
     const args = process.argv.slice(2);
     const workspace = args[args.indexOf('--workspace')+1];
     const identity = await Bun.file(workspace + '/customer.json').json();
-    if (process.env.SHIPBOX_FEEDBACK_ID !== 'fb1' || process.env.SHIPBOX_APP_ID !== identity.appId
+    const expected = args.includes('--customer-only') ? 'wo-north' : 'wo-north\\nfb2';
+    if (process.env.SHIPBOX_SOURCE_IDS !== expected || process.env.SHIPBOX_FEEDBACK_ID !== 'fb1' || process.env.SHIPBOX_APP_ID !== identity.appId
       || process.env.SHIPBOX_CUSTOMER_WORKSPACE !== workspace) throw Error('missing feedback identity');
     console.log(JSON.stringify({metadata: {root:process.cwd()}, customer:{
       ...identity, appId: args[args.indexOf('--app')+1], title: identity.name, workspace,
@@ -128,7 +129,9 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   await expect(prompt('south-shop')).rejects.toThrow('反馈');
   await expect(prompt(appId, repoRoot)).rejects.toThrow('工作树');
   expect(notices).toBe(0);
-  const { promptText } = await prompt();
+  const { promptText, handback } = await prompt();
+  expect(handback.cursor.fields.matchingCustomerCases).toBeTruthy();
+  expect(JSON.stringify(handback.cursor)).not.toContain('cases/check/source.md');
   expect(promptText).toContain('Northern Store');
   expect(promptText).toContain('"customerId":"north"');
   expect(promptText).toContain('bun run customer:modules');
@@ -194,7 +197,7 @@ test('a paired worker sees committed corrections and withdrawals without moving 
   writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { 'agent:find': 'bun lookup.ts' } }));
   writeFileSync(join(root, 'lookup.ts'), `
     const workspace = process.argv[process.argv.indexOf('--workspace')+1];
-    if (process.env.SHIPBOX_FEEDBACK_ID !== 'source-id' || process.env.SHIPBOX_CUSTOMER_WORKSPACE !== workspace
+    if (process.env.SHIPBOX_SOURCE_IDS !== 'order\\nlinked' || process.env.SHIPBOX_FEEDBACK_ID !== 'source-id' || process.env.SHIPBOX_CUSTOMER_WORKSPACE !== workspace
       || process.argv.at(-1) !== 'Record') throw Error('lost feedback identity or changed the search text');
     const cases = await Bun.file(workspace + '/index.ts').exists()
       ? [{title:'Record', path:'index.ts', line:1, evidence:[]}] : [];
@@ -204,7 +207,7 @@ test('a paired worker sees committed corrections and withdrawals without moving 
   `);
   const read = async () => (await findWorkerContext({
     appId: customer.appId, homeDir: root, worktreePath: root, title: 'Record',
-    feedback: makeFeedback('source-id', { appId: customer.appId, pageTitle: 'Record', message: 'Record', messages: [] }),
+    sourceIds: ['order', 'linked'], feedback: makeFeedback('source-id', { appId: customer.appId, pageTitle: 'Record', message: 'Record', messages: [] }),
     binding: { bound, setting: undefined, dispatch: undefined }, main: { root, customer, base },
   }))?.update;
   expect(await read()).toBeUndefined();

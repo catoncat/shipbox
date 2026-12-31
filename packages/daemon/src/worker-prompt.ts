@@ -158,6 +158,7 @@ export async function prepareWorkerPromptContext(opts: {
       } : undefined,
       binding: { ...binding, bound: paired }, appId: currentWo.appId, title: currentWo.title, triageSummary: currentWo.triageSummary,
       homeDir: opts.homeDir, worktreePath: opts.worktreePath, feedback, logger,
+      sourceIds: paired ? [currentWo.id, ...secondaryFetched.map(item => item.id)] : undefined,
     }),
     projectResearch({ stage: 'worker', order: currentWo, feedback, focus: operatorPrompt, homeDir: opts.homeDir, logger }),
   ]);
@@ -201,6 +202,7 @@ export async function prepareWorkerPromptContext(opts: {
         acceptance: currentWo.acceptance ?? undefined, skills: skillPrompt,
         verify, language: opts.language, autoShip: String(allowAutoShip), route: route ?? undefined,
         evidenceUpdate: index?.update,
+        matchingCustomerCases: index?.casePointers,
         diagnostics: diagnostics.join('\n'), research: formatResearchBriefContext(currentWo.workerSummary) ?? undefined,
       },
     });

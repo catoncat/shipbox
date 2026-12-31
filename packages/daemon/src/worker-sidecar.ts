@@ -70,7 +70,7 @@ const isOwnedSidecarAlive = (record: Pick<SidecarWorkerRecord, 'pid' | 'processM
 const settings = [
   'runnerCommand', 'operatorPrompt', 'replyOnShip', 'allowAutoShip', 'autoRecover',
   'autoReplyNeedsInfo', 'shipCommand', 'deploymentCheckCommand', 'verifyCommand', 'bootstrapCommand', 'generateCommand', 'afterMergeCommand', 'language', 'highRiskReview',
-  'highRiskReviewModel', 'promptTimeoutMs', 'idleTimeoutMs', 'orphanedTaskSettleMs', 'killGraceMs', 'agyBin',
+  'highRiskReviewModel', 'reviewRunner', 'resumeWorkerSession', 'promptTimeoutMs', 'idleTimeoutMs', 'orphanedTaskSettleMs', 'killGraceMs', 'agyBin',
 ] as const;
 
 export type WorkerSidecarSpec = Owner &

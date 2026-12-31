@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { DaemonLocalConfig } from '@shipbox/daemon/client';
 import { mergeDaemonConfig, resolvePolicyForApp, sanitizeDaemonConfigPatch } from '../../../packages/daemon/src/policy';
+import { planWorker } from '../../../packages/daemon/src/model-plan';
 import { readRules, writeRules } from '../src/rules';
 
 const read = (config: DaemonLocalConfig, app = '') => readRules({ config, resolved: resolvePolicyForApp(config, app || undefined), selfRepairable: true, availableModels: [] }, app);
@@ -36,4 +37,25 @@ test('a change on the flow chart reaches the daemon and leaves the rest alone', 
 
   change({ pick: { runner: 'agy-acp' } });
   expect(resolvePolicyForApp(config)).toMatchObject({ dispatch: { runner: 'agy-acp' }, triage: { engine: 'agy-acp' } });
+});
+
+test('stage choices survive the console and project overrides without enabling automation', () => {
+  let config: DaemonLocalConfig = { dispatch: { runner: 'pi' } };
+  const change = (patch: Parameters<typeof writeRules>[0], app = '') => {
+    config = mergeDaemonConfig(config, sanitizeDaemonConfigPatch(writeRules(patch, read(config, app), app)));
+  };
+  change({ routes: {
+    bug: { runner: 'codex', model: 'gpt-example' },
+    review: { runner: 'claude', model: 'claude-example' },
+    investigate: { runner: 'agy-acp', model: 'gemini-example' },
+  } });
+  const order = { track: 'A', workerTier: null } as const;
+  const plan = () => planWorker(resolvePolicyForApp(config, 'demo').dispatch, order);
+  expect(read(config, 'demo').on.judge).toBe(false);
+  expect(read(config, 'demo').pick.investigate).toBe('gemini-example');
+  expect(plan()).toMatchObject({ runner: 'codex', workerModel: 'gpt-example', reviewRunner: 'claude', highRiskReviewModel: 'claude-example' });
+  change({ routes: { heavy: { runner: 'pi', model: 'vendor/large' } } }, 'demo');
+  expect(planWorker(resolvePolicyForApp(config, 'demo').dispatch, { ...order, workerTier: 'heavy' })).toMatchObject({ runner: 'pi', workerModel: 'vendor/large' });
+  change({ routes: { heavy: null } }, 'demo');
+  expect(planWorker(resolvePolicyForApp(config, 'demo').dispatch, { ...order, workerTier: 'heavy' }).runner).toBe('codex');
 });

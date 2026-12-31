@@ -868,3 +868,7 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
     top: auto;
   }
 }
+
+.menu:has(.model-choices) { width: min(23rem, calc(100vw - 24px)); overflow-wrap: anywhere; }
+.model-choices { position: sticky; top: -6px; display: grid; gap: 7px; padding: 8px; background: var(--pop); }
+.model-choices :is(input, select) { font: inherit; width: 100%; padding: 7px; border-radius: 8px; color: var(--label); background: var(--bg); border: 1px solid var(--sep); }

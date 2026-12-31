@@ -1,9 +1,18 @@
 import type { AgentRunnerKind } from './types';
 
-export const AGENT_RUNNERS = ['claude', 'codex', 'agy-acp', 'command', 'amp-orb', 'pi'] as const satisfies readonly AgentRunnerKind[];
-
-/** These runners take another message in the session of the worker. */
-export const CONTINUING_RUNNERS: ReadonlySet<AgentRunnerKind> = new Set(['agy-acp', 'claude', 'pi']);
+// Adapter capabilities. Workflow stages do not infer session or account compatibility from model IDs.
+export const harnesses = {
+  claude:    { session: 'cli', account: 'native', workspace: 'local' },
+  codex:     { session: 'cli', account: 'native', workspace: 'local' },
+  'agy-acp': { session: 'acp', account: 'hook', workspace: 'local' },
+  command:   { session: 'none', account: 'hook', workspace: 'custom' },
+  'amp-orb': { session: 'none', account: 'native', workspace: 'remote' },
+  pi:        { session: 'cli', account: 'native', workspace: 'local' },
+} as const satisfies Record<AgentRunnerKind, {
+  session: 'cli' | 'acp' | 'none'; account: 'native' | 'hook'; workspace: 'local' | 'remote' | 'custom';
+}>;
+export const AGENT_RUNNERS = Object.keys(harnesses) as AgentRunnerKind[];
+export const CONTINUING_RUNNERS = new Set(AGENT_RUNNERS.filter(r => harnesses[r].session !== 'none'));
 
 const OPENAI_MODEL_RE = /^(?:gpt-|o1(?:[-.\s]|$)|o3(?:[-.\s]|$)|o4(?:[-.\s]|$)|codex\b)/i;
 

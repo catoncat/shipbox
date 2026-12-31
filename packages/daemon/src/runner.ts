@@ -1,3 +1,4 @@
+import { planWorker } from './model-plan';
 import { createDaemonLogger, DAEMON_VERSION, errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { AcpTriageSessionPool } from './acp-client';
 import { backUpDaemonIfDue } from './daemon-backup';
@@ -22,8 +23,8 @@ import { discoverLiveRexTargets } from './handoff-host';
 import type { HandoffHost } from './handoff-window';
 import { createModelCatalog } from './model-discovery';
 import {
-  resolveEffectiveWorkerTier, resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort,
-  resolvePolicyForApp, saveDaemonLocalConfig, selectWorkerModel,
+  resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort,
+  resolvePolicyForApp, saveDaemonLocalConfig,
 } from './policy';
 import { readCurrentMacosGuiSessionId } from './launchd';
 import { DaemonReconciler, listCloudFeedbackSummaries, toCloudFeedbackDetailLite } from './reconciler';
@@ -179,11 +180,9 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       }
       return false;
     }
-    const workerModel = selectWorkerModel(dispatch, latest);
     const running = workerManager.runWorkOrder(latest, {
       ...dispatch, repoRoot, trigger: 'initial',
-      workerModel,
-      workerTier: resolveEffectiveWorkerTier(dispatch, latest, workerModel),
+      ...planWorker(dispatch, latest),
       promptTimeoutMs: dispatch.workerTimeoutMs,
       autoReplyNeedsInfo: triage.autoReplyNeedsInfo,
       operatorPrompt,

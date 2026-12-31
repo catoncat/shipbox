@@ -1,3 +1,4 @@
+import { planWorker, validModel } from './model-plan';
 import { reporterNote } from '@shipbox/core';
 import { claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
 import { evaluateSplitSchedule, splitExecutionBlocker, type SplitSchedule } from './work-order-split-schedule';
@@ -15,8 +16,8 @@ import { formatDiscussionContext } from './work-order-discussions';
 import type { AcpWorkerManager, AcpWorkerRunResult } from './plugin-acp-worker';
 import { attachWorkOrderInRex, buildRexNotesPrompt, type AttachWorkOrderInRexResult } from './plugin-rex';
 import {
-  resolveEffectiveWorkerTier, resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
-  resolvePolicyForApp, resolveRexTakeoverTarget, selectWorkerModel,
+  resolveHooksExecution, loadDaemonLocalConfig, resolveDaemonConfigPath,
+  resolvePolicyForApp, resolveRexTakeoverTarget,
 } from './policy';
 import { resolveRepoRootForApp } from './repo';
 import { isRexContextBloated } from './prompt-cost';
@@ -144,13 +145,18 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
     splitPrompt, opts.prompt?.trim(),
   ].filter(Boolean).join('\n');
   const reopen = isTerminalWorkOrderStatus(wo.status);
-  const effectiveRunner = opts.runner ?? dispatch.runner;
   const requirement = wo.kind === 'requirement';
   const requestedTier = opts.workerTier ?? (
-    !opts.model?.trim() && dispatch.heavyWorkerModel
+    !opts.model?.trim() && (dispatch.heavyWorkerModel || dispatch.modelRoutes?.heavy)
       ? inferRequestedWorkerTier([opts.prompt, ...opts.store.operatorNotes.pending(wo.id).map(n => n.body)])
       : undefined
   );
+  const plan = planWorker(dispatch, {
+    ...wo, track: wo.track === 'C' ? 'B' : wo.track, workerTier: requestedTier ?? wo.workerTier,
+  }, opts);
+  if (!validModel({ runner: plan.runner, model: plan.workerModel })) {
+    throw new HttpApiError(400, 'invalid_model', '所选模型与当前工具不匹配。');
+  }
   const targetWo = transitionWorkOrder(opts.store, {
     id: wo.id, appId: wo.appId, title: wo.title, status: 'queued', track: wo.track === 'C' ? 'B' : wo.track,
     ...(requirement ? { kind: 'feedback' as const } : {}),
@@ -164,12 +170,10 @@ export async function triggerWorkOrderAcpWorker(opts: TriggerWorkOrderAcpWorkerO
       action: 'update_status', payload: { kind: 'feedback' }, flushNow: Boolean(opts.inbox), logger: opts.logger,
     });
   }
-  const workerModel = opts.model?.trim() || selectWorkerModel(dispatch, targetWo, effectiveRunner);
   const job = opts.workerManager.runWorkOrder(targetWo, {
     trigger: opts.trigger ?? (reopen ? 'rework' : wo.status === 'needs_info' ? 'followup' : wo.workerError ? 'retry' : 'manual'),
     ...dispatch, repoRoot, homeDir, store: opts.store, logger: opts.logger, inbox: opts.inbox ?? null,
-    runner: effectiveRunner, workerModel,
-    workerTier: resolveEffectiveWorkerTier(dispatch, targetWo, workerModel, effectiveRunner),
+    ...plan,
     promptTimeoutMs: dispatch.workerTimeoutMs, autoReplyNeedsInfo: triage.autoReplyNeedsInfo,
     skillsCatalog: catalog, operatorPrompt: operatorPrompt || undefined, replyOnShip: opts.replyOnShip,
   });

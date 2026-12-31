@@ -499,7 +499,13 @@ export type RunnerModelProfilePatch = Partial<Omit<RunnerModelProfile, 'workerMo
   readonly workerModelByTrack?: Partial<RunnerModelProfile['workerModelByTrack']>;
 };
 
+export type ModelTarget = Readonly<{ runner: AgentRunnerKind; model: string }>;
+export type ModelRole = 'triage' | 'investigate' | 'bug' | 'improve' | 'light' | 'heavy' | 'review';
+export type ModelRoutes = Readonly<Partial<Record<ModelRole, ModelTarget | null>>>;
+
 export interface DispatchPolicyConfig {
+  /** Explicit per-role bindings. Null restores the project profile, missing entries inherit. */
+  readonly modelRoutes?: ModelRoutes;
   readonly defaultTarget: DispatchTarget;
   readonly runner: AgentRunnerKind;
   readonly runnerCommand: string | null;

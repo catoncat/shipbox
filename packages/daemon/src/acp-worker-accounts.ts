@@ -1,5 +1,5 @@
 import { isAcpAuthRequiredError } from './acp-client';
-import { classifyModelFamily, defaultExecution, QUOTA_ERR_RE, QuotaExhaustedError, resolveExecution, type ExecutionResolveContext, type ResolvedExecution } from './execution';
+import { classifyModelFamily, QUOTA_ERR_RE, QuotaExhaustedError, resolveHarnessExecution, type ExecutionResolveContext, type ResolvedExecution } from './execution';
 import type { StartWorkOrderAcpWorkerOptions } from './plugin-acp-worker';
 import { DEFAULT_WORKER_MODELS, normalizeRunnerModel } from './policy';
 import type { AgentRunnerKind, WorkOrderRecord } from './types';
@@ -34,7 +34,7 @@ export class WorkerAccounts {
     const reservation = this.tail.then(async () => {
       check();
       const normalizedModel = normalizeRunnerModel(opts.runner, model);
-      const account = opts.runner === 'amp-orb' || opts.runner === 'pi' ? defaultExecution(normalizedModel) : await resolveExecution({
+      const account = await resolveHarnessExecution(opts.runner, {
         purpose: 'worker', ...request, model: normalizedModel, appId: wo.appId, workOrderId: wo.id, homeDir: opts.homeDir,
         binOverride: opts.agyBin, activeSlotCounts: new Map(this.active),
       }, opts.executionResolver);

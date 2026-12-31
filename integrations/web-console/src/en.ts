@@ -1,6 +1,9 @@
 // 英文界面。键是源码里的中文原文，缺一条或多一条 `bun run lint` 都会报。
 // Terms: 工单 order · 想法 idea · 反馈 feedback · 线索 finding · 客户 customer · 轮 run · 上线 ship / live · 合并 merge / combine
 export const en = {
+  默认工具: 'Default tool', 调查模型: 'Investigation model', 沿用项目设置: 'Use project settings',
+  工具默认模型: 'Tool default model', 选择工具: 'Choose tool', 搜索模型或输入完整名称: 'Search or enter a model ID',
+  使用输入的名称: 'Use entered ID', '未在目录中': 'Not listed', '远程运行': 'Runs in the cloud',
   // 外壳
   已复制远程链接: 'Remote link copied', '复制失败，请重试': 'Could not copy. Try again', 未连接: 'Not connected', 等待重启: 'Restart pending', 收件箱: 'Inbox', 已连接: 'Connected',
   远程链接: 'Remote link', 外观: 'Appearance', 跟随系统: 'System', 浅色: 'Light', 深色: 'Dark', 语言: 'Language', 金额: 'Currency', 桌面视图: 'Desktop view', 安装应用: 'Install app',

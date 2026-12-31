@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { ModelMenu } from './model-menu'
 import { DataCare } from './data'
 import { Leads } from './leads'
 import { Beads, Rows } from './rows'
@@ -29,6 +30,7 @@ const nodes: Node[] = [
     fields: [
       { kind: 'flip', key: 'judge', name: tr`自动分诊`, on: tr`收到反馈后自动分诊`, off: tr`仅通知，不调用模型` },
       { kind: 'pick', key: 'triage', name: tr`分诊模型` },
+      { kind: 'pick', key: 'investigate', name: tr`调查模型` },
       { kind: 'pick', key: 'language', name: tr`AI 说明的语言`, note: tr`标题、原因和问题，回复客户时始终用对方的语言` },
       { kind: 'flip', key: 'answer', name: tr`自动回复`, on: tr`自动解答用法、追问缺失信息`, off: tr`手动回复` },
       { kind: 'flip', key: 'noise', name: tr`自动关闭无效反馈`, on: tr`自动关闭误触和测试反馈`, off: tr`手动关闭` },
@@ -38,7 +40,7 @@ const nodes: Node[] = [
     fields: [
       { kind: 'flip', key: 'fixBugs', name: tr`自动修复缺陷`, on: tr`分诊后自动开始`, off: tr`手动开始` },
       { kind: 'flip', key: 'improve', name: tr`自动开发小改进`, on: tr`分诊后自动开始`, off: tr`手动开始` },
-      { kind: 'pick', key: 'runner', name: 'Agent' },
+      { kind: 'pick', key: 'runner', name: tr`默认工具` },
       { kind: 'pick', key: 'bug', name: tr`缺陷修复模型` }, { kind: 'pick', key: 'improve', name: tr`小改进模型` },
       { kind: 'pick', key: 'light', name: tr`简单工单模型`, none: tr`默认` }, { kind: 'pick', key: 'heavy', name: tr`复杂工单模型`, none: tr`默认` },
       { kind: 'num', key: 'workers', name: tr`并行工单数`, unit: tr`个`, min: 1, max: 10 }, { kind: 'num', key: 'timeout', name: tr`单轮时限`, unit: tr`分钟`, min: 5, max: 120, step: 5 },
@@ -190,10 +192,13 @@ function Row(props: { field: Field; rules: Rules }) {
   const locked = () => !!c.app() && shared.includes(f.key)
   const Name = () => <strong>{f.name}<Show when={own()}><em class="own">{tr`项目设置`}</em></Show><Show when={locked()}><em class="own">{tr`全局设置`}</em></Show></strong>
   if (f.kind === 'flip') return <div class="line-row"><span><Name /><small>{r().on[f.key] ? f.on : f.off}</small></span><Switch label={f.name} on={r().on[f.key]} onFlip={(on) => c.change({ on: { [f.key]: on } }, on ? tr`已开启` : tr`已关闭`)} /></div>
+  if (f.kind === 'pick' && f.key !== 'runner' && f.key !== 'language') {
+    return <div class="line-row"><span><Name /></span><ModelMenu role={f.key} label={f.name} rules={r()} /></div>
+  }
   if (f.kind === 'pick') {
-    const fixed: Record<string, string> | undefined = f.key === 'runner' ? agents : f.key === 'language' ? languages : undefined
-    const from = () => (fixed ? Object.entries(fixed).map(([id, name]) => ({ id, name })) : [...(f.none ? [{ id: '', name: f.none }] : []), ...r().models])
-    const shown = () => (fixed ? fixed[r().pick[f.key]] : r().pick[f.key] ? nameOf(r(), r().pick[f.key]) : f.none ?? tr`未设置`)
+    const fixed: Record<string, string> = f.key === 'runner' ? agents : languages
+    const from = () => Object.entries(fixed).map(([id, name]) => ({ id, name }))
+    const shown = () => fixed[r().pick[f.key]] ?? tr`未设置`
     return (
       <div class="line-row"><span><Name /><Show when={f.note}><small>{f.note}</small></Show></span>
         <Menu label={f.name} class="filter" trigger={<><span class="value">{shown()}</span><Icon name="updown" size={13} /></>}>
@@ -244,7 +249,7 @@ function Inspector(props: { rules: Rules }) {
               <Show when={n.id === 'need'}><button type="button" class="primary" onClick={() => c.visit('ideas')}>{tr`打开想法`}</button></Show>
               <Show when={n.id === 'tell'}><Telegram /></Show>
               <div class="halves">
-                <Show when={n.fields.length}><section><h2>{tr`设置`}</h2><div class="group"><For each={n.fields}>{(f) => <Show when={(f.kind !== 'pick' || f.key === 'runner' || props.rules.models.length) && (f.key !== 'repair' || props.rules.selfRepairable)}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
+                <Show when={n.fields.length}><section><h2>{tr`设置`}</h2><div class="group"><For each={n.fields}>{(f) => <Show when={(f.key !== 'repair' || props.rules.selfRepairable)}><Row field={f} rules={props.rules} /></Show>}</For></div></section></Show>
                 <Show when={n.fix.length}><section><h2>{tr`异常处理`}<Show when={!props.rules.on.recover && !['in', 'judge', 'split'].includes(n.id)}><span>{tr`自动恢复未开启`}</span></Show></h2><dl class="group fixes"><For each={n.fix}>{([when, then]) => <div><dt>{when}</dt><dd>{then}</dd></div>}</For></dl></section></Show>
               </div>
               <Show when={n.id === 'in'}><DataCare /></Show>

@@ -3,6 +3,7 @@
 import { reporterNoteToEnglish } from '../../../packages/core/src/reporter-notes'
 
 export const system = {
+  '所选模型与当前工具不匹配。': 'The selected model does not match this tool.',
   // 开工和运行
   '正在准备工作区 worktree': 'Preparing the worktree', 正在选择执行账号: 'Choosing an account', '正在启动 ACP 会话': 'Starting the session', '正在运行 ': 'Running ', 'Agent 运行中': 'Agent is running',
   正在核对新增的反馈或要求: 'Checking new feedback or notes', 原会话处理新补充要求: 'Handling new notes in the same session', 高风险改动发布前语义审查: 'Reviewing high-risk changes', 排队等待执行槽位: 'Waiting for a free slot',

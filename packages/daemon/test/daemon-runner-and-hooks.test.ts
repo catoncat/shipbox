@@ -13,6 +13,7 @@ import { PluginBus } from '../src/plugin-bus';
 import { normalizeRunnerModel, resolveEffectiveWorkerTier, resolvePolicyForApp, saveDaemonLocalConfig, selectWorkerModel } from '../src/policy';
 import { resolveWorkerModel } from '../src/acp-worker-accounts';
 import { attachWorkOrderRex, triggerWorkOrderAcpWorker } from '../src/runner';
+import { resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { isPidAlive } from '../src/process-lock';
 import { createTestHarness } from './helpers';
 import { git, initGitRepo, makeEvent, silentLogger, TestStore } from './worker-fixture';
@@ -21,13 +22,14 @@ const harness = createTestHarness();
 afterEach(() => harness.cleanupAll());
 
 type CliRun = {
+  cwd?: string;
   cmd: readonly string[];
   prompt: string;
   push(event: object): void;
 };
 
 function cliSpawn(run: (input: CliRun) => string | Promise<string>): CliRunnerSpawnFn {
-  return cmd => {
+  return (cmd, { cwd }) => {
     const done = Promise.withResolvers<number>();
     let output!: ReadableStreamDefaultController<Uint8Array>;
     const stdout = new ReadableStream<Uint8Array>({ start(c) { output = c; } });
@@ -39,7 +41,7 @@ function cliSpawn(run: (input: CliRun) => string | Promise<string>): CliRunnerSp
       stdin: {
         write(chunk) { prompt += String(chunk); },
         end() {
-          Promise.resolve(run({ cmd, prompt, push })).then(text => {
+          Promise.resolve(run({ cmd, prompt, push, cwd })).then(text => {
             write(text);
             output.close();
             done.resolve(0);
@@ -479,7 +481,7 @@ test('Amp Orb pushes its branch from a separate clone and Shipbox retrieves the 
     });
 
     expect(seenCmd.slice(1, 3)).toEqual(['-ox', '--stream-json']);
-    expect(seenCmd).toContain('anthropic/claude-opus-5-5');
+    expect(seenCmd).not.toContain('--model'); // use the CLI default, never a hardcoded paid model
     expect(res.workOrder.workerError).toBeNull();
     expect(res.outcome).toBe('completed');
     expect(res.acpSessionId).toBe(session_id);
@@ -619,7 +621,7 @@ test('runner/model boundary strips foreign models and selects models from the ta
       claudeNative: 'claude-opus-5-5-high',
       codexClaude: '',
       codexNative: 'gpt-example',
-      ampOrbGemini: 'anthropic/claude-opus-5-5',
+      ampOrbGemini: '',
       ampOrbNative: 'anthropic/claude-sonnet-5-5',
     },
     agySelfHealModel: '',
@@ -718,3 +720,75 @@ test('backfills missing workerTier symmetrically without overwriting existing ti
     store.close();
   }
 });
+
+const handoffExample = { title: 'Shipment count', acceptance: 'Keep only completed rows', summary: 'Found a duplicate route', decision: 'Keep the export columns' };
+for (const next of ['codex', 'claude'] as const) {
+  test('operator hands Codex work to ' + next + ' with the same files, decisions and only compatible sessions', async () => {
+    const homeDir = harness.makeTempDir('mixed-handoff');
+    const repoRoot = path.join(homeDir, 'repo');
+    initGitRepo(repoRoot);
+    const rex = path.join(homeDir, '.local/bin/rex');
+    mkdirSync(path.dirname(rex), { recursive: true });
+    writeFileSync(rex, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    saveDaemonLocalConfig({ repoPaths: { demo: repoRoot }, dispatch: { runner: 'pi', modelRoutes: {
+      bug: { runner: 'codex', model: 'gpt-example' },
+    } } }, path.join(homeDir, '.config/shipbox/daemon.json'));
+    using store = new TestStore();
+    const data = handoffExample;
+    const sid = 'b5725a48-baa4-4207-bbd0-53be17525b63';
+    const id = 'wo_transfer';
+    const worktreePath = resolveWorktreePath(homeDir, 'demo', id);
+    git(repoRoot, 'worktree', 'add', '-b', sanitizeWorktreeBranch(id), worktreePath, 'main');
+    store.seed(id, 'needs_info', { appId: 'demo', worktreePath, title: data.title, acceptance: data.acceptance,
+      workerRunner: 'codex', workerModel: 'gpt-example', acpSessionId: sid, workerSummary: data.summary });
+    const commands: string[][] = [];
+    const execCmd = async (_bin: string, args: readonly string[]) => {
+      if (args[0] === 'window') commands.push([...args]);
+      const json = args[0] === 'ls' ? { sessions: [{ session_id: 'session:1' }] }
+        : args[0] === 'block' ? { blocks: [] } : { block_id: 'block:1' };
+      return { exitCode: 0, stdout: JSON.stringify(json), stderr: '' };
+    };
+    const seen: CliRun[] = [];
+    const manager = new AcpWorkerManager({ homeDir,
+      executionResolver: () => { throw new Error('native CLI must use its own login'); },
+      spawnImpl: cliSpawn(turn => {
+        seen.push(turn);
+        const answer = ['```shipbox-worker', JSON.stringify({ version: 1, action: 'no_code', userSummary: 'Checked' }), '```'].join('\n');
+        if (next === 'codex') {
+          turn.push({ type: 'thread.started', thread_id: sid });
+          return JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: answer } });
+        }
+        return JSON.stringify({ type: 'result', result: answer, session_id: 'fresh' });
+      }),
+    });
+    const opts = { workOrderId: id, store, homeDir, workerManager: manager, logger: silentLogger, execCmd };
+    try {
+      await attachWorkOrderRex(opts);
+      expect(commands[0]).toContain(sid);
+      writeFileSync(path.join(worktreePath, 'manual.txt'), 'human edit');
+      const note = store.operatorNotes.add(id, data.decision);
+      store.operatorNotes.markDelivered(note.id, 'live');
+      await expect(triggerWorkOrderAcpWorker(opts)).rejects.toThrow('人工接管');
+      const res = await triggerWorkOrderAcpWorker({ ...opts, handback: true,
+        ...(next === 'claude' ? { runner: next, model: 'claude-example' } : {}) });
+      expect(res.started).toBeTrue();
+      expect(seen.length).toBe(1);
+      const { cmd, prompt, cwd } = seen[0]!;
+      expect(cwd).toBe(worktreePath);
+      expect(readFileSync(path.join(cwd!, 'manual.txt'), 'utf8')).toBe('human edit');
+      expect(cmd.includes(sid)).toBe(next === 'codex');
+      expect(cmd.includes('resume')).toBe(next === 'codex');
+      expect(cmd).toContain(next === 'codex' ? 'gpt-example' : 'claude-example');
+      for (const value of [data.title, data.acceptance, data.summary.slice(0, 22), JSON.stringify(data.decision.slice(0, 500))]) {
+        expect(prompt.includes(value)).toBeTrue();
+      }
+      expect(res.workOrder.manualControl).toBeFalse();
+      expect(res.workOrder.workerRunner).toBe(next);
+      // The simulated worker falsely declares no changes. Protect the operator's uncommitted file.
+      expect(res.workOrder.workerError).toContain('工作区仍有改动');
+      await expect(triggerWorkOrderAcpWorker({ ...opts, handback: true })).rejects.toThrow('已变化');
+    } finally {
+      await manager.dispose();
+    }
+  });
+}

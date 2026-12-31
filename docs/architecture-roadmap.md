@@ -58,3 +58,7 @@ The widget records a short `tab` identifier with the page route and omits other 
 Triage, requirement digests, research, checks and discussions ask the bound product for customer case locations. Workers also resolve code in their order branch. Neither route inherits hooks or automatically appends feedback to a shared terminal.
 
 The [shared product binding](hooks-and-runners.md#several-customer-workspaces-for-one-product) ties each worker to a product checkout and one customer repository. Adoption remains separate from merging product code. The [delivery test](../packages/daemon/test/customer-binding.test.ts) exercises two linked feedback threads, an isolated local adoption and identity-bearing receipts. The [repository acceptance script](../scripts/verify-customer-bindings.ts) checks real repositories with disposable worktrees and no live inbox.
+
+### Stage choices and handback
+
+Operators can bind a stage to a runner and model under `dispatch.modelRoutes`. The project runner remains the default. [Worker planning](../packages/daemon/src/model-plan.ts) resolves the choice before the run. An explicit handback can resume a compatible local CLI session or start a fresh one with the order, previous summary and recent recorded decisions. The order owns the worktree. A remote runner needs separate evidence of access to local edits. [The handback exercise](../packages/daemon/test/daemon-runner-and-hooks.test.ts) uses protocol doubles and a real disposable Git worktree. It checks the handoff and protects unsaved work, without measuring model quality.

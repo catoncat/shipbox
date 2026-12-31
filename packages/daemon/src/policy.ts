@@ -28,7 +28,6 @@ export const MAX_WORKER_TIMEOUT_MS = 7_200_000;
 export const DEFAULT_MAX_CONCURRENT_WORKERS = 3;
 export const MAX_CONCURRENT_WORKERS_LIMIT = 10;
 export const DEFAULT_AGENT_RUNNER: AgentRunnerKind = 'claude';
-export const DEFAULT_AMP_ORB_MODEL = 'anthropic/claude-opus-5-5';
 export const DEFAULT_WORKER_MODELS: Readonly<Record<WorkOrderTrack, string>> = {
   A: '',
   B: '',
@@ -94,7 +93,6 @@ const oneOf = <const T extends string>(v: unknown, choices: readonly T[]) =>
 
 export function normalizeRunnerModel(runner: AgentRunnerKind, model: string | null | undefined): string {
   const chosen = model?.trim() ?? '';
-  if (runner === 'amp-orb') return isModelCompatibleWithRunner('amp-orb', chosen) ? chosen : DEFAULT_AMP_ORB_MODEL;
   return isModelCompatibleWithRunner(runner, chosen) ? chosen : '';
 }
 
@@ -135,6 +133,14 @@ function entries<T>(raw: unknown, parse: (value: unknown) => T | undefined, keys
   const pairs = Object.entries(raw).map(([k, v]) => [k.trim(), parse(v)] as const)
     .filter(([k, v]) => k && v !== undefined && (!keys || keys.includes(k)));
   return pairs.length ? Object.fromEntries(pairs) as Record<string, T> : undefined;
+}
+
+function modelTarget(raw: unknown) {
+  if (raw === null) return null;
+  if (!isPlainObject(raw) || typeof raw.runner !== 'string' || !isAgentRunnerKind(raw.runner)) return;
+  const model = modelName(raw.model);
+  if (model === undefined || (model && !isModelCompatibleWithRunner(raw.runner, model))) return;
+  return { runner: raw.runner, model };
 }
 
 function profilePatch(raw: unknown): RunnerModelProfilePatch | undefined {
@@ -187,6 +193,7 @@ function appPatch(raw: unknown): AppPolicyOverride | undefined {
     investigateModel: modelName(d.investigateModel),
     economyWorkerModel: nullable(d.economyWorkerModel), heavyWorkerModel: nullable(d.heavyWorkerModel),
     workerModelByTrack: entries(d.workerModelByTrack, modelName, WORK_ORDER_TRACKS),
+    modelRoutes: entries(d.modelRoutes, modelTarget, ['triage', 'investigate', 'bug', 'improve', 'light', 'heavy', 'review']),
     runnerProfiles: entries(d.runnerProfiles, profilePatch, runners),
     injectSkillsByRoute: entries(d.injectSkillsByRoute, strings, TRIAGE_ROUTES),
     maxConcurrentWorkers: integer(d.maxConcurrentWorkers, 1, MAX_CONCURRENT_WORKERS_LIMIT),
@@ -238,6 +245,7 @@ function mergeApp(base: AppPolicyOverride = {}, patch: AppPolicyOverride = {}): 
   const dispatch: DispatchPolicyPatch | undefined = !a || !b ? b ?? a : defined({
     ...a, ...b,
     workerModelByTrack: defined({ ...a.workerModelByTrack, ...b.workerModelByTrack }),
+    modelRoutes: defined({ ...a.modelRoutes, ...b.modelRoutes }),
     runnerProfiles: mergeProfiles(a.runnerProfiles, b.runnerProfiles),
     injectSkillsByRoute: defined({ ...a.injectSkillsByRoute, ...b.injectSkillsByRoute }),
   });
@@ -308,13 +316,15 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
   }
   const activeProfile = profiles[runner] ?? completeProfile(runner, legacyProfile);
   profiles[runner] = activeProfile;
+  const judge = dispatch?.modelRoutes?.triage;
   const selfHealModel = activeProfile.selfHealModel || normalizeRunnerModel(runner, legacySelfHeal.model);
   return {
     appId: id, mode: app.mode ?? 'notify', autoWakeRex: !customer && (app.autoWakeRex ?? false),
     httpPort: integer(cfg.httpPort, 1024, 65535) ?? DEFAULT_DAEMON_HTTP_PORT,
     // A shared working directory alone can never identify the right customer or Rex conversation.
     hooksModule: customer ? null : app.hooksModule || null,
-    triage: { ...triage, model: activeProfile.triageModel, autoAppendRex: !customer && triage.autoAppendRex },
+    triage: { ...triage, model: judge?.model ?? activeProfile.triageModel,
+      engine: judge && triage.engine !== 'heuristic' ? (judge.runner === 'agy-acp' ? 'agy-acp' : 'runner') : triage.engine, autoAppendRex: !customer && triage.autoAppendRex },
     dispatch: {
       ...DEFAULT_DISPATCH_POLICY, ...dispatch, runner,
       ...(customer ? {

@@ -1,3 +1,4 @@
+import { ampCatalog, claudeCatalog, codexCatalog } from './native-models';
 import { resolveAgyBinary } from './acp-client';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { errMsg } from './env';
@@ -22,7 +23,7 @@ export interface AvailableModelsSnapshot {
   readonly availableModels: readonly string[];
   readonly modelLabels: Readonly<Record<string, string>>;
   readonly modelsByRunner: Readonly<Partial<Record<AgentRunnerKind, readonly string[]>>>;
-  readonly modelDiscovery: Readonly<{ readonly agy: RunnerModelDiscoveryStatus }>;
+  readonly modelDiscovery: Readonly<{ readonly agy: RunnerModelDiscoveryStatus; codex?: RunnerModelDiscoveryStatus; claude?: RunnerModelDiscoveryStatus; 'amp-orb'?: RunnerModelDiscoveryStatus }>;
 }
 
 export interface ModelCatalogOptions {
@@ -108,6 +109,7 @@ export function createModelCatalog(opts: ModelCatalogOptions) {
   let cache: AgyCache | null = null;
   let inFlight: Promise<{ entries: ModelOptionEntry[]; status: RunnerModelDiscoveryStatus }> | null = null;
 
+  const amp = ampCatalog(execCmd, now, ttlMs, errorTtlMs, timeoutMs);
   const compat = (runner: AgentRunnerKind, list: readonly string[]) =>
     [...new Set(list.filter(m => isModelCompatibleWithRunner(runner, m)))];
 
@@ -200,14 +202,16 @@ export function createModelCatalog(opts: ModelCatalogOptions) {
   }
 
   async function load(loadOpts?: { refresh?: boolean; wait?: boolean }): Promise<AvailableModelsSnapshot> {
-    const agy = await resolveAgy(Boolean(loadOpts?.refresh), loadOpts?.wait ?? true);
+    const refresh = Boolean(loadOpts?.refresh), wait = loadOpts?.wait ?? true;
+    const [agy, orb] = await Promise.all([resolveAgy(refresh, wait), amp(refresh, wait)]);
+    const codex = codexCatalog(opts.homeDir), claude = claudeCatalog(opts.homeDir);
     const piModels = listPi(opts.homeDir);
     const agyIds = agy.entries.map(e => e.id);
     const agyOptions = agyIds.length > 0 ? [...new Set(agyIds)] : compat('agy-acp', fallbackModels);
     const piOptions = compat('pi', [defaultPiModel, ...piModels]);
-    const ampOrbOptions = compat('amp-orb', piModels);
-    const claudeOptions = compat('claude', fallbackModels);
-    const codexOptions = compat('codex', fallbackModels);
+    const ampOrbOptions = orb.ids;
+    const claudeOptions = claude.ids;
+    const codexOptions = codex.ids;
     const modelLabels: Record<string, string> = {};
     for (const entry of agy.entries) {
       if (entry.label && entry.label !== entry.id) modelLabels[entry.id] = entry.label;
@@ -216,7 +220,7 @@ export function createModelCatalog(opts: ModelCatalogOptions) {
       ...agyIds,
       ...fallbackModels,
       ...(defaultPiModel ? [defaultPiModel] : []),
-      ...piModels,
+      ...piModels, ...codexOptions, ...claudeOptions, ...ampOrbOptions,
     ])];
     return {
       availableModels,
@@ -229,7 +233,7 @@ export function createModelCatalog(opts: ModelCatalogOptions) {
         codex: codexOptions,
       },
       modelDiscovery: {
-        agy: agy.status,
+        agy: agy.status, codex: codex.status, claude: claude.status, 'amp-orb': orb.status,
       },
     };
   }

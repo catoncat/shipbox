@@ -168,8 +168,8 @@ export class WorkerSession {
         env: this.workerEnv,
         thinkingLevel: runner === 'pi' ? 'high' : undefined,
         usdToCny: globalConfig.usdToCny, pricing: globalConfig, homeDir: opts.homeDir,
-        tools: runner === 'pi' ? (phase === 'review' ? 'readonly' : 'default') : undefined,
-        resumeSessionId: phase === 'repair' && !turn.fresh ? this.sid : null, allowWrite: phase !== 'review',
+        tools: phase === 'review' ? 'readonly' : 'default',
+        resumeSessionId: phase === 'worker' ? opts.resumeWorkerSession : phase === 'repair' && !turn.fresh ? this.sid : null, allowWrite: phase !== 'review',
         signal, onActivity, onSessionId: id => {
           if (!turn.fresh) this.remember(id, phase === 'review');
           if (metered) promptId ??= ledger.start(wo.id, id, phase, started, wo.activeRunId!, follows);

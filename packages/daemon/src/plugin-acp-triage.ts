@@ -16,7 +16,8 @@ import { keepDuringManualRun, keepSecondaryContext, reporterMessageFor, reporter
 import { formatFeedbackAttachmentsLines, formatReporterNoteBody } from './feedback-media';
 import type { loadDaemonHooks } from './hooks';
 import type { discoverLiveRexTargets } from './handoff-host';
-import { resolvePolicyForApp, selectWorkerModel } from './policy';
+import { planWorker } from './model-plan';
+import { resolvePolicyForApp } from './policy';
 import { resolveRepoRootForApp } from './repo';
 import { runRequirementDigest } from './requirement-digest';
 import { emitSelfHealIncident } from './self-heal';
@@ -514,7 +515,7 @@ async function runIntake(ctx: Intake, mode: IntakeMode = 'triage'): Promise<RunS
     action: !splitParent && runnable && (!active || forward) ? 'dispatch' : 'ignore',
     trigger: closed ? 'rework' : existing?.status === 'needs_info' ? 'followup' : 'initial',
     ...(rex && { targetRexBlockId: rex.blockId, targetRexSessionId: rex.sessionId }),
-    workerModel: selectWorkerModel(policy.dispatch, order),
+    workerModel: planWorker(policy.dispatch, order).workerModel,
   });
 }
 

@@ -233,7 +233,7 @@ test('a question and its follow-up reach the AI with readable copies of the atta
     homeDir,
     onDiscussWorkOrder: (id, opts) => discussWorkOrder({
       ...opts, workOrder: store.getWorkOrder(id)!, question: opts.body, repoRoot: repo, store, homeDir, agyBin: '/mock/agy',
-      dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
+      dispatch: { ...DEFAULT_DISPATCH_POLICY, modelRoutes: { investigate: { runner: 'agy-acp', model: 'gemini-example' } } }, logger: silentLogger,
       investigateFn: input => runReadOnlyInvestigation({ ...input, spawnImpl: fake.spawnImpl }),
     }),
   });

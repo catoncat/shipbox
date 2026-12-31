@@ -13,7 +13,7 @@ export const intakeInstruction = [
 ].join('\n');
 
 export function intakeEngine(policy: ResolvedDaemonPolicy) {
-  return (policy.triage.engine === 'runner' ? policy.dispatch.runner : policy.triage.engine) + '/' + policy.triage.model;
+  return (policy.triage.engine === 'runner' ? policy.dispatch.modelRoutes?.triage?.runner ?? policy.dispatch.runner : policy.triage.engine) + '/' + policy.triage.model;
 }
 
 export function triageTimedOut(message?: string | null) {

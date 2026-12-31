@@ -1,3 +1,6 @@
+import { harnesses } from './runner-models';
+import type { AgentRunnerKind } from './types';
+
 export type ModelFamily = 'claude' | 'gemini' | 'openai' | 'other';
 
 /** Null means the cost is unknown. It must not turn into zero. */
@@ -103,6 +106,12 @@ export function detectAcpSoftFailure(text: string): string | null {
 
 export function defaultExecution(model: string, bin: string | null = null): ResolvedExecution {
   return { model, bin, fallbackFromModel: null, launcherPath: null, env: undefined, slot: null, source: bin ? 'override' : 'default' };
+}
+
+/** A slot hook can replace HOME and even the executable. Only its own adapters can use it. */
+export function resolveHarnessExecution(runner: AgentRunnerKind, ctx: ExecutionResolveContext, resolver?: ExecutionResolverFn | null) {
+  if (harnesses[runner].account === 'native') return Promise.resolve(defaultExecution(ctx.model));
+  return resolveExecution(ctx, resolver ?? undefined);
 }
 
 export async function resolveExecution(

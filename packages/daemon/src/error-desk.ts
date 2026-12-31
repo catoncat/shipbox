@@ -13,7 +13,7 @@ import {
 import type { ErrorDeskStatus, ErrorIncident, ErrorIncidentLane, MutedErrorItem } from './error-desk-types';
 import { listErrorPrecedents, type ErrorPrecedentSet } from './error-precedents';
 import {
-  AgentResponseFailureError, defaultExecution, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution,
+  AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveHarnessExecution,
   type ExecutionResolverFn,
 } from './execution';
 import { CHECK_BUDGET_SHARE, DAY } from './intake-check-plan';
@@ -97,9 +97,7 @@ export async function runTextOnlyAgent(input: {
   const timeoutMs = input.timeoutMs ?? DESK_TIMEOUT_MS;
   const idleTimeoutMs = input.idleTimeoutMs ?? DESK_IDLE_TIMEOUT_MS;
   const requested = normalizeRunnerModel(runner, input.model);
-  const account = runner === 'pi' || runner === 'amp-orb'
-    ? defaultExecution(requested)
-    : await resolveExecution({ purpose: 'triage', model: requested, appId: input.appId, homeDir }, input.executionResolver ?? undefined);
+  const account = await resolveHarnessExecution(runner, { purpose: 'triage', model: requested, appId: input.appId, homeDir }, input.executionResolver ?? undefined);
   if (account.exhausted || account.source === 'exhausted') {
     throw new QuotaExhaustedError(requested, null, account.exhaustedReason);
   }

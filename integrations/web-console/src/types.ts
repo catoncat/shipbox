@@ -191,7 +191,7 @@ export interface Snapshot { orders: Order[]; faults: Fault[]; apps: string[]; co
 export type Stats = InboxOverviewStats;
 
 export type Flip = 'append' | 'autoCheck' | 'judge' | 'answer' | 'noise' | 'shots' | 'fixBugs' | 'improve' | 'review' | 'autoShip' | 'recover' | 'heal' | 'repair';
-export type Pick = 'triage' | 'language' | 'runner' | 'bug' | 'improve' | 'light' | 'heavy' | 'review';
+export type Pick = 'triage' | 'investigate' | 'language' | 'runner' | 'bug' | 'improve' | 'light' | 'heavy' | 'review';
 export type Num = 'workers' | 'timeout' | 'budget' | 'launches';
 export type Text = 'extra' | 'setup' | 'generate' | 'verify' | 'merged' | 'ship' | 'live';
 /** 流程图里每一环能调的东西。 */
@@ -204,10 +204,13 @@ export interface Rules {
   text: Record<Text, string>;
   runner: AgentRunnerKind;
   models: { id: string; name: string }[];
+  routes: NonNullable<ResolvedDaemonPolicy['dispatch']['modelRoutes']>;
+  choices: Partial<Record<AgentRunnerKind, readonly string[]>>;
+  labels: Readonly<Record<string, string>>;
   /** 这个 Agent 现在用的整套模型。旧配置没有单独的一套时，改一项要把整套写下来，否则其余的会丢。 */
   profile: NonNullable<ResolvedDaemonPolicy['dispatch']['runnerProfiles'][AgentRunnerKind]>;
   split: boolean;
   /** 只在这个项目里改过的项。 */
   own: string[];
 }
-export interface Patch { on?: Partial<Rules['on']>; pick?: Partial<Rules['pick']>; num?: Partial<Rules['num']>; text?: Partial<Rules['text']> }
+export interface Patch { routes?: Rules['routes']; on?: Partial<Rules['on']>; pick?: Partial<Rules['pick']>; num?: Partial<Rules['num']>; text?: Partial<Rules['text']> }

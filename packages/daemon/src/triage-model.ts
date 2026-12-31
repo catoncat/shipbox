@@ -2,7 +2,7 @@ import type { GlobalShipboxConfig } from '@shipbox/core';
 import type { AcpTriagePoolPromptInput, AcpTriageSessionPool } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
 import {
-  AgentResponseFailureError, defaultExecution, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution, sumCostCny, type ExecutionResolverFn,
+  AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveHarnessExecution, sumCostCny, type ExecutionResolverFn,
 } from './execution';
 import { normalizeRunnerModel } from './policy';
 import { readTriageVerdict } from './triage-prompt';
@@ -38,9 +38,7 @@ const IDLE_TIMEOUT_MS = 90_000;
 async function promptCli(input: TriageModelInput, excludeSlots: ReadonlySet<number>) {
   const { prompt, dispatch } = input;
   const requestedModel = normalizeRunnerModel(dispatch.runner, prompt.model);
-  const execution = dispatch.runner === 'pi' || dispatch.runner === 'amp-orb'
-    ? defaultExecution(requestedModel)
-    : await resolveExecution({
+  const execution = await resolveHarnessExecution(dispatch.runner, {
       purpose: 'triage', model: requestedModel, appId: prompt.appId, homeDir: input.homeDir, excludeSlots,
     }, input.resolveExecution);
   if (execution.exhausted || execution.source === 'exhausted') {

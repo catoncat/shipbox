@@ -20,7 +20,8 @@ const WARNED_MISSING_SKILLS = new Set<string>();
 
 export async function classify(ctx: Intake, fallbackTitle: string, globalConfig: GlobalShipboxConfig, repoRoot: string | null) {
   const { policy, event, appId, threadId, homeDir, feedback = null, logger, store, existing, inbox } = ctx;
-  const { triage, dispatch } = policy;
+  const { triage } = policy;
+  const dispatch = { ...policy.dispatch, runner: policy.dispatch.modelRoutes?.triage?.runner ?? policy.dispatch.runner };
   async function attempt<T>(name: string, fn: () => T | Promise<T>) {
     try { return await fn(); }
     catch (error) { logger.warn(name + ' failed', { appId, error: String(error) }); }
@@ -97,7 +98,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     const append = [triage.intakeMode === 'live' && intakeInstruction,
       existing?.kind === 'requirement' && 'Check this collected requirement only. Only reply_user C or needs_human B allowed. Never develop, merge or close.', triage.promptAppend, before?.promptAppend, buildSkillInjectionPrompt(skills), languageRule(dispatch.language)].filter(Boolean).join('\n\n');
     const systemPromptAppend = buildTriageSystemPrompt(append, triage.autonomousDefault, {
-      economy: !!dispatch.economyWorkerModel, heavy: !!dispatch.heavyWorkerModel,
+      economy: !!(dispatch.economyWorkerModel || dispatch.modelRoutes?.light), heavy: !!(dispatch.heavyWorkerModel || dispatch.modelRoutes?.heavy),
     });
     const input: TriageModelInput = {
       prompt: {

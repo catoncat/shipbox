@@ -44,6 +44,11 @@ test('createModelCatalog caches live AGY discovery, uses resolver env, and keeps
       env: { AGY_ACCOUNT_SLOT: '5', HOME: '/tmp/.agy-5' },
     }),
     execCmd: async (cmd, args, opts) => {
+      if (args[0] === 'models' && args[1] === '--json') {
+        return { exitCode: 0, stderr: '', stdout: JSON.stringify({ models: [
+          { id: 'provider/one', available: true }, { id: 'provider/two', available: false },
+        ] }) };
+      }
       calls += 1;
       seenEnvs.push(opts?.env ? { ...opts.env } : undefined);
       expect(cmd).toBe('/fake/agy');
@@ -71,8 +76,9 @@ test('createModelCatalog caches live AGY discovery, uses resolver env, and keeps
   expect(first.modelsByRunner['agy-acp']).not.toContain('gemini-2.5-flash');
   expect(first.availableModels).toContain('gemini-2.5-flash');
   expect(first.modelsByRunner.pi).toEqual(['example/default-pi', 'example/extra-pi', 'anthropic/claude-sonnet-5-5']);
-  expect(first.modelsByRunner.claude).toEqual(['claude-sonnet-4-6']);
-  expect(first.modelsByRunner.codex).toEqual(['gpt-5']);
+  expect(first.modelsByRunner['amp-orb']).toEqual(['provider/one']);
+  expect(first.modelsByRunner.claude).toEqual([]);
+  expect(first.modelsByRunner.codex).toEqual([]);
 
   clock += 10_000;
   const cached = await catalog.load();
@@ -127,7 +133,8 @@ test('createModelCatalog refuses bare fallback execution when resolver reports e
       exhausted: true,
       exhaustedReason: 'all slots exhausted',
     }),
-    execCmd: async () => {
+    execCmd: async (_cmd, args) => {
+      if (args.includes('--json')) return { exitCode: 1, stdout: '', stderr: '' };
       execCalls += 1;
       return { exitCode: 0, stdout: SAMPLE_AGY_OUTPUT, stderr: '' };
     },

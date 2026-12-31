@@ -1,3 +1,4 @@
+import { planWorker } from './model-plan';
 import type { GlobalShipboxConfig } from '@shipbox/core';
 import { resolveWorkerModel, WorkerAccounts, type WorkerOptions } from './acp-worker-accounts';
 import { launchAndWatchDetachedSidecar, runAcpWorker } from './acp-worker-run';
@@ -6,7 +7,7 @@ import { errMsg, resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import type { ExecutionResolverFn } from './execution';
 import type { InboxAdminClient } from './inbox-client';
-import { resolveEffectiveWorkerTier, resolvePolicyForApp, selectWorkerModel } from './policy';
+import { resolvePolicyForApp } from './policy';
 import { resolveRepoRootForApp } from './repo';
 import type { InstalledSkill } from './skills';
 import type {
@@ -41,6 +42,7 @@ export interface AcpWorkerManagerOptions {
   readonly allowAutoShip?: boolean; readonly autoRecover?: boolean; readonly autoReplyNeedsInfo?: boolean; readonly shipCommand?: string | null;
   readonly deploymentCheckCommand?: string | null;
   readonly verifyCommand?: string | null; readonly bootstrapCommand?: string | null; readonly generateCommand?: string | null; readonly afterMergeCommand?: string | null; readonly language?: OwnerLanguage;
+  readonly reviewRunner?: AgentRunnerKind; readonly resumeWorkerSession?: string;
   readonly highRiskReview?: boolean; readonly highRiskReviewModel?: string;
   readonly skillsCatalog?: readonly InstalledSkill[];
   readonly executionResolver?: ExecutionResolverFn | null;
@@ -294,11 +296,10 @@ export function createAcpWorkerPlugin(options: AcpWorkerPluginOptions): DaemonPl
         injectedSkills: decision.injectedSkills ?? [],
       });
       if (wo.manualControl || wo.activeRunId || isTerminalWorkOrderStatus(wo.status) || manager.isRunning(wo.id, ctx.store)) return { outcome: 'recorded_only', workOrderId: wo.id };
-      const workerModel = decision.workerModel ?? selectWorkerModel(dispatch, wo);
+      const plan = planWorker(dispatch, wo);
       const running = manager.runWorkOrder(wo, {
         ...dispatch, repoRoot, trigger: decision.trigger,
-        workerModel,
-        workerTier: resolveEffectiveWorkerTier(dispatch, wo, workerModel),
+        ...plan, workerModel: decision.workerModel ?? plan.workerModel,
         promptTimeoutMs: dispatch.workerTimeoutMs,
         autoReplyNeedsInfo: triage.autoReplyNeedsInfo,
         ...defined(options), homeDir, store: ctx.store, logger: ctx.logger,

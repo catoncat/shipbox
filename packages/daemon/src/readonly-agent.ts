@@ -5,7 +5,7 @@ import { AcpRpcClient, type AcpContentBlock } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
 import { loadDaemonGlobalConfig } from './env';
 import {
-  AgentResponseFailureError, defaultExecution, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution, type ExecutionResolverFn,
+  AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveHarnessExecution, type ExecutionResolverFn,
 } from './execution';
 import { normalizeRunnerModel } from './policy';
 import { projectIndex } from './project-evidence';
@@ -51,8 +51,7 @@ export interface ReadOnlyAgentReply {
 export async function runReadOnlyAgent(input: ReadOnlyAgentInput): Promise<ReadOnlyAgentReply> {
   const { runner, cwd, homeDir, blocks, systemPrompt, timeoutMs, idleTimeoutMs, signal, logger } = input;
   const requested = normalizeRunnerModel(runner, input.model);
-  const account = runner === 'pi' || runner === 'amp-orb' ? defaultExecution(requested)
-    : await resolveExecution({ purpose: 'triage', model: requested, appId: input.appId, homeDir }, input.executionResolver ?? undefined);
+  const account = await resolveHarnessExecution(runner, { purpose: 'triage', model: requested, appId: input.appId, homeDir }, input.executionResolver ?? undefined);
   if (account.exhausted || account.source === 'exhausted') throw new QuotaExhaustedError(requested, null, account.exhaustedReason);
   const model = account.model || requested;
   let reply: { text: string; costCny: number | null; sessionId: string | null; stopReason?: string };

@@ -67,8 +67,11 @@ function deliveryTurns(session: WorkerSession) {
       : input.promptText;
     return session.prompt({ ...input, phase: 'repair', fresh, blocks: [{ type: 'text', text: promptText }] });
   };
+  const reviewCtx = opts.reviewRunner && opts.reviewRunner !== opts.runner
+    ? { ...session.ctx, opts: { ...opts, runner: opts.reviewRunner, workerModel: highRiskReviewModel } }
+    : session.ctx;
   const reviewOnce = async (input: RiskReviewPromptInvocation, account: ResolvedExecution) => {
-    const reviewer = new WorkerSession({ ...session.ctx, worktreePath: input.worktreePath }, account);
+    const reviewer = new WorkerSession({ ...reviewCtx, worktreePath: input.worktreePath }, account);
     try {
       progress.update({
         phase: 'running', accountSlot: account.slot, model: reviewer.model,
@@ -83,10 +86,10 @@ function deliveryTurns(session: WorkerSession) {
   };
   const review = async (input: RiskReviewPromptInvocation) => {
     const model = input.model || highRiskReviewModel;
-    const fallbackModel = model !== session.model && classifyModelFamily(session.model) === 'gemini'
+    const fallbackModel = reviewCtx === session.ctx && model !== session.model && classifyModelFamily(session.model) === 'gemini'
       ? session.model
       : undefined;
-    const pickReviewAccount = workerAccountPicker(session.ctx, { purpose: 'review', model, fallbackModel });
+    const pickReviewAccount = workerAccountPicker(reviewCtx, { purpose: 'review', model, fallbackModel });
     let account = await pickReviewAccount();
     while (true) {
       try {

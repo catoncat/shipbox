@@ -2,12 +2,12 @@ import { projectResearch } from './project-research';
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { AcpRpcClient, resolveAgyBinary, type AcpContentBlock } from './acp-client';
+import { AcpRpcClient, type AcpContentBlock } from './acp-client';
 import { runCliAgentPrompt, type CliRunnerSpawnFn } from './agent-runner';
 import { errMsg, loadDaemonGlobalConfig, resolveHomeDir } from './env';
 import { defaultExecCmd } from './exec';
 import {
-  AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution, sumCostCny,
+  AgentResponseFailureError, detectAcpSoftFailure, QuotaExhaustedError, resolveExecution, resolveHarnessExecution, sumCostCny,
   type ExecutionResolverFn,
 } from './execution';
 import {
@@ -98,21 +98,22 @@ export async function runReadOnlyInvestigation(
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const systemPromptAppend = [READONLY_INVESTIGATION_INSTRUCTIONS, opts.systemPromptAppend].filter(Boolean).join('\n\n');
-  const agyBin = opts.agyBin ?? resolveAgyBinary(homeDir);
-  const useCliFallback = !agyBin && !opts.spawnImpl && opts.runner && opts.runner !== 'agy-acp';
 
-  if (useCliFallback) {
+  if (opts.runner && opts.runner !== 'agy-acp') {
     const config = loadDaemonGlobalConfig(false, homeDir);
-    const execution = await resolveExecution({
+    const execution = await resolveHarnessExecution(opts.runner, {
       purpose: 'triage', model: opts.model, appId: opts.appId, homeDir,
     }, opts.resolveExecution);
     if (execution.exhausted) throw new QuotaExhaustedError(opts.model, opts.model, execution.exhaustedReason);
     const res = await runCliAgentPrompt({
-      runner: opts.runner!,
+      runner: opts.runner,
       runnerCommand: opts.runnerCommand,
       cwd: opts.repoRoot,
       blocks: opts.blocks,
-      systemPrompt: systemPromptAppend,
+      systemPrompt: [
+        '仅做只读调查。用可用的只读工具查项目和随提问附带的文件，不执行命令或修改文件。引用代码用 相对路径:行号。无法访问的内容明确说明，勿猜测。',
+        opts.systemPromptAppend,
+      ].filter(Boolean).join('\n\n'),
       usdToCny: config.usdToCny,
       pricing: config,
       homeDir,
@@ -350,7 +351,8 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
     const promptText = [buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior,
       store.operatorNotes.list(wo.id).slice(-6), mayStart, priorErrorHandling || undefined), evidence].filter(Boolean).join('\n\n');
     const blocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
-    const model = opts.model?.trim() || selectInvestigateModel(opts.dispatch, opts.triageModel);
+    const target = opts.dispatch.modelRoutes?.investigate;
+    const model = opts.model?.trim() || (target?.model ?? selectInvestigateModel(opts.dispatch, opts.triageModel));
 
     const run = opts.investigateFn ?? runReadOnlyInvestigation;
     const res = await run({
@@ -358,7 +360,7 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
       repoRoot: opts.repoRoot,
       index,
       model,
-      runner: opts.dispatch.runner,
+      runner: target?.runner ?? opts.dispatch.runner,
       runnerCommand: opts.dispatch.runnerCommand,
       blocks,
       files: [...prior.flatMap(d => d.files ?? []), ...asked.files ?? []],

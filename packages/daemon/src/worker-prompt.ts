@@ -121,6 +121,10 @@ export async function prepareWorkerPromptContext(opts: {
   const route = feedback?.route ? feedbackRoute(feedback.route) : null;
   const query = [currentWo.title, currentWo.triageSummary, route, diagnostics.join(' '), feedback?.message]
     .map(value => cleanOneLine(value, 900)).join(' ');
+  // Delivered notes disappear from the live queue. A fresh adapter only sees the order.
+  const priorDecisions = store.operatorNotes.list(currentWo.id)
+    .filter(n => n.deliveredAt && !n.sourceThreadId && !n.origin)
+    .slice(-6).map(n => n.body.slice(0, 500));
   const combinedOperatorPrompt = [operatorPrompt, formatOperatorNotes(pendingNotes, false)].filter(Boolean).join('\n\n');
   const includeExisting = shouldIncludeExistingOrders(currentWo, feedback, combinedOperatorPrompt);
   let existingWorkOrders = '';
@@ -194,7 +198,8 @@ export async function prepareWorkerPromptContext(opts: {
     priorErrorHandling: priorErrorHandling || undefined,
     imageManifestLines: media?.manifestLines, hasNonInlineAttachments: media?.hasNonInlineAttachments,
     linkedThreadsLines, existingWorkOrders, fileHints, indexHint: index?.hint, ownerAnswers,
-  }), evidence].filter(Boolean).join('\n\n');
+  }), priorDecisions.length && 'Earlier operator notes (history only; newer decisions take precedence):\n' +
+    JSON.stringify(priorDecisions), evidence].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
   return { primaryThreadId, promptText, promptBlocks, noteIds: pendingNotes.map(n => n.id), feedbackRoute: route };
 }
@@ -230,7 +235,7 @@ export function buildWorkerPrompt(opts: {
   const attachments = imageManifestLines ?? formatFeedbackAttachmentsLines(feedback);
   const clustered = wo.threadIds.length > 1;
   const researchBrief = formatResearchBriefContext(wo.workerSummary, 1400);
-  const previous = !researchBrief && operatorPrompt && wo.workerSummary?.split(/\n(?:git status:|workerCostCny:)/i)[0]?.trim().slice(0, 900);
+  const previous = !researchBrief && wo.workerSummary?.split(/\n(?:git status:|workerCostCny:)/i)[0]?.trim().slice(0, 900);
   const needDownload = opts.hasNonInlineAttachments || (attachments.length && !imageManifestLines);
 
   return [

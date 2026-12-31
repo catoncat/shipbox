@@ -26,10 +26,13 @@ export function readRules({ config, resolved, selfRepairable, availableModels, m
   const flip = (map: object, from: object, set: object | undefined) => keys(map).filter(k => Object.hasOwn(set ?? {}, map[k]));
   const models = modelsByRunner?.[d.runner] ?? availableModels.filter(m => isModelCompatibleWithRunner(d.runner, m));
   const pick: Record<Pick, string> = {
-    runner: d.runner, triage: t.model, bug: d.workerModelByTrack.A, improve: d.workerModelByTrack.B, light: d.economyWorkerModel ?? '', heavy: d.heavyWorkerModel ?? '',
+    runner: d.runner, triage: t.model, investigate: d.investigateModel ?? '', bug: d.workerModelByTrack.A, improve: d.workerModelByTrack.B, light: d.economyWorkerModel ?? '', heavy: d.heavyWorkerModel ?? '',
     review: d.highRiskReviewModel, language: d.language,
   };
+  const routes = d.modelRoutes ?? {};
+  for (const key of keys(routes)) if (routes[key]) pick[key] = routes[key]!.model;
   const own: string[] = [
+    ...keys(local?.dispatch?.modelRoutes ?? {}).map(key => key === 'improve' || key === 'review' ? key + '-model' : key),
     ...flip(triageFlips, t, local?.triage), ...flip(dispatchFlips, d, local?.dispatch), ...flip(commands, d, local?.dispatch), ...(local?.mode ? ['judge'] : []),
     ...(local?.triage?.promptAppend !== undefined ? ['extra'] : []), ...(local?.dispatch?.runner ? ['runner'] : []), ...(local?.dispatch?.language ? ['language'] : []), ...(local?.dispatch?.maxConcurrentWorkers ? ['workers'] : []),
     ...(local?.dispatch?.workerTimeoutMs ? ['timeout'] : []), ...(local?.dispatch?.recoverBudgetCny ? ['budget'] : []), ...(mine?.triageModel !== undefined ? ['triage'] : []),
@@ -37,7 +40,7 @@ export function readRules({ config, resolved, selfRepairable, availableModels, m
     ...(mine?.economyWorkerModel !== undefined ? ['light'] : []), ...(mine?.heavyWorkerModel !== undefined ? ['heavy'] : []), ...(mine?.highRiskReviewModel !== undefined ? ['review-model'] : []),
   ];
   return {
-    selfRepairable,
+    selfRepairable, routes, choices: modelsByRunner ?? { [d.runner]: models }, labels: modelLabels ?? {},
     on: {
       judge: resolved.mode === 'acp-triage' && t.enabled && t.engine !== 'heuristic', append: t.autoAppendRex, autoCheck: t.autoCheck, answer: t.autoReplyNeedsInfo, noise: t.autoCloseNoise,
       shots: t.includeScreenshot, fixBugs: t.autoRunBugfix, improve: t.autonomousDefault, review: d.highRiskReview, autoShip: d.allowAutoShip, recover: d.autoRecover,
@@ -66,12 +69,14 @@ export function writeRules(patch: Patch, now: Rules, app: string): DaemonLocalCo
   };
   const track = { ...(pick?.bug !== undefined ? { A: pick.bug } : {}), ...(pick?.improve !== undefined ? { B: pick.improve } : {}) };
   const profile = {
+    ...(pick?.investigate !== undefined ? { investigateModel: pick.investigate } : {}),
     ...(pick?.triage !== undefined ? { triageModel: pick.triage } : {}), ...(pick?.light !== undefined ? { economyWorkerModel: pick.light || null } : {}),
     ...(pick?.heavy !== undefined ? { heavyWorkerModel: pick.heavy || null } : {}), ...(pick?.review !== undefined ? { highRiskReviewModel: pick.review } : {}),
     ...(keys(track).length ? { workerModelByTrack: now.split ? track : { ...now.profile.workerModelByTrack, ...track } } : {}),
   };
   const sizes: Partial<Record<Num, number>> = num ?? {};
   const dispatch = {
+    ...(patch.routes ? { modelRoutes: patch.routes } : {}),
     ...chosen(on, dispatchFlips), ...Object.fromEntries(Object.entries(chosen(text, commands)).map(([k, v]) => [k, v || null])), ...(pick?.runner ? { runner } : {}), ...(pick?.language ? { language: pick.language as ResolvedDaemonPolicy['dispatch']['language'] } : {}),
     ...(sizes.workers ? { maxConcurrentWorkers: sizes.workers } : {}), ...(sizes.timeout ? { workerTimeoutMs: sizes.timeout * 60_000 } : {}), ...(sizes.budget ? { recoverBudgetCny: sizes.budget } : {}),
     ...(keys(profile).length ? { runnerProfiles: { [runner]: now.split ? profile : { ...now.profile, ...profile } } } : {}),

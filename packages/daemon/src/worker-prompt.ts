@@ -234,7 +234,7 @@ export function buildWorkerPrompt(opts: {
   return [
     `[Shipbox ACP Worker] workOrder=${wo.id} | appId=${wo.appId} | threadId=${threadId} | track=${wo.track}`,
     `RUNTIME OVERRIDE (supersedes only AGENTS.md git-delivery/terminal workflow and any rule to run the full gate before committing; keep all repo coding and release-note rules): Work ONLY in ${workspaces} on branch ${branchName}. NEVER run git merge, git push, deploy scripts, worktree:new, sync scripts, or Rex terminal commands. Keep edits strictly scoped to this work order.`,
-    opts.customerWorkspace && 'Keep shared code in the product checkout and store-specific configuration and evidence in the customer checkout. Inspect git status in both and preserve prior work. Commit separately in each changed checkout. A customer-only commit is a delivery. Never copy customer details into the product or edit the shared source directories.',
+    opts.customerWorkspace && 'Keep shared code in the product checkout. Keep customer modules, tests, configuration, evidence and customer release notes in the paired customer checkout. Inspect git status in both and preserve prior work. Commit separately in each changed checkout. Use deliver even when only the customer checkout changed. Never copy customer details into the product or edit the shared source directories.',
     opts.skillPrompt.trim(),
     `title: ${wo.title}`,
     feedback?.route && 'route: ' + feedbackRoute(feedback.route),
@@ -267,6 +267,7 @@ export function buildWorkerPrompt(opts: {
     '- Decide which checks this change needs. Run those that could fail because of it: the tests of the behavior you changed, a typecheck after changing a type others use, nothing beyond a look at the diff for a text-only edit. Run the full gate only if the change can break most of the project, such as a dependency, build or shared schema change.',
     opts.verifyCommand?.trim()
       ? `- Before merging, Shipbox runs \`${opts.verifyCommand.trim()}\` on your commit, so leave that run to it.`
+      : opts.customerWorkspace ? '- Shipbox waits for manual review before delivery.'
       : '- If the project\'s publish script runs the full gate, leave that run to it. Shipbox starts that script after you commit.',
     '- Preserve every part of a mixed request. Do not report the entire request solved while any part remains.',
     wo.workerTier === 'heavy'

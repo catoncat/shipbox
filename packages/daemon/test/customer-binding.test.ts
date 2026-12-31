@@ -59,7 +59,7 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   git(workspace, 'commit', '-m', 'customer identity');
   writeFileSync(join(repoRoot, 'product.json'), JSON.stringify({ id: product, shipbox: { requireCustomer: true } }));
   writeFileSync(join(repoRoot, 'package.json'), JSON.stringify({ scripts: {
-    'agent:find': 'bun lookup.ts', 'customer:check': 'bun check.ts', 'customer:adopt': 'bun adopt.ts', sync: 'exit 99',
+    'agent:find': 'bun lookup.ts', 'customer:modules': 'bun test', 'customer:check': 'bun check.ts', 'customer:adopt': 'bun adopt.ts', sync: 'exit 99',
   } }));
   writeFileSync(join(repoRoot, '.gitignore'), '.env\n.env.local\n');
   writeFileSync(join(repoRoot, '.env'), 'REPORTER=not_for_checkout\n');
@@ -71,6 +71,10 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
       ...identity, appId: args[args.indexOf('--app')+1], title: identity.name, workspace,
       cases:[{title:'Order source', path:'cases/check/source.md', line:7, source:[{text:'raw note'}],
         evidence:[{path:'cases/check/source.sql',fields:['private field']},{path:'missing.tsv',missing:true}]}],
+      modules: [{id:'summary', title:'Order summary', path:'modules/summary/report.json', line:1,
+        source:'cases/check/orders.tsv', missing:false, snapshot:'private snapshot',
+        files:[{path:'modules/summary/index.ts',line:3,text:'raw module'}],
+        checks:[{path:'modules/summary/index.test.ts',line:9,text:'raw test'}]}],
       ...(args.includes('--customer-only') ? {} : {raw:'worker only'})
     }}));
   `);
@@ -124,6 +128,12 @@ test('shared product binds feedback, Git checkout, customer evidence, manual ado
   const { promptText } = await prompt();
   expect(promptText).toContain('Northern Store');
   expect(promptText).toContain('"customerId":"north"');
+  expect(promptText).toContain('bun run customer:modules');
+  expect(promptText).toContain('modules/summary/report.json:1');
+  expect(promptText).toContain('modules/summary/index.ts:3');
+  expect(promptText).toContain('modules/summary/index.test.ts:9');
+  expect(promptText).toContain('cases/check/orders.tsv');
+  expect(promptText).not.toMatch(/private snapshot|raw module|raw test|raw note|private field/);
   writeFileSync(join(worktreePath, 'lookup.ts'), 'console.log(JSON.stringify({customer:{id:"south"}}))');
   await expect(prompt()).rejects.toThrow('索引');
   git(worktreePath, 'restore', 'lookup.ts');

@@ -36,14 +36,14 @@ async function runtimeAt(worker: Git, binding: CustomerBinding, sha: string, hom
     if (c.id === binding.id && c.appId === binding.appId && c.product === binding.product &&
         c.customerRevision === sha && digest(c.runtimeRevision)) return c.runtimeRevision;
   }
-  throw new ShipFailure('deploy_failed', '请用本工单的产品和客户快照核实运行配置。', { outputTail: checked.stderr.slice(-500) });
+  throw new ShipFailure('deploy_failed', '请用本工单的产品和客户快照核实运行内容。', { outputTail: checked.stderr.slice(-500) });
 }
 
 // A remote is advanced by the application after matching its locally approved revisions.
-// Pure research never invokes an application driver. A dirty local checkout is left alone.
-async function land(root: Git, sha: string, research: boolean, owner: Owner) {
+// Source-only edits never invoke an application driver. A dirty local checkout is left alone.
+async function land(root: Git, sha: string, sourceOnly: boolean, owner: Owner) {
   const { remote, tip } = await mainTip(root);
-  if (remote && research && !await root.contains(sha, tip)) {
+  if (remote && sourceOnly && !await root.contains(sha, tip)) {
     owner();
     const push = await root.run('push', 'origin', sha + ':refs/heads/main');
     if (push.exitCode) throw new ShipFailure('merge_conflict', '客户主干已有其他提交，请先在配对工作树合入。');
@@ -63,6 +63,14 @@ async function land(root: Git, sha: string, research: boolean, owner: Owner) {
 function matches(c: CustomerCandidate, live: CustomerRelease | null) {
   return !!live && c.appId === live.appId && c.product === live.product && c.customerId === live.customerId &&
     c.customerRevision === live.customerRevision && c.runtimeRevision === live.runtimeRevision && c.revision === live.revision;
+}
+
+// Customer release notes are packaged from the customer repository. A product commit may
+// belong to another order, and multiple notes do not uniquely identify this change.
+async function customerReleaseNote(customer: Git, base: string, revision: string) {
+  const diff = await customer.output('diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', base, revision, '--', 'release-notes/');
+  const notes = diff?.split('\0').flatMap(file => /^release-notes\/([^/\x00-\x1f]{1,120})\.json$/.exec(file)?.slice(1) ?? []);
+  return notes?.length === 1 ? notes[0] : null;
 }
 
 // Shared products cannot use the single-repo merge/deploy or descendant-based completion shortcuts.
@@ -102,7 +110,7 @@ export async function shipCustomerOrder(
     throw new ShipFailure('merge_conflict', '产品主干已更新，请在工单中合入并重新验收。');
   }
   const runtimeRevision = await runtimeAt(worker, paired, customerRevision, home);
-  const knowledge = !changed && !reconcile && runtimeRevision === await runtimeAt(worker, paired, base, home);
+  const sourceOnly = !changed && !reconcile && runtimeRevision === await runtimeAt(worker, paired, base, home);
   if (!reconcile) {
     const { tip } = await mainTip(root);
     if (!await customer.contains(tip, customerRevision)) {
@@ -115,21 +123,21 @@ export async function shipCustomerOrder(
   }
   const { dispatch } = localBinding(home, appId, repo.cwd);
   const probe = opts.deploymentCheckCommand ?? '';
-  if (!knowledge && (opts.shipCommand !== CUSTOMER_ADOPT || dispatch?.shipCommand !== CUSTOMER_ADOPT ||
+  if (!sourceOnly && (opts.shipCommand !== CUSTOMER_ADOPT || dispatch?.shipCommand !== CUSTOMER_ADOPT ||
       !path.isAbsolute(probe) || dispatch.deploymentCheckCommand !== probe || !projectScripts(worker.cwd).script('customer:adopt'))) {
     throw new ShipFailure('nothing_to_ship', '本应用尚未配置独立的采用和版本核对入口。');
   }
   const observe = () => observeCustomer(repo.exec, probe, home, repo.cwd, appId);
-  const current = knowledge || reconcile ? null : await observe();
-  const revision = reconcile?.head ?? (changed || knowledge ? sha : current?.revision);
-  if (!revision) throw new ShipFailure('deployment_unknown', '无法核实本户运行版本，配置交付不会顺带升级产品。');
+  const current = sourceOnly || reconcile ? null : await observe();
+  const revision = reconcile?.head ?? (changed || sourceOnly ? sha : current?.revision);
+  if (!revision) throw new ShipFailure('deployment_unknown', '无法核实本户运行版本，本户更新不会顺带升级产品。');
   const candidate: CustomerCandidate = {
     appId, product: binding.product, customerId: binding.id, revision, customerRevision, runtimeRevision,
   };
   if (reconcile && reconcile.customer?.runtimeRevision !== runtimeRevision) throw mismatch();
-  const description = knowledge ? '合入本户业务资料，无需发布' : reconcile ? '核对上次交付，不重复发布'
-    : changed ? '采用产品和本户运行配置' : '仅更新本户运行配置，保留当前产品版本';
-  const command = knowledge ? null : CUSTOMER_ADOPT;
+  const description = sourceOnly ? '合入本户改动，运行内容未变，无需发布' : reconcile ? '核对上次交付，不重复发布'
+    : changed ? '采用产品和本户运行内容' : '仅更新本户运行内容，保留当前产品版本';
+  const command = sourceOnly ? null : CUSTOMER_ADOPT;
   const result = { mainBranch: 'main', deployCommand: command, outputTail: null };
   owner();
   if (opts.dryRun) return {
@@ -152,7 +160,7 @@ export async function shipCustomerOrder(
     owner();
   };
   await assertPair();
-  if (knowledge) {
+  if (sourceOnly) {
     await land(root, customerRevision, true, owner);
     attempt.save({ status: 'succeeded', merged: true, pushed: !!await root.origin(), endedAt: new Date().toISOString(),
       receipt: JSON.stringify({ format: 'shipbox-knowledge-v1', ...candidate }) });
@@ -186,7 +194,7 @@ export async function shipCustomerOrder(
     attempt.save({ status: 'deployment_unknown', receipt: JSON.stringify(proof) });
     if (!confirmed || !live || live.releaseId === receipt.previousReleaseId ||
         (receipt.previousReleaseId && live.previousReleaseId !== receipt.previousReleaseId)) {
-      throw new ShipFailure('deployment_unknown', '本户制品或运行配置未核实。再次交付只核对回执。', { outputFile: detail });
+      throw new ShipFailure('deployment_unknown', '本户制品或运行内容未核实。再次交付只核对回执。', { outputFile: detail });
     }
     await land(repo, revision, false, owner);
     await land(root, customerRevision, false, owner);
@@ -194,8 +202,10 @@ export async function shipCustomerOrder(
       receipt: JSON.stringify({ ...proof, releaseId: live.releaseId }) });
   }
   await assertPair();
-  const closed = await finishShipment(opts, repo, home, revision, false, !knowledge, sha, owner, true, watermark,
-    knowledge ? 'knowledge' : 'release');
-  return { ...result, ...closed, ok: true, code: 'shipped', merged: true, deployed: !knowledge, message:
-    knowledge ? '本户资料已合入，未发布应用。' : '本户已上线并核实产品、配置和制品版本。' };
+  const closed = await finishShipment(opts, repo, home, revision, false, !sourceOnly, sha, owner, true, watermark, {
+    sourceCommit: customerChanged ? customerRevision : revision,
+    releaseNoteId: customerChanged && !sourceOnly ? await customerReleaseNote(customer, base, customerRevision) : null,
+  });
+  return { ...result, ...closed, ok: true, code: 'shipped', merged: true, deployed: !sourceOnly, message:
+    sourceOnly ? '本户改动已合入，运行内容未变，未发布应用。' : '本户已上线并核实产品、本户运行内容和制品版本。' };
 }

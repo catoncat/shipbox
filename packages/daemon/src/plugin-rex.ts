@@ -4,6 +4,7 @@ import path from 'node:path';
 import { errMsg, resolveHomeDir } from './env';
 import { cleanOneLine } from './feedback-media';
 import { formatOperatorNotes, formatReporterNotes, type OperatorNote } from './operator-notes';
+import { projectScripts } from './package-manager';
 import { triageDirectRex, type AcpTriagePluginOptions } from './plugin-acp-triage';
 import { resolvePolicyForApp, type RexInteractiveRunner, type RexTakeoverTarget } from './policy';
 import { existingDirectory } from './repo';
@@ -252,7 +253,8 @@ export async function attachWorkOrderInRex(opts: AttachWorkOrderInRexOptions): P
   const resume = target.resumeSessionId;
   const task = handoffPrompt(wo, opts, !!resume);
   const prompt = customer && task
-    ? `本工单的产品工作树是 ${cwd}，客户工作树是 ${customer}。先核对两处已有改动，通用代码和本户资料分仓提交。禁止修改共享目录或自行部署。\n${task}`
+    ? [`本工单的产品工作树是 ${cwd}，客户工作树是 ${customer}。先核对两处已有改动。通用代码提交到产品工作树，本户模块、测试、配置、资料和更新说明则提交到客户工作树。禁止修改共享目录或自行部署。`,
+      projectScripts(cwd).script('customer:modules') && '修改本户模块后，在产品工作树运行 bun run customer:modules 验证。', task].filter(Boolean).join('\n')
     : task;
   let effectiveAcpSessionId = resume;
   let args: string[];

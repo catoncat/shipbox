@@ -32,6 +32,13 @@ const homeDir = join(scratch, 'home');
 const config = resolveDaemonConfigPath(homeDir);
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
 
+function verifyPointer(root: string, location: string) {
+  const [file, line] = location.split(':');
+  const absolute = realpathSync(join(root, file));
+  assert.ok(absolute.startsWith(root + '/'));
+  assert.ok(+line > 0 && +line <= readFileSync(absolute, 'utf8').split('\n').length);
+}
+
 function disposableClone(source: string, path: string) {
   git(scratch, 'clone', '--quiet', '--local', '--shared', source, path);
   git(path, 'remote', 'remove', 'origin');
@@ -106,15 +113,17 @@ async function verify() {
     assert.equal(hint.product, product);
     for (const other of apps.filter(a => a !== current)) assert.ok(!promptText.includes(other.workspace));
     assert.ok(hint.code?.length && hint.tests?.length && hint.cases?.length, 'choose a query with known product and customer evidence');
-    for (const loc of [...hint.code, ...hint.tests]) {
-      const [file, line] = loc.split(':');
-      assert.ok(+line > 0 && +line <= readFileSync(join(worktreePath, file), 'utf8').split('\n').length);
-    }
+    for (const loc of [...hint.code, ...hint.tests]) verifyPointer(worktreePath, loc);
     const reads = hint.cases.map(({ read }: { read: string }) => read);
-    for (const loc of reads) {
-      const [file, line] = loc.split(':');
-      assert.ok(realpathSync(join(workspace, file)).startsWith(workspace + '/'));
-      assert.ok(+line > 0 && +line <= readFileSync(join(workspace, file), 'utf8').split('\n').length);
+    for (const loc of reads) verifyPointer(pair.workspace, loc);
+    for (const module of hint.modules ?? []) {
+      assert.ok(promptText.includes('bun run customer:modules'));
+      assert.ok(module.code.length && module.tests.length && module.source, 'expected a tested module with a readable source');
+      for (const loc of [module.read, ...module.code, ...module.tests]) {
+        assert.ok(loc.startsWith('modules/' + module.id + '/'));
+        verifyPointer(pair.workspace, loc);
+      }
+      assert.ok(realpathSync(join(pair.workspace, module.source)).startsWith(pair.workspace + '/'));
     }
     let triageInput = '';
     let rexCalls = 0;
@@ -158,7 +167,7 @@ async function verify() {
     assert.ok(!denied.ok && !denied.deployed && !denied.deployCommand && denied.message.includes('客户仓'));
     orders.push({
       appId, customer, name, product, branchName, feedbackRoute, operation: hint.operation[0], code: hint.code,
-      tests: hint.tests, reads, sources, stages, customerRevision: git(workspace, 'rev-parse', 'HEAD'),
+      tests: hint.tests, modules: hint.modules, reads, sources, stages, customerRevision: git(workspace, 'rev-parse', 'HEAD'),
       rejected: ['shared sync', 'foreign feedback', 'foreign workspace', 'switched target', 'foreign triage workspace', 'foreign triage feedback'],
     });
   }

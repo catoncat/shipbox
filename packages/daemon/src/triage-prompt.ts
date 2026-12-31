@@ -153,6 +153,8 @@ export function normalizeVerdictObj(obj: Record<string, unknown>, fallbackTitle:
     ? { name: query.name, args: args as Record<string, string> } : undefined;
   return {
     route,
+    ...(typeof obj.researchQuestion === 'string' && obj.researchQuestion.trim()
+      ? { researchQuestion: cleanOneLine(obj.researchQuestion, 180) } : {}),
     ...(route === 'needs_human' && issue && (step?.kind === 'owner' || step?.kind === 'verify')
       ? { nextStep: { kind: step.kind, issue, ...(step.kind === 'verify' && lookup && { query: lookup }) } } : {}),
     track: WORK_ORDER_TRACKS.find(t => t === obj.track) ?? defaultTrackForRoute(route),

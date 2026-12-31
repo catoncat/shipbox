@@ -1,3 +1,4 @@
+import { projectResearch } from './project-research';
 import { MAX_BRIEF_CHARS } from './requirement-brief';
 import { reporterNote } from '@shipbox/core';
 import type { AcpContentBlock } from './acp-client';
@@ -150,7 +151,9 @@ export async function prepareWorkerPromptContext(opts: {
       },
     )
     : '';
-  const promptText = buildWorkerPrompt({
+  const evidence = await projectResearch({ stage: 'worker', order: currentWo, feedback,
+    focus: operatorPrompt, homeDir: opts.homeDir, logger });
+  const promptText = [buildWorkerPrompt({
     ...opts, workOrder: currentWo, feedback, diagnostics, skillPrompt: buildSkillInjectionPrompt(skills),
     operatorPrompt: combinedOperatorPrompt,
     reporterNotes: formatReporterNotes(pendingNotes),
@@ -162,7 +165,7 @@ export async function prepareWorkerPromptContext(opts: {
     priorErrorHandling: priorErrorHandling || undefined,
     imageManifestLines: media?.manifestLines, hasNonInlineAttachments: media?.hasNonInlineAttachments,
     linkedThreadsLines, existingWorkOrders, fileHints, ownerAnswers,
-  });
+  }), evidence].filter(Boolean).join('\n\n');
   const promptBlocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
   return { primaryThreadId, promptText, promptBlocks, noteIds: pendingNotes.map(n => n.id), feedbackRoute: feedback?.route ?? null };
 }

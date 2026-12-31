@@ -25,7 +25,7 @@ test('one direct question to a signed reporter, without a feedback or work order
   await json(ask({}, 'b'), 429);
   const list = (who: typeof me) => json<{items:{id:string}[];unreadCount:number}>(
     get('me/feedback?appId=' + appId + '&scope=team', who));
-  expect((await list(me)).items[0]).toMatchObject({ id, status: 'needs_info', unread: true });
+  expect((await list(me)).items[0]).toMatchObject({ id, status: 'needs_info', unread: true, isMine: true, isInquiry: true });
   expect((await list(other)).items.some(x => x.id === id)).toBe(false);
   const path = 'me/feedback/' + id;
   const post = (who: typeof me, key = 'received1') => request('POST', path + '/messages',

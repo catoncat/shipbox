@@ -149,6 +149,7 @@ async function collect(ctx: Intake, title: string, repoRoot: string | null, requ
   });
   if (mode !== 'triage' || ctx.dryRun || !triagePool || engine === 'heuristic') return result(order, verdict, repoRoot, null);
   const digest = await runRequirementDigest({
+    hooksModule: policy.hooksModule,
     workOrder: order, threadId, feedback, store, inbox, triagePool, model, cwd: repoRoot ?? homeDir, language: policy.dispatch.language,
     maxSessionTurns, includeScreenshot, logger,
   });

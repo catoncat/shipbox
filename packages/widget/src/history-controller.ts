@@ -155,6 +155,25 @@ export class HistoryController {
     return base.filter(it => it.source?.trim() === src);
   }
 
+  getPendingInquiries() {
+    return this.state.items
+      .filter(item => item.isMine && item.isInquiry && item.status === 'needs_info')
+      .map(({ id, title, createdAt, unread }) => ({ id, title, createdAt, unread }));
+  }
+
+  async markInquiriesRead(): Promise<void> {
+    const epoch = this.deps.getEpoch();
+    const stale = () => this.deps.isDestroyed() || epoch !== this.deps.getEpoch();
+    for (const { id, unread } of this.getPendingInquiries()) {
+      if (stale()) return;
+      if (!unread) continue;
+      const thread = await this.deps.api.getMyThread(id);
+      if (stale()) return;
+      this.noteRead(thread);
+    }
+    if (!stale()) await this.refresh(true);
+  }
+
   getReleaseNoteThreads(): Record<string, readonly ReleaseNoteLinkedThread[]> {
     const seen = new Set<string>();
     const map: Record<string, ReleaseNoteLinkedThread[]> = {};

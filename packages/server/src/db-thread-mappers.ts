@@ -438,6 +438,7 @@ export function mapRowToReporterSummary(db: Database, row: FeedbackRow, viewerKe
     excerpt: summarizeText(excerptSource, 140),
     progressNote: row.progress_note,
     releaseNoteId: row.release_note_id,
+    ...(isMine && row.inquiry_key ? { isInquiry: true as const } : {}),
     unread: isMine && row.unread_by_reporter === 1,
     messageCount: counts.messageCount,
     evidenceCount: counts.evidenceCount,

@@ -1,3 +1,4 @@
+import { projectResearch } from './project-research';
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -344,8 +345,10 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
         }),
       )
       : '';
-    const promptText = buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior,
-      store.operatorNotes.list(wo.id).slice(-6), mayStart, priorErrorHandling || undefined);
+    const evidence = await projectResearch({ stage: 'discussion', order: wo, feedback,
+      focus: asked.question, homeDir: opts.homeDir, logger: opts.logger });
+    const promptText = [buildDiscussPrompt(wo, noteText({ body: asked.question, files: asked.files }), index, feedback, prior,
+      store.operatorNotes.list(wo.id).slice(-6), mayStart, priorErrorHandling || undefined), evidence].filter(Boolean).join('\n\n');
     const blocks: AcpContentBlock[] = [{ type: 'text', text: promptText }, ...(media?.imageBlocks ?? [])];
     const model = opts.model?.trim() || selectInvestigateModel(opts.dispatch, opts.triageModel);
 

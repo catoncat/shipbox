@@ -406,6 +406,7 @@ export type IntakeStep = Omit<IntakeIntent, 'kind'> & {
 };
 
 export interface AcpTriageVerdict {
+  readonly researchQuestion?: string;
   readonly nextStep?: IntakeIntent;
   readonly followUp?: import('@shipbox/core').AppPlan;
   readonly route: TriageRoute;

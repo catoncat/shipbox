@@ -1,3 +1,4 @@
+import { projectResearch } from './project-research';
 import path from 'node:path';
 import { isClosedFeedbackStatus, isUnconfirmedObservation, reporterNote } from '@shipbox/core';
 import type { WorkOrderRecovery } from './client';
@@ -311,13 +312,14 @@ export class IntakeCheck {
 
   private async ask({ order, ...rest }: CheckSubject, cwd: string) {
     const { homeDir, inbox, logger, executionResolver } = this.opts;
-    const { dispatch, triage } = this.opts.resolvePolicy(order.appId);
+    const { dispatch, triage, hooksModule } = this.opts.resolvePolicy(order.appId);
+    const evidence = await projectResearch({ stage: 'check', order, feedback: rest.feedback, hooksModule, logger });
     const media = triage.includeScreenshot && rest.feedback
       ? await fetchThreadImageBlocks(inbox, rest.feedback.id, rest.feedback, logger, { maxImages: 4 }).catch(() => null) : null;
     return runReadOnlyAgent({
       runner: dispatch.runner, runnerCommand: dispatch.runnerCommand, appId: order.appId, cwd, homeDir, executionResolver,
       model: selectWorkerModel(dispatch, { track: 'B', workerTier: 'standard' }), systemPrompt: `${CHECK_INSTRUCTIONS}\n${languageRule(dispatch.language)}`,
-      blocks: [{ type: 'text', text: buildCheckPrompt({ order, ...rest }) }, ...(media?.imageBlocks ?? [])],
+      blocks: [{ type: 'text', text: [buildCheckPrompt({ order, ...rest }), evidence].filter(Boolean).join('\n\n') }, ...(media?.imageBlocks ?? [])],
       timeoutMs: TIMEOUT_MS, idleTimeoutMs: IDLE_MS, signal: this.abort.signal, logger,
     });
   }

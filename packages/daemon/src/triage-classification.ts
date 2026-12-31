@@ -1,4 +1,5 @@
 import { type GlobalShipboxConfig } from '@shipbox/core';
+import { projectResearch, suggestResearch } from './project-research';
 import { intakeInstruction } from './intake-step';
 import { runTriageModel, type TriageModelInput, type TriageModelResult } from './triage-model';
 import { fetchThreadImageBlocks } from './feedback-media';
@@ -84,6 +85,9 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     const diagnostics = formatFeedbackDiagnosticsLines(feedback);
     const query = [feedback?.title ?? fallbackTitle, feedback?.route ?? event.payload.route, diagnostics.join(' '),
       feedback?.message ?? event.payload.bodyPreview].map(value => cleanOneLine(value, 900)).join(' ');
+    const source = { hooks, feedback, logger, preview: ctx.dryRun, stage: 'triage' as const,
+      order: { appId, id: existing?.id ?? ctx.id, title: fallbackTitle } };
+    const evidence = await projectResearch(source);
     const text = buildTriageUserPrompt({
       event, feedback, existingWorkOrder: existing, repoRoot, liveRexTargets, availableSkillIds, diagnostics,
       imageManifestLines: media?.manifestLines,
@@ -98,7 +102,7 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     const input: TriageModelInput = {
       prompt: {
         appId, cwd: repoRoot ?? homeDir, model: before?.model?.trim() || triage.model, systemPromptAppend,
-        blocks: [{ type: 'text', text }, ...(media?.imageBlocks ?? [])],
+        blocks: [{ type: 'text', text: [text, evidence].filter(Boolean).join('\n\n') }, ...(media?.imageBlocks ?? [])],
         maxSessionTurns: feedback?.context?.extra?.personalApps ? 1 : triage.maxSessionTurns,
       },
       pool: useCli ? null : ctx.triagePool!, dispatch, homeDir, threadId, fallbackTitle, maxAttempts: ctx.continuation === 'retry' ? 1 : triage.maxAttempts,
@@ -106,6 +110,9 @@ export async function classify(ctx: Intake, fallbackTitle: string, globalConfig:
     };
     modelResult = await runTriageModel(input);
     verdict = modelResult.verdict;
+    if (!modelResult.failure && evidence && verdict.researchQuestion) {
+      await suggestResearch(source, verdict.researchQuestion);
+    }
   }
 
   if (!hookFailure && !modelResult?.failure && hooks?.afterTriage) {

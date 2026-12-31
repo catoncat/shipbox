@@ -1,3 +1,4 @@
+import { projectResearch, suggestResearch } from './project-research';
 import { noteText, type OperatorNote } from './operator-notes';
 import { researchDigest } from './research-context';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -42,6 +43,7 @@ export function formatResearchBriefContext(workerSummary?: string | null, maxExc
 }
 
 export interface RunRequirementResearchOptions {
+  readonly hooksModule?: string | null;
   readonly workOrder: WorkOrderRecord;
   readonly threadId: string;
   readonly feedback?: FeedbackDetail | null;
@@ -133,7 +135,11 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
     ? opts.feedback
     : (inbox ? await inbox.getFeedback(threadId).catch(() => null) : null);
   const notes = store.operatorNotes.list(wo.id);
-  const promptText = buildRequirementResearchPrompt(wo, feedback, notes, opts.focusPrompt, opts.language);
+  const source = { stage: 'research' as const, order: wo, feedback, focus: opts.focusPrompt,
+    hooksModule: opts.hooksModule, logger };
+  const evidence = await projectResearch(source);
+  const promptText = [buildRequirementResearchPrompt(wo, feedback, notes, opts.focusPrompt, opts.language), evidence]
+    .filter(Boolean).join('\n\n');
   const media = opts.includeScreenshot !== false && feedback && inbox
     ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger).catch(() => null)
     : null;
@@ -190,8 +196,10 @@ export async function runRequirementResearch(opts: RunRequirementResearchOptions
 
     const softError = detectAcpSoftFailure(rawText);
     if (softError) throw new Error(softError);
-    const trimmed = rawText.trim();
+    const lead = evidence ? rawText.trimEnd().match(/(?:^|\n)RESEARCH_QUESTION:[ \t]*([^\n]+)$/) : null;
+    const trimmed = (lead ? rawText.slice(0, lead.index) : rawText).trim();
     if (!trimmed) throw new Error('Requirement research returned empty output');
+    if (lead) await suggestResearch(source, lead[1]);
 
     const header = `# 需求预研：${wo.title}\n\n- 工单：\`${wo.id}\`（${wo.appId}）\n- 时间：${opts.nowIso ?? new Date().toISOString()}\n- 模型：${effectiveModel}\n\n`;
     const researchPath = saveResearchArtifact(homeDir, wo.id, `${header}${trimmed}`);

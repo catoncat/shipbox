@@ -1,6 +1,6 @@
 import type { FeedbackContext } from '../../core/src/types.ts';
 import type { WidgetLocaleOption } from './i18n.ts';
-import type { ReleaseNoteInfo, ReleaseNoteLinkedThread } from './types-local.ts';
+import type { PendingInquiry, ReleaseNoteInfo, ReleaseNoteLinkedThread } from './types-local.ts';
 import {
   mountShipboxFeedback,
   type FeedbackOpenTarget,
@@ -22,6 +22,8 @@ interface ShipboxFeedbackGlobal {
   reportError(err: unknown, meta?: FrontendErrorMeta): void;
   getState(): ShipboxFeedbackState;
   subscribe(listener: (state: ShipboxFeedbackState) => void): () => void;
+  getPendingInquiries(): readonly PendingInquiry[];
+  markInquiriesRead(): Promise<void>;
   getReleaseNoteThreads(): Record<string, readonly ReleaseNoteLinkedThread[]>;
   ensureThreadsLoaded(): Promise<void>;
   setReleaseNoteHandlers(handlers: {
@@ -223,6 +225,8 @@ if (typeof window !== 'undefined') {
         globalListeners.delete(listener);
       };
     },
+    getPendingInquiries: () => activeHandle?.getPendingInquiries() ?? [],
+    markInquiriesRead: async () => { await activeHandle?.markInquiriesRead(); },
     getReleaseNoteThreads: () => activeHandle?.getReleaseNoteThreads() ?? {},
     ensureThreadsLoaded: () => activeHandle?.ensureThreadsLoaded() ?? Promise.resolve(),
     setReleaseNoteHandlers: (handlers) => {

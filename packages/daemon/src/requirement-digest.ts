@@ -1,3 +1,4 @@
+import { projectResearch, suggestResearch } from './project-research';
 import { REQUIREMENT_PRIORITIES, type FeedbackSummaryItem, type RequirementsDigestResponse } from '@shipbox/core';
 import type { AcpTriageSessionPool } from './acp-client';
 import { errMsg } from './env';
@@ -23,6 +24,7 @@ const PRIORITY_LABEL = { high: '高(high)', medium: '中(medium)', low: '低(low
 export type RequirementDigestOutput = ReturnType<typeof parseDigest>;
 
 export interface RunRequirementDigestOptions {
+  readonly hooksModule?: string | null;
   readonly workOrder: WorkOrderRecord;
   readonly threadId: string;
   readonly feedback?: FeedbackDetail | null;
@@ -124,6 +126,8 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
     const media = opts.includeScreenshot !== false && inbox && feedback
       ? await fetchThreadImageBlocks(inbox, threadId, feedback, logger) : null;
     const rows = related(contextDigest, threadId);
+    const research = { stage: 'digest' as const, order: workOrder, feedback, hooksModule: opts.hooksModule, logger };
+    const evidence = await projectResearch(research);
     const text = [
       `[Target Requirement] ${threadId} | ${workOrder.appId} | ${cleanOneLine(feedback?.title || workOrder.title, 160)}`,
       [feedback?.route, feedback?.author, feedback?.contributors?.join(', '), feedback?.topic, feedback?.priority].filter(Boolean).join(' | '),
@@ -132,6 +136,7 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
       ...formatFeedbackConversationLines(feedback, '对话'),
       ...media?.manifestLines ?? formatFeedbackAttachmentsLines(feedback),
       ...digestContext(rows),
+      evidence,
     ].filter(Boolean).join('\n');
     const res = await triagePool.prompt({
       appId: workOrder.appId, cwd: opts.cwd, model, systemPromptAppend: `${DIGEST_INSTRUCTIONS}\n${languageRule(opts.language)}`,
@@ -141,6 +146,8 @@ export async function runRequirementDigest(opts: RunRequirementDigestOptions): P
     const softFailure = detectAcpSoftFailure(res.text);
     if (softFailure) throw new Error(softFailure);
     digest = parseDigest(res.text, rows, opts.nowIso);
+    const question = evidence && extractJsonObject(res.text)?.researchQuestion;
+    if (typeof question === 'string' && question) await suggestResearch(research, question);
     if (inbox) {
       const patched = await inbox.updateFeedbackStatus(threadId, {
         ...digest, expectedMessageId: feedback?.messages?.findLast(m => m.role !== 'system')?.id,

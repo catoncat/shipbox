@@ -18,6 +18,8 @@ import {
 
 export type { FrontendErrorMeta };
 
+export type PendingInquiry = Pick<ReporterThreadSummary, 'id' | 'title' | 'createdAt' | 'unread'>;
+
 export type WidgetPhase = 'idle' | 'browse' | 'capturing' | 'mark' | 'sheet';
 
 export interface BoxRect {
@@ -113,6 +115,8 @@ export interface ShipboxFeedbackHandle {
   reportError(err: unknown, meta?: FrontendErrorMeta): void;
   getState(): ShipboxFeedbackState;
   subscribe(listener: (state: ShipboxFeedbackState) => void): () => void;
+  getPendingInquiries(): readonly PendingInquiry[];
+  markInquiriesRead(): Promise<void>;
   getReleaseNoteThreads(): Record<string, readonly ReleaseNoteLinkedThread[]>;
   ensureThreadsLoaded(): Promise<void>;
   setReleaseNoteHandlers(handlers: {

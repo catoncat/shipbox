@@ -134,6 +134,7 @@ export async function digestWorkOrderRequirement(opts: CloudActionBaseOptions & 
     globalConfig: ctx.loadGlobalConfig(), daemonConfig, store: ctx.store, homeDir: ctx.homeDir,
   });
   return await runRequirementDigest({
+    hooksModule: resolvePolicyForApp(daemonConfig, wo.appId).hooksModule,
     ...ctx, workOrder: wo, threadId: resolvePrimaryThreadId(wo) ?? wo.id, cwd: repoRoot ?? ctx.homeDir, language: dispatch.language,
     triagePool: triage.engine === 'heuristic' ? null : ctx.triagePool,
     model: triage.model, maxSessionTurns: triage.maxSessionTurns, includeScreenshot: triage.includeScreenshot,
@@ -155,6 +156,7 @@ export async function researchWorkOrderRequirement(opts: CloudActionBaseOptions 
   });
   const cfgPath = resolveDaemonConfigPath(ctx.homeDir);
   return await runRequirementResearch({
+    hooksModule: resolvePolicyForApp(daemonConfig, wo.appId).hooksModule,
     workOrder: wo,
     threadId: resolvePrimaryThreadId(wo) ?? wo.id,
     store: ctx.store,

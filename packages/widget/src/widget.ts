@@ -60,6 +60,8 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
       reportError: () => {},
       getState: () => ZERO_WIDGET_STATE,
       subscribe: () => () => {},
+      getPendingInquiries: () => [],
+      markInquiriesRead: async () => {},
       getReleaseNoteThreads: () => ({}),
       ensureThreadsLoaded: async () => {},
       setReleaseNoteHandlers: () => {},
@@ -602,6 +604,8 @@ export function mountShipboxFeedback(options: ShipboxFeedbackOptions): ShipboxFe
     },
     getState: stateBus.read,
     subscribe: stateBus.subscribe,
+    getPendingInquiries: () => (destroyed ? [] : history.getPendingInquiries()),
+    markInquiriesRead: async () => { if (!destroyed) await history.markInquiriesRead(); },
     getReleaseNoteThreads: () => (destroyed ? {} : history.getReleaseNoteThreads()),
     ensureThreadsLoaded: () => (destroyed ? Promise.resolve() : history.ensureLoaded()),
     setReleaseNoteHandlers: (handlers) => {

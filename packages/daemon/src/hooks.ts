@@ -31,6 +31,8 @@ export interface HookHandoffResult {
 }
 
 export interface ShipboxDaemonHooks extends DaemonPolicyHooks {
+  readonly projectResearch?: (ctx: import('./project-research').ResearchQuery) => MaybePromise<string | null>;
+  readonly suggestResearch?: (ctx: import('./project-research').ResearchQuery & { question: string }) => MaybePromise<void>;
   readonly verifyFeedback?: (ctx: {
     appId: string; subject: string; feedback: import('./triage-prompt').FeedbackDetail;
     query: NonNullable<import('./types').IntakeIntent['query']>;
@@ -47,7 +49,7 @@ export interface ShipboxDaemonHooks extends DaemonPolicyHooks {
 export type { PolicyTriageContext, TriageRoute, WorkOrderTrack, AcpTriageVerdict } from './types';
 
 const HOOK_NAMES = [
-  'verifyFeedback', 'onFeedbackReceived', 'beforeTriage', 'afterTriage', 'selectSkills', 'resolveExecution', 'onHandoff', 'onHandoffStatus', 'onShipped',
+  'projectResearch', 'suggestResearch', 'verifyFeedback', 'onFeedbackReceived', 'beforeTriage', 'afterTriage', 'selectSkills', 'resolveExecution', 'onHandoff', 'onHandoffStatus', 'onShipped',
 ] as const;
 
 export async function loadDaemonHooks(modulePath: string | null | undefined, baseDir?: string): Promise<ShipboxDaemonHooks | null> {

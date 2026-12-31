@@ -225,6 +225,8 @@ export interface FeedbackDetailRecord extends FeedbackSummaryItem {
 }
 
 export interface ReporterThreadSummary {
+  /** Set only by the inbox for private inquiries to this reporter. */
+  readonly isInquiry?: true;
   readonly source?: string;
   readonly delivery?: import('./delivery').AppDelivery;
   readonly id: string;

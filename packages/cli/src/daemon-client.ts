@@ -1,3 +1,4 @@
+import { withLocalSources } from './delivery-source';
 import { existsSync } from 'node:fs';
 import { type deliveryEvidence, resolveDaemonConfigPath, resolveDaemonHttpPort, resolveHomeDir, TEST_LIVE_STATE_GUARD_ENV } from '@shipbox/daemon';
 import type {
@@ -59,7 +60,7 @@ export async function getOrder(id: string, appId?: string) {
   const path = orderPath(id) + (appId ? '?appId=' + encodeURIComponent(appId) : '');
   const { workOrder, actions, notes, deliveries } = await api<OrderResponse>(path);
   if (appId && workOrder.appId !== appId) throw new CliUsageError(`WorkOrder not found for '${id}'.`);
-  return { order: workOrder, deliveries, actions: actions.map(({ action, input, blocked }) => ({ action, input, blocked })), notes };
+  return { order: workOrder, deliveries: deliveries && withLocalSources(workOrder.appId, deliveries), actions: actions.map(({ action, input, blocked }) => ({ action, input, blocked })), notes };
 }
 
 /** Runs an action exactly as the daemon published it. The daemon checks again, so an order that changed since the read is refused. */

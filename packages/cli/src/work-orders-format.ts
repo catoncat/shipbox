@@ -1,3 +1,4 @@
+import type { LocalSource } from './delivery-source';
 import type { FeedbackKind } from '@shipbox/core';
 import { deliveryLabel, resolutionLabel, type DeliverySnapshot, type WorkOrderRecord } from '@shipbox/daemon';
 
@@ -134,7 +135,7 @@ export function formatWorkOrderListLines(page: PaginatedWorkOrdersResult): strin
   return `${rows.join('\n')}\n`;
 }
 
-export function formatWorkOrderDetailLines(wo: WorkOrderRecord, lastAttempt?: DeliverySnapshot & { head?: string | null; observedSha?: string | null }): string {
+export function formatWorkOrderDetailLines(wo: WorkOrderRecord, lastAttempt?: DeliverySnapshot & { head?: string | null; observedSha?: string | null; localSources?: readonly LocalSource[] }): string {
   const lines = [
     `id: ${wo.id}`,
     `appId: ${wo.appId}`,
@@ -148,6 +149,9 @@ export function formatWorkOrderDetailLines(wo: WorkOrderRecord, lastAttempt?: De
     const state = lastAttempt.status === 'succeeded' ? '' : ' | ' + deliveryLabel(lastAttempt);
     lines.push(`上次交付尝试: ${lastAttempt.status} | candidateSha: ${lastAttempt.candidateSha.slice(0, 8)} | proofCommitSha: ${lastAttempt.proofCommitSha?.slice(0, 8) ?? '-'}${state}`);
     if (lastAttempt.head) lines.push(`部署目标: ${lastAttempt.head} | 当次观测: ${lastAttempt.observedSha ?? '未记录'}`);
+    for (const source of lastAttempt.localSources ?? []) {
+      lines.push(`包含部署目标的本机仓库: ${source.repo} | 父提交: ${source.parents.join(' ') || '-'}`);
+    }
   }
   if (wo.worktreePath) lines.push(`worktreePath: ${wo.worktreePath}`);
   if (wo.sessionRef) lines.push(`sessionRef: ${wo.sessionRef}`);

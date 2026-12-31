@@ -697,13 +697,17 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     usdToCny: cfg.usdToCny,
   });
 
+  const policyView = (config: DaemonLocalConfig, appId?: string) => ({
+    ok: true, config: { ...config, sourceArchives: undefined }, resolved: resolvePolicyForApp(config, appId),
+  });
+
   app.get('/api/policy', async c => {
     const appId = c.req.query('app')?.trim() || undefined, config = deps.loadConfig();
     const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
     const pricing = pricingSnapshot(loadPricing());
     const catalog = deps.loadAvailableModels ? await deps.loadAvailableModels({ refresh, wait: refresh }) : null;
     return c.json({
-      ok: true, config, resolved: resolvePolicyForApp(config, appId), selfRepairable: !releaseInstall(),
+      ...policyView(config, appId), selfRepairable: !releaseInstall(),
       availableSkills: discoverInstalledSkills(deps.homeDir),
       availableModels: catalog?.availableModels ?? deps.listAvailableModels?.() ?? DEFAULT_AVAILABLE_MODELS,
       ...(catalog ? {
@@ -750,7 +754,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     if (isRemoteRequest(c)) assertRemotePolicyPatch(patch);
     const merged = mergeDaemonConfig(deps.loadConfig(), patch);
     deps.saveConfig(merged);
-    return c.json({ ok: true, config: merged, resolved: resolvePolicyForApp(merged, appId) });
+    return c.json(policyView(merged, appId));
   });
 
   return app;

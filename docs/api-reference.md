@@ -252,6 +252,8 @@ With `"local": true` in `inbox`, the daemon runs the inbox itself at `url` and k
 
 ### `~/.config/shipbox/daemon.json` (local daemon policy)
 
+For a migrated app, `sourceArchives` maps the app ID to a list of absolute paths to its old Git checkouts. These directories never receive work or deployments. On a single order, `shipbox daemon work-orders --id ID` and the local `order_get` MCP tool look for each recorded target in the app's configured repository and archives. Each matching checkout contributes its path and parent commits to `deliveries[].localSources`. An absent match leaves the receipt unchanged. A local match says nothing about what currently runs.
+
 See [`docs/hooks-and-runners.md`](hooks-and-runners.md) for CLI runners and hooks. [Policy defaults and parsing](../packages/daemon/src/policy.ts) define accepted settings.
 
 ### Tools and models

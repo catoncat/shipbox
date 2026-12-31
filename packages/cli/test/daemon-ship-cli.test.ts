@@ -265,6 +265,35 @@ test('an agent runs the actions the daemon publishes through MCP and the CLI', a
     );
     expect(matched).toMatchObject({ order: { id: 'wo_ship', appId: 'demo' }, deliveries: [] });
     expect(outside.error).toContain('not found');
+    // The app moved. Inspect the actual target from a named archive, never the
+    // process cwd, another app's binding, or the parent of a missing checkout.
+    ctx.git('init', '-b', 'main');
+    ctx.git('commit', '--allow-empty', '-m', 'base');
+    const base = ctx.git('rev-parse', 'HEAD');
+    ctx.git('commit', '--allow-empty', '-m', 'target');
+    const head = ctx.git('rev-parse', 'HEAD');
+    const when = new Date().toISOString();
+    const workOrderId = 'wo_history';
+    store.upsertWorkOrder({ id: workOrderId, appId: 'demo', title: 'Earlier', status: 'shipped', track: 'B' });
+    store.runs.save({ runId: 'prior', workOrderId, epoch: 1, trigger: 'initial', ownerKind: 'sidecar', ownerRef: null,
+      status: 'shipped', accountSlot: null, acpSessionId: null, model: null, costCny: null, error: null, startedAt: when, endedAt: when });
+    store.deliveries.save({ deliveryId: 'earlier', runId: 'prior', workOrderId, candidateSha: base, baseRef: 'main',
+      requiredChecks: [], proofCommitSha: null, proofOutcome: null, merged: true, pushed: true, deployed: true, deployCommand: null,
+      receipt: 'head=' + head + ' | exitCode=0', status: 'succeeded', error: null, startedAt: when, endedAt: when });
+    const subdir = path.join(ctx.repoDir, 'nested');
+    mkdirSync(subdir);
+    const args = ['daemon', 'work-orders', '--app', 'demo', '--id', workOrderId];
+    const settings = { httpPort: srv.port, repoPaths: { demo: subdir } };
+    saveDaemonLocalConfig({ ...settings, sourceArchives: { another: [ctx.repoDir] } }, cfgPath);
+    const prior = (await ctx.json(args)).deliveries[0];
+    expect(prior.head).toBe(head);
+    expect(prior.localSources).toBeUndefined();
+    saveDaemonLocalConfig({ ...settings, sourceArchives: { demo: [ctx.repoDir] } }, cfgPath);
+    const [history] = await mcp(['order_get', { id: workOrderId, appId: 'demo' }]);
+    expect(history.deliveries[0]).toEqual({ ...prior, localSources: [{ repo: ctx.repoDir, parents: [base] }] });
+    expect((await ctx.json(args)).deliveries).toEqual(history.deliveries);
+    expect((await ctx.run(args)).stdout).toContain(ctx.repoDir);
+
     const [list, ship, close, note, busy, digest, typo, stray] = await mcp(
       ['orders_list', { q: 'wo_ship' }],
       ['order_act', { id: 'wo_ship', action: 'ship' }],

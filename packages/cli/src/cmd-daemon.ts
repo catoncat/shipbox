@@ -1,3 +1,4 @@
+import { withLocalSources } from './delivery-source';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseAppId, parseFeedbackKind } from '@shipbox/core';
@@ -513,7 +514,7 @@ async function runDaemonWorkOrdersSubcommand(argv: readonly string[]): Promise<n
       const wo = store.getWorkOrder(targetId)
         ?? findWorkOrderByIdOrThread(store.listWorkOrders({ appId }), targetId);
       if (!wo || (appId && wo.appId !== appId)) throw new CliUsageError(`WorkOrder not found for '${targetId}'.`);
-      const deliveries = store.deliveries.list(wo.id).map(deliveryEvidence);
+      const deliveries = withLocalSources(wo.appId, store.deliveries.list(wo.id).map(deliveryEvidence));
       if (parsed.values.json) writeJson({ workOrder: wo, deliveries });
       else process.stdout.write(formatWorkOrderDetailLines(wo, deliveries.at(-1)));
       return 0;

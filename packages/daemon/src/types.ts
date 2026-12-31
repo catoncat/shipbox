@@ -649,6 +649,8 @@ export interface DaemonLocalConfig extends AppPolicyOverride {
   /** Opt in to sending console feedback through the configured inbox. */
   readonly consoleFeedback?: boolean;
   readonly repoPaths?: Readonly<Record<string, string>>;
+  /** Extra local checkouts for inspecting delivery targets. Never used for work or deployment. */
+  readonly sourceArchives?: Readonly<Record<string, readonly string[]>>;
   /** A shared product pins the app, customer and workspace together. */
   readonly agentFind?: Readonly<Record<string, boolean | string | import('./customer-binding').CustomerSetting>>;
   readonly perApp?: Readonly<Record<string, AppPolicyOverride>>;

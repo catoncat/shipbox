@@ -64,7 +64,7 @@ test('only a listed Tailscale login may use the console from another device, and
   const read = async (headers: Record<string, string>, path = '/api/inbox') => (await fetch(api.url + path, { headers })).status;
   expect(await read(owner)).toBe(403);
 
-  config = { remoteUsers: ['Owner@example.com'], dispatch: { shipCommand: 'release' } };
+  config = { remoteUsers: ['Owner@example.com'], dispatch: { shipCommand: 'release' }, sourceArchives: { shop: ['/old'] } };
   for (const path of ['/api/inbox', '/console/']) {
     expect(await read(owner, path)).toBe(200);
     expect(await read({ ...owner, 'Tailscale-User-Login': 'other@example.com' }, path)).toBe(403);
@@ -75,14 +75,19 @@ test('only a listed Tailscale login may use the console from another device, and
 
   const packed = await fetch(api.url + '/api/policy', { headers: { ...owner, 'Accept-Encoding': 'gzip' } });
   expect(packed.headers.get('content-encoding')).toBe('gzip');
-  expect(await packed.json()).toMatchObject({ ok: true });
+  const view = await packed.json();
+  expect(view).toMatchObject({ ok: true });
+  expect(JSON.stringify(view)).not.toContain('sourceArchives');
 
   const patch = (body: object, headers: Record<string, string> = here) => api.request('policy', 'PATCH', body, headers);
   const workers = { dispatch: { maxConcurrentWorkers: 2 } };
   expect((await patch(workers, owner)).status).toBe(403);
   expect((await patch(workers, { ...here, Origin: 'https://evil.example' })).status).toBe(403);
   expect((await patch(workers, { ...here, 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
-  expect((await patch(workers)).status).toBe(200);
+  const updated = await patch(workers);
+  expect(updated.status).toBe(200);
+  expect(JSON.stringify(updated.data)).not.toContain('sourceArchives');
+  expect(config.sourceArchives).toEqual({ shop: ['/old'] });
   const saved = config;
   expect(saved).toMatchObject({ remoteUsers: ['Owner@example.com'], dispatch: { shipCommand: 'release', maxConcurrentWorkers: 2 } });
   for (const body of [
@@ -90,6 +95,7 @@ test('only a listed Tailscale login may use the console from another device, and
       { dispatch: { [name]: 'id' } }, { perApp: { shop: { dispatch: { [name]: null } } } },
     ]),
     { hooksModule: '/tmp/x.ts' }, { policyModule: '/tmp/x.ts' }, { perApp: { shop: { hooksModule: '/tmp/x.ts' } } },
+    { sourceArchives: { shop: ['/tmp'] } },
     { repoPaths: { shop: '/tmp' } }, { selfHeal: { shipboxRepoPath: '/tmp' } }, { httpPort: 5000 }, { remoteUsers: ['other@example.com'] }, { remoteDevices: ['100.64.0.9'] }, { consoleFeedback: true },
   ]) {
     expect([body, await patch(body)]).toMatchObject([body, { status: 403, data: { code: 'local_only_setting' } }]);

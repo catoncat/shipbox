@@ -74,7 +74,7 @@ export function isRemoteRequest(c: Context) {
 /** Paths and commands decide what runs on this computer, so only this computer may change them. */
 export function assertRemotePolicyPatch(patch: DaemonLocalConfig) {
   JSON.stringify(patch, (key, value: unknown) => {
-    if (/Command$|^(hooksModule|repoPaths|agentFind|shipboxRepoPath|httpPort|remoteUsers|remoteDevices|consoleFeedback)$/.test(key)) {
+    if (/Command$|^(hooksModule|repoPaths|sourceArchives|agentFind|shipboxRepoPath|httpPort|remoteUsers|remoteDevices|consoleFeedback)$/.test(key)) {
       throw new HttpApiError(403, 'local_only_setting', '命令和路径只能在运行 Shipbox 的电脑上改。');
     }
     return value;

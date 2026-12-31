@@ -253,6 +253,7 @@ export function sanitizeDaemonConfigPatch(raw: unknown): DaemonLocalConfig {
   }) : undefined;
   return defined({
     ...storedAppPatch(raw), httpPort: integer(raw.httpPort, 1024, 65535), remoteUsers: strings(raw.remoteUsers), remoteDevices: strings(raw.remoteDevices), consoleFeedback: bool(raw.consoleFeedback), selfHeal: selfHealPatch(raw.selfHeal),
+    sourceArchives: entries(raw.sourceArchives, strings),
     repoPaths: entries(raw.repoPaths, trimmed), perApp: entries(raw.perApp, storedAppPatch),
     agentFind: entries(raw.agentFind, value => isPlainObject(value) ? {
       workspace: trimmed(value.workspace) ?? '', product: trimmed(value.product) ?? '', customer: trimmed(value.customer) ?? '',
@@ -284,6 +285,7 @@ export function mergeDaemonConfig(base: DaemonLocalConfig, patch: DaemonLocalCon
   return defined({
     ...mergeApp(base, patch), httpPort: patch.httpPort ?? base.httpPort, remoteUsers: patch.remoteUsers ?? base.remoteUsers, remoteDevices: patch.remoteDevices ?? base.remoteDevices, consoleFeedback: patch.consoleFeedback ?? base.consoleFeedback, perApp: defined(perApp),
     agentFind: defined({ ...base.agentFind, ...patch.agentFind }),
+    sourceArchives: defined({ ...base.sourceArchives, ...patch.sourceArchives }),
     repoPaths: defined({ ...base.repoPaths, ...patch.repoPaths }), selfHeal: defined({ ...base.selfHeal, ...patch.selfHeal }),
   }) ?? {};
 }

@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 import {
   generateReporterToken,
   isValidReporterToken,
+  signedReporterKey,
   verifyReporterAssertion,
   verifyServerErrorAuth,
 } from '../../core/src/reporter-auth';
@@ -367,7 +368,7 @@ export function resolveReporterIdentity(
         ? verified.viewScope!
         : 'self';
     return {
-      reporterKey: `sub:${app.appId}:${verified.sub}`,
+      reporterKey: signedReporterKey(app.appId, verified.sub),
       reporterName: verified.name || verified.sub,
       viewScope,
       ...(allowedShops?.length ? { allowedShops } : {}),

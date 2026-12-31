@@ -45,7 +45,7 @@ Update this section as work lands. Keep open acceptance criteria visible.
 
 ## Optional reporter inquiries
 
-A researcher can ask one signed reporter a separate question through the [admin API](api-reference.md). The signed widget receives the question and accepts one answer. The caller keeps the inquiry ID to resume its own research. The original feedback and automatic development queue are unchanged.
+A researcher can ask one signed reporter a separate question through the [admin API](api-reference.md). A host can choose an active employee by stable ID and sign a short-lived delivery address, even before the employee’s first feedback. The inbox checks the app, ID and name. This address cannot log in or answer. The signed widget receives the question and accepts one answer. The caller keeps the inquiry ID to resume its own research. The original feedback and automatic development queue are unchanged.
 
 An optional [project research hook](../packages/daemon/src/project-research.ts) supplies private, project-scoped evidence at triage, requirement digest and investigation, intake check, discussion and worker startup. A local provider can index the same evidence for many orders. Triage and requirement analysis can suggest a reusable question through `suggestResearch`. This records a private lead only. Sending a message remains a separate decision. A missing hook, error or timeout leaves intake routing unchanged. Pending research has no lease on a worker. Each new prompt reads the current evidence independently.
 

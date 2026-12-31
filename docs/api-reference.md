@@ -47,7 +47,7 @@ Browser credentials follow. Backend events use a separate signature.
 | `GET` | `/v1/admin/feedback?appId=<id>&status=<status>&kind=<kind>&source=<source>&limit=<n>` | List feedback and requirements. The default excludes unconfirmed assistant reports |
 | `GET` | `/v1/admin/feedback/:id` | Get full feedback detail with messages, evidences, diagnostics, and anchors |
 | `PATCH` | `/v1/admin/feedback/:id` | Update status, `kind`, `topic`, `priority`, `aiSummary`, `relatedIds`, `resolutionNote`, `resolvedCommit`, `releaseNoteId` |
-| `POST` | `/v1/admin/inquiries` | Ask the signed reporter of `anchorId` a separate question. Requires `Idempotency-Key`, `appId`, matching `recipient` name, `title`, `body`, optional `author` and up to four `quickReplies`. Read the returned `id` by admin feedback detail. Only the recipient can answer via the regular widget. One pending question per recipient, at most one per 24 hours. Expires in seven days. No work order or regular list entry. |
+| `POST` | `/v1/admin/inquiries` | Ask an [identified recipient](#inquiry-recipients) a separate question. Requires `Idempotency-Key`, `appId`, matching `recipient` name, `title`, `body`, optional `author` and up to four `quickReplies`. Read the returned `id` by admin feedback detail. Only the recipient can answer via the regular widget. One pending question per recipient, at most one per 24 hours. Expires in seven days. No work order or regular list entry. |
 | `POST` | `/v1/admin/feedback` | Create a thread without an ingest key or reporter. Takes the same body as `POST /v1/feedback`. A repeated `clientMessageId` returns the first thread. An unknown app returns `404 unknown_app` |
 | `POST` | `/v1/admin/feedback/:id/messages` | Post a reply (`role`, `body`, optional `items[]` with uploaded assets, `status`, `quickReplies[]`, `resolvedCommit`, `releaseNoteId`). Send the same `Idempotency-Key` header on retries |
 | `POST` | `/v1/admin/feedback/:id/review` | Accept an observation with `{"decision":"confirm"}` or dismiss it with `{"decision":"dismiss"}`. A conflicting decision returns HTTP 409 |
@@ -69,6 +69,17 @@ Browser credentials follow. Backend events use a separate signature.
 | `DELETE` | `/v1/admin/person?feedback=<id>` | Delete all of it, also from the backups, and what the person wrote in feedback of others. Emits `feedback.deleted`, so that daemons remove their copies |
 | `GET` | `/v1/admin/events/poll?sinceId=<cursor>` | Poll a page and save lastEventId |
 | `GET` | `/v1/admin/events?sinceId=<cursor>` | Real-time SSE stream (`feedback.created`, `feedback.replied`, `feedback.updated`, `feedback.deleted`, `error.created`, etc.); supports `Last-Event-ID` |
+
+### Inquiry recipients
+
+Choose one way to address a question sent to `POST /v1/admin/inquiries`.
+
+- Provide `anchorId` for an existing feedback thread from the signed reporter in this app.
+- To reach someone without feedback, provide their stable `recipientId` and a short-lived `recipientAssertion` from the host backend. Check the employee is active and matches the intended account before signing. Set `recipient` to the employee’s current display name.
+
+Encode the UTF-8 JSON object `{appId, sub, name, exp}` with unpadded base64url. Use the same `sub` as the employee’s widget identity. It must match `recipientId` and `name` must match `recipient`. Set `exp` to a Unix timestamp in seconds, at most five minutes ahead. Sign the string `sbi1.<encoded object>` with HMAC-SHA256 using the app’s `reporterSecret`, then append a dot and the unpadded base64url signature. This address can only identify a recipient for an authorized admin request. Widget login requires its own assertion.
+
+Retry the same question with the original idempotency key and a fresh address if needed. Both addressing methods share the same inbox and recipient limit.
 
 ### From a report to a work order
 

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { admin, appId, json, openInbox } from './helpers';
 
@@ -45,5 +46,46 @@ test('one direct question to a signed reporter, without a feedback or work order
   expect(await json(ask())).toMatchObject({ id, replayed: true });
   expect(store.countFeedback()).toBe(2);
   expect(store.getRequirementsDigest().recentHistory.some(x=>x.id===id)).toBe(false);
+  expect(events).toEqual([]);
+});
+
+test('a signed delivery address reaches only the intended first-time reporter and cannot act as a login', async () => {
+  using inbox = openInbox({}, { requireAssertion: true });
+  const { reporter, reporterSecret, request, get, store, visitor } = inbox;
+  const target = { appId, sub: 'employee-1', name: 'Lee' };
+  const me = reporter(target.sub, { name: target.name });
+  const manager = reporter('employee-2', { name: target.name, viewScope: 'all' });
+  const exp = Math.floor(Date.now() / 1000) + 180;
+  const sign = (overrides = {}, secret = reporterSecret) => {
+    const payload = Buffer.from(JSON.stringify({ ...target, exp, ...overrides })).toString('base64url');
+    const data = 'sbi1.' + payload;
+    return data + '.' + createHmac('sha256', secret).update(data).digest('base64url');
+  };
+  const question = { appId, recipientId: target.sub, recipient: target.name, recipientAssertion: sign(),
+    title: 'Follow-up', body: 'How do you choose the next person to call?' };
+  const ask = (overrides = {}, key = 'first') => request('POST', 'admin/inquiries',
+    { ...question, ...overrides }, { ...admin, 'Idempotency-Key': key });
+  const list = 'me/feedback?appId=' + appId;
+  const events: string[] = [];
+  store.subscribeEvents(e => events.push(e.eventType));
+  const { id } = await json<{ id: string }>(ask(), 201);
+  expect(await json(ask({ recipientAssertion: sign({ exp: exp + 2 }) }))).toMatchObject({ id, replayed: true });
+  await json(ask({ recipientAssertion: sign({ sub: 'employee-2' }), recipientId: 'employee-2' }), 409);
+  await json(ask({}, 'second'), 429);
+  await json(ask({ anchorId: 'mixed' }), 400);
+  await json(ask({ recipientAssertion: undefined }), 400);
+  for (const token of [me['X-Shipbox-Assertion'], sign({ exp: exp - 181 }), sign({ exp: exp + 500 }),
+    sign({ appId: 'different-app' }), sign({ name: 'Pat' }), sign({ sub: 'employee-2' }), sign({}, 'other-secret')]) {
+    await json(ask({ recipientAssertion: token }), 409);
+  }
+  await json(get(list, { ...visitor, 'X-Shipbox-Assertion': sign() }), 401);
+  expect(await json(get(list, me))).toMatchObject({ items: [{ id, isInquiry: true, unread: true }] });
+  expect(await json(get(list + '&scope=team', manager))).toMatchObject({ items: [] });
+  await json(request('POST', 'me/feedback/' + id + '/messages',
+    { appId, body: 'From the contact list.', clientMessageId: 'answered' }, me), 201);
+  const receipt = store.getFeedback(id);
+  expect(receipt).toMatchObject({ status: 'resolved', messages: [{ role: 'agent' }, { role: 'reporter' }] });
+  expect(JSON.stringify(receipt)).not.toContain('sbi1.');
+  expect(store.countFeedback()).toBe(0);
   expect(events).toEqual([]);
 });

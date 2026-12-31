@@ -111,6 +111,9 @@ async function queryFeedback(action: 'list' | 'count', argv: readonly string[]):
   return 0;
 }
 
+const FEEDBACK_GET_USAGE = 'Usage: shipbox feedback get <id> [--reporter-only] [--no-screenshot] [--no-evidences] [--max-assets <0..50>] [--cache-dir <dir>] [--cwd <dir>] [--json]';
+const REPORTER_ONLY_HELP = '--reporter-only  Reporter messages and captured page text as JSON, without AI replies or downloads.';
+
 async function runFeedbackGet(argv: readonly string[]): Promise<number> {
   const parsed = parseArgs({
     args: [...argv],
@@ -119,6 +122,7 @@ async function runFeedbackGet(argv: readonly string[]): Promise<number> {
     options: {
       cwd: { type: 'string' },
       'cache-dir': { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
       'reporter-only': { type: 'boolean' },
       'no-screenshot': { type: 'boolean', default: false },
       'no-evidences': { type: 'boolean', default: false },
@@ -127,12 +131,12 @@ async function runFeedbackGet(argv: readonly string[]): Promise<number> {
     },
   });
 
-  const id = parsed.positionals[0]?.trim();
-  if (!id || parsed.positionals.length > 1) {
-    throw new CliUsageError(
-      'Usage: shipbox feedback get <id> [--reporter-only] [--no-screenshot] [--no-evidences] [--max-assets <0..50>] [--cache-dir <dir>] [--cwd <dir>] [--json]',
-    );
+  if (parsed.values.help) {
+    process.stdout.write(FEEDBACK_GET_USAGE + '\n' + REPORTER_ONLY_HELP + '\n');
+    return 0;
   }
+  const id = parsed.positionals[0]?.trim();
+  if (!id || parsed.positionals.length > 1) throw new CliUsageError(FEEDBACK_GET_USAGE);
 
   const maxAssets = parseNonNegativeInt(parsed.values['max-assets'], '--max-assets', MAX_ASSET_DOWNLOADS_LIMIT);
   const { client } = requireClient(parsed.values.cwd);
@@ -437,6 +441,7 @@ export function printFeedbackHelp(): void {
       '  count         Count feedback items (--app, --status, --kind, --source, --q, --json)',
       '                Use --source observations for pending AI reports or --source all to include all sources.',
       '  get <id>      Fetch full detail and download screenshot/assets (--no-screenshot, --no-evidences, --max-assets, --json)',
+      '                ' + REPORTER_ONLY_HELP,
       '  update <id>   Update status/curation metadata (--status, --kind, --topic|--clear-topic, --priority, --ai-summary, --related-ids, --progress-note, --resolution-note|--note, --commit, --release-note)',
       '  reply <id>    Post an agent/system reply (--body, --role, --status, --progress-note, --quick-reply, --commit, --release-note)',
       '                Retry with the same --idempotency-key. Use --expected-message-id for the last non-system message.',

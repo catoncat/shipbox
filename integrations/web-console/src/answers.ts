@@ -45,7 +45,7 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
   if (o.advised) return pick('note', accept, { main: true, text: accept })
   return [...pick('split', undefined, { main: true }), ...(can('split') ? [] : pick('run', undefined, { main: true }))]
 }
-const setting = (o: Order): Answer[] => o.stop ? o.stop === 'daily' ? [{ name: tr`调整费用上限`, node: 'heal', apps: [o.app] }] : [] : [{ name: tr`设为自动`, node: o.gate!, apps: [o.app] }]
+const setting = (o: Order): Answer[] => o.stop ? o.stop === 'daily' ? [{ name: tr`调整费用上限`, node: 'heal', apps: [o.app] }] : [] : [{ name: o.gate === 'merge' ? tr`自动上线设置` : tr`设为自动`, node: o.gate!, apps: [o.app] }]
 
 /** 按钮上写什么。想法还没开工，关掉就是不要了。 */
 export const nameOf = (o: Order, name: Verb) => (o.idea && name === 'drop' ? tr`关闭想法` : verbs[name].name)

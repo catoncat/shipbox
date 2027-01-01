@@ -2,7 +2,7 @@ import { localBinding } from './customer-binding';
 import { observeCustomer } from './deployment-receipt';
 import { boundOrderCustomer, orderCustomerBase } from './order-customer';
 import type { WorkOrderRecord } from './types';
-import { Git, liveRevisionMatch, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
+import { checkCustomerWorktree, Git, liveRevisionMatch, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
 
 // An operator can verify several reviewed branches against one exact, already
 // deployed pair. Never infer deployment from a product mainline commit alone.
@@ -16,6 +16,7 @@ export async function adoptedOrder(
   const pair = boundOrderCustomer(home, appId, id, repo.cwd);
   if (!bound || !pair) return false;
   const branch = sanitizeWorktreeBranch(id);
+  await checkCustomerWorktree(repo, worktreePath, branch);
   const product = new Git(worktreePath, repo.exec);
   const customer = new Git(pair.workspace, repo.exec);
   const root = new Git(bound.workspace, repo.exec);

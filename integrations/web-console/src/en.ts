@@ -1,6 +1,10 @@
 // 英文界面。键是源码里的中文原文，缺一条或多一条 `bun run lint` 都会报。
 // Terms: 工单 order · 想法 idea · 反馈 feedback · 线索 finding · 客户 customer · 轮 run · 上线 ship / live · 合并 merge / combine
 export const en = {
+  '无法合并，请同步主分支并重新检查': 'Cannot merge. Sync the main branch and check again',
+  '部署失败，请查看工单检查结果': 'Deployment failed. Review the checks on the order',
+  '未确认上线，请先核对线上版本': 'Deployment unconfirmed. Check the live version first',
+  '同一项目正在上线，请稍后重试': 'Another order is deploying for this project. Try again later',
   '工单暂未开始，请刷新后重试': 'The order did not start. Refresh and try again', 仅重试此工单: 'Retry this order only',
   切换工具或模型: 'Switch tool or model', 仅选择工具: 'Choose tool only', 仅本次处理: 'This run only', 送达未确认: 'Delivery unconfirmed',
   默认工具: 'Default tool', 'Amp 本机': 'Amp local', 工具与模型: 'Tools and models', 工具: 'Tool', 模型: 'Model', 任务: 'Task',
@@ -52,7 +56,7 @@ export const en = {
   转为想法: 'Turn into an idea', 已转为想法: 'Now an idea', 停止处理: 'Stop', 已停止处理: 'Stopped', 撤回本次改动: 'Undo this change', '撤回本次改动，恢复到改动前的状态': 'Undo this change and restore the previous state',
   已开始撤回: 'Undo started', '由 AI 撤回': 'Let AI undo it', 正在撤回: 'Undoing', 已撤回: 'Undone', 撤回: 'Undo', 撤回失败: 'Undo failed', '恢复到改动前并重新上线，已保存的数据不变': 'Restores and ships the previous code. Saved data stays as it is',
   立即处理: 'Start now', 保存为想法: 'Save as an idea', 关联已有工单: 'Link to an existing order', 推荐: 'Recommended', 查看全文: 'Read in full', '另有 {0} 个工单因相同原因停止': '{0} more {0|order|orders} stopped for the same reason', 立即重试: 'Retry now',
-  '跳过回复，开始处理': 'Start without an answer', 重新打开窗口: 'Open the window again', 设为自动: 'Make it automatic', 关闭想法: 'Close idea', 打开: 'Open', 取消选中: 'Deselect',
+  '跳过回复，开始处理': 'Start without an answer', 重新打开窗口: 'Open the window again', 设为自动: 'Make it automatic', 自动上线设置: 'Auto-ship settings', 关闭想法: 'Close idea', 打开: 'Open', 取消选中: 'Deselect',
   '交还 AI': 'Hand back to AI', '已交还 AI': 'Handed back to AI', 已上线: 'Live',
   方案调研: 'Research', 'AI 已回复': 'AI replied', 回复: 'Reply', 已回复: 'Replied',
 
@@ -90,7 +94,7 @@ export const en = {
   '内容不能超过 4000 字': 'Up to 4000 characters', '提交失败，请重试': 'Could not submit. Try again', '回复发送失败，请重试': 'Could not send the reply. Try again', '反馈有新消息，请查看后重试': 'There is a new message. Read it, then try again',
   命令和路径仅支持在本机修改: 'Commands and paths can only be changed on the Shipbox computer', 当前账号无访问权限: 'This account has no access', 当前设备无访问权限: 'This device has no access', 自检已结束: 'The self-check has ended',
   正在确认上线结果: 'Checking the live version', 项目未配置代码仓库: 'The project has no repository',
-  工单正在上线: 'The order is shipping', 没有可上线的改动: 'There is nothing to ship', 项目目录有未提交的改动: 'The project folder has uncommitted changes', 代码目录有未提交的改动: 'The worktree has uncommitted changes', 项目目录不在目标分支: 'The project folder is on another branch',
+  没有可上线的改动: 'There is nothing to ship', 项目目录有未提交的改动: 'The project folder has uncommitted changes', 代码目录有未提交的改动: 'The worktree has uncommitted changes', 项目目录不在目标分支: 'The project folder is on another branch',
   无法连接代码仓库: 'Could not reach the Git remote', 'Shipbox 未运行': 'Shipbox is not running', 'Shipbox 无响应': 'Shipbox does not respond', '操作失败（{0}）': 'Failed ({0})', 附件读取失败: 'Could not read the file', 当前版本不支持此操作: 'Not supported in this version',
   '已保存，重启后开始': 'Saved. Starts after the restart', '已保存，工单暂未开始': 'Saved. The order has not started', '，{0} 个需单独处理': '. {0} {0|needs|need} separate handling', '{0} 个工单已开始恢复{1}': '{0} {0|order is|orders are} recovering{1}',
   '图片不能超过 20 MB': 'Images can be up to 20 MB', 附件: 'Files', '移除 {0}': 'Remove {0}', 上传截图或附件: 'Upload a screenshot or file', 可粘贴或拖入: 'Or paste or drop it',

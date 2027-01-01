@@ -16,6 +16,7 @@ export function Answers(props: { order: Order; detail?: boolean }) {
   const c = useConsole()
   const o = () => props.order
   const list = () => answersOf(o(), c.faultOf(o()))
+  const shipping = () => c.busy()[o().id] === 'ship'
   const single = () => {
     if (!props.detail) return
     for (const a of list()) if ('act' in a && (a.act === 'run' || a.act === 'handback')) return { act: a.act, name: a.name }
@@ -25,11 +26,12 @@ export function Answers(props: { order: Order; detail?: boolean }) {
   const long = () => list().some((a) => 'text' in a && a.text === a.name && a.text !== accept)
   return (
     <Show when={list().length || single()}>
+      <Show when={(props.detail || c.currentId() !== o().id) && c.shipErrors()[o().id]}>{(message) => <p class="error">{message()}</p>}</Show>
       <div class={long() ? 'choices' : 'acts'}>
         <For each={list()} keyed={(a) => a.name}>
           {(a) => (
             <button type="button" class={a().main ? 'primary' : 'plain'} disabled={!!c.busy()[o().id]} onClick={() => c.answer(o(), a())}>
-              <span>{a().name}</span><Show when={long() && a().main}><small>{tr`推荐`}</small></Show>
+              <span>{shipping() && a().main ? tr`正在上线` : a().name}</span><Show when={long() && a().main}><small>{tr`推荐`}</small></Show>
             </button>
           )}
         </For>

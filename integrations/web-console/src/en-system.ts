@@ -3,6 +3,7 @@
 import { reporterNoteToEnglish } from '../../../packages/core/src/reporter-notes'
 
 export const system = {
+  '请核对本工单的改动和线上版本后重试': 'Check this order’s changes and the live version before retrying',
   '请先为此项目设置部署命令和版本查询命令': 'Set the deploy and version commands for this project first',
   '自动交付已关闭或分户配置已变化。': 'Automatic delivery is off or the project settings changed.',
   '页面试用范围变更需要人工确认。': 'Changes to the page trial audience require approval.',

@@ -5,6 +5,7 @@ import { BoundaryValidationError, FEEDBACK_STATUSES, type FeedbackStatus, mimeFo
 import { statSync } from 'node:fs';
 import type { Context, Hono } from 'hono';
 import { errMsg, resolveHomeDir } from './env';
+import { usesCustomer } from './customer-binding';
 import { verifyExternalCommitResolution } from './external-resolution';
 import {
   assertUnblocked, HttpApiError, optBool, optString, optStringList, readAsset, readJsonObject,
@@ -292,6 +293,9 @@ export function registerWorkOrderActions(
     const commitDirty = optBool(body.commitDirty, 'commitDirty'), dryRun = optBool(body.dryRun, 'dryRun');
     const waitForLock = optBool(body.waitForLock, 'waitForLock'), resolutionNote = optString(body.resolutionNote, 'resolutionNote');
     assertAllowed(wo, 'ship');
+    // Check and adoption can outlast the ordinary idle timeout. Keep this validated
+    // request open so a slow deployment still returns its actual receipt.
+    (c.env as Partial<Pick<Bun.Server<unknown>, 'timeout'>> | undefined)?.timeout?.(c.req.raw, 0);
     const res = await deps.onShipWorkOrder(wo.id, { commitDirty, dryRun, waitForLock, resolutionNote });
     if (res.ok) return c.json(res);
     const { message, code, workOrder, deployCommand, outputTail } = res;
@@ -429,16 +433,21 @@ export function registerWorkOrderActions(
     }
     const resolutionNote = optString(payload.resolutionNote, 'resolutionNote');
     const resolvedCommit = optString(payload.resolvedCommit, 'resolvedCommit') ?? optString(payload.commit, 'commit');
-    const verified = status === 'shipped' && resolvedCommit
+    const report = status === 'shipped' && resolvedCommit;
+    const repoRoot = report ? deps.resolveRepoRoot?.(wo.appId) ?? null : null;
+    const verified = report
       ? await verifyExternalCommitResolution({
-          order: wo, appId: wo.appId,
-          repoRoot: deps.resolveRepoRoot?.(wo.appId) ?? null,
+          order: wo, appId: wo.appId, repoRoot,
           resolvedCommit,
           deploymentCheckCommand: deps.resolveDeploymentCheck?.(wo.appId) ?? null,
           homeDir,
           fallback: 'manual_closed',
         })
       : null;
+    if (report && (repoRoot ? usesCustomer(homeDir, wo.appId, repoRoot) : typeof deps.loadConfig().agentFind?.[wo.appId] === 'object') &&
+        (verified?.resolutionKind !== 'deployed' || store.operatorNotes.pending(wo.id).length || !sameExecution(wo, store.getWorkOrder(wo.id)))) {
+      throw new HttpApiError(409, 'unverified_customer_release', '请核对本工单的改动和线上版本后重试');
+    }
     const cloudPatch = syncCloudStatus
       ? {
           status: syncCloudStatus, ...(resolutionNote ? { resolutionNote } : {}),

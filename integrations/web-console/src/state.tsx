@@ -158,6 +158,7 @@ function createConsole() {
   const [now, setNow] = createSignal(Date.now())
   const [minute, setMinute] = createSignal(Date.now())
   const [installer, setInstaller] = createSignal<InstallPrompt>()
+  const [shipErrors, setShipErrors] = createSignal<Readonly<Record<string, string | undefined>>>({})
   /** 每一单正在做的操作，做完才有结果。 */
   const [busy, setBusy] = createSignal<Readonly<Record<string, Verb | undefined>>>({})
   /** 每条想法里正在等 AI 回答的那句话。 */
@@ -322,14 +323,23 @@ function createConsole() {
     return told
   })
   async function run(id: string, name: Verb, text?: string, files?: File[], once?: ModelChoice) {
+    if (name === 'ship' && untrack(busy)[id]) return false
     setBusy((b) => ({ ...b, [id]: name }))
+    if (untrack(shipErrors)[id]) setShipErrors((b) => ({ ...b, [id]: undefined }))
     // Keep the one-run selection mounted until the daemon accepts it.
     const perform = once && (name === 'run' || name === 'handback')
       ? () => api.act(id, name, text, files, once)
       : () => send(id, name, text, files)
-    const ok = await attempt(perform, { text: verbs[name].said }, name === 'ship' ? tr`正在上线` : undefined)
-    setBusy((b) => ({ ...b, [id]: undefined }))
-    return ok
+    // Keep the order where it was clicked until the server confirms a result.
+    const ship = () => api.act(id, name).catch((error) => {
+      setShipErrors((b) => ({ ...b, [id]: messageOf(error) }))
+      throw error
+    })
+    try {
+      return await attempt(name === 'ship' ? ship : perform, { text: verbs[name].said }, name === 'ship' ? tr`正在上线` : undefined)
+    } finally {
+      setBusy((b) => ({ ...b, [id]: undefined }))
+    }
   }
   /** 想法里说的话只让 AI 看代码、回答，不开工。已完成的工单里，AI 先看这句话是提问还是要求，是要求就开工。 */
   async function ask(id: string, body: string, files: File[] = []) {
@@ -552,7 +562,7 @@ function createConsole() {
     recheck: (again = false) => { fresh = again; void refresh(preparing) }, prepare: () => { known = undefined; setSetupAppSignal(''); localStorage.removeItem('setup'); visit('setup') },
     open, close, node, inspect, nodeOpen, change, savingRules, rules: () => rulesState().app === app() ? rulesState().item : undefined,
     rulesError: () => rulesState().app === app() ? rulesState().error : undefined, run, tell, ask, answer, press, askingFor: (id: string) => askingMap()[id],
-    busy, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, minute, installer,
+    busy, shipErrors, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, minute, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }
 }

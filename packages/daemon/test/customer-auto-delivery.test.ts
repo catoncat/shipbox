@@ -1,10 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
-import { realpathSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRules, writeRules, type PolicyResponse } from '../../../integrations/web-console/src/rules';
 import { readDeploymentReceipt, type CustomerRelease } from '../src/deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
-import { prepareOrderCustomer } from '../src/order-customer';
+import { orderCustomerPath, prepareOrderCustomer } from '../src/order-customer';
+import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { loadDaemonLocalConfig, resolveDaemonConfigPath, resolvePolicyForApp, saveDaemonLocalConfig } from '../src/policy';
 import { planRecovery, readStop } from '../src/recovery-plan';
 import { shipWorkOrder } from '../src/ship';
@@ -13,10 +15,11 @@ import { claimWorkOrderExecution, updateWorkOrderMetadata } from '../src/work-or
 import { finalizeWorkerRun } from '../src/worker-result';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness } from './helpers';
-import { controlApi, git, initGitRepo, TestStore } from './worker-fixture';
+import { controlApi, git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
 
 const h = createTestHarness();
 afterEach(() => h.cleanupAll());
+const modelText = ['```shipbox-worker', JSON.stringify({ version: 1, action: 'deliver', userSummary: '已修正合计。' }), '```'].join('\n');
 
 function commit(dir: string, file: string, content: string) {
   writeFileSync(join(dir, file), content);
@@ -73,9 +76,16 @@ test('the project switch controls paired worker deliveries, including a stop dur
   initGitRepo(repoRoot);
   initGitRepo(workspace);
   writeFileSync(join(repoRoot, 'product.json'), JSON.stringify({ id: product, shipbox: { requireCustomer: true } }));
-  git(repoRoot, 'add', 'product.json');
+  writeFileSync(join(repoRoot, 'lookup.ts'), `
+    const workspace = process.env.SHIPBOX_CUSTOMER_WORKSPACE;
+    const customer = await Bun.file(workspace + '/customer.json').json();
+    console.log(JSON.stringify({ metadata: { root: process.cwd() }, customer: {
+      ...customer, title: customer.name, workspace, cases: [],
+    }}));
+  `);
+  git(repoRoot, 'add', 'product.json', 'lookup.ts');
   const revision = commit(repoRoot, 'package.json', JSON.stringify({ scripts: {
-    'customer:adopt': 'bun adopt', 'customer:check': 'bun check',
+    'customer:adopt': 'bun adopt', 'customer:check': 'bun check', 'agent:find': 'bun lookup.ts',
   } }));
   const customerRevision = commit(workspace, 'customer.json', JSON.stringify({ appId, id: customerId, name: 'One', product }));
   const head = (cwd: string) => git(cwd, 'rev-parse', 'HEAD');
@@ -85,8 +95,9 @@ test('the project switch controls paired worker deliveries, including a stop dur
   }
 
   // Only the app driver and the live probe are doubles. Both remotes are local bare repositories.
+  const runtime = (cwd: string, sha: string) => createHash('sha256').update(git(cwd, 'show', sha + ':index.ts')).digest('hex');
   let live: CustomerRelease = {
-    appId, product, customerId, revision, customerRevision, runtimeRevision: 'a'.repeat(64), releaseId: '1'.repeat(64),
+    appId, product, customerId, revision, customerRevision, runtimeRevision: runtime(workspace, customerRevision), releaseId: '1'.repeat(64),
   };
   let stopDuringCheck = false, loseAdoptionResponse = false;
   const verified: string[] = [], deployed: string[] = [];
@@ -103,8 +114,7 @@ test('the project switch controls paired worker deliveries, including a stop dur
     const arg = (key: string) => args[args.indexOf(key) + 1];
     const sha = arg('--customer-revision');
     if (cmd === 'bun' && args.includes('customer:check')) {
-      const changed = git(arg('--workspace'), 'diff', '--name-only', customerRevision, sha, '--', 'index.ts');
-      return ok({ appId, product, id: customerId, customerRevision: sha, runtimeRevision: (changed ? 'b' : 'a').repeat(64) });
+      return ok({ appId, product, id: customerId, customerRevision: sha, runtimeRevision: runtime(arg('--workspace'), sha) });
     }
     if (cmd === 'bun' && args.includes('customer:adopt')) {
       expect(isRepoShipLockHeld(repoRoot, homeDir)).toBe(true);
@@ -137,7 +147,7 @@ test('the project switch controls paired worker deliveries, including a stop dur
       wo, store, repoRoot, homeDir, worktreePath, branchName, baseMainHead: baseHead, customerWorkspace, execCmd,
       allowAutoShip, shipCommand, deploymentCheckCommand, verifyCommand, canAutoShipNow: true,
       primaryThreadId: null, inbox: null, acpSessionId: 'test', activeAccountSlot: null, activeModel: null, costCny: null,
-      modelText: ['```shipbox-worker', JSON.stringify({ version: 1, action: 'deliver', userSummary: '已修正合计。' }), '```'].join('\n'),
+      modelText,
     });
     expect(isRepoShipLockHeld(repoRoot, homeDir)).toBe(false);
     if (workOrder.status === 'shipped' && target !== 'notes') {
@@ -203,6 +213,34 @@ test('the project switch controls paired worker deliveries, including a stop dur
   expect(head(repoRoot)).toBe(interrupted.sha);
   expect(deployed).toHaveLength(3);
   expect(store.deliveries.list('interrupted').map(d => d.status)).toEqual(['deployment_unknown', 'succeeded']);
+
+  loseAdoptionResponse = false;
+  const id = 'both', promptPath = join(homeDir, 'worker-prompt.txt');
+  const opts = { homeDir, repoRoot, store, logger: silentLogger, execCmd, runner: 'command' as const };
+  const manager = new AcpWorkerManager(opts);
+  try {
+    const response = JSON.stringify({ sessionId: 'both', text: modelText });
+    const { workOrder } = await manager.runWorkOrder(store.seed(id, 'queued', { appId }), {
+      ...policy(), ...opts, highRiskReview: false,
+      runnerCommand: `cat > '${promptPath}' &&
+        test "$SHIPBOX_APP_ID" = '${appId}' &&
+        echo 'export const shared = true;' > index.ts && git commit -qam product &&
+        cd "$SHIPBOX_CUSTOMER_WORKSPACE" &&
+        echo 'export const local = true;' > index.ts && git commit -qam customer &&
+        printf '%s\\n' '${response}'`,
+    });
+    expect(workOrder.status, workOrder.workerError ?? '').toBe('shipped');
+    const prompt = readFileSync(promptPath, 'utf8');
+    expect(prompt).toContain(orderCustomerPath(homeDir, appId, id));
+    expect(prompt).toContain('deliver to this customer only');
+    expect(prompt).not.toContain('Worktree-only mode');
+    expect(deployed).toHaveLength(4);
+    expect(deployed.at(-1)).toBe(head(repoRoot) + ':' + head(workspace));
+    expect(verified.at(-1)).toBe(deployed.at(-1));
+    expect(live).toMatchObject({ revision: head(repoRoot + '.git'), customerRevision: head(workspace + '.git') });
+  } finally {
+    await manager.dispose();
+  }
   expect(store.getWorkOrder('waiting')?.status).toBe('ready_review');
   expect(store.listOutbox()).toEqual([]);
 }, 30000);

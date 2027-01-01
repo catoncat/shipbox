@@ -33,9 +33,9 @@ async function conditional<T>(path: string): Promise<T> {
 async function call<T>(path: string, init?: { method: string; body: object; headers?: Record<string, string> }): Promise<T> {
   const res = await fetch(path, init && { method: init.method, headers: { 'Content-Type': 'application/json', ...init.headers }, body: JSON.stringify(init.body) })
     .catch(() => { throw new Unreachable(tr`Shipbox 未运行`); });
-  const data = await res.json().catch(() => null) as (T & { error?: string; code?: string }) | null;
+  const data = await res.json().catch(() => null) as (T & { ok?: boolean; error?: string; message?: string; code?: string }) | null;
   if (!data) throw new Unreachable(tr`Shipbox 无响应`);
-  if (!res.ok) throw new Error(refusalOf({ code: data.code, message: data.error ?? tr`操作失败（${res.status}）` }));
+  if (!res.ok || data.ok === false) throw new Error(refusalOf({ code: data.code, message: data.error ?? data.message ?? tr`操作失败（${res.status}）` }));
   return data;
 }
 const post = <T>(path: string, body: object = {}, headers?: Record<string, string>) => call<T>(path, { method: 'POST', body, headers });
@@ -135,7 +135,6 @@ export function effect(name: WorkOrderAction): Partial<Order> | undefined {
     case 'run':
     case 'handback':
     case 'develop': return ai(tr`排队中`);
-    case 'ship': return ai(tr`正在上线`);
     case 'undo': return { ...ai(tr`正在撤回`), undoFailed: undefined };
     case 'split': return ai(tr`正在拆分`);
     case 'takeover': return { ...idle, state: 'you', label: states.you.name, now: tr`人工处理中`, hand: { ended: false }, at };

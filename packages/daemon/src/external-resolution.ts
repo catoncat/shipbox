@@ -78,7 +78,7 @@ export async function verifyExternalCommitResolution(
   if (usesCustomer(opts.homeDir, opts.appId, repoRoot)) {
     const wo = opts.order;
     if (opts.fallback === 'manual_closed' && wo && wo.appId === opts.appId && opts.deploymentCheckCommand &&
-        await adoptedOrder(opts.homeDir, repo, wo, opts.deploymentCheckCommand, rawCommit)) {
+        await adoptedOrder(opts.homeDir, repo, wo, opts.deploymentCheckCommand, rawCommit).catch(() => false)) {
       return { resolutionKind: 'deployed', commitSha: rawCommit, observedSha: rawCommit };
     }
     return { resolutionKind: opts.fallback, commitSha: null, observedSha: null };

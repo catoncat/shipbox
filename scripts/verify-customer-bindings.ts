@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { constants, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createDefaultGlobalConfig } from '../packages/core/src/config';
 import { defaultExecCmd } from '../packages/daemon/src/exec';
 import { prepareOrderCustomer } from '../packages/daemon/src/order-customer';
-import { projectScripts } from '../packages/daemon/src/package-manager';
+import { CUSTOMER_ADOPT, projectScripts } from '../packages/daemon/src/package-manager';
 import { resolveDaemonConfigPath, sanitizeDaemonConfigPatch, resolvePolicyForApp, saveDaemonLocalConfig } from '../packages/daemon/src/policy';
 import { runSingleFeedbackTriage } from '../packages/daemon/src/plugin-acp-triage';
 import { projectResearch } from '../packages/daemon/src/project-research';
 import { resolveRepoRootForApp } from '../packages/daemon/src/repo';
+import type { DaemonLocalConfig } from '../packages/daemon/src/types';
 import { shipWorkOrder } from '../packages/daemon/src/ship';
 import { prepareWorkerPromptContext } from '../packages/daemon/src/worker-prompt';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../packages/daemon/src/worktree';
@@ -73,7 +74,7 @@ async function verify() {
   const repoPaths = Object.fromEntries(apps.map(a => [a.appId, repoRoot]));
   const agentFind = Object.fromEntries(apps.map(({ appId, workspace, customer }) => [appId, { workspace, customer, product }]));
   const generated = Boolean(projectScripts(repoRoot).script('customer:dispatch'));
-  const cfg = generated ? sanitizeDaemonConfigPatch(JSON.parse(execFileSync('bun', [
+  const cfg: DaemonLocalConfig = generated ? sanitizeDaemonConfigPatch(JSON.parse(execFileSync('bun', [
     '--no-env-file', 'run', '--silent', 'customer:dispatch', ...apps.flatMap(a => ['--app', a.appId, '--workspace', a.workspace]),
   ], { cwd: repoRoot, encoding: 'utf8' }))) : { repoPaths, agentFind };
   assert.deepEqual(cfg.repoPaths, repoPaths);
@@ -85,7 +86,13 @@ async function verify() {
     const id = 'wo_' + appId, thread = 'fb_' + appId;
     saveDaemonLocalConfig(cfg, config);
     const policy = resolvePolicyForApp({ ...cfg, autoWakeRex: true, hooksModule: 'old-hook', triage: { autoAppendRex: true } }, appId);
-    assert.equal(policy.dispatch.allowAutoShip, false);
+    const local = cfg.perApp?.[appId]?.dispatch;
+    assert.equal(policy.dispatch.allowAutoShip, local?.allowAutoShip ?? cfg.dispatch?.allowAutoShip ?? false);
+    if (policy.dispatch.allowAutoShip) {
+      assert.equal(local?.shipCommand, CUSTOMER_ADOPT);
+      assert.ok(isAbsolute(local?.deploymentCheckCommand ?? ''));
+      assert.equal(policy.dispatch.deploymentCheckCommand, local?.deploymentCheckCommand);
+    }
     assert.equal(policy.hooksModule, null);
     assert.ok(!policy.autoWakeRex && !policy.triage.autoAppendRex);
     const root = resolveRepoRootForApp(appId, { daemonConfig: cfg, globalConfig: createDefaultGlobalConfig(), homeDir });
@@ -98,7 +105,7 @@ async function verify() {
     assert.ok(pair && pair.workspace !== workspace);
     const wo = store.seed(id, 'ready_review', { appId, title: query, primaryThreadId: thread, threadIds: [thread], worktreePath });
     const prompt = (reportedApp = appId) => prepareWorkerPromptContext({
-      wo, repoRoot, homeDir, worktreePath, branchName, allowAutoShip: false, catalog: [], store,
+      wo, repoRoot, homeDir, worktreePath, branchName, allowAutoShip: policy.dispatch.allowAutoShip, catalog: [], store,
       inbox: inbox({ getFeedback: async key => makeFeedback(key, {
         appId: reportedApp, route, title: query, pageTitle: '', message: query, messagePreview: query,
         messages: [report('note', query)], diagnostics: { consoleErrors: [], failedRequests: [] },
@@ -166,7 +173,7 @@ async function verify() {
     const denied = await preview();
     assert.ok(!denied.ok && !denied.deployed && !denied.deployCommand && denied.message.includes('客户仓'));
     orders.push({
-      appId, customer, name, product, branchName, feedbackRoute, operation: hint.operation[0], code: hint.code,
+      appId, customer, name, product, branchName, feedbackRoute, allowAutoShip: policy.dispatch.allowAutoShip, operation: hint.operation[0], code: hint.code,
       tests: hint.tests, modules: hint.modules, reads, sources, stages, customerRevision: git(workspace, 'rev-parse', 'HEAD'),
       rejected: ['shared sync', 'foreign feedback', 'foreign workspace', 'switched target', 'foreign triage workspace', 'foreign triage feedback'],
     });

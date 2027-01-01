@@ -2,6 +2,7 @@ import type { WorkOrderIssueCode, WorkOrderRecovery, WorkOrderRecoveryStop } fro
 import { classifyDeployFailure } from './deploy-classifier';
 import { deploymentToReconcile } from './deployment-receipt';
 import { isHandoffRef } from './handoff-window';
+import { CUSTOMER_ADOPT } from './package-manager';
 import { installOutlook } from './install-failure';
 import type { DaemonStoreApi, DispatchPolicyConfig, WorkOrderRecord, WorkOrderRun, WorkerTier } from './types';
 import { errorIssueCode, workOrderIssue } from './work-order-eligibility';
@@ -27,7 +28,7 @@ export const RUNNER_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['
 /** A run meets these within minutes. Any other cause, such as a failed check, can still show at the very end of a run. */
 export const EARLY_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set([...RUNNER_CAUSES, 'network']);
 
-type Policy = Pick<DispatchPolicyConfig, 'autoRecover' | 'recoverBudgetCny' | 'allowAutoShip' | 'deploymentCheckCommand'>;
+type Policy = Pick<DispatchPolicyConfig, 'autoRecover' | 'recoverBudgetCny' | 'allowAutoShip' | 'deploymentCheckCommand'> & { shipCommand?: string | null };
 
 export interface RecoveryStep extends WorkOrderRecovery {
   /** Publish again if the check command proves that the previous publish never took effect. */
@@ -178,6 +179,11 @@ export function readStop(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Pol
 
   const cycle = readWorkOrderCycleHistory(store, wo.id);
   const pending = deploymentToReconcile(cycle.currentCycleDeliveries);
+  // Enabling a customer must never dispatch an existing manual review. Product SHA alone
+  // cannot authorize a second adoption. Only check an interrupted automatic receipt.
+  if (policy.shipCommand === CUSTOMER_ADOPT && (wo.status === 'ready_review' || pending)) {
+    if (!pending?.receipt.customer || !pending.receipt.automatic || !policy.allowAutoShip) return null;
+  }
   const delivery = store.deliveries.latest(last);
   const cause = recoveryCause(store, wo, last, Boolean(pending));
   if (!cause) return null;

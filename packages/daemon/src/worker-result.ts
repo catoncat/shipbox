@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { runDeliveryPipeline, type DeliveryPipelineInput } from './delivery-pipeline';
 import { deploymentToReconcile } from './deployment-receipt';
+import { localBinding } from './customer-binding';
 import { boundOrderCustomer, orderCustomerBase } from './order-customer';
 import { resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
@@ -99,8 +100,9 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const hold = () => park('needs_human', rawSummary + '\n\n[还有新补充未处理，已暂停交付]');
   const paired = boundOrderCustomer(homeDir, wo.appId, wo.id, repoRoot);
   if (opts.customerWorkspace && paired?.workspace !== opts.customerWorkspace) return invalid('本工单的客户工作树已变更。');
-  const autoShip = !paired && opts.allowAutoShip && opts.canAutoShipNow;
-  const canDeferNotesToDelivery = Boolean(autoShip && opts.consumePendingNotes && protocol.kind !== 'invalid' && !question && !defer && !noCode);
+  const autoShip = opts.allowAutoShip && opts.canAutoShipNow;
+  const pairedDelivery = paired && autoShip && localBinding(homeDir, wo.appId, repoRoot).autoShip;
+  const canDeferNotesToDelivery = Boolean(!paired && autoShip && opts.consumePendingNotes && protocol.kind !== 'invalid' && !question && !defer && !noCode);
   if (awaitingInput() && !canDeferNotesToDelivery) return hold();
   if (protocol.kind === 'invalid') return invalid(protocol.reason);
   if (protocol.kind === 'valid' && protocol.result.action === 'deliver' && protocol.result.decided) store.recordWorkOrderEvent({
@@ -155,7 +157,9 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const head = await readGitHead(worktreePath, execCmd);
   const base = baseMainHead ?? await readGitHead(repoRoot, execCmd);
   const customer = paired && new Git(paired.workspace, execCmd);
-  const customerUnchanged = !customer || await customer.rev() === orderCustomerBase(homeDir, wo.appId, wo.id);
+  const customerBase = customer && orderCustomerBase(homeDir, wo.appId, wo.id);
+  const customerHead = customer && await customer.rev();
+  const customerUnchanged = !customer || customerHead === customerBase;
   const zeroCommits = customerUnchanged && Boolean(head && base && (head === base || await new Git(worktreePath, execCmd).contains(head, base)));
   if (defer && protocol.kind === 'valid' && !zeroCommits) {
     const workOrder = await parkForOwner({
@@ -204,10 +208,21 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
     return workerResult(workOrder, 'completed', costCny);
   }
 
-  if (autoShip && cleanup.reason === 'kept_unmerged') {
+  if (pairedDelivery && customer && cleanup.reason === 'kept_unmerged') {
+    if (!customerBase || !customerHead || !head || await customer.cleanHead(branchName) !== customerHead) {
+      return invalid('客户工作树仍有未提交的改动或无法核对提交。');
+    }
+    // A product-only repair or late-note continuation cannot certify both checkouts.
+    return runDeliveryPipeline({
+      ...opts, wo: fresh, expectedEpoch, rawSummary,
+      paired: { workspace: customer.cwd, base: customerBase, revision: customerHead, product: head },
+      repairDeployGate: undefined, consumePendingNotes: undefined, resolveConflict: undefined, maxShipRecoveryRounds: 0,
+    }, protocol);
+  }
+  if (!paired && autoShip && cleanup.reason === 'kept_unmerged') {
     return runDeliveryPipeline({ ...opts, wo: fresh, expectedEpoch, rawSummary }, protocol);
   }
-  if (autoShip && noCode && empty) {
+  if (!paired && autoShip && noCode && empty) {
     const threadId = resolvePrimaryThreadId(fresh);
     if (!threadId && unattended && !wo.parentId) {
       // A captured error has no reporter to answer, and there is nothing to deliver.
@@ -240,7 +255,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const latest = owner();
   if (awaitingInput()) return hold();
   if (!sameExecution(fresh, latest)) return park('ready_review', rawSummary);
-  const merged = Boolean(autoShip && head && base && head !== base && !zeroCommits && !cycle.priorShippedShas.has(head)
+  const merged = Boolean(!paired && autoShip && head && base && head !== base && !zeroCommits && !cycle.priorShippedShas.has(head)
     && cleanup.cleaned && cleanup.mergedIntoHead && cleanup.reason !== 'already_removed');
   const note = merged ? '[已合入主分支并自动清理 worktree]' : cleanup.cleaned ? '[worktree 已自动清理]' : '';
   const workerSummary = note ? rawSummary + '\n\n' + note : rawSummary;

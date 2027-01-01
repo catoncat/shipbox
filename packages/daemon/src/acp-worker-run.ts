@@ -149,14 +149,15 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     releaseSlot = await run.acquireSlot?.();
     check();
     progress.update({ phase: 'worktree', lastActivity: '正在准备工作区 worktree' });
-    const { bound } = localBinding(homeDir, appId, repoRoot);
+    const { bound, autoShip } = localBinding(homeDir, appId, repoRoot);
     if (bound && runner === 'amp-orb') throw new Error('分户工单需要本机客户工作树，请改用本地执行器，如 codex 或 agy-acp。');
-    const allowAutoShip = !bound && Boolean(opts.allowAutoShip);
+    const allowAutoShip = Boolean(opts.allowAutoShip) && (!bound || autoShip);
     worktreePath = resolveWorktreePath(homeDir, appId, id);
     const branchName = sanitizeWorktreeBranch(id);
     const prepare = () => ensureWorktree(repoRoot, worktreePath!, branchName, guardedExec, logger, { bootstrapCommand: opts.bootstrapCommand });
     let ensured = await prepare();
-    const recoveryNote = await prepareRecovery(store, wo, { repoRoot, worktreePath, branchName, workOrderId: id, execCmd: guardedExec });
+    // A fresh product branch beside a retained customer branch is not the reviewed pair.
+    const recoveryNote = bound ? null : await prepareRecovery(store, wo, { repoRoot, worktreePath, branchName, workOrderId: id, execCmd: guardedExec });
     if (recoveryNote) ensured = await prepare();
     const { installError } = ensured;
     if (installError && blocksNextRun(installError, store.runs.list(id).at(-2)?.error)) throw new InstallFailedError(installError);

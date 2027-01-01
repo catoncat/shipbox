@@ -187,7 +187,7 @@ export async function prepareWorkerPromptContext(opts: {
     : '';
   const skillPrompt = buildSkillInjectionPrompt(skills);
   const verify = opts.verifyCommand?.trim();
-  const allowAutoShip = !binding.bound && opts.allowAutoShip;
+  const allowAutoShip = opts.allowAutoShip && (!binding.bound || binding.autoShip);
   // Pending notes and the new watermark must describe the same instant, even with a detached worker.
   const { pendingNotes, discussionBrief, handback } = store.atomic(() => {
     const pendingNotes = store.operatorNotes.pending(currentWo.id);
@@ -302,7 +302,7 @@ export function buildWorkerPrompt(opts: {
     '- Decide which checks this change needs. Run those that could fail because of it: the tests of the behavior you changed, a typecheck after changing a type others use, nothing beyond a look at the diff for a text-only edit. Run the full gate only if the change can break most of the project, such as a dependency, build or shared schema change.',
     opts.verifyCommand?.trim()
       ? `- Before merging, Shipbox runs \`${opts.verifyCommand.trim()}\` on your commit, so leave that run to it.`
-      : opts.customerWorkspace ? '- Shipbox waits for manual review before delivery.'
+      : opts.customerWorkspace ? '- Verify both affected checkouts before returning the result.'
       : '- If the project\'s publish script runs the full gate, leave that run to it. Shipbox starts that script after you commit.',
     '- Preserve every part of a mixed request. Do not report the entire request solved while any part remains.',
     wo.workerTier === 'heavy'
@@ -311,7 +311,9 @@ export function buildWorkerPrompt(opts: {
     '- Verify visible UI changes via real path/role; skip launching heavy preview servers for pure copy/column/non-layout tweaks, and stop all previews/children before returning. If a local verification harness or DB fails on an unrelated pre-existing environment error (e.g., migration checksum mismatch), confirm it once and record it as unverified rather than hacking around it with ad-hoc mocks.',
     '- PROGRESS NOTES: the owner watches while you work. When you start a different part of the work or wait for a check, say in one short plain sentence what you are checking or changing in the product, next to your tool call. Leave out commands, file names and commit ids.',
     '- Finish synchronously (never spawn async invoke_subagent or swarm workers). Commit verified changes on the assigned branch.',
-    opts.allowAutoShip
+    opts.allowAutoShip && opts.customerWorkspace
+      ? '- Shipbox will verify both commits and deliver to this customer only. Leave merging, adopting, probing and cleanup to Shipbox.'
+      : opts.allowAutoShip
       ? '- Auto-ship mode (direct-to-main, no PR): daemon handles merge, deployment and worktree cleanup. For release notes use shipbox release write --title <title> --item <change> [--conv "$PI_SESSION_ID"] (never pass fb_... as --conv; for L1/L2 add --why/--usage/--unchanged).'
       : '- Worktree-only mode: wait for human review unless resumed interactively in Rex and asked to ship.',
     '- needs_info: with audience "reporter", only for a fact that the reporter knows and you cannot find, such as which record, what they meant or an unstated standard; ask in plain words about a visible page, button or number, with no internal context. With audience "owner", to answer or clarify operatorInstructions; it is never sent to the reporter.',

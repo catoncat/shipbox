@@ -250,7 +250,7 @@ export async function forwardOperatorNoteToRex(opts: OrderAction & { readonly bo
   if (!repoRoot) return { delivered: false };
   const paired = boundOrderCustomer(homeDir, wo.appId, wo.id, repoRoot);
   if (!paired && usesCustomer(homeDir, wo.appId, repoRoot)) return { delivered: false };
-  const baseLine = buildRexNotesPrompt(wo, [{ body: opts.body }], policy.dispatch.allowAutoShip);
+  const baseLine = buildRexNotesPrompt(wo, [{ body: opts.body }], !paired && policy.dispatch.allowAutoShip);
   if (!baseLine) return { delivered: false };
   const liveRex = opts.store.promptLedger.liveRexUsage(wo.id);
   const bloatHint = liveRex && isRexContextBloated(liveRex.turns, liveRex.cny)
@@ -301,7 +301,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       pendingNotes: quiet ? [] : opts.store.operatorNotes.pending(latestWo.id),
       discussionBrief: formatOrderHistory(opts.store, latestWo.id, 8_000),
     }));
-    const notePrompt = buildRexNotesPrompt(latestWo, pendingNotes, policy.dispatch.allowAutoShip);
+    const notePrompt = buildRexNotesPrompt(latestWo, pendingNotes, !paired && policy.dispatch.allowAutoShip);
     const effectivePrompt = [opts.prompt?.trim(), notePrompt].filter(Boolean).join(' ') || undefined;
     const takeControl = async (sessionRef: string | null, ownerRef = sessionRef, meta?: RexTakeoverMeta) => {
       if (isTerminalWorkOrderStatus(latestWo.status) && effectivePrompt) {
@@ -343,7 +343,7 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
       takeoverTarget: target,
       ownerRef: latestWo.manualControl ? latestHandoffOwnerRef(opts.store, latestWo.id) : null,
       resumePrompt: effectivePrompt, autoContinue: opts.autoContinue, handedOffFromWorker,
-      allowAutoShip: policy.dispatch.allowAutoShip,
+      allowAutoShip: !paired && policy.dispatch.allowAutoShip,
       discussionBrief,
       diagnosticLines,
       skillPrompt: buildSkillInjectionPrompt(skills),

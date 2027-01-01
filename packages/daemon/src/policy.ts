@@ -312,6 +312,13 @@ function completeProfile(runner: AgentRunnerKind, patch?: RunnerModelProfilePatc
   };
 }
 
+/** A global choice may enable a configured customer. Commands always belong to the app. */
+export function customerAutoShip(cfg: DaemonLocalConfig, id: string): boolean {
+  const app = cfg.perApp?.[id]?.dispatch;
+  return app?.shipCommand === CUSTOMER_ADOPT && path.isAbsolute(app.deploymentCheckCommand ?? '')
+    && (app.allowAutoShip ?? cfg.dispatch?.allowAutoShip ?? false);
+}
+
 export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): ResolvedDaemonPolicy {
   const id = appId?.trim() || null;
   // PATCH keeps null to clear a stored choice. When resolving, only a target overrides the parent.
@@ -358,7 +365,7 @@ export function resolvePolicyForApp(cfg: DaemonLocalConfig, appId?: string): Res
     dispatch: {
       ...DEFAULT_DISPATCH_POLICY, ...dispatch, runner,
       ...(customer ? {
-        allowAutoShip: false, afterMergeCommand: null,
+        allowAutoShip: customerAutoShip(cfg, id), afterMergeCommand: null,
         bootstrapCommand: cfg.perApp?.[id]?.dispatch?.bootstrapCommand ?? null,
         generateCommand: cfg.perApp?.[id]?.dispatch?.generateCommand ?? null,
         verifyCommand: cfg.perApp?.[id]?.dispatch?.verifyCommand ?? null,

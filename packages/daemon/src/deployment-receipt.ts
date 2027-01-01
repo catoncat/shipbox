@@ -19,6 +19,8 @@ export interface DeploymentReceipt {
   /** This publish repeated one that never took effect. It is not repeated again. */
   readonly republished?: boolean;
   readonly customer?: CustomerCandidate;
+  /** Only an interrupted automatic adoption may be reconciled unattended. */
+  readonly automatic?: boolean;
   readonly rollbackRequested?: boolean;
   readonly releaseId?: string;
   readonly previousReleaseId?: string | null;

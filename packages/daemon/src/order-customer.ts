@@ -4,6 +4,13 @@ import { localBinding, readCustomer, type CustomerBinding } from './customer-bin
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { Git, sanitizeWorktreeBranch, sanitizeWorktreeSeg, withRepoWorktreeLock } from './worktree-git';
 
+export interface ReviewedPair {
+  readonly workspace: string;
+  readonly base: string;
+  readonly revision: string;
+  readonly product: string;
+}
+
 export const orderCustomerPath = (homeDir: string, appId: string, id: string) =>
   path.resolve(homeDir, '.local/state/shipbox/customer-worktrees', sanitizeWorktreeSeg(appId), sanitizeWorktreeSeg(id));
 

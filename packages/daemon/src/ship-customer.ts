@@ -82,7 +82,17 @@ export async function shipCustomerOrder(
   opts: ShipWorkOrderOptions, home: string, repo: Git, binding: CustomerBinding, owner: Owner, start: Start, watermark: number,
 ): Promise<ShipWorkOrderResult> {
   const { id, appId, worktreePath } = owner();
-  if (opts.delivery || opts.trigger === 'recover') throw new ShipFailure('deploy_failed', '分户发布需要手动选择。');
+  const automatic = !!opts.delivery || opts.trigger === 'recover';
+  const requirePermission = () => {
+    if (!automatic) return;
+    const { autoShip, dispatch, bound } = localBinding(home, appId, repo.cwd);
+    if (!autoShip || bound?.workspace !== binding.workspace || dispatch?.shipCommand !== opts.shipCommand ||
+        dispatch?.deploymentCheckCommand !== opts.deploymentCheckCommand ||
+        (dispatch?.verifyCommand ?? null) !== (opts.verifyCommand ?? null)) {
+      throw new ShipFailure('nothing_to_ship', '自动交付已关闭或分户配置已变化。');
+    }
+  };
+  requirePermission();
   if (worktreePath !== resolveWorktreePath(home, appId, id)) throw mismatch();
   const paired = boundOrderCustomer(home, appId, id, repo.cwd);
   if (!paired) throw new ShipFailure('worktree_dirty', '请在本工单恢复配对工作树后交付。');
@@ -99,6 +109,8 @@ export async function shipCustomerOrder(
     .findLast(d => readDeploymentReceipt(d.receipt)?.customer);
   const prior = readDeploymentReceipt(previous?.receipt ?? null);
   const base = orderCustomerBase(home, appId, id);
+  if (opts.delivery && (opts.delivery.candidateSha !== sha || opts.paired?.workspace !== paired.workspace ||
+      opts.paired.base !== base || opts.paired.product !== sha || opts.paired.revision !== customerRevision)) throw mismatch();
   const customerChanged = base !== customerRevision;
   if (!await customer.contains(base, customerRevision)) throw mismatch();
   const productMain = await mainTip(repo);
@@ -106,6 +118,9 @@ export async function shipCustomerOrder(
   // A new operator note can arrive after deployment but before the order closes.
   const samePair = previous?.candidateSha === sha && prior?.customer?.customerRevision === customerRevision;
   const reconcile = prior?.customer && (!previous?.deployed || samePair) ? prior : null;
+  if (opts.trigger === 'recover' && (!reconcile?.automatic || previous?.deployed)) {
+    throw new ShipFailure('nothing_to_ship', '自动恢复只能核对本次分户发布回执。');
+  }
   if (reconcile && (previous?.candidateSha !== sha || reconcile.customer?.customerRevision !== customerRevision)) {
     throw new ShipFailure('deployment_unknown', '上次交付仍待核对，工单版本已经变更。');
   }
@@ -117,6 +132,7 @@ export async function shipCustomerOrder(
   const before = customerChanged ? await runtimeAt(worker, paired, base, home) : null;
   const sourceOnly = !changed && !reconcile && runtimeRevision === before?.revision;
   const pages = !!before && decision !== before.decision;
+  if (automatic && pages) throw new ShipFailure('nothing_to_ship', '页面试用范围变更需要人工确认。');
   if (pages && (!decision || !trials || !projectScripts(worker.cwd).script('customer:pages'))) {
     throw new ShipFailure('nothing_to_ship', '请明确结束或调整范围，并核对本产品的页面发布入口。');
   }
@@ -138,6 +154,9 @@ export async function shipCustomerOrder(
   }
   const observe = () => observeCustomer(repo.exec, probe, home, repo.cwd, appId);
   const current = (sourceOnly && !pages) || reconcile ? null : await observe();
+  if (automatic && !sourceOnly && !reconcile && !current) {
+    throw new ShipFailure('nothing_to_ship', '未能核实本户当前版本，已暂停自动交付。');
+  }
   if (pages && sourceOnly && (!current || current.runtimeRevision !== runtimeRevision || current.customerId !== paired.id || current.appId !== appId || current.product !== paired.product))
     throw new ShipFailure('deployment_unknown', '在役应用与本次范围决定不匹配。');
   const revision = reconcile?.head ?? (changed || (sourceOnly && !pages) ? sha : current?.revision);
@@ -156,6 +175,7 @@ export async function shipCustomerOrder(
     worktreeCleaned: false, message: description + ' · ' + revision.slice(0, 8) + ' / ' + customerRevision.slice(0, 8) + (pages ? trials : ''),
   };
 
+  requirePermission();
   const attempt = start(sha);
   const env = { HOME: home, SHIPBOX_APP_ID: appId, SHIPBOX_CUSTOMER_WORKSPACE: paired.workspace };
   if (opts.verifyCommand?.trim() && !reconcile) {
@@ -188,13 +208,14 @@ export async function shipCustomerOrder(
     throw new ShipFailure('deployment_unknown', '本户提交已合入，页面范围尚未核实。核对原决定后再继续。');
   };
   await assertPair();
+  requirePermission();
   if (sourceOnly) {
-    await land(root, customerRevision, true, owner);
+    await land(root, customerRevision, true, () => { requirePermission(); return owner(); });
     if (pages) await applyPages(current!.releaseId);
     attempt.save({ status: 'succeeded', merged: true, pushed: !!await root.origin(), endedAt: new Date().toISOString(),
       receipt: JSON.stringify({ format: 'shipbox-knowledge-v1', ...candidate, ...(pages ? { pageDecision: decision, pageSummary: trials } : {}) }) });
   } else {
-    const receipt = reconcile ?? { ...newDeploymentReceipt(revision), customer: candidate, previousReleaseId: current?.releaseId ?? null };
+    const receipt = reconcile ?? { ...newDeploymentReceipt(revision), customer: candidate, ...(automatic ? { automatic: true } : {}), previousReleaseId: current?.releaseId ?? null };
     attempt.save({ status: 'deploying', deployCommand: command, receipt: JSON.stringify(receipt) });
     let reported: CustomerRelease | null = null;
     let exitCode = receipt.exitCode;

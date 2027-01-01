@@ -63,6 +63,8 @@ Triage, requirement digests, research, checks and discussions ask the bound prod
 
 The [shared product binding](hooks-and-runners.md#several-customer-workspaces-for-one-product) ties each worker to a product checkout and one customer repository. Each local order pairs its product and customer worktrees through handoff. The [binding test](../packages/daemon/test/customer-binding.test.ts) checks both linked feedback threads and the customer module references. The [delivery test](../packages/daemon/test/customer-delivery.test.ts) checks that a customer module can ship against the installed product, a test edit can land without deployment and a rollback keeps both Git histories intact. The [repository acceptance script](../scripts/verify-customer-bindings.ts) checks real repositories with disposable worktrees and no live inbox.
 
+[Automatic customer delivery](../packages/daemon/test/customer-auto-delivery.test.ts) follows the app switch or its global default only with the app's own adoption command and version probe. The same order execution owns both checkouts through review, verification, locked publication and receipt matching. New work starts from the updated main branches. A missing receipt permits a version check only.
+
 A paired [index lookup](hooks-and-runners.md#several-customer-workspaces-for-one-product) carries the original feedback ID separately from the query. The same reference follows the worker when it checks for later changes in the customer repository. When customer main advances, the worker checks inquiry matches there and reads the verified commit without moving its own branch.
 
 ### Stage choices and handback

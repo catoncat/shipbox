@@ -3,6 +3,13 @@
 import { reporterNoteToEnglish } from '../../../packages/core/src/reporter-notes'
 
 export const system = {
+  '请先为此项目设置部署命令和版本查询命令': 'Set the deploy and version commands for this project first',
+  '自动交付已关闭或分户配置已变化。': 'Automatic delivery is off or the project settings changed.',
+  '页面试用范围变更需要人工确认。': 'Changes to the page trial audience require approval.',
+  '未能核实本户当前版本，已暂停自动交付。': 'Automatic delivery paused because the installed version could not be verified.',
+  '自动恢复只能核对本次分户发布回执。': 'Automatic recovery can only check the receipt for this delivery.',
+  '分户绑定已变化，已停止自动交付。': 'The project binding changed. Automatic delivery stopped.',
+  '客户工作树仍有未提交的改动或无法核对提交。': 'The customer worktree has pending changes or its commit could not be verified.',
   '无法核实本工单的 Amp 会话。': 'Cannot verify this order’s Amp thread.',
   'Pi 未确认恢复原会话，请先核对工作区和会话。': 'Pi could not confirm the original session. Check the worktree and session.',
   '工单工作目录或客户工作树已变化，无法继续原会话。': 'The worktree changed. Check the product and customer folders before resuming.',

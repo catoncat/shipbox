@@ -15,7 +15,7 @@ interface Sources {
 }
 
 interface Lookup extends Sources {
-  binding: ReturnType<typeof localBinding>;
+  binding: Omit<ReturnType<typeof localBinding>, 'autoShip'>;
   main?: { root: string; customer: CustomerBinding; base: string };
   appId: string;
   homeDir: string;

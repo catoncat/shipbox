@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { loadDaemonLocalConfig, resolveDaemonConfigPath } from './policy';
+import { customerAutoShip, loadDaemonLocalConfig, resolveDaemonConfigPath } from './policy';
 import { existingDirectory } from './repo';
 import type { InboxAdminClient } from './inbox-client';
 import type { DaemonLocalConfig } from './types';
@@ -38,7 +38,7 @@ export function localBinding(homeDir: string, appId: string, repoRoot: string) {
   const config = loadDaemonLocalConfig(resolveDaemonConfigPath(homeDir));
   const setting = config.agentFind?.[appId];
   const bound = bindCustomer(config, homeDir, appId, repoRoot);
-  return { bound, setting, dispatch: config.perApp?.[appId]?.dispatch };
+  return { bound, setting, dispatch: config.perApp?.[appId]?.dispatch, autoShip: !!bound && customerAutoShip(config, appId) };
 }
 
 export function customerResearchTarget(home: string, appId: string) {

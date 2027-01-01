@@ -9,6 +9,7 @@ import {
 import type { ExecCmdFn } from './exec';
 import type { InboxAdminClient } from './inbox-client';
 import { syncBeforeChecks } from './generated-files';
+import type { ReviewedPair } from './order-customer';
 import { formatLiveNotes, type OperatorNote } from './operator-notes';
 import { parseProofTarget, resolveProofConfig } from './proof-gate';
 import { parkForOwner } from './requirement-handoff';
@@ -29,6 +30,7 @@ import { Git, resolveLatestMainTarget } from './worktree';
 
 export interface DeliveryPipelineInput {
   readonly wo: WorkOrderRecord;
+  readonly paired?: ReviewedPair;
   readonly repoRoot: string;
   readonly homeDir: string;
   readonly worktreePath: string;
@@ -231,7 +233,7 @@ export async function runDeliveryPipeline(
   const target = parseProofTarget(input.modelText, input.feedbackRoute ?? config.defaultRoute, config.defaultRole, protocol);
   const limit = input.maxShipRecoveryRounds ?? DEFAULT_MAX_SHIP_RECOVERY_ROUNDS;
   const maxRounds = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : DEFAULT_MAX_SHIP_RECOVERY_ROUNDS;
-  const generate = input.generateCommand?.trim();
+  const generate = !input.paired && input.generateCommand?.trim();
   let unsynced: DeliveryFailure | undefined;
   if (generate) {
     input.onPhaseChange?.('shipping', '正在同步主分支并重新生成文件');
@@ -245,7 +247,7 @@ export async function runDeliveryPipeline(
     }
   }
   candidate = await cleanHead();
-  if (!candidate) return park('工作区有未提交改动或无法读取候选提交');
+  if (!candidate || (input.paired && input.paired.product !== candidate)) return park('工作区有未提交改动或无法读取候选提交');
   let originalBranchFiles = await readBranchChangedFiles(worker, baseMainHead, candidate);
   let previousProof: CheckResults['proof'];
   let previousReview: CheckResults['review'];
@@ -400,10 +402,12 @@ export async function runDeliveryPipeline(
           store, homeDir, repoRoot, execCmd: input.execCmd, logger: input.logger, inbox: input.inbox,
           shipCommand: input.shipCommand, afterMergeCommand: input.afterMergeCommand, deploymentCheckCommand: input.deploymentCheckCommand, isAborted: input.isAborted, replyPrimaryThread: input.replyOnShip,
           resolutionNote: userSummary,
+          ...(input.paired ? { paired: input.paired, verifyCommand: input.verifyCommand } : {}),
         });
         if (ship.ok) return complete(ship.workOrder);
         owner();
         if (ship.code === 'work_order_active') {
+          if (input.paired) return park(ship.message);
           if (ship.merged || ship.deployed) {
             priorShip = {
               head: ship.shippedHead!, isolated: Boolean(ship.shippedIsolated),

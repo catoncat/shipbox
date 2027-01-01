@@ -7,6 +7,7 @@ import { deliveryRevisions, deploymentToReconcile, observeDeployment } from './d
 import { resolveHomeDir } from './env';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import type { InboxAdminClient } from './inbox-client';
+import type { ReviewedPair } from './order-customer';
 import { resolveOrderShipCommand, ShipFailure } from './ship-command';
 import { executeShip, pendingCommits } from './ship-execute';
 import { acquireCrossProcessRepoShipLock } from './ship-isolated';
@@ -58,6 +59,7 @@ export interface ShipWorkOrderOptions {
   /** Publish again when the check command proves that an interrupted publish never took effect. */
   readonly republish?: boolean;
   readonly delivery?: WorkOrderDelivery;
+  readonly paired?: ReviewedPair;
   readonly isAborted?: () => boolean;
   readonly replyPrimaryThread?: boolean;
   readonly resolutionNote?: string;
@@ -158,11 +160,13 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       if (!opts.dryRun) attempt = new DeliveryAttempt(store, saved);
     }
     const { bound } = localBinding(homeDir, wo.appId, repoRoot);
+    if (opts.paired && !bound) throw new ShipFailure('worktree_dirty', '分户绑定已变化，已停止自动交付。');
     if (bound) {
       mainBranch = 'main';
       return await shipCustomerOrder(opts, homeDir, repo, bound, assertOwner, sha => {
         assertOwner();
-        epoch = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: 'manual', expectedEpoch: epoch }).executionEpoch;
+        if (attempt) return attempt;
+        epoch = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: opts.trigger ?? 'manual', expectedEpoch: epoch }).executionEpoch;
         ownsRun = true;
         attempt = new DeliveryAttempt(store, startDelivery(store, assertOwner(), sha, 'main', opts.verifyCommand ? ['verify'] : []));
         return attempt;

@@ -758,6 +758,11 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const patch = sanitizeDaemonConfigPatch(await readJsonObject(c, false));
     if (isRemoteRequest(c)) assertRemotePolicyPatch(patch);
     const merged = mergeDaemonConfig(deps.loadConfig(), patch);
+    for (const [id, local] of Object.entries(patch.perApp ?? {})) {
+      if (local.dispatch?.allowAutoShip && !resolvePolicyForApp(merged, id).dispatch.allowAutoShip) {
+        throw new HttpApiError(400, 'customer_delivery_unavailable', '请先为此项目设置部署命令和版本查询命令');
+      }
+    }
     deps.saveConfig(merged);
     return c.json(policyView(merged, appId));
   });

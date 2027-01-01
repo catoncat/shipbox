@@ -12,7 +12,7 @@ import {
   type ProofScope,
 } from './proof-gate';
 import type { ProofTarget } from './worker-protocol';
-import { runHighRiskDiffReview, type HighRiskReviewResult } from './risk-review';
+import { runHighRiskDiffReview, type HighRiskReviewResult, type RiskReviewPromptRunner } from './risk-review';
 import type { ShipWorkOrderResult } from './ship';
 import type { DeliveryCheck, WorkOrderDelivery, WorkOrderProofRecord } from './types';
 import { WorkOrderCancelledError, WorkOrderHandedOffError } from './worker-runtime';
@@ -103,14 +103,15 @@ export async function checkCandidate(
   previousProof: WorkOrderProofRecord | undefined, previousReview: HighRiskReviewResult | undefined,
   charge: (amount: number | null) => void,
 ): Promise<CheckResults> {
-  const { worktreePath, execCmd, wo: workOrder, logger, reviewHighRisk } = input;
+  const { worktreePath, execCmd, wo: workOrder, reviewHighRisk } = input;
   const { candidateSha: sha, baseRef } = delivery;
   if (input.repairDeployGate) {
     const gate = await preflightReleaseNote(worktreePath, execCmd);
     if (gate) return { failure: { source: 'preflight', gate, message: gate.message } };
   }
 
-  const verify = input.verifyCommand?.trim();
+  // Paired verification needs the customer checkout and runs under the adoption lock.
+  const verify = !input.paired && input.verifyCommand?.trim();
   if (verify) {
     input.onPhaseChange?.('shipping', '正在运行项目验证命令');
     const failed = await verifyCandidate(worktreePath, verify, execCmd, input.homeDir, workOrder.id);
@@ -135,11 +136,27 @@ export async function checkCandidate(
       });
   }
   if (!reviewHighRisk) return { proof };
+  const pair = input.paired;
+  const review = async (cwd: string, base: string, candidate: string, risk?: string) => reviewCandidate(
+    input, reviewHighRisk, cwd, base, candidate, risk, charge, previousReview, proof,
+  );
+  const customerOnly = !!pair && baseRef === sha;
+  const product = await review(worktreePath, baseRef, sha, customerOnly ? undefined : plan.reviewRisk);
+  if (product.failure || !pair || pair.base === pair.revision) return product;
+  const customer = await review(pair.workspace, pair.base, pair.revision, customerOnly ? plan.reviewRisk : undefined);
+  return customer.review?.outcome === 'skipped_low_risk' ? product : customer;
+}
+
+async function reviewCandidate(
+  input: DeliveryPipelineInput, reviewHighRisk: RiskReviewPromptRunner, worktreePath: string, baseRef: string, sha: string, reviewRisk: string | undefined,
+  charge: (amount: number | null) => void, previousReview?: HighRiskReviewResult, proof?: WorkOrderProofRecord,
+): Promise<CheckResults> {
+  const { execCmd, wo: workOrder, logger } = input;
   let review: HighRiskReviewResult;
   for (let attempt = 1; ; attempt++) {
     review = await runHighRiskDiffReview({
       workOrder, worktreePath, baseRef, candidateSha: sha, execCmd, logger, runPrompt: reviewHighRisk,
-      model: input.highRiskReviewModel, reviewRisk: plan.reviewRisk, isFatalError: isDeliveryInterrupted,
+      model: input.highRiskReviewModel, reviewRisk, isFatalError: isDeliveryInterrupted,
       previousPassedReview: previousReview,
     });
     charge(review.costCny);

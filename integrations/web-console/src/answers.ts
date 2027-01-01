@@ -6,6 +6,7 @@ import { accept, stageAt, undoByAi, verbs, type Verb } from './words'
 
 export type Answer = { name: string; main?: boolean } & (
   | { act: Verb; text?: string }
+  | { href: string }
   /** 同一个原因停下的一起恢复。 */
   | { resume: Fault }
   /** 到流程页改这一环的设置。 */
@@ -49,7 +50,10 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
     if (o.stage === stageAt.deploy) return fix
     return [...pick('run', o.stage === stageAt.work ? tr`重新开发` : tr`重试`, { main: true }), ...fix]
   }
-  if (o.gate === 'merge') return [...pick('ship', undefined, { main: true }), ...setting(o)]
+  if (o.gate === 'merge') return [...pick('ship', undefined, { main: true }), ...(o.review === null ? setting(o) : [])]
+  if (o.review !== undefined) {
+    return o.review?.kind === 'preview' && o.review.url ? [{ name: tr`查看文档`, href: o.review.url, main: true }] : []
+  }
   if (o.gate && o.gate !== 'owner') return [...pick('run', undefined, { main: true }), ...setting(o)]
   if (o.quickReplies?.length && can('note')) return o.quickReplies.map((text, i) => ({ name: text, act: 'note', text, main: i === 0 }))
   if (o.advised) return pick('note', accept, { main: true, text: accept })

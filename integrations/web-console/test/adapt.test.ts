@@ -5,7 +5,7 @@ import { answersOf, groupFor } from '../src/answers';
 
 const item = (more: Partial<InboxItem>) => ({
   workOrderId: 'wo', title: 't', appId: 'app', status: 'needs_human', stage: 'triage', contributors: [], relatedIds: [], availableActions: [], metrics: {},
-  updatedAt: '2026-01-01T00:00:00.000Z', triageReason: null, triageRoute: null, ...more,
+  updatedAt: '2026-01-01T00:00:00.000Z', triageReason: null, triageRoute: null, review: null, ...more,
 }) as unknown as InboxItem;
 
 test('an order that waits says whether a switch or a person holds it', () => {
@@ -82,6 +82,50 @@ test('a failure needs you only when Shipbox stopped trying, and an order you sto
   expect(toOrder(cancelled, fault('stopped'))).toMatchObject({ state: 'you', trouble: false, fault: undefined });
 });
 
+const previewUrl = 'https://github.com/example/project/tree/0123456789abcdef0123456789abcdef01234567#readme';
+const documentPreview = { kind: 'preview', url: previewUrl } satisfies InboxItem['review'];
+const readyReview = (review: InboxItem['review'], more: Partial<InboxItem> = {}) => toOrder(item({ status: 'ready_review', stage: 'work', review, ...more }));
+
+test('ready review cards distinguish a document preview from a pushed change awaiting verification', () => {
+  const preview = readyReview(documentPreview);
+  expect(preview).toMatchObject({ now: '预览已就绪', readyToShip: false });
+  expect(answersOf(preview)).toEqual([{ name: '查看文档', href: previewUrl, main: true }]);
+
+  const verify = readyReview({ kind: 'verify' }, { availableActions: ['ship'], stage: 'deploy' });
+  expect(verify).toMatchObject({ now: '改动已推送，待核实上线', readyToShip: false });
+  expect(answersOf(verify)).toEqual([]);
+});
+
+test('ready review offers shipping only for eligible delivery and settings only when auto-ship is off', () => {
+  const canShip = { availableActions: ['ship'] } satisfies Partial<InboxItem>;
+  const noLink = readyReview({ kind: 'preview', url: null });
+  const local = readyReview({ kind: 'local' }, canShip);
+  const blocked = readyReview(null, { availableActions: ['run'] });
+  expect(noLink.now).toBe('预览链接不可用');
+  expect(local.now).toBe('改动仅保存在本机');
+  expect(blocked.now).toBe('开发完成，暂无法上线');
+  for (const order of [noLink, local, blocked]) {
+    expect(order.readyToShip).toBe(false);
+    expect(answersOf(order)).toEqual([]);
+  }
+
+  const automatic = readyReview({ kind: 'automatic' }, canShip);
+  expect(automatic).toMatchObject({ now: '开发完成，自动上线已开启', readyToShip: true });
+  expect(answersOf(automatic).map(a => a.name)).toEqual(['上线']);
+  expect(answersOf(readyReview(null, canShip)).map(a => a.name)).toEqual(['上线', '自动上线设置']);
+});
+
+test('manual handling, active work and delivery issues still take priority over ready review', () => {
+  const manual = readyReview(documentPreview, { manualControl: true, availableActions: ['handback', 'ship'] });
+  expect(answersOf(manual).map(a => a.name)).toEqual(['交还 AI']);
+  const active = readyReview(documentPreview, { startsAfterRestart: true, availableActions: ['ship'] });
+  expect(active.state).toBe('ai');
+  expect(answersOf(active)).toEqual([]);
+  const pending = readyReview({ kind: 'verify' }, { stage: 'deploy', availableActions: ['ship'], issue: { code: 'deploy_unknown', message: '', deliveryAction: 'verify' } });
+  expect(answersOf(pending)).toEqual([{ act: 'ship', name: '核实上线', main: true }]);
+  expect(pending.readyToShip).toBe(false);
+});
+
 test('delivery recovery uses the recorded operation even when a fault offers a group retry', () => {
   const failure = (deliveryAction: 'verify' | 'retry' | 'batch', more: Partial<InboxItem> = {}) => item({
     status: 'ready_review', stage: 'deploy', issue: { code: 'deploy_unknown', message: 'same error', deliveryAction }, availableActions: ['run', 'ship'], ...more,
@@ -95,6 +139,7 @@ test('delivery recovery uses the recorded operation even when a fault offers a g
     expect(actions(failure('verify'))).toEqual([{ act: 'ship', name: '核实上线', main: true }]);
     expect(actions(failure('retry'))).toEqual([{ act: 'ship', name: '重试上线', main: true }]);
     expect(actions(failure('batch'))).toEqual([]);
+    expect(toOrder(failure('batch'), f)).toMatchObject({ readyToShip: true });
     expect(toOrder(failure('batch'), f).now).toContain('原来的工单一起上线');
     expect(actions(failure('verify', { availableActions: ['run'] }))).toEqual([]);
     expect(answersOf(toOrder(failure('verify', { issue: { code: 'deploy_unknown', message: 'interrupted' } })))).toEqual([]);

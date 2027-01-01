@@ -29,11 +29,18 @@ export function Answers(props: { order: Order; detail?: boolean }) {
       <Show when={(props.detail || c.currentId() !== o().id) && c.shipErrors()[o().id]}>{(message) => <p class="error">{message()}</p>}</Show>
       <div class={long() ? 'choices' : 'acts'}>
         <For each={list()} keyed={(a) => a.name}>
-          {(a) => (
-            <button type="button" class={a().main ? 'primary' : 'plain'} disabled={!!c.busy()[o().id]} onClick={() => c.answer(o(), a())}>
-              <span>{shipping() && a().main ? shippingText(o().deliveryAction) : a().name}</span><Show when={long() && a().main}><small>{tr`推荐`}</small></Show>
-            </button>
-          )}
+          {(a) => {
+            const href = () => { const answer = a(); return 'href' in answer ? answer.href : undefined }
+            return (
+              <Show when={href()} fallback={
+                <button type="button" class={a().main ? 'primary' : 'plain'} disabled={!!c.busy()[o().id]} onClick={() => c.answer(o(), a())}>
+                  <span>{shipping() && a().main ? shippingText(o().deliveryAction) : a().name}</span><Show when={long() && a().main}><small>{tr`推荐`}</small></Show>
+                </button>
+              }>
+                {(url) => <a class="primary" href={url()} target="_blank" rel="noreferrer">{a().name}</a>}
+              </Show>
+            )
+          }}
         </For>
         <Show when={single()}>
           {(action) => <RunWith order={o()} action={action()} />}

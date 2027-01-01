@@ -366,7 +366,13 @@ function createConsole() {
   const press = async (o: Order, name: Verb) => (name !== 'to_requirement' || o.can.includes(name) || await run(o.id, 'cancel')) && run(o.id, name)
   /** 没在处理的先问 AI。你接手以后窗口已经关了，再说话就是交还给 AI。 */
   const tell = async (o: Order, body: string, files: File[]) => o.idea || o.state === 'done' ? ask(o.id, body, files) : await run(o.id, 'note', body, files) && (!o.hand?.ended || !o.can.includes('handback') || run(o.id, 'handback'))
-  const answer = (o: Order, to: Answer) => 'resume' in to ? recover(to.resume) : 'node' in to ? Promise.resolve(inspect(to.node, to.apps)) : run(o.id, to.act, to.text)
+  const answer = (o: Order, to: Answer) => {
+    if ('href' in to) {
+      window.open(to.href, '_blank', 'noopener,noreferrer')
+      return
+    }
+    return 'resume' in to ? recover(to.resume) : 'node' in to ? Promise.resolve(inspect(to.node, to.apps)) : run(o.id, to.act, to.text)
+  }
   const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: tr`已开始恢复` })
   const shipBatch = () => multi.submit('ship', async (ids) => {
     try {

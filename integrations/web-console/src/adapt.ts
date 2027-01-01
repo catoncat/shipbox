@@ -5,7 +5,7 @@ import {
   type WorkOrderActionInfo, type WorkOrderActivityTimeline, type PendingWorkOrderDiscussion, type WorkOrderDiscussion, type WorkOrderRound,
 } from '@shipbox/daemon/client';
 import type { Child, Delivery, Detail, Entry, Fault, Gate, Lead, Live, Order, Part, SayFrom, Shot, Source, Stage, Tone } from './types';
-import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, stageAt, states, triggers, uncheckedBy } from './words';
+import { causes, deliveryOf, gates, gaveUp, outcomes, partKinds, phases, recovering, refusalOf, resolutionOf, reviewText, stageAt, states, triggers, uncheckedBy } from './words';
 import { authorName, fromDaemon, lang, tr } from './lang';
 
 /** GET /api/work-orders/:id 里用到的部分。 */
@@ -77,7 +77,7 @@ function sourceOf(i: InboxItem): Source {
   return i.source === 'agent' || i.source === 'external' || i.source === 'audit' ? '线索' : '反馈';
 }
 
-type Standing = Pick<Order, 'state' | 'now'> & Partial<Pick<Order, 'label' | 'question' | 'gate' | 'stop' | 'trouble' | 'hand'>>;
+type Standing = Pick<Order, 'state' | 'now'> & Partial<Pick<Order, 'label' | 'question' | 'gate' | 'stop' | 'trouble' | 'hand' | 'review'>>;
 /** 长问题最后一段才是要回答的，列表里只放那一段。 */
 const asked = (question: string) => stripMarkdown(text(focusOf(question)));
 
@@ -142,8 +142,19 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
       const reason = at.why === 'fault' && !delivery ? why : i.stage === 'work' && i.issue?.code === 'failed' ? tr`开发失败` : causes[i.issue!.code];
       return you(delivery === 'batch' ? tr`${reason}，请选中原来的工单一起上线` : reason, { trouble: true });
     }
-    case 'ship': return held('merge');
-    case 'look': return you(tr`开发完成，待确认`, { gate: 'merge' });
+    case 'ship':
+    case 'look': {
+      const { review } = i;
+      switch (review?.kind) {
+        case 'preview': return you(review.url ? reviewText.preview : reviewText.previewUnavailable, { review });
+        case 'local': return you(reviewText.local, { review });
+        case 'verify': return you(reviewText.verify, { review });
+        case 'automatic':
+        case undefined:
+          if (at.why === 'look') return you(reviewText.blocked, { review });
+          return you(review ? reviewText.automatic : gates.merge, { review, gate: 'merge' });
+      }
+    }
     case 'plan': return you(tr`拆分方案待确认`, { gate: 'owner' });
     case 'unchecked': return you(uncheckedBy(next!.reason!), { gate: 'check', stop: next!.reason });
     case 'check': return held('check');
@@ -176,7 +187,8 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
     undoFailed: i.undo?.state === 'failed' ? { error: fromDaemon(i.undo.error ?? ''), conflict: i.undo.code === 'merge_conflict' } : undefined,
     stage: stageAt[i.stage], at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt: ms(i.updatedAt),
     lastRunner: i.workerRunner ?? undefined,
-    readyToShip: i.status === 'ready_review' && !i.manualControl && !i.takeover && !i.pendingNotes && !live && i.availableActions.includes('ship'),
+    readyToShip: i.status === 'ready_review' && !i.takeover && !i.pendingNotes && i.availableActions.includes('ship')
+      && (where.gate === 'merge' || (trouble && i.issue?.deliveryAction === 'batch')),
     round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: isStoppedByOwner(i) ? undefined : fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),
   };

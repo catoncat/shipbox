@@ -59,9 +59,14 @@ export const phases: Record<Exclude<WorkerLivePhase, 'queued'>, string> = {
   worktree: tr`正在准备`, resolving_account: tr`正在准备`, starting_acp: tr`正在准备`, running: tr`正在开发`, resolving_conflict: tr`正在解决合并冲突`, shipping: tr`正在检查`,
 };
 
-/** 为什么待处理。除了需要确认，都是那一环没打开自动。 */
+/** 为什么待处理。 */
 export const gates: Record<Gate, string> = {
   owner: tr`需要确认`, judge: tr`自动分诊未开启，需手动开始`, check: tr`自动核实未开启，需手动开始`, fix: tr`自动开发未开启，需手动开始`, merge: tr`开发完成，待上线`,
+};
+
+export const reviewText = {
+  preview: tr`预览已就绪`, previewUnavailable: tr`预览链接不可用`, local: tr`改动仅保存在本机`,
+  verify: tr`改动已推送，待核实上线`, automatic: tr`开发完成，自动上线已开启`, blocked: tr`开发完成，暂无法上线`,
 };
 
 /** 通知也用这份名称，所以中英文都由守护进程保存。 */

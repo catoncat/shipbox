@@ -156,6 +156,7 @@ h2 { display: flex; align-items: center; justify-content: space-between; gap: 12
 .halt { display: grid; gap: 14px; }
 .ask-more { font-size: var(--note); color: var(--label-2); }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.acts > a.primary { text-decoration: none; }
 .choices { display: grid; gap: 8px; }
 .choices button { display: flex; align-items: center; gap: 10px; height: auto; min-height: 42px; padding: 9px 14px; border-radius: 12px; font-weight: 500; line-height: 1.45; white-space: normal; text-align: left; }
 .choices span { flex: 1; } .choices small { flex: none; color: inherit; opacity: 0.8; }

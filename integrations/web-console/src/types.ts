@@ -1,11 +1,11 @@
-import type { ModelPreset, AgentRunnerKind, AvailableModelsSnapshot, ErrorDeskStatus, ErrorIncidentLane, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderIssue, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
+import type { ModelPreset, AgentRunnerKind, AvailableModelsSnapshot, ErrorDeskStatus, ErrorIncidentLane, InboxItem, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderIssue, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
 
 export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'models' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
 export type Stage = 'done' | 'now' | 'fail' | 'todo' | 'skip';
 /** 只分四种：待处理、AI 处理中（包括会自动继续的）、待客户回复、已完成。具体情况写在 `now`。 */
 export type State = 'you' | 'ai' | 'customer' | 'done';
-/** 待处理的原因。owner 需要确认，其余是那一环没打开自动。 */
+/** 待处理的原因。 */
 export type Gate = 'owner' | 'judge' | 'check' | 'fix' | 'merge';
 export type Source = '反馈' | '报错' | '线索' | '拆分' | '想法';
 
@@ -33,6 +33,7 @@ export interface Order {
   /** AI 自己试过，没解决。 */
   trouble: boolean;
   deliveryAction?: WorkOrderIssue['deliveryAction'];
+  review?: InboxItem['review'];
   gate?: Gate;
   /** 自动处理本来开着，因为这个原因没有往下做。 */
   stop?: WorkOrderRecoveryStop;

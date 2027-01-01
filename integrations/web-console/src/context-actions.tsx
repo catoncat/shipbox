@@ -27,7 +27,10 @@ export function orderContextMenu(c: ConsoleStore, o: Order): ContextMenuSpec {
         ...(c.currentId() === o.id ? [] : [{ id: 'open', label: tr`打开`, icon: 'right', run: () => c.open(o.id) }]),
         { id: 'pick', label: c.picks()?.includes(o.id) ? tr`取消选中` : tr`选中`, icon: 'merge', run: () => c.flip(o.id) },
       ],
-      o.idea ? (o.can.includes('develop') ? [{ ...act('develop'), icon: 'play' }] : []) : answersOf(o, c.faultOf(o)).map((a) => ({ id: `answer:${a.name}`, label: a.name, icon: 'node' in a ? 'gear' : 'play', disabled, run: () => { void c.answer(o, a) } })),
+      o.idea ? (o.can.includes('develop') ? [{ ...act('develop'), icon: 'play' }] : []) : answersOf(o, c.faultOf(o)).map((a) => ({
+        id: `answer:${a.name}`, label: a.name, icon: 'href' in a ? 'right' : 'node' in a ? 'gear' : 'play', disabled: !('href' in a) && disabled,
+        run: () => { void c.answer(o, a) },
+      })),
       [copying(c, 'copy', tr`复制标题`, o.title, tr`已复制标题`), copying(c, 'agent', tr`复制给本地 Agent`, agentLocator({ id: o.id, app: o.app, title: o.title, route: route() }), tr`已复制，可粘贴给 Agent`)],
       menuOf(o).flatMap((name) => (name === 'end' ? (['close', 'drop'] as const).filter((v) => o.can.includes(v)) : [name])).map(act),
     ),

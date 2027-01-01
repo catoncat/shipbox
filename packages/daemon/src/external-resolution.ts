@@ -1,13 +1,15 @@
 import { existsSync } from 'node:fs';
+import { adoptedOrder } from './customer-adopted';
 import { usesCustomer } from './customer-binding';
 import { observeDeployment } from './deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from './exec';
 import { liveRevisionMatch } from './ship-execute';
-import type { ResolutionKind } from './types';
+import type { ResolutionKind, WorkOrderRecord } from './types';
 import { Git } from './worktree';
 
 export interface VerifyExternalCommitOptions {
   readonly repoRoot: string | null;
+  readonly order?: WorkOrderRecord;
   readonly appId?: string;
   readonly resolvedCommit?: string | null;
   readonly deploymentCheckCommand?: string | null;
@@ -67,12 +69,20 @@ export async function verifyExternalCommitResolution(
 ): Promise<VerifyExternalCommitResult> {
   const rawCommit = opts.resolvedCommit?.trim();
   const repoRoot = opts.repoRoot?.trim();
-  if (!rawCommit || !repoRoot || !existsSync(repoRoot) || usesCustomer(opts.homeDir, opts.appId, repoRoot)) {
+  if (!rawCommit || !repoRoot || !existsSync(repoRoot)) {
     return { resolutionKind: opts.fallback, commitSha: null, observedSha: null };
   }
 
   const exec = opts.execCmd ?? defaultExecCmd;
   const repo = new Git(repoRoot, exec);
+  if (usesCustomer(opts.homeDir, opts.appId, repoRoot)) {
+    const wo = opts.order;
+    if (opts.fallback === 'manual_closed' && wo && wo.appId === opts.appId && opts.deploymentCheckCommand &&
+        await adoptedOrder(opts.homeDir, repo, wo, opts.deploymentCheckCommand, rawCommit)) {
+      return { resolutionKind: 'deployed', commitSha: rawCommit, observedSha: rawCommit };
+    }
+    return { resolutionKind: opts.fallback, commitSha: null, observedSha: null };
+  }
   const allowFetch = opts.allowFetch !== false;
   const currentBranch = (await repo.branch()) ?? '';
   const main = await repo.main(currentBranch);

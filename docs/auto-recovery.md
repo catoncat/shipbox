@@ -34,6 +34,29 @@ A worker settles what a request leaves open and says what it chose. It stops for
 
 Waiting doubles after each attempt for the same cause, up to two hours. Six automatic runs that were not just waiting end the chain. So does the cost limit below. Any action by a person starts a new chain.
 
+### When a push succeeds and the runtime update fails
+
+A documentation order and a later console order both reached the remote main branch. Both stopped with `fatal: Not possible to fast-forward, aborting.` The [Shipbox release script](../scripts/ship.ts) pushes from the publishing checkout, then runs `git pull --ff-only origin main` in the checkout that runs the daemon. A developer had an unpublished commit there. The [isolated publish](architecture.md#who-owns-delivery) protected the commit and the pull refused to overwrite it. Neither order had source conflicts to resolve.
+
+1. Compare the owner's request with the [delivery record](architecture.md#what-a-result-means) in `shipbox daemon work-orders --id ID --json`. A preview link, a merge and a running release need different evidence. Both orders recorded `merged=true`, `pushed=true`, `deployed=false`.
+2. Find `shipCommand` in `shipbox daemon policy --app APP --json` and match the failed step to the saved command output. A rejected push means the remote may have advanced. A refused pull **after** a confirmed push calls for inspection of the destination. Check the path used by the running service and the path the script updates. Its default is the first worktree.
+3. In the runtime checkout, check the branch, then compare the cached and remote tips. If the hashes differ, the local comparison is stale. Keep local commits, including any [adopted repair](#what-the-guards-do-not-cover), out of the order. Leave the developer's branch intact.
+
+   ```sh
+   git status --short --branch
+   git rev-parse origin/main
+   git ls-remote origin refs/heads/main
+   git log --oneline --left-right HEAD...origin/main
+   ```
+
+4. Check each affected target before retrying. Record what the remote accepted and what is known to be live. If the destination needs repair, fix it once through the release process. Recheck every order against the observed result, including later edits, reverts and changes of ownership. Keep an unverified deployment open.
+
+A change to `scripts/ship.ts` needs the normal project review and release path. The [self-repair checks](../packages/daemon/src/self-repair.ts) exclude scripts and the recovery planner. Starting a repair agent with a fresh conversation leaves those checks in force.
+
+Today the [classifier](../packages/daemon/src/deploy-classifier.ts) misses this Git wording. The [recovery plan](../packages/daemon/src/recovery-plan.ts) can retry a checked candidate and then send a worker back to read the failure. A failed command and a command whose outcome is unknown have [different retry rules](#side-effects-and-guards). Without a probe, a successful deploy command can count as deployment evidence. A failed command alone cannot tell you which targets changed.
+
+A later deployment can [close eligible orders in review or upgrade closed merge-only orders](../packages/daemon/src/ship-recovery.ts). Those paths skip `needs_human`. Check whether the order has a pending question or needs only deployment verification. See the [proposed recovery changes](architecture-roadmap.md#recovering-a-shared-release).
+
 ### A failed installation does not stop the first run
 
 The setup step of a project can be optional. Take an order that changes one sentence, in a project whose `scripts/ensure-worktree.ts` starts a local database. Docker is off, so the script fails, and the change still passes its checks and ships. If every failed setup stopped the run, that project would deliver nothing until someone started Docker.

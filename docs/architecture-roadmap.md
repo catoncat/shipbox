@@ -29,6 +29,29 @@ Start with a concrete loss or an actual caller. Remove duplicate decisions befor
 
 Use an isolated checkout, temporary home, synthetic threads and disposable storage. A successful source build does not establish that a running installation was upgraded. Record published changes, runtime rollout and operator acceptance separately. Keep private installations and credentials out of examples and test traffic.
 
+## Recovering a shared release
+
+This proposal addresses a [push that succeeded before a runtime update failed](auto-recovery.md#when-a-push-succeeds-and-the-runtime-update-fails). The [single release command](https://github.com/catoncat/shipbox/commit/3a42bda063da36a4ab8db88712ddcd7b128f4d22) catches missed updates across the inbox, widget and daemon. Keep that entry point and the existing [worker responsibilities](architecture.md#who-owns-delivery). The following changes are pending.
+
+1. **Identify the failed operation.** Have the project release command report the phase, target and revision on failure. Keep the full output. In the daemon, combine that evidence with the recorded push and target probe. A failed runtime sync after a confirmed push should leave a shared deployment fault. Skip worker repair and rebuild for that fault. Preserve the existing path for a rejected push or a conflict on the order branch. Git wording alone cannot pick the recovery.
+2. **Separate the running installation.** Use a dedicated checkout. Before pushing, confirm that the service, the CLI used by [new workers](../packages/daemon/src/worker-sidecar.ts) and the release script agree on its location. Stage the verified revision away from the running files. Drain before switching loaded code. Have the running daemon report its startup revision. Verify that revision, event connection and worker ownership after restart. Keep the previous installation for rollback if activation fails. Protect local repairs awaiting publication even in a dedicated checkout.
+3. **Coordinate releases at the target.** Keep the repository lock for merging. Make manual and automatic releases to the same destination share a lock there. Under that lock, read the current release again. Advance only to an authorized, verified revision. If a newer release already carries the change, skip the write. Respect pinned targets, including daemon-only releases. Stop on unknown state, an intentional rollback or conflicting history. Record the result for each target separately.
+4. **Recover once and verify each order.** Group failures by destination, phase and cause. Reuse [fault grouping](../packages/daemon/src/recovery-faults.ts) and [delivery history](../packages/daemon/src/ship-recovery.ts). Check the observed revision with [liveRevisionMatch](../packages/daemon/src/worktree.ts) and the evidence required for that order. Use the same rules for a direct delivery and an order included in a later one. An overwritten change needs fresh evidence. Recheck ownership and pending instructions before closing. For a `needs_human` order, require recorded evidence that this fault was the sole blocker. Keep genuine questions, manual control and cancellations intact. Apply the existing limits on automation and retries.
+
+### Branch previews
+
+An independent change would prevent a request for a branch link from reaching deployment at all. Record an explicit preview-only request on the order. Enforce it in the daemon before merging, including on retries and manual actions. Publish only the authorized branch, verify its remote commit and return a link pinned to that commit. Keep existing defaults for other orders. A later owner instruction can authorize delivery to main. If the change already reached main, report that fact and leave shared history intact.
+
+### Acceptance checks
+
+First reproduce the old failure with a disposable bare origin and two clones at the same commit. Make one private commit in the runtime clone and a different commit in the publishing clone. With only test services configured, run the existing `scripts/ship.ts --daemon-only` from the publishing clone, passing the runtime clone as the checkout. Confirm that the push succeeds, the pull refuses to fast-forward and the private commit stays in place.
+
+Then separate the runtime from the developer's checkout. Keep the private commit in the latter. Publish two orders, interrupt the first release after the push and let the second finish first.
+
+- The developer's branch, files and unpublished commit stay intact. No worker runs again to repair the destination. A late retry cannot roll back the second release. One verified release can satisfy both orders, each with its own evidence.
+- Repeat with a revert, an overlapping replacement, an unread instruction, a takeover and an unreadable target. Each blocks automatic success for the affected order. Check that a failed restart restores the prior service and queued orders retain an owner.
+- Request only a remote preview. Verify the linked commit. Main and all running targets stay unchanged, even with automatic shipping enabled or a retry after interruption.
+
 ## Delivery record
 
 Update this section as work lands. Keep open acceptance criteria visible.

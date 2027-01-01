@@ -40,6 +40,18 @@ flowchart LR
 
 The inbox accepts signed employee submissions and keeps unsolicited assistant observations separately until review. The daemon consumes the event stream and commits its cursor behind pending work. It can replay interrupted reads and retry unsent replies. The [control API](api-reference.md) also powers the [web console](../integrations/web-console/README.md) and a small [example console](../integrations/example-console/src/index.ts). Both reach the daemon only through the public contract in `@shipbox/daemon/client`.
 
+### Who owns delivery
+
+Workers can edit different orders at the same time. If each could publish independently, two workers could race to update the same branch or restart the same service. The [original design](https://github.com/catoncat/shipbox/blob/74bf01f4bf2b5db937fd145cc330268eddb2cc31/docs/engineering-principles.md#L14-L24) also protects work that belongs to neither order.
+
+| Scope | Who acts and why |
+| --- | --- |
+| Order worktree | The worker implements and checks the request. For a [source conflict](../packages/daemon/src/conflict-resolve.ts), the daemon prepares the merge on the order branch. The worker can resolve the named files there and commit the result. |
+| Published branch | The daemon [locks the repository](../packages/daemon/src/ship.ts) across processes. With a remote named `origin`, it can [publish from a temporary checkout](../packages/daemon/src/ship-main.ts) when the developer's branch has diverged. A [retry test](../packages/daemon/test/daemon-ship.test.ts) checks that a local commit stays private and intact. |
+| Running service | The project's release command updates the target. A repository lock covers only callers using the same lock. Two clones or a manual release can still reach the same service. Check [which step failed](auto-recovery.md#when-a-push-succeeds-and-the-runtime-update-fails) before deciding who should retry it. |
+
+A [resumed session](architecture-roadmap.md#returning-to-a-conversation) keeps context. Starting a new conversation or resuming an old one grants no extra rights over shared resources. The [worker prompt](../packages/daemon/src/worker-prompt.ts) sets instructions. Actual restrictions depend on the runner, its tools and the operating system. For example, [writable AGY sessions](../packages/daemon/src/acp-client.ts) skip permission prompts, while the [Codex CLI runner](../packages/daemon/src/agent-runner.ts) requests a sandbox. Check the actual command and any denial before diagnosing a permission problem.
+
 ### What a result means
 
 ![A queued work order goes to an agent. With auto-ship on, commits are checked and shipped, and the order closes as deployed or merged only. A request that needs no code gets a reply and closes as answered. With auto-ship off, or when a check or ship fails, the order waits for review. A failed run waits for a person.](images/work-order-outcomes.svg)

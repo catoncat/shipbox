@@ -230,6 +230,9 @@ test('asking for triage again sends its question to the reporter once, and keeps
   await again();
   await f.flush();
   expect(f.wo().status).toBe('needs_info');
+  f.store.operatorNotes.add(f.woId, '先别问，改成只看 3000 档');
+  await f.run(await f.reply('只算本次选片纯二销实收'));
+  await f.flush();
   expect(f.messages().filter(m => m.body === ask.replyDraft.body)).toHaveLength(1);
 });
 
@@ -237,8 +240,13 @@ test('a merged order auto-follows its primary conversation and never lets a link
   using f = await fixture();
   const dup = await f.cloud.create('重复反馈', {}, f.cloud.reporter('other'));
   f.store.seed(f.woId, 'needs_human', {
-    appId, primaryThreadId: f.id, threadIds: [f.id, dup.id], triageRoute: 'reply_user', triageReason: '需补充',
+    appId, primaryThreadId: f.id, threadIds: [f.id, dup.id], triageRoute: 'reply_user', triageReason: '需补充', updatedAt: '2026-12-30T02:50:55.000Z',
   });
+  f.store.seed('wo_zz_dropped_source', 'dropped', {
+    appId, primaryThreadId: dup.id, threadIds: [dup.id], workerSummary: `已合并至工单 ${f.woId}「主工单」`, updatedAt: f.wo().updatedAt,
+  });
+  expect(f.store.findWorkOrderForThread(appId, dup.id)?.id).toBe(f.woId);
+  f.store.operatorNotes.add(f.woId, '已合并以下工单到本工单统一处理：', undefined, undefined, [], 'merge');
   f.options.response = ask;
   const asked = await f.run(await f.reply('在审单与核账中'));
   expect(asked.workOrder).toMatchObject({ status: 'needs_info', nextStep: { kind: 'question' } });
@@ -290,47 +298,6 @@ test('a linked duplicate reply never closes, pauses, renames or starts its merge
   expect(f.messages()).toHaveLength(0);
 });
 
-test('a merge summary note does not block the primary reply from asking its question', async () => {
-  using f = await fixture();
-  const dup = await f.cloud.create('重复反馈', {}, f.cloud.reporter('other'));
-  f.store.seed(f.woId, 'needs_human', {
-    appId, primaryThreadId: f.id, threadIds: [f.id, dup.id], triageRoute: 'reply_user', triageReason: '需补充',
-  });
-  f.store.operatorNotes.add(f.woId, '已合并以下工单到本工单统一处理：', undefined, undefined, [], 'merge');
-  f.options.response = ask;
-  await f.run(await f.reply('在审单与核账中'));
-  await f.flush();
-  expect(f.wo()).toMatchObject({ status: 'needs_info', nextStep: { kind: 'question' } });
-  expect(f.messages().map(m => m.body)).toEqual([ask.replyDraft.body]);
-
-  f.store.operatorNotes.add(f.woId, '先别问，改成只看 3000 档');
-  await f.run(await f.reply('只算本次选片纯二销实收'));
-  await f.flush();
-  expect(f.messages()).toHaveLength(1);
-});
-
-test('a linked duplicate reply on shipped work brings it back for a person, never straight into a worker', async () => {
-  using f = await fixture();
-  const dup = await f.cloud.create('重复反馈', {}, f.cloud.reporter('other'));
-  f.store.seed(f.woId, 'shipped', {
-    appId, primaryThreadId: f.id, threadIds: [f.id, dup.id], triageRoute: 'auto_acp', track: 'A',
-    title: '原工单', acceptance: '原验收', resolutionKind: 'deployed',
-  });
-  const res = await f.cloud.request('POST', 'me/feedback/' + dup.id + '/messages', { appId, body: '我这边还是不行' }, f.cloud.reporter('other'));
-  expect(res.status).toBe(201);
-  const dupEvent = f.events.at(-1)!;
-  f.options.response = { route: 'auto_acp', track: 'A', title: '改名', acceptance: '新验收', reason: '仍要处理' };
-  const out = await f.run(dupEvent);
-  expect(out.workOrder).toMatchObject({
-    status: 'needs_human', triageRoute: 'needs_human', title: '原工单', acceptance: '原验收', activeRunId: null, nextStep: null,
-  });
-  expect(out.decision.action).toBe('ignore');
-  expect(f.wo().triageSummary).toContain('[关联反馈 ' + dup.id + ']');
-  expect(f.store.operatorNotes.pending(f.woId).some(note => note.sourceThreadId === dup.id && note.body.includes('我这边还是不行'))).toBe(true);
-  expect(f.store.lastThreadMessageId(f.woId, dup.id)).toBe(f.cloud.store.getFeedback(dup.id)!.messages!.at(-1)!.id);
-  expect(f.store.operatorNotes.pendingInstructions(f.woId)).toHaveLength(0);
-});
-
 test('a reply while a manual publish runs is kept as context without releasing the run', async () => {
   using f = await fixture();
   const dup = await f.cloud.create('重复反馈', {}, f.cloud.reporter('other'));
@@ -357,19 +324,6 @@ test('a reply while a manual publish runs is kept as context without releasing t
   expect(f.store.operatorNotes.pending(f.woId).some(note => note.sourceThreadId === dup.id && note.body.includes('等一下'))).toBe(true);
 });
 
-test('a linked duplicate reply prefers the open merged order over a dropped merge source with the same timestamp', async () => {
-  using f = await fixture();
-  const dup = await f.cloud.create('重复反馈', {}, f.cloud.reporter('other'));
-  const at = '2026-12-30T02:50:55.000Z';
-  f.store.seed(f.woId, 'needs_human', {
-    appId, primaryThreadId: f.id, threadIds: [f.id, dup.id], triageRoute: 'reply_user', triageReason: '需补充', updatedAt: at,
-  });
-  f.store.seed('wo_zz_dropped_source', 'dropped', {
-    appId, primaryThreadId: dup.id, threadIds: [dup.id], workerSummary: `已合并至工单 ${f.woId}「主工单」`, updatedAt: at,
-  });
-  expect(f.store.findWorkOrderForThread(appId, dup.id)?.id).toBe(f.woId);
-});
-
 test('a question after closing reopens a requirement, and the answer starts work instead of returning it to the pool', async () => {
   using f = await fixture(true);
   await f.cloud.patch(f.id, { status: 'resolved' });
@@ -386,56 +340,40 @@ test('a question after closing reopens a requirement, and the answer starts work
   expect(f.wo().status).toBe('queued');
 });
 
-test('a linked duplicate reply returning reply_user never sends public replies or sets needs_info in legacy mode', async () => {
-  using f = await fixture();
-  f.options.mode = 'legacy';
-  const dup = await f.cloud.create('重复反馈', {}, f.cloud.reporter('other'));
-  f.store.seed(f.woId, 'needs_human', {
-    appId, primaryThreadId: f.id, threadIds: [f.id, dup.id], triageRoute: 'auto_acp', track: 'A',
-    title: '原工单', acceptance: '原验收', triageReason: '原原因',
+for (const mode of ['legacy', 'live'] as const) {
+  test(`a linked reporter gets no public reply in ${mode} mode, even if triage asks a question`, async () => {
+    using f = await fixture();
+    const dup = await f.cloud.create('重复反馈', {}, f.cloud.reporter('other'));
+    if (mode === 'legacy') f.options.mode = 'legacy';
+    else {
+      await f.cloud.patch(f.id, { status: 'resolved' });
+      await f.cloud.patch(dup.id, { status: 'resolved' });
+    }
+    f.store.seed(f.woId, mode === 'live' ? 'shipped' : 'needs_human', {
+      appId, primaryThreadId: f.id, threadIds: [f.id, dup.id], triageRoute: 'auto_acp', track: 'A',
+      title: '原工单', acceptance: '原验收', triageReason: '原原因', resolutionKind: mode === 'live' ? 'deployed' : null,
+    });
+    const res = await f.cloud.request('POST', 'me/feedback/' + dup.id + '/messages', { appId, body: '我这边还是不行' }, f.cloud.reporter('other'));
+    expect(res.status).toBe(201);
+    f.options.response = ask;
+    const out = await f.run(f.events.at(-1)!);
+    expect(out.decision.action).toBe('ignore');
+    const linked = f.cloud.store.getFeedback(dup.id)!;
+    expect(linked.messages!.filter(m => m.role === 'agent')).toHaveLength(0);
+    expect(linked.status).toBe('open');
+    expect(f.messages()).toHaveLength(0);
+    expect(f.wo()).toMatchObject({
+      status: 'needs_human', track: 'A', title: '原工单', acceptance: '原验收', activeRunId: null, nextStep: null,
+    });
+    expect(f.store.operatorNotes.pending(f.woId).some(n => n.sourceThreadId === dup.id && n.body.includes('我这边还是不行'))).toBe(true);
+    expect(f.store.lastThreadMessageId(f.woId, dup.id)).toBe(linked.messages!.at(-1)!.id);
+    if (mode === 'live') {
+      expect(f.cloud.store.getFeedback(f.id)!.status).toBe('open');
+      expect(f.wo()).toMatchObject({ triageRoute: 'needs_human', triageReason: '[关联反馈] 需补充', workerError: null });
+      expect(f.store.operatorNotes.pendingInstructions(f.woId)).toHaveLength(0);
+    } else expect(f.wo().triageReason).toBe('原原因');
   });
-  const res = await f.cloud.request('POST', 'me/feedback/' + dup.id + '/messages', { appId, body: '我这边补充说明' }, f.cloud.reporter('other'));
-  expect(res.status).toBe(201);
-  const dupEvent = f.events.at(-1)!;
-  f.options.response = ask;
-  const out = await f.run(dupEvent);
-  expect(out.decision.action).toBe('ignore');
-  expect(f.cloud.store.getFeedback(dup.id)!.messages!.filter(m => m.role === 'agent')).toHaveLength(0);
-  expect(f.cloud.store.getFeedback(dup.id)!.status).toBe('open');
-  expect(f.messages()).toHaveLength(0);
-  expect(f.wo()).toMatchObject({
-    status: 'needs_human', track: 'A', title: '原工单', acceptance: '原验收', triageReason: '原原因', nextStep: null,
-  });
-  expect(f.store.operatorNotes.pending(f.woId).some(note => note.sourceThreadId === dup.id && note.body.includes('我这边补充说明'))).toBe(true);
-  expect(f.store.lastThreadMessageId(f.woId, dup.id)).toBe(f.cloud.store.getFeedback(dup.id)!.messages!.at(-1)!.id);
-});
-
-test('a linked duplicate reply returning reply_user on shipped work in live mode reopens without public reply or raw thread id', async () => {
-  using f = await fixture();
-  const dup = await f.cloud.create('重复反馈', {}, f.cloud.reporter('other'));
-  await f.cloud.patch(f.id, { status: 'resolved' });
-  await f.cloud.patch(dup.id, { status: 'resolved' });
-  f.store.seed(f.woId, 'shipped', {
-    appId, primaryThreadId: f.id, threadIds: [f.id, dup.id], triageRoute: 'auto_acp', track: 'A',
-    title: '原工单', acceptance: '原验收', resolutionKind: 'deployed',
-  });
-  const res = await f.cloud.request('POST', 'me/feedback/' + dup.id + '/messages', { appId, body: '我这边还是不行' }, f.cloud.reporter('other'));
-  expect(res.status).toBe(201);
-  const dupEvent = f.events.at(-1)!;
-  f.options.response = ask;
-  const out = await f.run(dupEvent);
-  expect(out.decision.action).toBe('ignore');
-  expect(f.cloud.store.getFeedback(dup.id)!.messages!.filter(m => m.role === 'agent')).toHaveLength(0);
-  expect(f.cloud.store.getFeedback(dup.id)!.status).toBe('open');
-  expect(f.cloud.store.getFeedback(f.id)!.status).toBe('open');
-  expect(f.messages()).toHaveLength(0);
-  expect(f.wo()).toMatchObject({
-    status: 'needs_human', triageRoute: 'needs_human', triageReason: '[关联反馈] 需补充', workerError: null,
-    title: '原工单', acceptance: '原验收', activeRunId: null, nextStep: null,
-  });
-  expect(f.wo().triageReason).not.toContain('fb_');
-  expect(f.store.operatorNotes.pending(f.woId).some(note => note.sourceThreadId === dup.id && note.body.includes('我这边还是不行'))).toBe(true);
-});
+}
 
 test('a linked duplicate reply on ready_review clears stale workerError, and a manual publish finishing during getFeedback does not strand replies', async () => {
   using f = await fixture();

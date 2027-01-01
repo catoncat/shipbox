@@ -8,7 +8,7 @@ import { RunWith } from './run-with'
 import { toneOf, useConsole } from './state'
 import type { Order } from './types'
 import { Icon, TerminalCommand } from './ui'
-import { accept } from './words'
+import { accept, shippingText } from './words'
 import { tr } from './lang'
 
 /** 可以直接点的答案。AI 给的答案可能很长，一行一个，别的按钮排在一行里。 */
@@ -21,7 +21,7 @@ export function Answers(props: { order: Order; detail?: boolean }) {
     if (!props.detail) return
     for (const a of list()) if ('act' in a && (a.act === 'run' || a.act === 'handback')) return { act: a.act, name: a.name }
     // A group retry would resume every order. A model change applies to this order alone.
-    if (o().state === 'you' && o().trouble && o().can.includes('run')) return { act: 'run' as const, name: tr`仅重试此工单` }
+    if (list().some((a) => 'resume' in a) && o().state === 'you' && o().trouble && o().can.includes('run')) return { act: 'run' as const, name: tr`仅重试此工单` }
   }
   const long = () => list().some((a) => 'text' in a && a.text === a.name && a.text !== accept)
   return (
@@ -31,7 +31,7 @@ export function Answers(props: { order: Order; detail?: boolean }) {
         <For each={list()} keyed={(a) => a.name}>
           {(a) => (
             <button type="button" class={a().main ? 'primary' : 'plain'} disabled={!!c.busy()[o().id]} onClick={() => c.answer(o(), a())}>
-              <span>{shipping() && a().main ? tr`正在上线` : a().name}</span><Show when={long() && a().main}><small>{tr`推荐`}</small></Show>
+              <span>{shipping() && a().main ? shippingText(o().deliveryAction) : a().name}</span><Show when={long() && a().main}><small>{tr`推荐`}</small></Show>
             </button>
           )}
         </For>

@@ -132,8 +132,13 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
     case 'reply': return you(asked(at.question) || tr`等待客户回复`, { question: at.question || undefined });
     case 'question': return you(asked(at.question) || gates.owner, { gate: 'owner', question: at.question || undefined });
     case 'resume': return you(tr`已停止，发送消息后继续`);
-    case 'fault': return you(why, { trouble: true });
-    case 'issue': return you(causes[i.issue!.code], { trouble: true });
+    case 'fault':
+    case 'issue': {
+      const delivery = i.issue?.deliveryAction;
+      if (delivery && next && next.state !== 'stopped') return ai(recovering.waiting);
+      const reason = at.why === 'fault' ? why : causes[i.issue!.code];
+      return you(delivery === 'batch' ? tr`${reason}，请选中原来的工单一起上线` : reason, { trouble: true });
+    }
     case 'ship': return held('merge');
     case 'look': return you(tr`开发完成，待确认`, { gate: 'merge' });
     case 'plan': return you(tr`拆分方案待确认`, { gate: 'owner' });
@@ -154,7 +159,7 @@ function ideaNow(i: InboxItem): string {
   return asked(open || briefOf(i)) || tr`暂无讨论`;
 }
 
-const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.startsAfterRestart ? 1 : 0, i.recovery?.state, i.recovery?.action, i.undo?.at, i.undo?.state].join('|');
+const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.issue?.deliveryAction, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.startsAfterRestart ? 1 : 0, i.recovery?.state, i.recovery?.action, i.undo?.at, i.undo?.state].join('|');
 
 export function toOrder(i: InboxItem, fault?: Fault): Order {
   const { state, label = states[state].name, trouble = false, ...where } = standing(i, fault);
@@ -164,7 +169,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
   const quickReplies = i.pendingQuestion?.quickReplies?.length ? [...i.pendingQuestion.quickReplies] : undefined;
   return {
     id: i.workOrderId, title, ...(title !== i.title && source === '报错' ? { rawTitle: i.title } : {}), app: i.appId, source, person: isOwn(i) ? undefined : i.author ?? i.contributors[0], idea: isIdea(i),
-    state, label, trouble, ...where, advised: where.gate === 'owner' && i.nextStep?.kind === 'owner', quickReplies, resolution: i.resolutionKind ?? null,
+    state, label, trouble, deliveryAction: i.issue?.deliveryAction, ...where, advised: where.gate === 'owner' && i.nextStep?.kind === 'owner', quickReplies, resolution: i.resolutionKind ?? null,
     undoFailed: i.undo?.state === 'failed' ? { error: fromDaemon(i.undo.error ?? ''), conflict: i.undo.code === 'merge_conflict' } : undefined,
     stage: stageAt[i.stage], at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt: ms(i.updatedAt),
     lastRunner: i.workerRunner ?? undefined,

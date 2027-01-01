@@ -4,7 +4,7 @@ import type {
   AgentRunnerKind, PipelineFault, ResolutionKind, SetupProject, SplitProposalItem, WorkerLivePhase, WorkOrderAction, WorkOrderRecoveryStop, WorkOrderRound, WorkOrderRoundOutcome,
   WorkOrderRoundTrigger, WorkOrderStage,
 } from '@shipbox/daemon/client';
-import type { Gate, Source, State, Tone } from './types';
+import type { Gate, Order, Source, State, Tone } from './types';
 import { fromDaemon, lang, tr } from './lang';
 
 export const agents: Record<AgentRunnerKind, string> = { claude: 'Claude Code', codex: 'Codex', 'agy-acp': 'agy', command: tr`自定义命令`, amp: tr`Amp 本机`, 'amp-orb': 'Amp Orb', pi: 'pi' };
@@ -47,6 +47,7 @@ export const verbs = {
   undo: { name: tr`撤回本次改动`, said: tr`已开始撤回` },
 } satisfies Partial<Record<WorkOrderAction, { name: string; said: string }>>;
 export type Verb = keyof typeof verbs;
+export const shippingText = (action: Order['deliveryAction']) => action === 'verify' ? tr`正在核实上线` : action === 'retry' ? tr`正在重试上线` : tr`正在上线`;
 
 /** 按钮名，也是发给 AI 的原话。 */
 export const accept = tr`按推荐处理`;

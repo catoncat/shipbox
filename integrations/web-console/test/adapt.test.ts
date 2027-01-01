@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { CANCELLED_ERROR_TEXT, type InboxItem, type PipelineFault, type WorkOrderActivityTimeline } from '@shipbox/daemon/client';
 import { formatErrorTitle, isActionableLead, toDetail, toFault, toLeads, toLive, toOrder, type OrderResponse } from '../src/adapt';
-import { answersOf } from '../src/answers';
+import { answersOf, groupFor } from '../src/answers';
 
 const item = (more: Partial<InboxItem>) => ({
   workOrderId: 'wo', title: 't', appId: 'app', status: 'needs_human', stage: 'triage', contributors: [], relatedIds: [], availableActions: [], metrics: {},
@@ -76,9 +76,37 @@ test('a failure needs you only when Shipbox stopped trying, and an order you sto
     id: 'f', cause: 'quota', message: 'limit', appId: 'app', state, nextAt: null, since: '2026-01-01T00:00:00.000Z', orders: [{ id: 'wo_f', appId: 'app', title: 't', blocked: null }],
   }, new Map([['wo_f', failed]]));
   expect(toOrder(failed, fault('waiting'))).toMatchObject({ state: 'ai', trouble: false, fault: 'f' });
+  expect(answersOf(toOrder(failed, fault('waiting')), fault('waiting'))[0]?.name).toBe('立即重试');
   expect(toOrder(failed, fault('stopped'))).toMatchObject({ state: 'you', trouble: true, fault: 'f' });
   const cancelled = item({ workOrderId: 'wo_f', issue: { code: 'interrupted', message: CANCELLED_ERROR_TEXT } } as Partial<InboxItem>);
   expect(toOrder(cancelled, fault('stopped'))).toMatchObject({ state: 'you', trouble: false, fault: undefined });
+});
+
+test('delivery recovery uses the recorded operation even when a fault offers a group retry', () => {
+  const failure = (deliveryAction: 'verify' | 'retry' | 'batch', more: Partial<InboxItem> = {}) => item({
+    status: 'ready_review', stage: 'deploy', issue: { code: 'deploy_unknown', message: 'same error', deliveryAction }, availableActions: ['run', 'ship'], ...more,
+  });
+  const fault = (state: PipelineFault['state']) => toFault({
+    id: 'f', cause: 'deploy_unknown', message: '', appId: 'app', state, nextAt: null, since: '', orders: [{ id: 'wo', appId: 'app', title: 't', blocked: null }],
+  }, new Map());
+  for (const f of [undefined, fault('stopped')]) {
+    const actions = (i: InboxItem) => answersOf(toOrder(i, f), f);
+    expect(groupFor(toOrder(failure('verify'), f), f)).toBeUndefined();
+    expect(actions(failure('verify'))).toEqual([{ act: 'ship', name: '核实上线', main: true }]);
+    expect(actions(failure('retry'))).toEqual([{ act: 'ship', name: '重试上线', main: true }]);
+    expect(actions(failure('batch'))).toEqual([]);
+    expect(toOrder(failure('batch'), f).now).toContain('原来的工单一起上线');
+    expect(actions(failure('verify', { availableActions: ['run'] }))).toEqual([]);
+    expect(actions(failure('verify', { recovery: { state: 'scheduled', cause: 'deploy_unknown', action: 'ship', attempt: 1, nextAt: null } }))).toEqual([]);
+  }
+  const waiting = fault('waiting');
+  expect(answersOf(toOrder(failure('retry'), waiting), waiting)).toEqual([]);
+});
+
+test('only a development retry restarts development', () => {
+  const failed = item({ status: 'needs_human', stage: 'work', issue: { code: 'failed', message: 'error' }, availableActions: ['run', 'ship'] });
+  expect(answersOf(toOrder(failed))).toEqual([{ act: 'run', name: '重新开发', main: true }]);
+  expect(answersOf(toOrder({ ...failed, stage: 'triage' }))).toEqual([{ act: 'run', name: '重试', main: true }]);
 });
 
 test('the story keeps the customer, you, the AI and private notes apart', () => {

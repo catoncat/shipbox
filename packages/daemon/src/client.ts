@@ -54,6 +54,7 @@ export interface WorkOrderIssue {
   readonly code: WorkOrderIssueCode;
   readonly message: string;
   readonly providerStatus?: number;
+  readonly deliveryAction?: 'verify' | 'retry' | 'batch';
 }
 
 /** The steps of the pipeline in order. */

@@ -2,7 +2,7 @@
 import type { WorkOrderAction } from '@shipbox/daemon/client'
 import { tr } from './lang'
 import type { Fault, Order } from './types'
-import { accept, undoByAi, verbs, type Verb } from './words'
+import { accept, stageAt, undoByAi, verbs, type Verb } from './words'
 
 export type Answer = { name: string; main?: boolean } & (
   | { act: Verb; text?: string }
@@ -14,6 +14,9 @@ export type Answer = { name: string; main?: boolean } & (
 
 /** 恢复只对一部分工单有用时，剩下的要单独处理。 */
 export const resumable = (f: Fault) => f.orders.length - f.apart.length
+
+export const groupFor = (o: Order, fault?: Fault) =>
+  !o.deliveryAction && fault && !fault.apart.some((a) => a.id === o.id) ? fault : undefined
 
 export function faultAnswers(f: Fault): Answer[] {
   if (f.state === 'trying' || f.state === 'resuming') return []
@@ -28,7 +31,8 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
   const can = (act: Verb) => o.can.includes(act)
   const pick = (act: Verb, name: string = verbs[act].name, more: { main?: boolean; text?: string } = {}): Answer[] => can(act) ? [{ name, act, ...more }] : []
   if (o.idea) return []
-  if (fault && !fault.apart.some((a) => a.id === o.id)) return faultAnswers(fault)
+  const group = groupFor(o, fault)
+  if (group) return faultAnswers(group)
   if (o.undoFailed) {
     const { conflict } = o.undoFailed
     const again = pick('undo', tr`重试`, { main: !conflict }), ai = pick('note', undoByAi.name, { main: conflict, text: undoByAi.said })
@@ -38,7 +42,12 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
   if (o.state === 'customer') return pick('run', tr`跳过回复，开始处理`)
   if (o.state !== 'you') return []
   if (o.hand) return [...pick('handback', undefined, { main: true }), ...(o.hand.terminal ? [] : pick('takeover', o.hand.ended ? tr`重新打开窗口` : tr`切换到窗口`))]
-  if (o.trouble) return [...pick('run', tr`重试`, { main: true }), ...(fault?.fix ? [{ name: fault.fix.name, node: fault.fix.node, apps: fault.apps }] : [])]
+  if (o.trouble) {
+    const fix = fault?.fix ? [{ name: fault.fix.name, node: fault.fix.node, apps: fault.apps }] : []
+    if (o.deliveryAction === 'batch') return []
+    if (o.deliveryAction) return [...pick('ship', o.deliveryAction === 'verify' ? tr`核实上线` : tr`重试上线`, { main: true }), ...fix]
+    return [...pick('run', o.stage === stageAt.work ? tr`重新开发` : tr`重试`, { main: true }), ...fix]
+  }
   if (o.gate === 'merge') return [...pick('ship', undefined, { main: true }), ...setting(o)]
   if (o.gate && o.gate !== 'owner') return [...pick('run', undefined, { main: true }), ...setting(o)]
   if (o.quickReplies?.length && can('note')) return o.quickReplies.map((text, i) => ({ name: text, act: 'note', text, main: i === 0 }))

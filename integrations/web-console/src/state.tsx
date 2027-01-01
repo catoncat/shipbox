@@ -4,12 +4,12 @@ import { isActionableLead } from './adapt'
 import * as api from './api'
 import { closeContextMenu } from './context-menu'
 import { setAutoReloadGuard } from './pwa'
-import type { Answer } from './answers'
+import { groupFor, type Answer } from './answers'
 import type { MergePlan } from './merge-logic'
 import { createSelection } from './selection'
 import { createRouter, type Route } from './router'
 import { play } from './sound'
-import { states, verbs, type Verb } from './words'
+import { shippingText, states, verbs, type Verb } from './words'
 import type { Detail, Fault, Lead, LeadsState, Live, ModelChoice, Order, Patch, Place, Rules, Snapshot, State, Stats, Tone } from './types'
 import { tr } from './lang'
 import { desktopView, isPhoneLayout, narrow, setDesktopView } from './viewport'
@@ -174,7 +174,7 @@ function createConsole() {
   const faults = createMemo(() => board.faults.filter((f) => !app() || f.apps.includes(app())))
   const faultOf = (o: Order) => board.faults.find((f) => f.id === o.fault)
   /** 同一个原因停下的，一起处理一次就够。 */
-  const together = (o: Order) => { const f = faultOf(o); return f && !f.apart.some((a) => a.id === o.id) ? f : undefined }
+  const together = (o: Order) => groupFor(o, faultOf(o))
   /** 等你的事。同一个原因停下的几单只算一件。 */
   const asks = createMemo(() => {
     const seen = new Set<string>()
@@ -337,7 +337,8 @@ function createConsole() {
       throw error
     })
     try {
-      return await attempt(name === 'ship' ? ship : perform, { text: verbs[name].said }, name === 'ship' ? tr`正在上线` : undefined)
+      const doing = name === 'ship' ? shippingText(untrack(() => board.orders.find((o) => o.id === id)?.deliveryAction)) : undefined
+      return await attempt(name === 'ship' ? ship : perform, { text: verbs[name].said }, doing)
     } finally {
       setBusy((b) => ({ ...b, [id]: undefined }))
     }

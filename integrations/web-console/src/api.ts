@@ -178,7 +178,10 @@ export async function act(id: string, name: WorkOrderAction, text = '', files: F
   const result = await post<{ message?: string; started?: boolean; dispatched?: boolean; startsAfterRestart?: boolean; workOrder?: { resolutionKind?: ResolutionKind | null } }>(info.path, { ...info.body, ...input, ...more, ...(assetIds.length ? { assetIds } : {}) }, reply ? { 'Idempotency-Key': sending.get(reply)! } : undefined);
   sending.delete(reply);
   if ((name === 'run' || name === 'handback') && result.started === false) throw new Error(tr`工单暂未开始，请刷新后重试`);
-  if (name === 'ship') return resolutionOf(result.workOrder?.resolutionKind);
+  if (name === 'ship') {
+    const kind = result.workOrder?.resolutionKind;
+    return kind === 'deployed' && workOrder.issue?.deliveryAction === 'verify' ? tr`已核实上线` : resolutionOf(kind);
+  }
   if (name !== 'note' && name !== 'discuss') return;
   // 守护进程只在说明已保存、但工单暂时不能开始时才附带说明。
   return result.startsAfterRestart ? tr`已保存，重启后开始` : result.message ? tr`已保存，工单暂未开始` : result.dispatched ? verbs.run.said : undefined;

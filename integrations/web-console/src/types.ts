@@ -1,4 +1,4 @@
-import type { ModelPreset, AgentRunnerKind, AvailableModelsSnapshot, ErrorDeskStatus, ErrorIncidentLane, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
+import type { ModelPreset, AgentRunnerKind, AvailableModelsSnapshot, ErrorDeskStatus, ErrorIncidentLane, InboxOverviewStats, MutedErrorItem, ResolutionKind, ResolvedDaemonPolicy, TerminalTakeover, WorkOrderAction, WorkOrderIssue, WorkOrderRecoveryStop } from '@shipbox/daemon/client';
 
 export type Place = 'orders' | 'ideas' | 'stats' | 'flow' | 'models' | 'setup';
 export type Tone = 'wait' | 'fail' | 'run' | 'done' | 'quiet';
@@ -32,6 +32,7 @@ export interface Order {
   quickReplies?: string[];
   /** AI 自己试过，没解决。 */
   trouble: boolean;
+  deliveryAction?: WorkOrderIssue['deliveryAction'];
   gate?: Gate;
   /** 自动处理本来开着，因为这个原因没有往下做。 */
   stop?: WorkOrderRecoveryStop;

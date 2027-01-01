@@ -75,7 +75,7 @@ export const en = {
   模型额度不足: 'Model quota used up', 模型响应中断: 'Model response cut off',
   依赖安装失败: 'Dependency install failed',
   代码合并冲突: 'Merge conflict', 
-  部署失败: 'Deploy failed', 执行失败: 'Failed',
+  开发失败: 'Development failed', 部署失败: 'Deploy failed', 执行失败: 'Failed',
   自动恢复已达次数上限: 'Recovery attempts used up', 自动恢复已达费用上限: 'Recovery cost limit reached', '自动处理已达每日上限，额度恢复后继续': 'Daily limit for automatic work reached. Continues once there is room', 自动核实失败: 'Automatic verification failed', '等待时间过长，未自动核实': 'Waited too long to be verified automatically', '本机缺少权限、空间或命令': 'Missing permission, disk space or a command',
 
   正在重试: 'Retrying', 已合并: 'Merged', 首次处理: 'First run', 返工: 'Rework', 补充反馈: 'New feedback', 重试: 'Retry', 手动开始: 'Started by hand', 自动恢复: 'Automatic recovery',

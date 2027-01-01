@@ -297,7 +297,10 @@ test('a busy automatic adoption retries once idle, then a lost response permits 
   expect(f.head(f.repoRoot + '.git')).toBe(sha);
   expect(f.live).toEqual(previous);
   const plan = f.plan(workOrder.id);
-  expect(plan).toMatchObject({ state: 'scheduled', action: 'ship' });
+  expect(plan).toMatchObject({ state: 'scheduled', action: 'ship', cause: 'deploy_busy' });
+  const stale = await shipWorkOrder({ ...f.policy(), homeDir: f.homeDir, repoRoot: f.repoRoot, execCmd: f.execCmd, store, workOrder, verifyOnly: true });
+  expect(stale.code).toBe('deployment_unknown');
+  expect(f.calls).toHaveLength(1);
   await f.toggle(false);
   expect(f.plan(workOrder.id)).toBeNull();
   await f.toggle(true);
@@ -314,7 +317,8 @@ test('a busy automatic adoption retries once idle, then a lost response permits 
   expect(waiting.code).toBe('deployment_unknown');
   expect(f.calls).toHaveLength(2);
   f.live = accepted;
-  const done = await f.ship(workOrder.id, 'recover', true);
+  expect(f.plan(workOrder.id)).toMatchObject({ action: 'ship', cause: 'deploy_unknown' });
+  const done = await shipWorkOrder({ ...f.policy(), homeDir: f.homeDir, repoRoot: f.repoRoot, execCmd: f.execCmd, store, workOrder: waiting.workOrder, verifyOnly: true });
   expect(done.code, done.message).toBe('shipped');
   expect(f.calls).toHaveLength(2);
   expect(f.deployed).toHaveLength(1);
@@ -357,6 +361,7 @@ test('repeated busy responses back off and exhaust automatic recovery without st
     plan = f.plan(workOrder.id);
   }
   expect(plan).toMatchObject({ state: 'stopped', reason: 'attempts' });
+  expect(retries).toBe(4);
   expect(f.calls).toHaveLength(retries + 1);
   expect(f.deployed).toHaveLength(0);
 }, 30000);

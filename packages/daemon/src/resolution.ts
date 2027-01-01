@@ -1,3 +1,4 @@
+import { issueLabels } from './issue-labels';
 import type { DeliverySnapshot, ResolutionKind } from './types';
 
 /** The error of an order whose run a person stopped. */
@@ -21,6 +22,7 @@ export function deliveryLabel(attempt: DeliverySnapshot): string {
   if (attempt.status === 'deployment_unknown') return attempt.pushed ? '已推送，上线待核实' : '上线待核实';
   if (attempt.status === 'deploying') return '正在部署';
   if (attempt.pushed) return '已推送，部署未确认';
+  if (attempt.issueCode) return issueLabels.zh[attempt.issueCode];
   if (attempt.merged) return attempt.status === 'succeeded' ? labels.merged_only : '已合入，推送未确认';
   switch (attempt.status) {
     case 'checking': return '正在检查';

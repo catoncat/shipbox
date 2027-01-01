@@ -170,7 +170,11 @@ export async function act(id: string, name: WorkOrderAction, text = '', files: F
   const info = actions.find(a => a.action === name);
   if (!info) throw new Error(tr`当前版本不支持此操作`);
   if (info.blocked) throw new Error(refusalOf(info.blocked));
-  if (name === 'ship' && workOrder.issue?.deliveryAction === 'batch') throw new Error(tr`工单已更新，请重试`);
+  if (name === 'run' && workOrder.issue?.deliveryAction) throw new Error(tr`工单已更新，请重试`);
+  if (name === 'ship') {
+    const action = workOrder.issue?.deliveryAction;
+    if (action === 'batch' || (action === 'verify') !== ('verifyOnly' in more && more.verifyOnly === true)) throw new Error(tr`工单已更新，请重试`);
+  }
   const reply = name === 'reply' ? [id, text, ...files.map(identity)].join('\n') : '';
   if (reply && !sending.has(reply)) sending.set(reply, crypto.randomUUID());
   const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));

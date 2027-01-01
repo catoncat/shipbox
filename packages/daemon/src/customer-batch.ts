@@ -145,7 +145,8 @@ export async function shipCustomerBatch(opts: Options) {
       releaseId: live.releaseId, previousReleaseId: live.previousReleaseId };
     let deployed = false;
     let sourceOnly = false;
-    if (prior?.customer) {
+    if (prior?.busyBeforeSwitch && prior.previousReleaseId !== live.releaseId && !already) throw changed();
+    if (prior?.customer && !prior.busyBeforeSwitch) {
       if (!already) throw new ShipFailure('deployment_unknown', '本户制品或运行内容未核实。再次交付只核对回执。');
       owner();
       proof = await adoptPair({
@@ -192,7 +193,7 @@ export async function shipCustomerBatch(opts: Options) {
         await land(root, customerRevision, true, owner);
       } else {
         proof = await adoptPair({
-          repo, worker: driver, paired, candidate, receipt: { ...newDeploymentReceipt(revision), batch, customer: candidate, previousReleaseId: live.releaseId },
+          repo, worker: driver, paired, candidate, receipt: { ...newDeploymentReceipt(revision), batch, customer: candidate, previousReleaseId: live.releaseId, busyBeforeSwitch: prior?.busyBeforeSwitch },
           reconcile: false, attempt, observe, env, home, id: ids[0],
         });
         deployed = true;

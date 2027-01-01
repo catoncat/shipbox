@@ -88,6 +88,7 @@ export const outcomes: Record<Exclude<WorkOrderRoundOutcome, 'shipped'>, string>
 type RoundDelivery = NonNullable<WorkOrderRound['deliveries']>[number];
 export function deliveryOf(d: RoundDelivery): string {
   if (d.deployed) return tr`已上线`;
+  if (d.issueCode) return causes[d.issueCode];
   if (d.status === 'deploying') return tr`正在上线`;
   if (d.status === 'deployment_unknown' || d.pushed) return causes.deploy_unknown;
   if (d.merged) return d.status === 'succeeded' ? tr`已合并` : tr`合并未推送`;

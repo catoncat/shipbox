@@ -1,7 +1,7 @@
 import { type CustomerBinding, customerArgs, localBinding, requiresCustomer } from './customer-binding';
 import { CUSTOMER_ADOPT } from './package-manager';
 import type { ExecCmdFn } from './exec';
-import type { WorkOrderDelivery } from './types';
+import type { DeliverySnapshot, WorkOrderDelivery } from './types';
 
 const GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FORMAT = 'shipbox-deployment-v1';
@@ -21,6 +21,8 @@ export interface DeploymentReceipt {
   readonly customer?: CustomerCandidate;
   /** The driver proved that this instance stayed on previousReleaseId. */
   readonly busyBeforeSwitch?: true;
+  /** A manual page change still needs to be applied after verifying the installed release. */
+  readonly pageDecision?: string;
   /** Only an interrupted automatic adoption may be reconciled unattended. */
   readonly automatic?: boolean;
   /** One artifact can contain several independent reviewed orders. */
@@ -63,6 +65,15 @@ export function readDeploymentReceipt(receipt: string | null): DeploymentReceipt
   } catch {
     return null;
   }
+}
+
+export const DEPLOYMENT_UNKNOWN = /上线待核实|未确认上线|交付过程中断|请先核对此前发布/;
+
+export function deploymentIssue(d: WorkOrderDelivery, receipt = readDeploymentReceipt(d.receipt)): DeliverySnapshot['issueCode'] {
+  if (d.deployed || (d.status !== 'failed' && d.status !== 'deployment_unknown')) return;
+  if (receipt?.customer && receipt.busyBeforeSwitch === true && digest(receipt.previousReleaseId)) return 'deploy_busy';
+  if (receipt || d.status === 'deployment_unknown' || (d.pushed && !d.receipt?.startsWith('head='))) return 'deploy_unknown';
+  if (d.deployCommand) return DEPLOYMENT_UNKNOWN.test(d.error ?? '') ? 'deploy_unknown' : 'deploy_failed';
 }
 
 export function deploymentToReconcile(records: readonly WorkOrderDelivery[], exclude?: string) {

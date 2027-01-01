@@ -341,7 +341,9 @@ export type WorkOrderRoundOutcome =
   | 'running' | 'queued' | 'shipped' | 'needs_info' | 'ready_review' | 'failed' | 'cancelled' | 'dropped' | 'open' | 'researched';
 
 export type DeliverySnapshot = Pick<WorkOrderDelivery,
-  'candidateSha' | 'proofCommitSha' | 'proofOutcome' | 'status' | 'merged' | 'pushed' | 'deployed'>;
+  'candidateSha' | 'proofCommitSha' | 'proofOutcome' | 'status' | 'merged' | 'pushed' | 'deployed'> & {
+    readonly issueCode?: 'deploy_failed' | 'deploy_busy' | 'deploy_unknown';
+  };
 
 export interface WorkOrderRound extends Pick<WorkOrderRun,
   'model' | 'accountSlot' | 'costCny' | 'billedUsd' | 'acpSessionId' | 'error' | 'trigger' | 'startedAt' | 'endedAt'> {

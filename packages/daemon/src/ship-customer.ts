@@ -104,7 +104,7 @@ export async function adoptPair(input: {
       if (res.exitCode === 78 && res.stderr.split('\n').includes('SHIPBOX_ACTIVATION_NOT_STARTED')) {
         if (digest(receipt.previousReleaseId) && res.stderr.split('\n').includes('SHIPBOX_ACTIVATION_BUSY')) {
           // A manual batch is reassembled and verified from its selected orders on the next request.
-          attempt.save({ status: 'failed', receipt: receipt.batch ? null : JSON.stringify({ ...receipt, busyBeforeSwitch: true }) });
+          attempt.save({ status: 'failed', receipt: JSON.stringify({ ...receipt, busyBeforeSwitch: true }) });
           throw new ShipFailure('deploy_failed', '当前版本仍在使用，尚未切换，可稍后重试。', { outputFile: detail });
         }
         attempt.save({ receipt: null, status: 'failed' });
@@ -167,7 +167,10 @@ export async function shipCustomerOrder(
   // A new operator note can arrive after deployment but before the order closes.
   const samePair = previous?.candidateSha === sha && prior?.customer?.customerRevision === customerRevision;
   const reconcile = prior?.customer && (samePair || (!previous?.deployed && !prior.busyBeforeSwitch)) ? prior : null;
-  if (reconcile?.batch) {
+  if (opts.verifyOnly && (!reconcile || previous?.deployed || reconcile.busyBeforeSwitch)) {
+    throw new ShipFailure('deployment_unknown', '没有可单独核实的发布回执，未执行上线。');
+  }
+  if (prior?.batch && !previous?.deployed) {
     throw new ShipFailure('deployment_unknown', '上次一起上线的工单仍待核对，请重新选中原批次。');
   }
   if (opts.trigger === 'recover' && (!reconcile?.automatic || previous?.deployed)) {
@@ -184,6 +187,7 @@ export async function shipCustomerOrder(
   const before = customerChanged ? await runtimeAt(worker, paired, base, home) : null;
   const sourceOnly = !changed && !reconcile && runtimeRevision === before?.revision;
   const pages = !!before && decision !== before.decision;
+  if (opts.verifyOnly && pages) throw new ShipFailure('deployment_unknown', '页面范围需要单独确认，未执行上线。');
   if (automatic && pages) throw new ShipFailure('nothing_to_ship', '页面试用范围变更需要人工确认。');
   if (pages && (!decision || !trials || !projectScripts(worker.cwd).script('customer:pages'))) {
     throw new ShipFailure('nothing_to_ship', '请明确结束或调整范围，并核对本产品的页面发布入口。');
@@ -277,7 +281,7 @@ export async function shipCustomerOrder(
     attempt.save({ status: 'succeeded', merged: true, pushed: !!await root.origin(), endedAt: new Date().toISOString(),
       receipt: JSON.stringify({ format: 'shipbox-knowledge-v1', ...candidate, ...(pages ? { pageDecision: decision, pageSummary: trials } : {}) }) });
   } else {
-    const receipt = reconcile ?? { ...newDeploymentReceipt(revision), customer: candidate, ...(automatic ? { automatic: true } : {}), previousReleaseId: current?.releaseId ?? null };
+    const receipt = reconcile ?? { ...newDeploymentReceipt(revision), customer: candidate, ...(pages ? { pageDecision: decision } : {}), ...(automatic ? { automatic: true } : {}), previousReleaseId: current?.releaseId ?? null };
     const proof = await adoptPair({
       repo, worker, paired, candidate, receipt, reconcile: !!reconcile && !retry, attempt, observe, env, home, id,
     });

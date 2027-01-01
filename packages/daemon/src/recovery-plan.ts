@@ -1,6 +1,6 @@
 import type { WorkOrderIssueCode, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
 import { classifyDeployFailure } from './deploy-classifier';
-import { deploymentToReconcile, readDeploymentReceipt } from './deployment-receipt';
+import { deploymentIssue, deploymentToReconcile } from './deployment-receipt';
 import { isHandoffRef } from './handoff-window';
 import { CUSTOMER_ADOPT } from './package-manager';
 import { installOutlook } from './install-failure';
@@ -166,6 +166,7 @@ function recoveryCause(store: DaemonStoreApi, wo: WorkOrderRecord, last: WorkOrd
 export interface Stop {
   readonly last: WorkOrderRun;
   readonly chain: readonly WorkOrderRun[];
+  readonly workingRuns: number;
   /** Total cost of the triggering run plus any automatic recovery runs in this cycle. */
   readonly cycleSpent: number;
   readonly facts: Facts;
@@ -190,23 +191,24 @@ export function readStop(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Pol
     if (!pending?.receipt.customer || !pending.receipt.automatic || !policy.allowAutoShip) return null;
   }
   const delivery = store.deliveries.latest(last);
-  const cause = pending?.receipt.customer && pending.receipt.busyBeforeSwitch
-    ? 'deploy_busy' : recoveryCause(store, wo, last, Boolean(pending));
+  const releaseCauses = new Map(cycle.currentCycleDeliveries.map(d => [d.runId, deploymentIssue(d)]));
+  const recordedCause = (run: WorkOrderRun, detected: WorkOrderRecovery['cause'] | null = runCause(run)) => {
+    const release = releaseCauses.get(run.runId);
+    if (release === 'deploy_busy' || release === 'deploy_unknown' && detected !== 'reverted') return release;
+    return detected === 'failed' && release ? release : detected;
+  };
+  const cause = pending && deploymentIssue(pending.delivery, pending.receipt) === 'deploy_busy'
+    ? 'deploy_busy' : recordedCause(last, recoveryCause(store, wo, last, Boolean(pending)));
   if (!cause) return null;
-  if ((cause === 'deploy_unknown' || cause === 'deploy_busy') && !policy.allowAutoShip) return null;
+  if ((cause === 'deploy_unknown' || cause === 'deploy_busy' || cause === 'deploy_failed') && !policy.allowAutoShip) return null;
 
   const chainStart = runs.findLastIndex(run => !isAutomaticRun(run));
   const chain = runs.slice(chainStart + 1);
   const cycleRuns = chainStart >= 0 ? runs.slice(chainStart) : runs;
   const cycleSpent = cycleRuns.reduce((sum, run) => sum + Math.max(0, run.costCny ?? 0), 0);
-  const releaseCauses = new Map<string, 'deploy_busy' | 'deploy_unknown'>();
-  for (const d of cycle.currentCycleDeliveries) {
-    const receipt = readDeploymentReceipt(d.receipt);
-    if (receipt?.customer && !d.deployed) releaseCauses.set(d.runId, receipt.busyBeforeSwitch ? 'deploy_busy' : 'deploy_unknown');
-  }
-  const other = chain.findLastIndex(run => run !== last && (releaseCauses.get(run.runId) ?? runCause(run) ?? cause) !== cause);
+  const other = chain.findLastIndex(run => run !== last && (recordedCause(run) ?? cause) !== cause);
   return {
-    last, chain, cycleSpent,
+    last, chain, cycleSpent, workingRuns: chain.filter(run => !WAITING_CAUSES.has(recordedCause(run) ?? 'failed')).length,
     facts: {
       cause, tried: chain.length - 1 - other, rebuilt: chain.some(run => run.trigger === 'rebuild'),
       shipOnly: last.ownerKind === 'manual',
@@ -252,7 +254,7 @@ export function planRecovery(
   if (spent >= policy.recoverBudgetCny && !(typeof step === 'object' && step.action === 'ship')) return stop('budget');
   if (typeof step === 'string') return stop(step);
   if (tried >= (step.limit ?? Infinity)) return stop('attempts');
-  if (chain.filter(run => !WAITING_CAUSES.has(runCause(run) ?? 'failed')).length >= MAX_WORKING_RUNS) return stop('attempts');
+  if (stopped.workingRuns >= MAX_WORKING_RUNS) return stop('attempts');
   const endedAt = Date.parse(last.endedAt!);
   if (now - endedAt > (WAITING_CAUSES.has(cause) ? 10 : 3) * DAY) return stop('stale');
   const workerTier = escalatedTier(wo, cause, step.action, rebuilt, cycleSpent >= policy.recoverBudgetCny);

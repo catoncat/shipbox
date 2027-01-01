@@ -156,7 +156,10 @@ test('customer modules and settings keep the live product, skip unchanged inputs
   const first = await shipWorkOrder({ ...options, workOrder: settings.workOrder });
   expect(first.code).toBe('deployment_unknown');
   expect(live.revision).toBe(revision);
-  const retry = await shipWorkOrder({ ...options, verifyOnly: true, workOrder: first.workOrder });
+  const verify = await shipWorkOrder({ ...options, verifyOnly: true, workOrder: first.workOrder });
+  expect(verify.code).toBe('deployment_unknown');
+  expect(releases).toBe(2);
+  const retry = await shipWorkOrder({ ...options, workOrder: first.workOrder });
   expect(retry.code, retry.message).toBe('shipped');
   expect(retry.message).toContain('visits v2 · 指定员工 2 人');
   expect(updates.get('settings')).toMatchObject({ status: 'resolved', releaseNoteId: 'settings', resolvedCommit: next.slice(0, 8) });

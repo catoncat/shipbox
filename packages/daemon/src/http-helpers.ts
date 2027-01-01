@@ -11,10 +11,10 @@ import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServe
 import { noteFileUrl } from './operator-notes';
 import { buildWorkOrderHistory } from './work-order-history';
 import { cleanDeliverySummary, extractConciseResolution } from './work-order-overview';
-import { workOrderTakeover } from './work-order-eligibility';
+import { type ActionContext, workOrderActions, workOrderTakeover } from './work-order-eligibility';
 import { deliveryIssue, workOrderStage } from './work-order-stage';
 import { isErrorOrder } from './intake-sources';
-import type { OrderUndo, WorkOrderActionInfo, WorkOrderRecovery } from './client';
+import type { OrderUndo, WorkOrderRecovery } from './client';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
 
 const MAX_JSON_BODY_BYTES = 256 * 1024;
@@ -173,7 +173,7 @@ export function computeOwnCostCny(wo: WorkOrderRecord, runs?: readonly WorkOrder
 
 export function serializeWorkOrder(
   wo: WorkOrderRecord, cloud: CloudFeedbackSummaryLite | null, liveProgress: WorkerLiveProgress | null, metrics: WorkOrderMetrics,
-  runs: readonly WorkOrderRun[] = [], deliveries: readonly WorkOrderDelivery[] = [], actions: readonly WorkOrderActionInfo[] = [],
+  runs: readonly WorkOrderRun[] = [], deliveries: readonly WorkOrderDelivery[] = [], context: ActionContext,
   recovery: WorkOrderRecovery | null = null, homeDir = resolveHomeDir(), events: readonly WorkOrderEventRecord[] = [], undo: OrderUndo | null = null,
 ) {
   const kind: FeedbackKind = wo.status === 'collected' ? 'requirement' : wo.kind ?? cloud?.kind ?? 'feedback';
@@ -183,8 +183,9 @@ export function serializeWorkOrder(
   // An order for a captured error has no feedback thread to name its source.
   const source = nonEmpty(cloud?.source) ?? (isErrorOrder(wo) ? 'error' : null);
   const issue = deliveryIssue(wo, runs.at(-1), deliveries, events);
+  const actions = workOrderActions(context, wo, issue?.deliveryAction);
   const phase = liveProgress && liveProgress.phase !== 'queued' ? liveProgress.phase : null;
-  return {
+  const workOrder = {
     ...wo, kind, liveProgress, metrics, stage: recovery?.action === 'check' ? 'verify' as const : workOrderStage(wo, phase, issue?.code ?? null, runs, deliveries),
     workerSummary: wo.status === 'shipped' ? cleanDeliverySummary(wo.workerSummary) : wo.workerSummary,
     verified: events.some(e => e.kind === 'check_completed'), undo,
@@ -200,9 +201,10 @@ export function serializeWorkOrder(
     messageCount: cloud?.messageCount, evidenceCount: cloud?.evidenceCount, digestUpdatedAt,
     needsDigest: kind === 'requirement' && (!Number.isFinite(digestTime) || Date.parse(updatedAt) > digestTime),
   };
+  return { workOrder, actions };
 }
 
-type ProjectedOrder = ReturnType<typeof serializeWorkOrder>;
+type ProjectedOrder = ReturnType<typeof serializeWorkOrder>['workOrder'];
 
 function priorityRank(order: ProjectedOrder) {
   return order.priority ? REQUIREMENT_PRIORITIES.indexOf(order.priority) : REQUIREMENT_PRIORITIES.length;

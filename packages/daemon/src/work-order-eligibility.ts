@@ -2,7 +2,7 @@ import type {
   WorkOrderAction, WorkOrderActionInfo, WorkOrderIssue, WorkOrderIssueCode, WorkOrderTakeover,
 } from './client';
 import { detectAcpSoftFailure, NETWORK_ERR_RE, QUOTA_ERR_RE, terminalAcpError } from './execution';
-import { readDeploymentReceipt } from './deployment-receipt';
+import { DEPLOYMENT_UNKNOWN, readDeploymentReceipt } from './deployment-receipt';
 import { deliveryScope, PREVIEW_ONLY } from './delivery-scope';
 import { isHandoffRef } from './handoff-window';
 import { resolvePrimaryThreadId } from './work-order-state';
@@ -152,7 +152,7 @@ function notApplicable(ctx: ActionContext, wo: WorkOrderRecord, action: WorkOrde
   }
 }
 
-function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderActionInfo, 'path' | 'body' | 'input'> {
+function request(wo: WorkOrderRecord, action: WorkOrderAction, delivery?: WorkOrderIssue['deliveryAction']): Pick<WorkOrderActionInfo, 'path' | 'body' | 'input'> {
   const at = (route: string, body: Record<string, unknown> = {}, input?: readonly string[]) =>
     ({ path: `/api/work-orders/${encodeURIComponent(wo.id)}/${route}`, body, ...(input ? { input } : {}) });
   switch (action) {
@@ -172,8 +172,8 @@ function request(wo: WorkOrderRecord, action: WorkOrderAction): Pick<WorkOrderAc
     case 'split': return at('split/apply', { expectedPlanHash: wo.splitPlan?.planHash });
     case 'unsplit': return at('split/rollback');
     case 'triage': return at(action, { dispatch: true });
+    case 'ship': return at(action, delivery === 'verify' ? { verifyOnly: true } : {});
     case 'cancel':
-    case 'ship':
     case 'undo':
     case 'digest':
     case 'research': return at(action);
@@ -185,11 +185,11 @@ const ACTIONS = Object.keys({
   to_requirement: 1, to_feedback: 1, develop: 1, digest: 1, research: 1, split: 1, unsplit: 1, undo: 1,
 } satisfies Record<WorkOrderAction, 1>) as WorkOrderAction[];
 
-export function workOrderActions(ctx: ActionContext, wo: WorkOrderRecord): WorkOrderActionInfo[] {
+export function workOrderActions(ctx: ActionContext, wo: WorkOrderRecord, delivery?: WorkOrderIssue['deliveryAction']): WorkOrderActionInfo[] {
   return ACTIONS.map(action => {
     const blocked = actionBlocker(ctx, wo, action)
       ?? (notApplicable(ctx, wo, action) ? block('not_applicable', '当前状态无需执行此操作。') : null);
-    return { action, ...request(wo, action), blocked };
+    return { action, ...request(wo, action, delivery), blocked };
   });
 }
 
@@ -211,7 +211,7 @@ const ERROR_CODES: ReadonlyArray<readonly [WorkOrderIssueCode, RegExp]> = [
   ['quota', new RegExp(QUOTA_ERR_RE.source + '|insufficient[_ ]?quota|rate[_ ]?limit', 'i')],
   ['takeover_closed', TAKEOVER_CLOSED],
   ['reverted', /改动已被回退/],
-  ['deploy_unknown', /上线待核实|未确认上线|交付过程中断|请先核对此前发布/],
+  ['deploy_unknown', DEPLOYMENT_UNKNOWN],
   ['network', /拉取 origin\/\S+ 失败/],
   ['review_incomplete', /高风险语义审查未完成/],
   ['merge_conflict', /合并冲突|修改了相同的位置|存在文件冲突|merge_conflict|拉取合并\s+origin\/.+存在冲突/i],

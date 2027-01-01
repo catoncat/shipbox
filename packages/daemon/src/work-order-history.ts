@@ -1,3 +1,4 @@
+import { deploymentIssue } from './deployment-receipt';
 import { deliveryLabel, resolutionLabel } from './resolution';
 import type {
   CloudOutboxRecord,
@@ -86,7 +87,9 @@ function runRound(input: BuildWorkOrderHistoryInput, run: WorkOrderRun, latest: 
   const wo = input.workOrder;
   const deliveries = (input.deliveries ?? []).filter(d => d.runId === run.runId).map(d => {
     const { candidateSha, proofCommitSha, proofOutcome, status, merged, pushed, deployed } = d;
-    return { candidateSha, proofCommitSha, proofOutcome, status, merged, pushed, deployed, label: deliveryLabel(d) };
+    const issueCode = deploymentIssue(d);
+    const snapshot = { candidateSha, proofCommitSha, proofOutcome, status, merged, pushed, deployed, issueCode };
+    return { ...snapshot, label: deliveryLabel(snapshot) };
   });
   const event = input.events?.findLast(e => e.runId === run.runId && e.kind === run.status);
   const current = latest && wo.status === run.status;
@@ -139,12 +142,14 @@ export function buildWorkOrderHistory(input: BuildWorkOrderHistoryInput) {
     const wait = prev?.endedAt ? seconds(prev.endedAt, start) : 0;
     const note = messages.findLast(m => Date.parse(m.createdAt!) <= Date.parse(dispatched ?? start)
       && (!prev?.endedAt || Date.parse(m.createdAt!) > Date.parse(prev.endedAt)));
+    const last = fact.deliveries?.at(-1);
+    const failedDelivery = (fact.outcome === 'failed' || fact.outcome === 'ready_review') && last?.issueCode;
     return {
       ...fact,
       resultNote: fact.outcome === 'shipped' ? cleanDeliverySummary(fact.resultNote) : fact.resultNote,
       round: index + 1,
       triggerLabel: triggers[fact.trigger],
-      outcomeLabel: fact.outcome === 'shipped' ? resolutionLabel(fact.resolutionKind) : outcomes[fact.outcome],
+      outcomeLabel: fact.outcome === 'shipped' ? resolutionLabel(fact.resolutionKind) : failedDelivery ? last.label : outcomes[fact.outcome],
       durationSec: fact.endedAt ? seconds(start, fact.endedAt) : null,
       triageSec: dispatched ? seconds(index === 0 ? reportedAt : start, dispatched) : null,
       waitBeforeSec: wait || null,

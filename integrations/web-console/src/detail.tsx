@@ -55,7 +55,7 @@ function Halt(props: { order: Order; detail: Detail }) {
   return (
     <Show when={!o().idea && !o().live && (o().state === 'you' || o().state === 'customer' || !!fault() || o().resolution === 'merged_only' || !!o().undoFailed)}>
       <article class="halt">
-        <Show when={o().state === 'you' && o().question} fallback={<p class="ask-text">{text()}</p>}>{(question) => <div class="ask-text"><Markdown text={wholeOf(question())} /></div>}</Show>
+        <Show when={o().state === 'you' && o().question} fallback={<Show when={!o().deliveryAction || why() || due() || o().deliveryAction === 'batch'}><p class="ask-text">{text()}</p></Show>}>{(question) => <div class="ask-text"><Markdown text={wholeOf(question())} /></div>}</Show>
         <Show when={others()}>{(n) => <p class="ask-more">{tr`另有 ${n()} 个工单因相同原因停止`}</p>}</Show>
         <Show when={fault()?.error ?? o().undoFailed?.error}>{(error) => <details class="work"><summary>{tr`报错原文`}<Icon name="down" size={13} /></summary><code class="error">{error()}</code></details>}</Show>
         <Show when={props.detail.plan.length}><Plan parts={props.detail.plan} /></Show>

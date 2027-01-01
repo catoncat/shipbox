@@ -97,6 +97,7 @@ test('delivery recovery uses the recorded operation even when a fault offers a g
     expect(actions(failure('batch'))).toEqual([]);
     expect(toOrder(failure('batch'), f).now).toContain('原来的工单一起上线');
     expect(actions(failure('verify', { availableActions: ['run'] }))).toEqual([]);
+    expect(answersOf(toOrder(failure('verify', { issue: { code: 'deploy_unknown', message: 'interrupted' } })))).toEqual([]);
     expect(actions(failure('verify', { recovery: { state: 'scheduled', cause: 'deploy_unknown', action: 'ship', attempt: 1, nextAt: null } }))).toEqual([]);
   }
   const waiting = fault('waiting');
@@ -105,7 +106,11 @@ test('delivery recovery uses the recorded operation even when a fault offers a g
 
 test('only a development retry restarts development', () => {
   const failed = item({ status: 'needs_human', stage: 'work', issue: { code: 'failed', message: 'error' }, availableActions: ['run', 'ship'] });
+  expect(toOrder(failed).now).toBe('开发失败');
   expect(answersOf(toOrder(failed))).toEqual([{ act: 'run', name: '重新开发', main: true }]);
+  const stopped = toFault({ id: 'f', cause: 'failed', message: '', appId: 'app', state: 'stopped', nextAt: null, since: '',
+    orders: [{ id: failed.workOrderId, appId: 'app', title: 't', blocked: null }] }, new Map([[failed.workOrderId, failed]]));
+  expect(answersOf(toOrder(failed, stopped), stopped)[0]).toEqual({ act: 'run', name: '重新开发', main: true });
   expect(answersOf(toOrder({ ...failed, stage: 'triage' }))).toEqual([{ act: 'run', name: '重试', main: true }]);
 });
 

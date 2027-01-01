@@ -7,6 +7,11 @@
 - Choose a default tool and mix tools and models by stage from the main navigation. Save named presets for all projects or one project, preview a preset and apply the changes together. A choice made on one order leaves those settings alone.
 - `shipbox setup --agent amp` now selects local Amp. It works in the order's checkout and still uses the Amp service. Existing `amp-orb` settings keep running remotely.
 
+**Delivery**
+
+- A busy customer installation can wait and retry the approved release automatically. If the response goes missing, Shipbox checks what is running before it closes the order.
+- The console shows whether to restart development, retry deployment or verify the running version. Orders published together stay together for verification. After recovery, the earlier failure stays in the history and the final summary shows the result.
+
 **Merging**
 
 - Shipbox can run from a [separate source installation](docs/source-release.md). Your unpublished commits stay in your development checkout when another order ships. `shipbox daemon status --json` reports the commit the daemon loaded.

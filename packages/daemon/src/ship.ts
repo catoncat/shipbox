@@ -132,7 +132,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     const shippingStarted = Boolean(
       attempt && (attempt.record.merged || attempt.record.pushed || attempt.record.deployed || attempt.record.status === 'deploying'),
     );
-    if (!shippingStarted && (opts.delivery
+    if (!shippingStarted && (opts.delivery || opts.verifyOnly
       ? store.operatorNotes.pending(id).length
       : store.operatorNotes.pending(id, noteWatermark).length)) {
       throw new ShipFailure('work_order_active', '交付期间收到新补充，请核对后继续。');
@@ -296,7 +296,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
         plan.sha = await worker.rev() ?? plan.sha;
       }
       const candidate = plan.sha;
-      const verify = opts.verifyCommand?.trim();
+      const verify = opts.verifyOnly ? undefined : opts.verifyCommand?.trim();
       attempt = new DeliveryAttempt(store, startDelivery(store, assertOwner(), candidate, base, verify ? ['verify'] : []));
       if (verify) {
         if (!worker || await worker.rev() !== candidate) {

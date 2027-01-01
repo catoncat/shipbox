@@ -26,6 +26,7 @@ A worker settles what a request leaves open and says what it chose. It stops for
 | Any other worker failure | Continue twice (`economy` steps up to `standard` on the first retry), then one rebuild | 3 |
 | The deployment command failed | A network error or a held lock is retried. An unknown failure is retried once, then a worker reads the output | 8, or 1 |
 | Another deployment held the lock after the push | The command stopped before it reached the target. Wait for the lock and run it again | As above |
+| Customer installation busy before the switch | Wait 1, 2, 4 and 8 minutes. Check the running release before retrying the same approved revisions. A lost response permits only a status check. See the [driver contract](hooks-and-runners.md) | 4 automatic retries |
 | Deployment interrupted or its result unknown | Run `deploymentCheckCommand`. Record the delivery if the new version is live. Otherwise see [publishing twice](#side-effects-and-guards) | 4 checks, 1 publish |
 | Deployment unknown and no `deploymentCheckCommand` | Stop. Nothing can prove which version is live | 0 |
 | The environment refuses (permission, disk) | Stop | 0 |
@@ -101,7 +102,8 @@ Self-heal changes the program that runs everything else, so it has its own switc
 - A person who rolls back on the hosting platform, without Git, after an interrupted publish looks the same as a publish that never finished. That version may be published again once.
 - `shipCommand` can run twice for the same commit. After an interrupted publish you can prevent that by leaving `deploymentCheckCommand` unset, and Shipbox will stop instead. A command that fails is retried either way, so it must be safe to repeat.
 - The cost limit is checked between runs. One run can exceed it. `workerTimeoutMs` bounds a single run.
-- Causes are recognised from the error text of the runner. An unknown text takes the row "Any other worker failure", so an unrecognised quota message wastes a few runs before the order stops.
+- Deployment recovery reads the current cycle's receipt first. A busy refusal must identify the original release. Waiting for that release leaves the development retry budget intact. Manual batches stay together until the owner selects the same orders again.
+- Worker failures are classified from the error text of the runner. An unknown text takes the row "Any other worker failure", so an unrecognised quota message wastes a few runs before the order stops.
 - A missing dependency is recognised from the last lines of the check output. With an unknown text the failed check stays the cause.
 - If an optional setup script always fails and the order's own code imports a package that does not exist, the setup script is blamed.
 - The temporary checkout for a deployment installs dependencies too. A failure there is still only logged, and the deployment command reports its own error.

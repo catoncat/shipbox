@@ -106,7 +106,7 @@ function fixture(store: TestStore) {
   });
   const api = serve(store);
   const batch = (...ids: string[]) => api.post('work-orders/ship-batch', { ids });
-  return { state, batch, order, serve, verified, repoRoot, workspace, original, [Symbol.dispose]: () => api.close() };
+  return { api, state, batch, order, serve, verified, repoRoot, workspace, original, [Symbol.dispose]: () => api.close() };
 }
 
 test('one checked pair releases the selected orders, including product work already on main but not live here', async () => {
@@ -274,7 +274,8 @@ test('a busy batch can be selected again and verified against the new main befor
   expect(pushed[1]).not.toBe(f.original.customerRevision);
   for (const { id } of [a, b]) {
     expect(store.getWorkOrder(id)?.status).toBe('ready_review');
-    expect(store.deliveries.list(id).at(-1)?.receipt).toBeNull();
+    expect(JSON.parse(store.deliveries.list(id).at(-1)!.receipt!)).toMatchObject({ busyBeforeSwitch: true, batch: { orders: [{ id: a.id }, { id: b.id }] } });
+    expect((await f.api.get('work-orders/' + id)).data.workOrder).toMatchObject({ issue: { code: 'deploy_busy', deliveryAction: 'batch' } });
   }
   // A second agent lands a non-overlapping product change while this customer is busy.
   git(f.repoRoot, 'merge', '--ff-only', pushed[0]!);

@@ -16,7 +16,7 @@ export type Answer = { name: string; main?: boolean } & (
 export const resumable = (f: Fault) => f.orders.length - f.apart.length
 
 export const groupFor = (o: Order, fault?: Fault) =>
-  !o.deliveryAction && fault && !fault.apart.some((a) => a.id === o.id) ? fault : undefined
+  !o.deliveryAction && fault && !(fault.state === 'stopped' && fault.orders.length === 1 && o.stage === stageAt.work) && !fault.apart.some((a) => a.id === o.id) ? fault : undefined
 
 export function faultAnswers(f: Fault): Answer[] {
   if (f.state === 'trying' || f.state === 'resuming') return []
@@ -46,6 +46,7 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
     const fix = fault?.fix ? [{ name: fault.fix.name, node: fault.fix.node, apps: fault.apps }] : []
     if (o.deliveryAction === 'batch') return []
     if (o.deliveryAction) return [...pick('ship', o.deliveryAction === 'verify' ? tr`核实上线` : tr`重试上线`, { main: true }), ...fix]
+    if (o.stage === stageAt.deploy) return fix
     return [...pick('run', o.stage === stageAt.work ? tr`重新开发` : tr`重试`, { main: true }), ...fix]
   }
   if (o.gate === 'merge') return [...pick('ship', undefined, { main: true }), ...setting(o)]

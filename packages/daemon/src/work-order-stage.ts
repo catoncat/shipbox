@@ -1,5 +1,5 @@
 import type { WorkOrderIssue, WorkOrderIssueCode, WorkOrderStage } from './client';
-import { deploymentToReconcile } from './deployment-receipt';
+import { deploymentIssue, deploymentToReconcile } from './deployment-receipt';
 import { workOrderIssue } from './work-order-eligibility';
 import { workOrderCycleHistory } from './work-order-state';
 import type { WorkerLivePhase, WorkOrderDelivery, WorkOrderEventRecord, WorkOrderRecord, WorkOrderRun } from './types';
@@ -14,12 +14,13 @@ export function deliveryIssue(
   if (pending) {
     const { receipt, delivery } = pending;
     const message = issue?.message ?? delivery.error ?? '上线结果待核实';
-    if (receipt.batch) return { code: 'deploy_unknown', message, deliveryAction: 'batch' };
-    if (receipt.customer && receipt.busyBeforeSwitch) return { code: 'deploy_busy', message, deliveryAction: 'retry' };
-    return { code: 'deploy_unknown', message, deliveryAction: 'verify' };
+    const code = deploymentIssue(delivery, receipt) ?? 'deploy_unknown';
+    const retry = code === 'deploy_busy' || receipt.pageDecision;
+    return { code, message, deliveryAction: receipt.batch ? 'batch' : retry ? 'retry' : 'verify' };
   }
   const last = currentCycleDeliveries.at(-1);
-  if (issue && last?.runId === run?.runId && last?.status === 'failed' && last.deployCommand && !last.deployed) {
+  if (!issue || issue.code === 'deploy_unknown' || issue.code === 'reverted') return issue;
+  if (last && last.runId === run?.runId && deploymentIssue(last) === 'deploy_failed') {
     return { code: 'deploy_failed', message: issue.message, deliveryAction: 'retry' };
   }
   return issue;

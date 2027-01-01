@@ -103,7 +103,8 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   if (at.state === 'idea') return { state: 'done', label: tr`想法`, now: ideaNow(i) };
   if (at.state === 'done') return finished(i);
   if (at.state === 'customer') return { state: 'customer', now: asked(at.question) || tr`等待客户回复`, question: at.question || undefined };
-  const waiting = i.issue?.deliveryAction === 'verify' ? tr`等待核实上线`
+  const waiting = next?.action && next.action !== 'ship' ? recovering.waiting
+    : i.issue?.deliveryAction === 'verify' ? tr`等待核实上线`
     : i.issue?.deliveryAction === 'retry' ? tr`等待上线` : recovering.waiting;
   if (at.state === 'ai') {
     switch (at.doing) {
@@ -138,7 +139,7 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
     case 'issue': {
       const delivery = i.issue?.deliveryAction;
       if (delivery && next && next.state !== 'stopped') return ai(waiting);
-      const reason = at.why === 'fault' && !delivery ? why : causes[i.issue!.code];
+      const reason = at.why === 'fault' && !delivery ? why : i.stage === 'work' && i.issue?.code === 'failed' ? tr`开发失败` : causes[i.issue!.code];
       return you(delivery === 'batch' ? tr`${reason}，请选中原来的工单一起上线` : reason, { trouble: true });
     }
     case 'ship': return held('merge');
@@ -193,7 +194,7 @@ export function toFault(f: PipelineFault, items: ReadonlyMap<string, InboxItem>)
   const checks = f.cause === 'failed' && members[0]?.stage === 'check';
   return {
     id: f.id, app: f.appId ?? '', apps: [...new Set(f.orders.map(o => o.appId))], stage: stageAt[members[0]?.stage ?? 'work'], state: f.state,
-    title: checks ? tr`检查未通过` : causes[f.cause],
+    title: checks ? tr`检查未通过` : f.cause === 'failed' && members[0]?.stage === 'work' ? tr`开发失败` : causes[f.cause],
     text: f.state !== 'stopped' ? recovering[f.state] : stop ? gaveUp[stop] : noRepo ? tr`未绑定代码仓库` : manual ? tr`自动恢复未开启` : '',
     error: reason(f.message), due: ms(f.nextAt) || undefined, orders: f.orders.map(o => o.id), apart,
     fix: !stopped ? undefined : uncertain ? { node: 'ship', name: tr`设置查询命令` } : stop === 'budget' || stop === 'daily' ? { node: 'heal', name: tr`调整费用上限` } : manual ? { node: 'heal', name: tr`自动恢复设置` } : undefined,
@@ -212,11 +213,18 @@ function shotsOf(r: OrderResponse): Shot[] {
   }));
 }
 
+function roundOutcome(x: WorkOrderRound) {
+  if (x.outcome === 'shipped') return resolutionOf(x.resolutionKind);
+  const last = x.deliveries?.at(-1);
+  if ((x.outcome === 'failed' || x.outcome === 'ready_review') && last?.issueCode) return deliveryOf(last);
+  return outcomes[x.outcome];
+}
+
 const outcomeTone: Partial<Record<WorkOrderRound['outcome'], Tone>> = { running: 'run', shipped: 'done', failed: 'fail', ready_review: 'wait' };
 type RoundDelivery = NonNullable<WorkOrderRound['deliveries']>[number];
 function toDelivery(d: RoundDelivery): Delivery {
   const bad = d.status === 'blocked' || d.status === 'failed' || d.status === 'deployment_unknown' || d.status === 'cancelled';
-  const passed = [d.merged || d.status === 'merging' || d.status === 'deploying', d.merged, d.deployed];
+  const passed = [!!d.issueCode || d.merged || d.status === 'merging' || d.status === 'deploying', d.merged || d.pushed, d.deployed];
   const at = passed.findIndex(ok => !ok);
   const mark = (i: number): Stage => i < at || at < 0 ? 'done' : i > at ? 'todo' : bad ? 'fail' : d.status === 'succeeded' ? 'skip' : 'now';
   return {
@@ -298,7 +306,7 @@ function storyOf(r: OrderResponse): Entry[] {
     }),
     ...done.filter(x => x.endedAt || (x.outcome !== 'running' && x.outcome !== 'queued')).map((x): Entry => ({
       at: ms(x.endedAt) || ms(x.startedAt), kind: 'round', n: x.round, trigger: triggers[x.trigger], model: x.model ?? '', sec: x.durationSec ?? undefined, cost: x.costCny ?? undefined, billed: x.billedUsd ?? undefined, unknownCost: unknownCost(x),
-      outcome: x.outcome === 'shipped' ? resolutionOf(x.resolutionKind) : outcomes[x.outcome], tone: outcomeTone[x.outcome] ?? 'quiet', note: told(x.resultNote) ? undefined : original(x.resultNote) || undefined, decided: x.decided ?? undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
+      outcome: roundOutcome(x), tone: outcomeTone[x.outcome] ?? 'quiet', note: told(x.resultNote) ? undefined : original(x.resultNote) || undefined, decided: x.decided ?? undefined, error: reason(x.error) || undefined, deliveries: (x.deliveries ?? []).map(toDelivery),
     })),
     // 问题和那一轮的结束几乎同时记下，排在结束的后面。
     ...(r.questions ?? []).filter(q => start(original(q.body)) !== waiting).map((q): Entry => {

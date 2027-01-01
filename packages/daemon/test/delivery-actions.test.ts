@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
+import type { WorkOrderActionInfo } from '../src/client';
 import { startDelivery } from '../src/delivery-attempt';
 import { newDeploymentReceipt } from '../src/deployment-receipt';
+import { planRecovery } from '../src/recovery-plan';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { controlApi, TestStore } from './worker-fixture';
 
@@ -18,25 +20,35 @@ test('list and detail agree on the next delivery step even when the command repo
     ['customer', { ...receipt, customer }, 'verify'],
     ['busy', { ...receipt, customer, busyBeforeSwitch: true, previousReleaseId: 'd'.repeat(64) }, 'retry'],
     ['batch', { ...receipt, customer, batch }, 'batch'],
-    ['refused', null, 'retry'],
+    ['refused', `unlanded=${head} | exitCode=1`, 'retry'],
+    ['interrupted', null, null],
     ['check', null, null],
   ] as const;
   for (const [id, proof, action] of cases) {
     const initial = store.seed(id, 'ready_review');
     const run = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: 'manual', expectedEpoch: initial.executionEpoch });
-    const error = 'connection lost';
+    const error = id === 'interrupted' ? '交付过程中断，请核实合入和部署结果再继续。' : 'connection lost';
     store.deliveries.save({
       ...startDelivery(store, run, head, 'main', []), status: action && action !== 'retry' ? 'deployment_unknown' : 'failed',
-      receipt: proof ? JSON.stringify(proof) : null, deployCommand: action ? 'private command' : null,
+      receipt: typeof proof === 'string' ? proof : proof && JSON.stringify(proof),
+      deployCommand: action || id === 'interrupted' ? 'private command' : null,
       endedAt: new Date().toISOString(), error,
     });
     transitionWorkOrder(store, { ...order(id), status: 'ready_review', workerError: error }, { expectedEpoch: run.executionEpoch, eventKind: 'ship_failed' });
   }
+  const policy = { allowAutoShip: true, autoRecover: true, recoverBudgetCny: 10, deploymentCheckCommand: null };
+  expect(planRecovery(store, store.getWorkOrder('refused')!, policy)).toMatchObject({ cause: 'deploy_failed', action: 'ship' });
+  expect(planRecovery(store, store.getWorkOrder('interrupted')!, policy)).toMatchObject({ cause: 'deploy_unknown', reason: 'unverifiable' });
   const list = (await api.get('inbox')).data.items as { workOrderId: string }[];
   for (const [id, , action] of cases) {
     const { data } = await api.get('work-orders/' + id);
+    const code = id === 'busy' ? 'deploy_busy' : action === 'retry' ? 'deploy_failed' : 'deploy_unknown';
+    if (id === 'interrupted') expect(data.rounds).toMatchObject([{ deliveries: [{ issueCode: 'deploy_unknown' }] }]);
+    if (action) expect(data.rounds).toMatchObject([{ deliveries: [{ issueCode: code }] }]);
+    expect((data.actions as WorkOrderActionInfo[]).find(a => a.action === 'ship')?.body).toEqual(action === 'verify' ? { verifyOnly: true } : {});
     for (const order of [list.find(item => item.workOrderId === id), data.workOrder]) {
-      if (action) expect(order).toMatchObject({ stage: 'deploy', issue: { code: id === 'busy' ? 'deploy_busy' : action === 'retry' ? 'deploy_failed' : 'deploy_unknown', deliveryAction: action } });
+      if (action) expect(order).toMatchObject({ stage: 'deploy', issue: { code, deliveryAction: action } });
+      else if (id === 'interrupted') expect(order).toMatchObject({ stage: 'deploy', issue: { code: 'deploy_unknown' } });
       else expect(order).toMatchObject({ stage: 'check', issue: { code: 'failed' } });
       expect(JSON.stringify(order)).not.toContain('private command');
     }

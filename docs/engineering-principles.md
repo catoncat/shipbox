@@ -1,27 +1,29 @@
-# 改 Shipbox 之前先读这 8 条
+# Read these 8 rules before changing Shipbox
 
-Shipbox 把用户的反馈交给能解决问题的人或 AI，再把结果告诉用户。维护者要随时看得清：谁在处理、花了多少钱、用户用上了没有。
+[English](engineering-principles.md) · [简体中文](engineering-principles.zh-CN.md)
 
-**1. 先找到真例子，再加规则。**
-说清谁会因为没有它而吃亏；说不出来，就先不加。两处做法不一样时，先问是不是两处都需要。以前有几套规则分别改写报错文字，补齐它们只会让问题更难查，最后改为保留原文。交付前再看一遍，删掉没人用的代码。
+Shipbox routes user feedback to the person or AI that can solve it, then sends the result back to the user. Maintainers should always be able to see who is working on an order, what it cost, and whether the user actually got the fix.
 
-**2. 影响人和钱的事，由负责人决定。**
-比如谁能看到资料、要不要让 AI 自动改代码、费用谁出。先讲一个真实例子，再说建议、费用和利弊。能自己测清楚的技术细节，不用问。
+**1. Find a real example before adding a rule.**
+Name who loses out without it; if you cannot, do not add it. When two paths do the same thing differently, ask whether both need to exist. Earlier versions had separate rules rewriting error text, which only made debugging harder; keeping the original text replaced all of them. Before shipping, look once more and delete unused code.
 
-**3. AI 不能替用户提交。**
-AI 可以拟稿，用户点了提交才发出，内容就是他看到的那份。重复点击只算一次。以前 AI 自己发现的问题会直接进入待办。现在默认先由人确认，开启[自动核查](auto-check.md)后，由另一个只读的 AI 对照代码核实。[反馈确认](../packages/server/src/db-observations.ts)
+**2. Decisions that affect people or money belong to the owner.**
+That includes who can see data, whether AI may change code automatically, and what costs money. Present a concrete example, your recommendation, the cost, and the trade-offs. Technical details you can verify yourself do not need a question.
 
-**4. 同一张工单，同一时间只能由一个人或一个 AI 来改。**
-有人接管后，原来的 AI 即使还没停，也不能再改这张工单，否则会盖掉新的结果。工单状态只通过统一入口修改，界面直接显示记录，不自己猜。[工单变更](../packages/daemon/src/work-order-transitions.ts)
+**3. AI never submits on a user's behalf.**
+AI may draft a message, and it goes out only when the user clicks send—with the exact text they saw. Duplicate clicks count once. Earlier versions let AI-discovered issues enter the queue directly. Now they wait for a person by default, or—with [automatic checks](auto-check.md) on—a separate read-only AI verifies them against the code. [Observation confirmation](../packages/server/src/db-observations.ts)
 
-**5. 做到哪一步，就说哪一步。**
-“测试通过”“代码已合并”“已上线”是三件事。以前出过没上线却显示已上线的错误。确认新版本真的在运行，才能报成功；查不到就先去核实。页面改过以后，旧截图不能再当证明。[发布](../packages/daemon/src/ship-execute.ts) · [交付检查](../packages/daemon/src/delivery-checks.ts)
+**4. One order has at most one writer at a time.**
+Once a person takes over, the previous AI cannot keep mutating the order even if its process is still winding down, or it would overwrite the new result. Order state changes only through one transition entry point; the UI displays recorded facts directly instead of guessing. [Work-order transitions](../packages/daemon/src/work-order-transitions.ts)
 
-**6. 哪一步失败，就重做哪一步。**
-断线就从断点接着读，回复没送到就补发。AI 改代码时中断，先核对已经做完的部分，再接着做一次。还不行，默认保留现场，等人处理。开启[自动恢复](auto-recovery.md)后，程序会按失败原因继续、重做或核对线上版本，次数和花费都有上限，重做前先保存原有改动。说不清是否已经上线，就不重复发布。[接着做](../packages/daemon/src/acp-worker-session.ts) · [补发回复](../packages/daemon/src/cloud-outbox.ts)
+**5. Report only the step that actually happened.**
+"Tests passed", "merged", and "deployed" are three different facts. Earlier bugs reported an order as live before it was deployed. Report live only after confirming the new version is actually running; if you cannot tell, check first. After a page changes, old screenshots no longer count as proof. [Ship execution](../packages/daemon/src/ship-execute.ts) · [Delivery checks](../packages/daemon/src/delivery-checks.ts)
 
-**7. AI 负责理解意思，程序负责核对事实。**
-“我每周手工整理客户表”可能是报错，也可能是想要新功能，要让 AI 看上下文判断。以前程序会按关键词改掉 AI 的判断，现在不会了。权限和必填项由程序检查。用户点了“已解决”就直接结单，不用再花钱让 AI 猜。[判断反馈](../packages/daemon/src/plugin-acp-triage.ts)
+**6. Retry only the step that failed.**
+Resume a dropped event stream from its cursor; resend an undelivered reply. If an agent stops mid-run, inspect what it already changed and continue once. If it still fails, keep the worktree intact for a person by default. With [automatic recovery](auto-recovery.md) on, the pipeline continues, rebuilds, or verifies the live version according to the failure cause—under explicit run and budget caps, preserving prior changes before any rebuild. If it cannot tell whether a release went live, it does not publish a second time. [Worker session resume](../packages/daemon/src/acp-worker-session.ts) · [Outbox retry](../packages/daemon/src/cloud-outbox.ts)
 
-**8. 关掉一条反馈，要比开工更谨慎。**
-误开工只多花一次钱，误关会让真问题消失。自动核查要两次独立判断都认为“不属实”，而且程序能在代码里找到它引用的原文，才能关掉。找不到原文，就让 AI 先试着重现问题。涉及谁能看到数据、钱怎么算的，交给负责人决定。[核查规则](auto-check.md)
+**7. AI interprets intent; code checks facts.**
+"I manually sort the customer sheet every week" might be a bug report or a feature request—let the AI read the context. Earlier code overrode AI triage with keyword rules; that is gone. Code enforces permissions and required fields. When a user clicks "Resolved", close the order directly instead of paying an AI to guess. [Feedback triage](../packages/daemon/src/plugin-acp-triage.ts)
+
+**8. Closing a report is stricter than starting work.**
+A false start costs one run; a false close buries a real problem. Automatic checks close a report as invalid only when two independent read-only checks both reject it and code verifies the verbatim source lines they cite. When no citation matches, the agent tries to reproduce the issue first. Anything affecting data access or money goes to the owner. [Automatic checks](auto-check.md)

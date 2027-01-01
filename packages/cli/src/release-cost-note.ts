@@ -13,15 +13,8 @@ interface OwnerWindow {
   takeover: number;
 }
 
-export function releaseClaimOwner(appId?: string, current?: CostOwner): NonNullable<AggregateCostsOptions['claimOwner']> {
-  const windows = new Map<string, OwnerWindow[]>();
-  const dbPath = resolveDaemonLedgerDbPath();
-  const unknown = { kind: 'unassigned' } as const;
-  if (!existsSync(dbPath)) return () => current ?? unknown;
-  try {
-    readCostLedger(dbPath, db => {
-      // Prefer the actual prompt windows, including reviews. CLI runs without prompts have only a receipt.
-      const rows = db.query<OwnerWindow, []>(`
+function executionWindows(db: Database) {
+  return db.query<OwnerWindow, []>(`
         SELECT p.session_id AS sessionId, p.order_id AS workOrderId, w.app_id AS appId,
           p.start_ms AS start, COALESCE(p.end_ms, unixepoch(r.ended_at,'subsec')*1000) AS end, p.phase='rex' AS takeover
         FROM worker_prompts p JOIN work_orders w ON w.id=p.order_id LEFT JOIN work_order_runs r ON r.run_id=p.run_id
@@ -32,6 +25,27 @@ export function releaseClaimOwner(appId?: string, current?: CostOwner): NonNulla
         WHERE r.acp_session_id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM worker_prompts p WHERE p.order_id=r.work_order_id AND p.run_id=r.run_id)
       `).all();
+}
+
+export function projectExecutions() {
+  const path = resolveDaemonLedgerDbPath();
+  if (!existsSync(path)) return [];
+  return readCostLedger(path, db => {
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_prompts'").get()) return [];
+    return executionWindows(db).map(row => ({ sessionId: row.sessionId, project: row.appId,
+      sinceIso: new Date(row.start).toISOString(), untilIso: new Date(row.end ?? Date.now()).toISOString() }));
+  });
+}
+
+export function releaseClaimOwner(appId?: string, current?: CostOwner): NonNullable<AggregateCostsOptions['claimOwner']> {
+  const windows = new Map<string, OwnerWindow[]>();
+  const dbPath = resolveDaemonLedgerDbPath();
+  const unknown = { kind: 'unassigned' } as const;
+  if (!existsSync(dbPath)) return () => current ?? unknown;
+  try {
+    readCostLedger(dbPath, db => {
+      // Prefer the actual prompt windows, including reviews. CLI runs without prompts have only a receipt.
+      const rows = executionWindows(db);
       for (const row of rows) {
         const list = windows.get(row.sessionId) ?? [];
         list.push(row);

@@ -45,7 +45,7 @@ export function selectAdapterSessions(
   sessions: readonly SessionMeta[],
   childrenMap: Readonly<Record<string, readonly string[]>>,
   options: SessionFilterOptions,
-): { roots: SessionMeta[]; selectedIds: Set<string> } {
+): { roots: SessionMeta[]; selectedIds: Set<string>; explicitExpanded?: Set<string> } {
   const includeChildren = options.includeChildren ?? true;
   const byId = new Map<string, SessionMeta>();
   for (const s of sessions) {
@@ -110,7 +110,7 @@ export function selectAdapterSessions(
     return exclNeedles.some(ex => blob.includes(ex));
   };
 
-  if (wsNeedles.length > 0 || titleNeedles.length > 0 || explicitIncludedIds.size > 0) {
+  if (wsNeedles.length > 0 || titleNeedles.length > 0 || explicitIncludeQueries.length > 0) {
     const matched = new Set<string>(explicitIncludedIds);
     for (const s of sessions) {
       if (isExcluded(s)) continue;
@@ -132,7 +132,7 @@ export function selectAdapterSessions(
       const meta = byId.get(id);
       return !meta || !isExcluded(meta);
     });
-    return { roots, selectedIds: new Set(expanded) };
+    return { roots, selectedIds: new Set(expanded), explicitExpanded };
   }
 
   const kept = sessions.filter(s => !isExcluded(s));

@@ -1,3 +1,4 @@
+import { runCostLedger } from './cmd-cost-ledger';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { aggregateCosts, type GlobalShipboxConfig } from '@shipbox/core';
@@ -280,6 +281,7 @@ export function printCostHelp(): void {
       '  project [<name>]   Aggregate multi-agent project cost (supports --since-last, --match, --by-day, --by-conv)',
       '  conv <id1> [...]   Aggregate cost for one or more session IDs (includes children unless --no-children)',
       '  current            Aggregate cost for the most recent root session in --cwd',
+      '  ledger             Cumulative daemon charges by app, independent of releases (--json)',
       '  retro              Fast structured daemon cost snapshot & dogfood clues (--since 24h, --app, --json, --prompt)',
       '  pricing            Show or update USD->CNY rate and model price table (--path, --set-rate <cny>)',
       '',
@@ -319,6 +321,7 @@ export async function runCostCommand(argv: readonly string[]): Promise<number> {
   if (sub === 'project') return runCostProject(rest, leadingRate);
   if (sub === 'conv') return runCostConv(rest, leadingRate);
   if (sub === 'current') return runCostCurrent(rest, leadingRate);
+  if (sub === 'ledger') return runCostLedger(rest);
   if (sub === 'retro') return runCostRetro(rest);
   if (sub === 'pricing') return runCostPricing(rest, leadingRate);
   throw new CliUsageError(`Unknown cost subcommand '${sub}'. Run 'shipbox cost --help'.`);

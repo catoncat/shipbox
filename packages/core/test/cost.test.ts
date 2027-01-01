@@ -282,3 +282,26 @@ test('claim audit distinguishes real overlaps from adjacent times, estimates and
     ...note('inverted'), costCny: 1, costDetail: { claimedSessions: [invalid] },
   })).rejects.toBeInstanceOf(BoundaryValidationError);
 });
+
+test('Codex switches workspaces and project assignments without claiming the intervening turns', async () => {
+  using fx = sandbox();
+  const sessionId = 'move';
+  jsonl(fx.file('codex/move.jsonl'), [
+    { type: 'session_meta', payload: { id: sessionId, cwd: '/first' } },
+    ...['first', 'shared', 'first', 'first'].flatMap((dir, i) => [
+      { type: 'turn_context', payload: { cwd: `/${dir}`, model: 'gpt-5' } },
+      { timestamp: utc(`0${i}:00`), usage: { input_tokens: 1000 } },
+    ]),
+  ]);
+  const opts: AggregateCostsOptions = {
+    agents: ['codex'], adapters: { codex: { sessionsDir: fx.file('codex') } },
+    config: { ...config, projectWindows: [{ ...claim(sessionId, '02:00'), project: 'second' }] },
+  };
+  const project = (name: string) => aggregateCosts({ ...opts, project: name, matchWorkspaces: [name] });
+  const first = await project('first');
+  expect(first.total.turns).toBe(2);
+  expect(first.releaseNoteCost.costDetail.claimedSessions).toEqual([claim(sessionId, '00:00'), claim(sessionId, '03:00')]);
+  expect((await project('shared')).total.turns).toBe(1);
+  expect((await project('second')).total.turns).toBe(1);
+  expect((await aggregateCosts({ ...opts, sessionIds: [sessionId] })).total.turns).toBe(4);
+});

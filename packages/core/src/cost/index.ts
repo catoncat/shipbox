@@ -1,3 +1,4 @@
+import { selectProjectTurns, type ProjectWindow } from './project';
 import { type CurrencyCode, type GlobalShipboxConfig, loadGlobalConfig } from '../config';
 import type {
   AgentSource,
@@ -72,6 +73,8 @@ export interface CostReport {
 }
 
 export interface AggregateCostsOptions extends SessionFilterOptions {
+  readonly project?: string;
+  readonly executions?: readonly ProjectWindow[];
   readonly claimOwner?: (sessionId: string, ms: number, parents: ReadonlyMap<string, string>) => CostOwner;
   readonly agents?: readonly AgentSource[];
   readonly config?: GlobalShipboxConfig;
@@ -134,7 +137,7 @@ function finalizeBucket(bucket: MutableBucket, rate: number): TokenBucket {
   };
 }
 
-type TurnStamp = { iso: string; ms: number; cny: number; owner?: CostOwner };
+type TurnStamp = { segment: number; iso: string; ms: number; cny: number; owner?: CostOwner };
 
 function buildDisjointClaimedIntervals(
   sessionTurnStamps: ReadonlyMap<string, readonly TurnStamp[]>,
@@ -164,7 +167,7 @@ function buildDisjointClaimedIntervals(
       subtotal += turn.cny;
       const next = sortedTurns[i + 1];
       const owner = turn.owner;
-      if (next && next.owner?.kind === owner?.kind && next.owner?.workOrderId === owner?.workOrderId
+      if (next && next.segment === turn.segment && next.owner?.kind === owner?.kind && next.owner?.workOrderId === owner?.workOrderId
         && !excluded.some(ex => ex.endMs >= turn.ms && ex.startMs <= next.ms)) continue;
       claims.push({ sessionId, sinceIso: sortedTurns[start]!.iso, untilIso: turn.iso,
         ...(owner ? { attribution: { ...owner, cny: round2(subtotal), turns: i - start + 1 } } : {}),
@@ -176,11 +179,10 @@ function buildDisjointClaimedIntervals(
   return claims;
 }
 
-export async function aggregateCosts(options: AggregateCostsOptions = {}): Promise<CostReport> {
-  const config = options.config ?? loadGlobalConfig({ writeIfMissing: false });
-  const rate = options.usdToCny && options.usdToCny > 0 ? options.usdToCny : config.usdToCny;
+async function scanCostSources(config: GlobalShipboxConfig, options: AggregateCostsOptions) {
+  const assigned = [...(config.projectWindows ?? []), ...(options.executions ?? [])]
+    .filter(w => w.project === options.project).map(w => w.sessionId);
   const agents = options.agents && options.agents.length > 0 ? options.agents : DEFAULT_AGENTS;
-  const includeChildren = options.includeChildren ?? true;
 
   const scanTasks: Array<Promise<AdapterScanResult>> = [];
   for (const agent of agents) {
@@ -190,7 +192,9 @@ export async function aggregateCosts(options: AggregateCostsOptions = {}): Promi
           extraDirs: config.agyExtraDirs,
           ...options.adapters?.agy,
           selectSessions: (sessions, childrenMap) =>
-            selectAdapterSessions(sessions, childrenMap, options).selectedIds,
+            selectAdapterSessions(sessions, childrenMap, {
+              ...options, includeSessions: [...(options.includeSessions ?? []), ...assigned],
+            }).selectedIds,
         }),
       );
     } else if (agent === 'claude') {
@@ -206,7 +210,14 @@ export async function aggregateCosts(options: AggregateCostsOptions = {}): Promi
     }
   }
 
-  const results = await Promise.all(scanTasks);
+  return Promise.all(scanTasks);
+}
+
+export async function aggregateCosts(options: AggregateCostsOptions = {}): Promise<CostReport> {
+  const config = options.config ?? loadGlobalConfig({ writeIfMissing: false });
+  const rate = options.usdToCny && options.usdToCny > 0 ? options.usdToCny : config.usdToCny;
+  const includeChildren = options.includeChildren ?? true;
+  const results = await scanCostSources(config, options);
   const totalAcc = createBucket();
   const byAgentAcc = new Map<AgentSource, MutableBucket>();
   const byModelAcc = new Map<string, MutableBucket>();
@@ -224,7 +235,7 @@ export async function aggregateCosts(options: AggregateCostsOptions = {}): Promi
 
   for (const res of results) {
     warnings.push(...res.warnings);
-    const { roots, selectedIds } = selectAdapterSessions(res.sessions, res.childrenMap, options);
+    const { roots, includes } = selectProjectTurns(res, options, config, options.project, options.executions);
     const parents = new Map<string, string>();
     if (options.claimOwner) {
       for (const [parent, children] of Object.entries(res.childrenMap)) {
@@ -233,8 +244,14 @@ export async function aggregateCosts(options: AggregateCostsOptions = {}): Promi
     }
     const turnsBySession = new Map<string, Array<{ turn: UsageTurn; usd: number }>>();
 
+    const segments = new Map<string, number>();
     for (const turn of res.turns) {
-      if (!selectedIds.has(turn.sessionId) || !matchesTimeWindow(turn, options) || isExcludedByClaim(turn)) continue;
+      if (!matchesTimeWindow(turn, options) || isExcludedByClaim(turn)) continue;
+      const segment = segments.get(turn.sessionId) ?? 0;
+      if (!includes(turn)) {
+        if (sessionTurnStamps.has(turn.sessionId)) segments.set(turn.sessionId, segment + 1);
+        continue;
+      }
       const price = resolvePrice(turn.model, turn.localDay || turn.timestampIso, config);
       if (!price.matched) unmatchedModels.add(turn.model);
       const usd = computeTurnUsd(turn, price);
@@ -258,7 +275,7 @@ export async function aggregateCosts(options: AggregateCostsOptions = {}): Promi
           }
           // Allocate the change in the rounded bill before sorting by session, even at half-cent boundaries.
           const billedCny = round2(totalAcc.usd * rate);
-          stamps.push({ iso: canonicalIso, ms: turnMs, cny: billedCny - claimedCny, owner: options.claimOwner?.(turn.sessionId, turnMs, parents) });
+          stamps.push({ segment, iso: canonicalIso, ms: turnMs, cny: billedCny - claimedCny, owner: options.claimOwner?.(turn.sessionId, turnMs, parents) });
           claimedCny = billedCny;
         }
       }

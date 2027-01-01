@@ -26,6 +26,7 @@ interface CumulativeUsage {
 }
 
 interface RawCodexTurn {
+  cwd: string;
   timestampIso: string;
   model: string;
   inputTokens: number;
@@ -140,14 +141,14 @@ export async function scanCodex(options: CodexAdapterOptions = {}): Promise<Adap
           if (!sessionId && typeof payload.id === 'string' && payload.id.trim()) {
             sessionId = payload.id.trim();
           }
-          if (!cwd && typeof payload.cwd === 'string' && payload.cwd.trim()) {
+          if (typeof payload.cwd === 'string' && payload.cwd.trim()) {
             cwd = normalizeWorkspacePath(payload.cwd);
           }
           return;
         }
 
         if (obj.type === 'turn_context' && payload) {
-          if (!cwd && typeof payload.cwd === 'string' && payload.cwd.trim()) {
+          if (typeof payload.cwd === 'string' && payload.cwd.trim()) {
             cwd = normalizeWorkspacePath(payload.cwd);
           }
           if (typeof payload.model === 'string' && payload.model.trim()) {
@@ -211,6 +212,7 @@ export async function scanCodex(options: CodexAdapterOptions = {}): Promise<Adap
 
             if (inputTokens > 0 || cacheReadTokens > 0 || cacheWriteTokens > 0 || outputTokens > 0) {
               rawTurns.push({
+                cwd,
                 timestampIso: ts || lastModifiedIso,
                 model: turnModel,
                 inputTokens,
@@ -240,6 +242,7 @@ export async function scanCodex(options: CodexAdapterOptions = {}): Promise<Adap
             || 'gpt-5';
           if (inputTokens > 0 || u.cached > 0 || u.cacheWrite > 0 || u.output > 0) {
             rawTurns.push({
+              cwd,
               timestampIso: ts || lastModifiedIso,
               model: turnModel,
               inputTokens,
@@ -256,7 +259,7 @@ export async function scanCodex(options: CodexAdapterOptions = {}): Promise<Adap
     }
 
     const finalSessionId = sessionId || fileStem;
-    const workspacePaths = cwd ? [cwd] : [];
+    const workspacePaths = [...new Set([cwd, ...rawTurns.map(t => t.cwd)].filter(Boolean))];
     sessions.push({
       agent: 'codex',
       sessionId: finalSessionId,
@@ -271,7 +274,7 @@ export async function scanCodex(options: CodexAdapterOptions = {}): Promise<Adap
       turns.push({
         agent: 'codex',
         sessionId: finalSessionId,
-        workspacePaths,
+        workspacePaths: item.cwd ? [item.cwd] : [],
         title,
         timestampIso,
         localDay,

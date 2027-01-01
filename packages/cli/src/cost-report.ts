@@ -1,3 +1,4 @@
+import { projectExecutions } from './release-cost-note';
 import path from 'node:path';
 import {
   aggregateCosts,
@@ -122,8 +123,12 @@ export async function computeProjectCostReport(query: ProjectCostQuery): Promise
 
   const historicalBaselineCny = repoCost?.historicalBaselineCny ?? preset?.historicalBaselineCny ?? 0;
   const historicalBaselineNote = repoCost?.historicalBaselineNote ?? preset?.historicalBaselineNote ?? '';
+  const appId = explicitName || matchedBinding?.appId;
+  const scoped = appId && !query.matchWorkspaces?.length && !query.matchTitles?.length;
   const report = await aggregateCosts({
     config: query.globalCfg,
+    project: scoped ? appId : undefined,
+    executions: scoped ? projectExecutions() : [],
     claimOwner: query.claimOwner,
     usdToCny: query.rate,
     agents: query.agents,

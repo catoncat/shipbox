@@ -33,6 +33,8 @@ Use an isolated checkout, temporary home, synthetic threads and disposable stora
 
 Update this section as work lands. Keep open acceptance criteria visible.
 
+- `shipbox cost ledger --json` reads cumulative development, triage and error desk charges by application. Release notes and product visibility settings have no effect on these balances. Missing charge counts include failed attempts and do not imply a payable amount.
+- `cost project` and MCP `dev_cost_summary` measure transcript usage, which can overlap the daemon ledger. Never add these reports together. Project reports use execution windows and the working directory of each Codex turn. For independently verified work in a shared checkout, set `projectWindows` in the local global config to an array of `{ "sessionId": "full-session-id", "project": "app-id", "sinceIso": "2026-01-01T10:00:00Z", "untilIso": "2026-01-01T10:30:00Z" }` entries. Bounds include both endpoints. Keep shared work under its own project. Overlapping assignments to different projects fail the report. `cost conv` still shows the original conversation.
 - P0 done. Replies accept an `Idempotency-Key` through the CLI, MCP and daemon. A standalone order cannot become `coordinating`. Unknown buckets return `400`.
 - P1 done for splits, reopening and [action eligibility](../packages/daemon/src/work-order-eligibility.ts). `bun run verify:state` checks bounded generated sequences in CI. It does not cover races between processes.
 - P2 done for daemon HTTP, the CLI commands that call it, and shipping. Automatic split scheduling keeps one stricter rule: it also waits for earlier reviews and questions. Without a running daemon, the CLI calls the same operations in-process.

@@ -1,3 +1,4 @@
+import { parseProjectWindows, type ProjectWindow } from './cost/project';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -54,6 +55,7 @@ export interface GlobalShipboxConfig {
   readonly agyExtraDirs?: readonly string[];
   readonly inbox?: InboxConfig;
   readonly telegram?: TelegramConfig;
+  readonly projectWindows?: readonly ProjectWindow[];
   readonly projects: Readonly<Record<string, ProjectPreset>>;
 }
 
@@ -249,6 +251,7 @@ export function migrateAgyCostConfig(raw: unknown): GlobalShipboxConfig {
     rateSource: readStr(raw.rateSource ?? raw.rate_source) || DEFAULT_RATE_SOURCE,
     models: migratedModels,
     fallbackModel: parseFallbackModel(raw.fallbackModel ?? raw.fallback_model),
+    ...(raw.projectWindows !== undefined ? { projectWindows: parseProjectWindows(raw.projectWindows) } : {}),
     projects: parseProjectsMap(raw.projects),
   };
 }
@@ -285,6 +288,7 @@ export function parseGlobalConfig(raw: unknown): GlobalShipboxConfig {
     ...(agyExtraDirs.length > 0 ? { agyExtraDirs } : {}),
     ...(inbox ? { inbox } : {}),
     ...(telegram ? { telegram } : {}),
+    ...(raw.projectWindows !== undefined ? { projectWindows: parseProjectWindows(raw.projectWindows) } : {}),
     projects: parseProjectsMap(raw.projects),
   };
 }

@@ -209,7 +209,7 @@ export const en = {
   // 想法
   '仅保存，手动开始后才会处理': 'Saved only. Work starts by hand', 新建想法: 'New idea', 暂无想法: 'No ideas', 想法已保存: 'Idea saved', 'AI 分诊后按流程设置处理': 'AI triages it, then the flow settings apply',
   要解决的问题和期望结果: 'The problem and the expected result', '所在页面、问题描述和期望结果': 'The page, the problem and the expected result', 
-  '已保存，未开始处理': 'Saved, not started', '补充内容或问 AI': 'Add details or ask AI',
+  '仅讨论，不改代码': 'Discussion only, no code changes', 开始开发: 'Build', '补充内容或问 AI': 'Add details or ask AI',
   提交: 'Submit',
 
   '取消': 'Cancel',

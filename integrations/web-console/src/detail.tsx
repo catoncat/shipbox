@@ -32,12 +32,12 @@ function Standing(props: { order: Order; detail?: Detail }) {
   )
 }
 
-/** 想法只是记着。点了才开工，前面聊过的都带给 AI。 */
+/** 想法默认只读讨论。点按钮或在对话里明确要求，才会带着讨论内容开始开发。 */
 function Shelf(props: { order: Order; asking: boolean }) {
   const c = useConsole()
   return (
     <div class="standing idea">
-      <span>{props.asking ? tr`正在查看代码，不做修改` : tr`已保存，未开始处理`}</span>
+      <span>{props.asking ? tr`正在查看代码，不做修改` : tr`仅讨论，不改代码`}</span>
       <button type="button" class="primary" disabled={!props.order.can.includes('develop') || !!c.busy()[props.order.id]} onClick={() => c.run(props.order.id, 'develop')}>{verbs.develop.name}</button>
     </div>
   )

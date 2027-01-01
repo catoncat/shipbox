@@ -37,8 +37,9 @@ function fixture() {
     const identity = await Bun.file(workspace + '/customer.json').json();
     const title = await Bun.file(workspace + '/policy.txt').text();
     const inquiries = await Bun.file(${JSON.stringify(join(homeDir, 'inquiries.json'))}).json().catch(() => undefined);
+    const index = await Bun.file(workspace + '/research.json').json().catch(() => ({}));
     console.log(JSON.stringify({ metadata: { root: process.cwd() }, customer: {
-      ...identity, title: identity.name, workspace, inquiries, cases: [{ title, line: 1, evidence: [] }]
+      ...identity, title: identity.name, workspace, inquiries, ...index, cases: [{ title, line: 1, evidence: [] }]
     }}));
   `);
   for (const root of [repoRoot, workspace]) {
@@ -52,9 +53,7 @@ function fixture() {
   return { homeDir, repoRoot, workspace };
 }
 
-test('paired research and resumed workers see inquiry changes without a Git commit or private replies', async () => {
-  using store = new TestStore();
-  const { homeDir, repoRoot } = fixture();
+async function inquirySession(store: TestStore, { homeDir, repoRoot }: ReturnType<typeof fixture>) {
   const id = 'inquiry', worktreePath = resolveWorktreePath(homeDir, appId, id), branchName = sanitizeWorktreeBranch(id);
   await ensureWorktree(repoRoot, worktreePath, branchName, defaultExecCmd);
   await prepareOrderCustomer(homeDir, appId, id, repoRoot);
@@ -62,10 +61,11 @@ test('paired research and resumed workers see inquiry changes without a Git comm
   const wo = claimWorkOrderExecution(store, id, {
     ownerKind: 'sidecar', trigger: 'initial', expectedEpoch: 0, status: 'in_progress', acpSessionId: 'original',
   });
-  const next = async () => {
+  const next = async (full = false) => {
     const { handback, promptText } = await prepareWorkerPromptContext({
       homeDir, repoRoot, wo, store, worktreePath, branchName, catalog: [], inbox: null, allowAutoShip: false, resumeWorkerSession: 'original',
     });
+    if (full) return promptText;
     store.runs.recordExecution(wo.activeRunId!, {
       runner: 'pi', transport: 'cli', requested: 'test', model: 'test', accountRef: null,
       cwd: worktreePath, mode: 'worker', inputHash: 'input', cursor: handback.cursor, continuity: 'resumed',
@@ -73,6 +73,14 @@ test('paired research and resumed workers see inquiry changes without a Git comm
     expect(JSON.stringify(handback.cursor)).not.toMatch(/replay\.md|store-check|已关联|private/);
     return handback.delta ? JSON.stringify(handback.delta) : promptText;
   };
+  return { next, wo, paired: orderCustomerPath(homeDir, appId, id) };
+}
+
+test('paired research and resumed workers see inquiry changes without a Git commit or private replies', async () => {
+  using store = new TestStore();
+  const setup = fixture();
+  const { homeDir } = setup;
+  const { next, wo } = await inquirySession(store, setup);
   const file = join(homeDir, 'inquiries.json');
   const pointer = { id: 'store-check', status: '已关联 · 仍有未知', read: 'research/map/replay.md:21' };
   writeFileSync(file, JSON.stringify([
@@ -100,6 +108,57 @@ test('paired research and resumed workers see inquiry changes without a Git comm
   expect(await next()).toContain(pointer.status);
   writeFileSync(file, 'null');
   expect(await next()).toMatch(/missing matches do not prove withdrawal/i);
+}, 15000);
+
+test('new customer main inquiries replace old branch matches only after verification and point to committed evidence', async () => {
+  using store = new TestStore();
+  const setup = fixture(), { workspace, homeDir } = setup;
+  const save = (file: string, text: string) => {
+    writeFileSync(join(workspace, file), text);
+    git(workspace, 'add', file);
+    git(workspace, 'commit', '-m', file);
+    return git(workspace, 'rev-parse', 'HEAD');
+  };
+  git(workspace, 'restore', 'policy.txt');
+  const old = { id: 'check-old', status: '已关联', read: 'replay.md:1' };
+  save('replay.md', 'old body');
+  const base = save('research.json', JSON.stringify({ inquiries: [old] }));
+  const { next, paired, wo } = await inquirySession(store, setup);
+  expect(await next()).toContain(old.id);
+  save('unrelated.md', 'other');
+  expect(await next()).not.toContain(old.id);
+  const current = { id: 'check-new', status: '新版本待复核', revision: 'e'.repeat(24), read: 'replay.md:1' };
+  save('replay.md', 'new private body');
+  const revision = save('research.json', JSON.stringify({ inquiries: [current] }));
+  expect(await projectResearch({ homeDir, order: wo, stage: 'digest' })).toContain(current.id);
+  for (const text of [await next(), await next(true)]) {
+    expect(text).toContain(current.id);
+    expect(text).toContain(current.revision);
+    expect(text).toContain('replay.md:1');
+    expect(text).toContain('git show ' + revision + ':');
+    expect(text).not.toMatch(/check-old|new private body|old body/);
+  }
+  save('unrelated.md', 'unrelated again');
+  expect(await next()).not.toMatch(/check-new|replay\.md/);
+  writeFileSync(join(workspace, 'unrelated.md'), 'draft');
+  expect(await next()).not.toMatch(/check-old|customerInquiries/);
+  git(workspace, 'restore', 'unrelated.md');
+  expect(await next()).not.toContain(current.id);
+  save('research.json', JSON.stringify({ appId: 'south-shop', inquiries: [{ ...current, id: 'wrong-app' }] }));
+  expect(await next()).not.toMatch(/check-old|wrong-app|customerInquiries/);
+  save('research.json', JSON.stringify({ inquiries: [current] }));
+  expect(await next()).not.toContain(current.id);
+  const edited = save('replay.md', 'corrected body');
+  const correction = await next();
+  expect(correction).toContain('replay.md:1');
+  expect(correction).toContain(edited);
+  const removed = save('research.json', JSON.stringify({ inquiries: [] }));
+  const withdrawal = await next();
+  expect(withdrawal).toContain(removed);
+  expect(withdrawal).toMatch(/missing matches do not prove withdrawal/i);
+  expect(await next()).not.toContain('customerInquiries');
+  expect(git(paired, 'rev-parse', 'HEAD')).toBe(base);
+  expect(read(join(paired, 'replay.md'))).toBe('old body');
 }, 15000);
 
 test('the worker looks up and commits a customer-only change in its own checkout, retaining both until merged', async () => {

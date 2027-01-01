@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { INQUIRY_GUIDANCE } from './agent-find';
+import { inquiryGuidance } from './agent-find';
 import type { AcpContentBlock } from './acp-client';
 import { cleanOneLine, formatReporterNoteBody, formatFeedbackConversationLines, formatFeedbackAttachmentsLines, type ThreadImageMediaResult } from './feedback-media';
 import { formatOperatorNotes, formatReporterNotes, type OperatorNote } from './operator-notes';
@@ -40,6 +40,7 @@ interface Input {
   /** null keeps the last observation during an outage. undefined denotes an absent field. */
   fields: Record<string, string | null | undefined>;
   evidenceRevision?: string;
+  inquiryEdit?: string;
   customerWorkspace?: string;
 }
 
@@ -72,11 +73,11 @@ export function prepareHandback(input: Input): HandbackInput {
       if (previous?.fields[name]) cursor.fields[name] = previous.fields[name];
       return;
     }
-    const hash = text ? digest(text) : undefined;
+    const hash = text ? digest(name === 'customerInquiries' && input.inquiryEdit ? [text, input.inquiryEdit] : text) : undefined;
     if (hash) cursor.fields[name] = hash;
     if (!previous || hash === previous.fields[name]) return;
     if (name === 'customerInquiries') {
-      if (input.customerWorkspace) extras.push(INQUIRY_GUIDANCE, `${name}: ${text || '[]'}`);
+      if (input.customerWorkspace) extras.push(inquiryGuidance(input.evidenceRevision), `${name}: ${text || '[]'}`);
       return;
     }
     if (name === 'evidenceUpdate' && previous.fields[name] && input.evidenceRevision) {

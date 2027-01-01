@@ -197,6 +197,7 @@ export async function prepareWorkerPromptContext(opts: {
       store, order: currentWo, previous, sessionId: opts.resumeWorkerSession, pending: pendingNotes, operatorPrompt, media, customerWorkspace,
       threads: [...(primaryThreadId ? [{ id: primaryThreadId, fb: feedback }] : []), ...secondaryFetched.slice(0, 4)],
       evidenceRevision: index?.checked,
+      inquiryEdit: index?.inquiryEdit,
       fields: {
         title: currentWo.title, triage: currentWo.triageSummary ?? undefined, reason: currentWo.triageReason ?? undefined,
         acceptance: currentWo.acceptance ?? undefined, skills: skillPrompt,

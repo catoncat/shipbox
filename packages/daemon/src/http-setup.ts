@@ -6,6 +6,7 @@ import { loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonHttpPort }
 import { createSetup, type Setup } from './setup';
 import type { DaemonLogger } from './types';
 import { registerWebConsole } from './web-console';
+import { readStartupRevision } from './startup-revision';
 
 /** Addresses, keys and paths decide what runs here, so only this computer may change them. */
 function assertLocal(c: Context) {
@@ -39,9 +40,10 @@ export function registerSetup(app: Hono, setup: Setup) {
 }
 
 /** Serves only the console and its setup until an inbox is saved. Resolves to null when asked to stop first. */
-export async function awaitInbox(options: { readonly homeDir?: string; readonly logger?: DaemonLogger; readonly signal?: AbortSignal } = {}): Promise<InboxConfig | null> {
+export async function awaitInbox(options: { readonly homeDir?: string; readonly logger?: DaemonLogger; readonly signal?: AbortSignal; readonly startupRevisionRoot?: string } = {}): Promise<InboxConfig | null> {
   const homeDir = resolveHomeDir(options.homeDir);
   const startedAt = Date.now();
+  const runtimeRevision = readStartupRevision({ root: options.startupRevisionRoot });
   const done = Promise.withResolvers<InboxConfig | null>();
   const stop = () => done.resolve(null);
   const app = new Hono();
@@ -52,9 +54,9 @@ export async function awaitInbox(options: { readonly homeDir?: string; readonly 
   });
   app.use('*', accessGuard(() => loadDaemonLocalConfig(resolveDaemonConfigPath(homeDir))));
   registerWebConsole(app);
-  app.get('/api/health', c => c.json({
+  app.get('/api/health', async c => c.json({
     ok: true, service: 'shipboxd', version: DAEMON_VERSION, needsInbox: true, sseConnected: false, draining: false, activeWorkers: [],
-    uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+    runtimeRevision: await runtimeRevision, uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
   }));
   registerSetup(app, createSetup({ homeDir, inbox: null, onConnected: done.resolve }));
   app.post('/api/daemon/restart', async c => {

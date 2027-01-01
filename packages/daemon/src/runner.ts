@@ -40,6 +40,7 @@ import {
   dismissSelfHealSession, focusSelfHealSession, readSelfHealStatus, type SelfHealStatusSnapshot,
 } from './self-heal-status';
 import { createSseClient } from './sse-client';
+import { readStartupRevision } from './startup-revision';
 import { DaemonStore, resolveDaemonDbPath } from './store';
 import { createTelegram, type Telegram } from './telegram';
 import type { DaemonEvent, DaemonLocalConfig, DaemonLogger, DaemonPlugin, TriageEngine, WorkOrderRecord } from './types';
@@ -67,6 +68,7 @@ export interface RunShipboxDaemonOptions {
   readonly appId?: string; readonly once?: boolean; readonly dryRun?: boolean; readonly noRex?: boolean;
   readonly httpPort?: number; readonly triageEngine?: TriageEngine; readonly fetchImpl?: typeof fetch;
   readonly execCmd?: ExecCmdFn; readonly extraPlugins?: readonly DaemonPlugin[];
+  /** Root used to detect the source checkout this daemon started from. */ readonly startupRevisionRoot?: string;
   /** Shows handoff windows in place of Rex. */
   readonly handoffHost?: HandoffHost | null;
   readonly logger?: DaemonLogger; readonly signal?: AbortSignal;
@@ -74,6 +76,7 @@ export interface RunShipboxDaemonOptions {
 
 export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const { baseUrl, adminToken, appId, execCmd, fetchImpl, noRex, dryRun, once, signal, handoffHost } = options;
+  const runtimeRevision = await readStartupRevision({ root: options.startupRevisionRoot });
   const homeDir = resolveHomeDir(options.homeDir);
   const logger = options.logger ?? createDaemonLogger();
   const dbPath = options.dbPath ?? resolveDaemonDbPath(homeDir);
@@ -319,7 +322,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       createTelegram: readBoard => telegram = createTelegram({ store, homeDir, logger, fetchImpl, readBoard, consoleUrl: () => readRemoteUrl(port) }),
       getRuntimeState: () => ({
         sseConnected, startedAtMs, lastEventAt, draining: !!restart, drainRequestedAt: restart?.at,
-        activeWorkers: workerManager.getActiveWorkOrderIds(),
+        activeWorkers: workerManager.getActiveWorkOrderIds(), runtimeRevision,
       }),
       loadAvailableModels: opts => modelCatalog.load(opts),
       loadConfig: () => syncConcurrency(readConfig()),

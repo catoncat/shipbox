@@ -4,6 +4,7 @@ import { CliUsageError, loadCliGlobalConfig, resolveHomeDir, writeJson } from '.
 
 export interface DaemonHealth {
   readonly version: string;
+  readonly runtimeRevision: string | null;
   readonly uptimeSec: number;
   readonly sseConnected: boolean;
   readonly draining: boolean;

@@ -116,6 +116,7 @@ export interface DaemonHttpServerDeps {
   readonly getRuntimeState: () => {
     readonly sseConnected: boolean; readonly startedAtMs: number; readonly lastEventAt: string | null;
     readonly draining?: boolean; readonly drainRequestedAt?: string | null; readonly activeWorkers?: readonly string[];
+    readonly runtimeRevision?: string | null;
   };
   readonly loadConfig: () => DaemonLocalConfig; readonly saveConfig: (cfg: DaemonLocalConfig) => void;
   readonly loadPricing?: () => GlobalShipboxConfig;
@@ -322,6 +323,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({
       ok: true, service: 'shipboxd', version: deps.version ?? DAEMON_VERSION, port: resolvePort(),
       remoteUrl: remoteUrl ?? undefined, usdToCny: loadPricing().usdToCny,
+      runtimeRevision: rt.runtimeRevision ?? null,
       sseConnected: rt.sseConnected, cursor: deps.store.getCursor(deps.appId),
       uptimeSec: Math.max(0, Math.floor((Date.now() - rt.startedAtMs) / 1000)),
       lastEventAt: rt.lastEventAt, ...counts,

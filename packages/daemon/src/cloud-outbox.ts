@@ -173,7 +173,7 @@ export type CloseWorkOrderAndSyncCloudOptions = CloudSyncOptions & (
   readonly beforeClose?: () => void;
 } & Partial<Pick<TransitionWorkOrderInput,
   'nextStep' | 'pendingQuestion' | 'triageRoute' | 'worktreePath' | 'sessionRef' | 'acpSessionId' | 'accountSlot' | 'workerModel'
-  | 'runCostCny' | 'triageSummary' | 'workerSummary' | 'deliveryGit' | 'workerError' | 'updatedAt'>>;
+  | 'runCostCny' | 'triageSummary' | 'workerSummary' | 'summaryCommitSha' | 'deliveryGit' | 'workerError' | 'updatedAt'>>;
 
 // Persist the terminal fact and every linked thread's outbox entry together. Network I/O follows commit.
 export async function closeWorkOrderAndSyncCloud(
@@ -195,7 +195,7 @@ export function recordClosure(opts: CloseWorkOrderAndSyncCloudOptions, answeredR
       resolutionKind: opts.resolutionKind,
       worktreePath: opts.worktreePath, sessionRef: opts.sessionRef, acpSessionId: opts.acpSessionId,
       accountSlot: opts.accountSlot, workerModel: opts.workerModel, runCostCny: opts.runCostCny,
-      triageSummary: opts.triageSummary, workerSummary: opts.workerSummary, deliveryGit: opts.deliveryGit,
+      triageSummary: opts.triageSummary, workerSummary: opts.workerSummary, summaryCommitSha: opts.summaryCommitSha, deliveryGit: opts.deliveryGit,
       workerError: opts.workerError === undefined && opts.status === 'shipped' ? null : opts.workerError,
     }, { expectedEpoch: current.executionEpoch, answeredRun });
 

@@ -3,19 +3,21 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startDelivery } from '../src/delivery-attempt';
+import { newDeploymentReceipt } from '../src/deployment-receipt';
+import { readStop } from '../src/recovery-plan';
 import { IntakeCheck } from '../src/intake-check';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { resolvePolicyForApp } from '../src/policy';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { controlApi, git, inbox, initGitRepo, silentLogger, TestStore } from './worker-fixture';
 
-function fixture(store: TestStore, rewrite = false) {
+function fixture(store: TestStore, rewrite = false, title = 'Show the total') {
   const home = mkdtempSync(path.join(tmpdir(), 'release-review-'));
   const repo = path.join(home, 'repo');
   initGitRepo(repo);
   const run = (...args: string[]) => git(repo, ...args);
   const id = 'review-order', appId = 'shop-web';
-  const core = { id, appId, title: 'Show the total', track: 'A' } as const;
+  const core = { id, appId, title, track: 'A' } as const;
   run('switch', '-c', 'change');
   const commit = (text: string) => {
     writeFileSync(path.join(repo, 'index.ts'), text + '\n');
@@ -39,8 +41,12 @@ function fixture(store: TestStore, rewrite = false) {
   const first = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: 'manual', expectedEpoch: initial.executionEpoch });
   store.deliveries.save({ ...startDelivery(store, first, sha, 'main', []), merged: true, pushed: true, status: 'failed',
     receipt: 'head=' + merge + ' | exitCode=1', endedAt: new Date().toISOString() });
-  const stopped = transitionWorkOrder(store, { ...core, status: 'ready_review', workerError: 'deploy failed' }, { eventKind: 'ship_failed', expectedEpoch: first.executionEpoch });
+  const stopped = transitionWorkOrder(store, { ...core, status: 'needs_human', workerError: 'deploy failed',
+    nextStep: { kind: 'owner', issue: 'Is main ready?', since: new Date().toISOString(), messageId: '' },
+    pendingQuestion: { body: 'Is main ready?', quickReplies: ['Continue'] },
+  }, { eventKind: 'ship_failed', expectedEpoch: first.executionEpoch });
   const next = claimWorkOrderExecution(store, id, { ownerKind: 'acp', trigger: 'followup', expectedEpoch: stopped.executionEpoch, status: 'in_progress' });
+  expect(next.pendingQuestion).toBeNull();
   transitionWorkOrder(store, { ...core, status: 'ready_review', workerSummary: 'USER_SUMMARY: Total is five', summaryCommitSha: live }, { expectedEpoch: next.executionEpoch });
   const checks = new IntakeCheck({
     store, homeDir: home, logger: silentLogger, inbox: inbox(), workerManager: new AcpWorkerManager({ store, homeDir: home }),
@@ -49,25 +55,42 @@ function fixture(store: TestStore, rewrite = false) {
       runner: 'command', runnerCommand: 'sh "' + home + '/agent"', deploymentCheckCommand: probe, allowAutoShip: true, autoRecover: true,
     } }, appId),
   });
-  return { id, repo, live, merge, home, answer, step: async () => { await checks.runOnce(); await checks.settle(); },
+  return { id, repo, live, merge, home, answer, checks, step: async () => { await checks.runOnce(); await checks.settle(); },
     [Symbol.dispose]() { rmSync(home, { recursive: true, force: true }); } };
 }
 
 test('an idle review verifies a pushed merge against the running version without publishing again', async () => {
   using store = new TestStore();
   using f = fixture(store);
-  using api = controlApi(store, { resolveRepoRoot: () => f.repo, loadConfig: () => ({ dispatch: { allowAutoShip: true } }) });
-  expect((await api.get('work-orders/' + f.id)).data.workOrder).toMatchObject({ review: { kind: 'verify' } });
+  using api = controlApi(store, { resolveRepoRoot: () => f.repo, getRecovery: wo => f.checks.view(wo), loadConfig: () => ({ dispatch: { allowAutoShip: true } }) });
+  expect((await api.get('work-orders/' + f.id)).data.workOrder).toMatchObject({ review: { kind: 'verify' }, recovery: { action: 'check', state: 'scheduled' } });
   await f.step();
   expect(store.getWorkOrder(f.id)).toMatchObject({ status: 'shipped', resolutionKind: 'deployed' });
+  expect(store.getWorkOrder(f.id)?.summaryCommitSha).toBe(f.merge);
   expect(store.getDeliveryGit('shop-web', f.id)).toContain('live=' + f.live);
   expect(await Bun.file(path.join(f.home, 'calls')).exists()).toBe(false);
   expect(store.deliveries.list(f.id)[0]?.status).toBe('failed');
 });
 
-test('a preview links to the published commit and stays out of automatic acceptance', async () => {
+test('a clean follow-up leaves a single verifier in charge of an uncertain push', async () => {
   using store = new TestStore();
   using f = fixture(store);
+  const order = store.getWorkOrder(f.id)!;
+  const delivery = store.deliveries.list(f.id)[0]!;
+  store.deliveries.save({ ...delivery, status: 'deployment_unknown', receipt: JSON.stringify(newDeploymentReceipt(f.merge)) });
+  const config = { dispatch: { allowAutoShip: true, autoRecover: true, deploymentCheckCommand: path.join(f.home, 'probe') } };
+  using api = controlApi(store, { resolveRepoRoot: () => f.repo, getRecovery: wo => f.checks.view(wo), loadConfig: () => config });
+  expect(readStop(store, order, resolvePolicyForApp(config, order.appId).dispatch)?.facts.cause).toBeUndefined();
+  const { workOrder } = (await api.get('work-orders/' + f.id)).data;
+  expect(workOrder).toMatchObject({ review: { kind: 'verify' }, issue: null, recovery: { action: 'check' } });
+  expect(workOrder).not.toMatchObject({ availableActions: expect.arrayContaining(['ship']) });
+  await f.step();
+  expect(store.getWorkOrder(f.id)?.resolutionKind).toBe('deployed');
+});
+
+test('a preview links to the published commit and stays out of automatic acceptance', async () => {
+  using store = new TestStore();
+  using f = fixture(store, false, 'Update README');
   git(f.repo, 'remote', 'add', 'origin', 'git@github.com:example/project.git');
   store.discussions.ask({ workOrderId: f.id, question: '/preview' });
   using api = controlApi(store, { resolveRepoRoot: () => f.repo });
@@ -77,12 +100,30 @@ test('a preview links to the published commit and stays out of automatic accepta
   expect((await api.get('inbox')).data.items).toMatchObject([{ review }]);
 });
 
-for (const variant of ['survived', 'bad quote', 'moved', 'pending', 'reopened'] as const) {
+for (const variant of ['survived', 'bad quote', 'moved', 'pending', 'reopened', 'unclear', 'owner', 'late note', 'reverted'] as const) {
   test('overlapping edits need verified acceptance on a stable release: ' + variant, async () => {
     using store = new TestStore();
     using f = fixture(store, true);
     if (variant === 'bad quote') f.answer({ evidence: [{ file: 'index.ts', quote: 'export const total = 5;' }] });
     if (variant === 'moved') f.answer({}, 'echo ' + f.merge + ' > "' + f.home + '/live"');
+    if (variant === 'unclear') f.answer({ verdict: 'unclear' });
+    if (variant === 'owner') {
+      const current = store.getWorkOrder(f.id)!;
+      transitionWorkOrder(store, { id: f.id, appId: current.appId, title: current.title, track: current.track,
+        status: current.status, nextStep: { kind: 'owner', issue: 'Choose a scope', since: current.updatedAt, messageId: '' } });
+    }
+    if (variant === 'late note') {
+      const save = store.recordWorkOrderEvent.bind(store);
+      store.recordWorkOrderEvent = event => {
+        if (event.kind === 'check_completed') store.operatorNotes.add(f.id, 'One more correction');
+        return save(event);
+      };
+    }
+    if (variant === 'reverted') {
+      git(f.repo, 'restore', '--source=' + f.merge + '^1', 'index.ts');
+      git(f.repo, 'commit', '-am', 'undo the total');
+      writeFileSync(path.join(f.home, 'live'), git(f.repo, 'rev-parse', 'HEAD'));
+    }
     if (variant === 'pending') store.operatorNotes.add(f.id, 'Wait for another correction');
     if (variant === 'reopened') {
       const fields = { id: f.id, appId: 'shop-web', title: 'new request', track: 'A' } as const;
@@ -90,9 +131,10 @@ for (const variant of ['survived', 'bad quote', 'moved', 'pending', 'reopened'] 
       transitionWorkOrder(store, { ...fields, status: 'ready_review', summaryCommitSha: f.live }, { reopen: true });
     }
     await f.step();
+    if (variant === 'bad quote') expect(f.checks.view(store.getWorkOrder(f.id)!)).toMatchObject({ state: 'stopped' });
     await f.step();
     expect(store.getWorkOrder(f.id)?.status).toBe(variant === 'survived' ? 'shipped' : 'ready_review');
     const calls = await Bun.file(path.join(f.home, 'calls')).text().catch(() => '');
-    expect(calls.trim().split('\n').filter(Boolean).length).toBe(variant === 'pending' || variant === 'reopened' ? 0 : variant === 'bad quote' ? 1 : 2);
+    expect(calls.trim().split('\n').filter(Boolean).length).toBe(['pending', 'reopened', 'owner', 'reverted'].includes(variant) ? 0 : 1);
   });
 }

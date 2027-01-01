@@ -1,7 +1,7 @@
 import type { ExecCmdFn } from './exec';
 import { Git } from './worktree-git';
 
-function githubCommit(origin: string, sha: string) {
+export function githubCommit(origin: string, sha: string) {
   const path = /^(?:(?:https|ssh):\/\/(?:[^/\s@]+@)?github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(origin)?.[1];
   return path && !path.split('/').some(part => part === '.' || part === '..') ? `https://github.com/${path}/tree/${sha}` : null;
 }

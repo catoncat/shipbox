@@ -1,6 +1,7 @@
 import type { WorkOrderIssueCode, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
 import { classifyDeployFailure } from './deploy-classifier';
 import { deploymentIssue, deploymentToReconcile } from './deployment-receipt';
+import { pendingRelease } from './order-review';
 import { isHandoffRef } from './handoff-window';
 import { CUSTOMER_ADOPT } from './package-manager';
 import { installOutlook } from './install-failure';
@@ -184,7 +185,7 @@ export function readStop(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Pol
 
   const cycle = readWorkOrderCycleHistory(store, wo.id);
   const pending = deploymentToReconcile(cycle.currentCycleDeliveries);
-  if (pending && (wo.pendingQuestion || wo.outboundDraft || store.operatorNotes.pending(wo.id).length)) return null;
+  if (pending && (wo.nextStep || wo.outboundDraft || store.operatorNotes.pending(wo.id).length || pendingRelease(store, wo))) return null;
   // Enabling a customer must never dispatch an existing manual review. Product SHA alone
   // cannot authorize a second adoption. Only check an interrupted automatic receipt.
   if (policy.shipCommand === CUSTOMER_ADOPT && (wo.status === 'ready_review' || pending)) {

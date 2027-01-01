@@ -9,6 +9,7 @@
 
 **Delivery**
 
+- The console links directly to a published preview. If a later release may already include an order, Shipbox can [verify it](docs/auto-recovery.md#when-a-push-succeeds-and-the-runtime-update-fails) without publishing again. An old question stays in the conversation after work resumes.
 - A busy customer installation can wait and retry the approved release automatically. If the response goes missing, Shipbox checks what is running before it closes the order.
 - The console shows whether to restart development, retry deployment or verify the running version. Orders published together stay together for verification. After recovery, the earlier failure stays in the history and the final summary shows the result.
 

@@ -1,5 +1,5 @@
 import { projectResearch } from './project-research';
-import path from 'node:path';
+import { RELEASE_INSTRUCTIONS, reviewRelease, reviewTarget, withCheckCheckout } from './release-review';
 import { isClosedFeedbackStatus, isUnconfirmedObservation, reporterNote } from '@shipbox/core';
 import type { WorkOrderRecovery } from './client';
 import { closeWorkOrderAndSyncCloud } from './cloud-outbox';
@@ -13,7 +13,7 @@ import { queueLinkedFeedback } from './linked-secondary';
 import { formatReporterNotes, noteText } from './operator-notes';
 import type { InboxAdminClient } from './inbox-client';
 import {
-  CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isOutage, MAX_AGE_MS, planCheck, waitAfter,
+  CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isCheckEvent, isOutage, MAX_AGE_MS, planCheck, waitAfter,
 } from './intake-check-plan';
 import {
   asWork, buildCheckPrompt, CHECK_INSTRUCTIONS, combineVerdicts, evidenceHolds, formatEvidence, needsSecondCheck, readCheckVerdict,
@@ -31,7 +31,7 @@ import type { ResolvedDaemonPolicy, SelfHealIncident, WorkOrderEventKind, WorkOr
 import { triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
 import { collectWorkOrderThreadIds, isMergeableWorkOrder, resolvePrimaryThreadId, sameExecution } from './work-order-state';
 import { transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
-import { Git, resolveLatestMainTarget, sanitizeWorktreeSeg } from './worktree';
+import { Git, resolveLatestMainTarget } from './worktree';
 
 const MINUTE = 60_000;
 const SCAN_MS = 5 * MINUTE;
@@ -58,7 +58,7 @@ export interface IntakeCheckOptions extends Omit<OrderAction, 'workOrderId' | 'i
 }
 
 type Due = { readonly rank: number; readonly at: number; readonly appId: string }
-  & ({ readonly order: WorkOrderRecord; readonly action: 'check' | 'start' } | { readonly input: NewInput });
+  & ({ readonly order: WorkOrderRecord; readonly action: 'check' | 'start' | 'verify' } | { readonly input: NewInput });
 type Reply = { readonly model: string; readonly accountSlot: number | null; readonly sessionId: string | null; readonly costCny: number | null };
 
 /** The order or its conversation moved on while the agent was reading. The answer belongs to the old state. */
@@ -77,8 +77,17 @@ export class IntakeCheck {
 
   /** The next step as a console should show it. */
   view(wo: WorkOrderRecord): WorkOrderRecovery | null {
-    if (wo.status !== 'needs_human') return null;
+    if (wo.status !== 'needs_human' && wo.status !== 'ready_review') return null;
     const policy = this.opts.resolvePolicy(wo.appId);
+    if (wo.status === 'ready_review') {
+      const target = reviewTarget(this.opts, wo);
+      if (!target) return null;
+      const active = this.job?.id === wo.id;
+      const failed = this.opts.store.listWorkOrderEvents(wo.id).findLast(e => e.runId === target.run.runId && isCheckEvent(e))?.kind === 'check_failed';
+      const step: WorkOrderRecovery = { cause: 'deploy_unknown', action: 'check', attempt: 0, nextAt: null, state: active ? 'checking' : 'scheduled' };
+      if (!active && failed) return { ...step, state: 'stopped', action: null, reason: 'unverifiable' };
+      return !active && this.overDailyLimit(wo.appId, policy, 'other') ? heldByDailyLimit(step) : step;
+    }
     const step = this.plan(wo, policy);
     if (step?.action === 'check' && this.job?.id === wo.id) return { ...step, state: 'checking', nextAt: null };
     return step?.action && this.overDailyLimit(wo.appId, policy, step.action === 'check' && (isErrorOrder(wo) ? 'error' : 'other')) ? heldByDailyLimit(step) : step;
@@ -126,7 +135,8 @@ export class IntakeCheck {
       const order = 'order' in item ? item.order : await this.claim(item.input);
       // The claim took time. Someone may have acted on the order since.
       if (!order || paused() || this.job || !sameExecution(order, store.getWorkOrder(order.id))) continue;
-      const work = starts ? this.start(order) : this.check(order);
+      const work = starts ? this.start(order) : 'order' in item && item.action === 'verify'
+        ? this.verifyRelease(order) : this.check(order);
       const done = work.catch(error => {
         this.heldUntil.set(order.id, Date.now() + 10 * MINUTE);
         this.opts.logger.warn('Automatic check could not finish', { workOrderId: order.id, error: errMsg(error) });
@@ -152,10 +162,15 @@ export class IntakeCheck {
       const policy = resolvePolicy(appId);
       let errorWaits = false;
       for (const order of store.listOpenWorkOrders(appId)) {
+        if ((this.heldUntil.get(order.id) ?? 0) > now) continue;
+        if (reviewTarget(this.opts, order)) {
+          found.push({ order, action: 'verify', appId, at: Date.parse(order.updatedAt), rank: 0 });
+          continue;
+        }
         const step = this.plan(order, policy);
         if (step?.reason === 'attempts') this.escalate(order, step);
         errorWaits ||= step?.action === 'check' && isErrorOrder(order);
-        if ((step?.action !== 'check' && step?.action !== 'start') || (this.heldUntil.get(order.id) ?? 0) > now) continue;
+        if (step?.action !== 'check' && step?.action !== 'start') continue;
         const at = Date.parse(step.nextAt!);
         if (at <= now) found.push({ order, action: step.action, appId, at, rank: step.action === 'start' ? 0 : isErrorOrder(order) ? 3 : 1 });
       }
@@ -210,6 +225,13 @@ export class IntakeCheck {
     });
   }
 
+  private async verifyRelease(order: WorkOrderRecord) {
+    this.heldUntil.set(order.id, Date.now() + SCAN_MS);
+    const subject = await this.subject(order);
+    if (subject) await reviewRelease(this.opts, order,
+      (cwd, context) => this.ask(subject, cwd, context), () => this.assertUnchanged(order, subject));
+  }
+
   private async check(order: WorkOrderRecord) {
     const { resolvePolicy, resolveRepoRoot, logger } = this.opts;
     const { dispatch } = resolvePolicy(order.appId);
@@ -222,7 +244,11 @@ export class IntakeCheck {
     this.record(order, 'check_started', null);
     logger.info('Automatic check started', { workOrderId: order.id, appId: order.appId });
     try {
-      const verdict = await this.withCheckout(order, repoRoot, async (checkout, sha) => {
+      const repo = new Git(repoRoot, this.opts.execCmd ?? defaultExecCmd);
+      const target = await resolveLatestMainTarget(repo, await repo.main(await repo.branch() ?? ''));
+      if (!target) throw new Error('Cannot find the main branch');
+      const sha = target.sha;
+      const verdict = await withCheckCheckout(repo, this.opts.homeDir, order.id, sha, async checkout => {
         const ask = async () => {
           const answer = await this.ask(subject, checkout.cwd);
           reply = { ...answer, costCny: sumCostCny(reply?.costCny, answer.costCny) };
@@ -312,35 +338,18 @@ export class IntakeCheck {
     }).slice(0, MAX_OTHER_ERRORS);
   }
 
-  private async ask({ order, ...rest }: CheckSubject, cwd: string) {
+  private async ask({ order, ...rest }: CheckSubject, cwd: string, release?: string) {
     const { homeDir, inbox, logger, executionResolver } = this.opts;
     const { dispatch, triage, hooksModule } = this.opts.resolvePolicy(order.appId);
-    const evidence = await projectResearch({ stage: 'check', homeDir, order, feedback: rest.feedback, hooksModule, logger });
+    const evidence = release ?? await projectResearch({ stage: 'check', homeDir, order, feedback: rest.feedback, hooksModule, logger });
     const media = triage.includeScreenshot && rest.feedback
       ? await fetchThreadImageBlocks(inbox, rest.feedback.id, rest.feedback, logger, { maxImages: 4 }).catch(() => null) : null;
     return runReadOnlyAgent({
       runner: dispatch.runner, runnerCommand: dispatch.runnerCommand, appId: order.appId, cwd, homeDir, executionResolver,
-      model: selectWorkerModel(dispatch, { track: 'B', workerTier: 'standard' }), systemPrompt: `${CHECK_INSTRUCTIONS}\n${languageRule(dispatch.language)}`,
+      model: selectWorkerModel(dispatch, { track: 'B', workerTier: 'standard' }), systemPrompt: `${release ? RELEASE_INSTRUCTIONS : CHECK_INSTRUCTIONS}\n${languageRule(dispatch.language)}`,
       blocks: [{ type: 'text', text: [buildCheckPrompt({ order, ...rest }), evidence].filter(Boolean).join('\n\n') }, ...(media?.imageBlocks ?? [])],
       timeoutMs: TIMEOUT_MS, idleTimeoutMs: IDLE_MS, signal: this.abort.signal, logger,
     });
-  }
-
-  /** A copy of the latest main branch, without `.env` files, dependencies or the repository's own hooks. */
-  private async withCheckout<T>(order: WorkOrderRecord, repoRoot: string, run: (checkout: Git, sha: string) => Promise<T>): Promise<T> {
-    const repo = new Git(repoRoot, this.opts.execCmd ?? defaultExecCmd);
-    const target = await resolveLatestMainTarget(repo, await repo.main(await repo.branch() ?? ''));
-    if (!target) throw new Error('Cannot find the main branch');
-    const dir = path.join(this.opts.homeDir, '.local/state/shipbox/checks', sanitizeWorktreeSeg(order.id));
-    const remove = () => repo.run('worktree', 'remove', '--force', dir);
-    await remove();
-    try {
-      const added = await repo.run('-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--force', '--detach', dir, target.sha);
-      if (added.exitCode) throw new Error('无法创建核查用的代码副本：' + added.stderr.trim().slice(-300));
-      return await run(new Git(dir, repo.exec), target.sha);
-    } finally {
-      await remove();
-    }
   }
 
   private async assertUnchanged(before: WorkOrderRecord, { feedback }: CheckSubject) {

@@ -52,7 +52,7 @@ export function answersOf(o: Order, fault?: Fault): Answer[] {
   }
   if (o.gate === 'merge') return [...pick('ship', undefined, { main: true }), ...(o.review === null ? setting(o) : [])]
   if (o.review !== undefined) {
-    return o.review?.kind === 'preview' && o.review.url ? [{ name: tr`查看文档`, href: o.review.url, main: true }] : []
+    return o.review?.kind === 'preview' && o.review.url ? [{ name: o.review.url.endsWith('#readme') ? tr`查看文档` : tr`查看改动`, href: o.review.url, main: true }] : []
   }
   if (o.gate && o.gate !== 'owner') return [...pick('run', undefined, { main: true }), ...setting(o)]
   if (o.quickReplies?.length && can('note')) return o.quickReplies.map((text, i) => ({ name: text, act: 'note', text, main: i === 0 }))

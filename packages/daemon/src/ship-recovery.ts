@@ -1,11 +1,10 @@
 import { isPidAlive } from './process-lock';
 import { existsSync } from 'node:fs';
 import { readDeliveryGit } from './delivery-git';
-import { deliveryScope } from './delivery-scope';
+import { availableForClosure } from './order-review';
 import { confirmedReleaseFault } from './release-fault';
 import { readDeploymentReceipt } from './deployment-receipt';
 import { detectDeployLockContention, isRetryableDeployFailure } from './deploy-classifier';
-import { isHandoffRef } from './handoff-window';
 import type { InboxAdminClient } from './inbox-client';
 import type { ShipWorkOrderOptions } from './ship';
 import { extractUserFacingResolutionNote, ShipFailure } from './ship-command';
@@ -136,7 +135,7 @@ export async function upgradeMergedOnlySiblings(opts: {
     if (match !== 'exact' && match !== 'descendant') continue;
     try {
       const fresh = store.getWorkOrder(sibling.id);
-      if (!sameExecution(sibling, fresh) || fresh.resolutionKind !== 'merged_only' || !available(store, fresh)) continue;
+      if (!sameExecution(sibling, fresh) || fresh.resolutionKind !== 'merged_only' || !availableForClosure(store, fresh)) continue;
       await upgradeMergedOnlyOrder({ store, target: fresh, head, badge, preserveUpdatedAt: true, inbox, logger });
       converged.push(sibling.id);
     } catch (error) {
@@ -144,12 +143,6 @@ export async function upgradeMergedOnlySiblings(opts: {
     }
   }
   return converged;
-}
-
-function available(store: DaemonStoreApi, order: WorkOrderRecord) {
-  return !order.activeRunId && !order.manualControl && !isHandoffRef(order.sessionRef)
-    && !order.pendingQuestion && !order.outboundDraft && !order.splitPlan && !order.coordinationReason
-    && !store.operatorNotes.pending(order.id).length && deliveryScope(store, order.id) === 'ship';
 }
 
 /** A later real deployment may include other orders whose push succeeded but deployment failed. */
@@ -187,10 +180,7 @@ export async function finishShipment(
     const guardNotes = !primary || guardPendingNotes;
     const checkNotes = () => {
       owner();
-      const pending = !primary || noteWatermark === undefined
-        ? store.operatorNotes.pending(orderId).length
-        : store.operatorNotes.pending(orderId, noteWatermark).length;
-      if (pending) {
+      if (primary && store.operatorNotes.pending(orderId, noteWatermark).length) {
         throw new ShipFailure('work_order_active', deployed
           ? '本次修改已部署上线，交付期间收到新补充，请核对后继续。'
           : '本次修改已合入主分支，交付期间收到新补充，请核对后继续。');
@@ -272,7 +262,7 @@ export async function finishShipment(
   const waiting = deployed ? store.listWorkOrders({ appId, status: 'ready_review' }) : [];
   if (deployed && observedHead) waiting.push(...store.listWorkOrders({ appId, status: 'needs_human' }));
   for (const order of waiting) {
-    if (order.id === id || !available(store, order)) continue;
+    if (order.id === id || !availableForClosure(store, order)) continue;
     try {
       const { worktreePath, executionEpoch } = order;
       if (worktreePath && existsSync(worktreePath) && await new Git(worktreePath, repo.exec).status() !== '') continue;
@@ -302,7 +292,7 @@ export async function finishShipment(
       await close(() => {
         const current = store.getWorkOrder(order.id);
         if (!sameExecution(order, current) || current.worktreePath !== worktreePath || current.workerError !== order.workerError
-          || !available(store, current) || previous?.deliveryId !== store.deliveries.list(order.id).at(-1)?.deliveryId) {
+          || !availableForClosure(store, current) || previous?.deliveryId !== store.deliveries.list(order.id).at(-1)?.deliveryId) {
           throw new ExecutionOwnershipError(order.id, executionEpoch);
         }
         return current;

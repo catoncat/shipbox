@@ -54,9 +54,9 @@ export function orderStanding(i: InboxItem, fault?: Pick<PipelineFault, 'state'>
   if (fault) return fault.state === 'stopped' ? { state: 'you', why: 'fault' } : { state: 'ai', doing: 'fault' };
   if (i.nextStep?.kind === 'retry') return { state: 'ai', doing: 'retry' };
   if (i.issue) return { state: 'you', why: 'issue' };
-  if (i.status === 'ready_review') return { state: 'you', why: i.availableActions.includes('ship') ? 'ship' : 'look' };
   if (next?.state === 'checking') return { state: 'ai', doing: 'checking' };
   if (next?.action === 'check') return { state: 'ai', doing: 'check_later' };
+  if (i.status === 'ready_review') return { state: 'you', why: i.availableActions.includes('ship') ? 'ship' : 'look' };
   if (next?.action === 'start') return { state: 'ai', doing: 'starting' };
   if (next?.action === 'split') return { state: 'ai', doing: 'splitting' };
   // Words that the last run did not read start the next one within seconds.

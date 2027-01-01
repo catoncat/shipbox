@@ -91,8 +91,10 @@ test('ready review cards distinguish a document preview from a pushed change awa
   expect(preview).toMatchObject({ now: '预览已就绪', readyToShip: false });
   expect(answersOf(preview)).toEqual([{ name: '查看文档', href: previewUrl, main: true }]);
 
-  const verify = readyReview({ kind: 'verify' }, { availableActions: ['ship'], stage: 'deploy' });
-  expect(verify).toMatchObject({ now: '改动已推送，待核实上线', readyToShip: false });
+  const verify = readyReview({ kind: 'verify' }, { availableActions: ['ship'], stage: 'deploy',
+    recovery: { state: 'scheduled', action: 'check', cause: 'deploy_unknown', attempt: 0, nextAt: null } });
+  expect(verify).toMatchObject({ state: 'ai', now: '改动已推送，待核实上线', readyToShip: false });
+  expect(readyReview({ kind: 'verify' })).toMatchObject({ state: 'you', now: '尚未确认改动已上线' });
   expect(answersOf(verify)).toEqual([]);
 });
 

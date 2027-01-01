@@ -58,6 +58,12 @@ The [release command](../scripts/ship.ts) reports the failed phase, destination 
 
 A later deployment can [close eligible orders or upgrade closed merge-only orders](../packages/daemon/src/ship-recovery.ts). For an order in `needs_human`, Shipbox requires a failed run whose only remaining error matches the recorded release failure, a confirmed push and an observed revision that still carries the change. A new question, a pending instruction, a preview request or a takeover keeps the order open. See the [recovery checks](architecture-roadmap.md#recovering-a-shared-release).
 
+A follow-up can finish on a newer main with no changes left to deliver. If the original push still lacks confirmation, Shipbox checks the running revision. This requires [automatic checks](auto-check.md), automatic delivery and a deployment probe. Customer installations keep their own paired release checks.
+
+- If Git shows the original change survived and the running version includes the follow-up, Shipbox can close the order without calling a model.
+- If later edits overlap, one read-only check compares the request with the running code. It uses the existing check budget. Shipbox checks the cited text against the live commit and requires evidence from a file the order changed. Each run gets at most one such inspection per live revision.
+- Before closing, Shipbox checks the version, conversation and ownership again. A revert, an unclear answer or a change during verification keeps the order open. The original failed delivery stays in the history.
+
 ### A failed installation does not stop the first run
 
 The setup step of a project can be optional. Take an order that changes one sentence, in a project whose `scripts/ensure-worktree.ts` starts a local database. Docker is off, so the script fails, and the change still passes its checks and ships. If every failed setup stopped the run, that project would deliver nothing until someone started Docker.

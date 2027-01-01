@@ -12,6 +12,7 @@ import { noteFileUrl } from './operator-notes';
 import { buildWorkOrderHistory } from './work-order-history';
 import { cleanDeliverySummary, extractConciseResolution } from './work-order-overview';
 import { type ActionContext, workOrderActions, workOrderTakeover } from './work-order-eligibility';
+import type { OrderReview } from './order-review';
 import { deliveryIssue, workOrderStage } from './work-order-stage';
 import { isErrorOrder } from './intake-sources';
 import type { OrderUndo, WorkOrderRecovery } from './client';
@@ -173,7 +174,7 @@ export function computeOwnCostCny(wo: WorkOrderRecord, runs?: readonly WorkOrder
 
 export function serializeWorkOrder(
   wo: WorkOrderRecord, cloud: CloudFeedbackSummaryLite | null, liveProgress: WorkerLiveProgress | null, metrics: WorkOrderMetrics,
-  runs: readonly WorkOrderRun[] = [], deliveries: readonly WorkOrderDelivery[] = [], context: ActionContext,
+  review: OrderReview | null, runs: readonly WorkOrderRun[] = [], deliveries: readonly WorkOrderDelivery[] = [], context: ActionContext,
   recovery: WorkOrderRecovery | null = null, homeDir = resolveHomeDir(), events: readonly WorkOrderEventRecord[] = [], undo: OrderUndo | null = null,
 ) {
   const kind: FeedbackKind = wo.status === 'collected' ? 'requirement' : wo.kind ?? cloud?.kind ?? 'feedback';
@@ -182,11 +183,11 @@ export function serializeWorkOrder(
   const updatedAt = nonEmpty(cloud?.updatedAt) ?? wo.updatedAt;
   // An order for a captured error has no feedback thread to name its source.
   const source = nonEmpty(cloud?.source) ?? (isErrorOrder(wo) ? 'error' : null);
-  const issue = deliveryIssue(wo, runs.at(-1), deliveries, events);
+  const issue = review?.kind === 'verify' ? null : deliveryIssue(wo, runs.at(-1), deliveries, events);
   const actions = workOrderActions(context, wo, issue?.deliveryAction);
   const phase = liveProgress && liveProgress.phase !== 'queued' ? liveProgress.phase : null;
   const workOrder = {
-    ...wo, kind, liveProgress, metrics, stage: recovery?.action === 'check' ? 'verify' as const : workOrderStage(wo, phase, issue?.code ?? null, runs, deliveries),
+    ...wo, kind, liveProgress, metrics, review, stage: review?.kind === 'verify' ? 'deploy' as const : recovery?.action === 'check' ? 'verify' as const : workOrderStage(wo, phase, issue?.code ?? null, runs, deliveries),
     workerSummary: wo.status === 'shipped' ? cleanDeliverySummary(wo.workerSummary) : wo.workerSummary,
     verified: events.some(e => e.kind === 'check_completed'), undo,
     availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue, takeover: workOrderTakeover(wo), terminal: terminalTakeover(homeDir, wo.sessionRef), recovery,

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { orderReview } from './order-review';
 import { readOwnerHistory } from './work-order-discussions';
 import { intakeEnabled } from './intake-step';
 import { registerWorkOrderActions } from './http-work-orders';
@@ -254,25 +255,29 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
   }
 
   // Read orders, activity and costs together after the network request completes.
-  function orderList(
+  const reviewOf = (wo: WorkOrderRecord) => wo.status === 'ready_review'
+    ? orderReview(deps.store, wo, resolvePolicyForApp(deps.loadConfig(), wo.appId).dispatch, deps.resolveRepoRoot)
+    : null;
+
+  async function orderList(
     orders: WorkOrderRecord[], feedback: Map<string, CloudFeedbackSummaryLite>, bucket: string, progress = deps.listWorkerProgress?.(),
   ) {
     const history = loadBatchHistorySources(deps.store);
     const actions = actionContext();
-    const entries = orders.map(wo => {
+    const entries = await Promise.all(orders.map(async wo => {
       const cloud = collectWorkOrderThreadIds(wo).map(id => feedback.get(id)).find(Boolean) ?? null;
       const metrics = computeMetricsFromBatch(wo, cloud, history);
       const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
       const { workOrder } = serializeWorkOrder(
-        wo, cloud, live ?? null, metrics, history.runs.get(wo.id), history.deliveries.get(wo.id), actions, recoveryOf(wo), deps.homeDir,
+        wo, cloud, live ?? null, metrics, await reviewOf(wo), history.runs.get(wo.id), history.deliveries.get(wo.id), actions, recoveryOf(wo), deps.homeDir,
         history.events.get(wo.id), orderUndo(wo.id, history.events.get(wo.id)),
       );
       return { workOrder, cloud, metrics };
-    });
+    }));
     return { entries, page: filterAndSortByBucket(entries, bucket) };
   }
 
-  function inboxItems(page: ReturnType<typeof orderList>['page']) {
+  function inboxItems(page: Awaited<ReturnType<typeof orderList>>['page']) {
     const baseUrl = localBaseUrl(), notes = deps.store.operatorNotes.waiting(), { draining } = deps.getRuntimeState();
     return page.map(({ workOrder, cloud }) => toInboxItem(
       workOrder, cloud, baseUrl, notes.get(workOrder.id), Boolean(draining) && notes.has(workOrder.id) && awaitsRestart(deps.store, workOrder),
@@ -286,7 +291,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const asks = open.some(wo => wo.status === 'needs_info');
     const feedback = asks ? await feedbackIndex() : new Map<string, CloudFeedbackSummaryLite>();
     if (asks && !feedbackIndexCache.has('')) return null;
-    return { items: inboxItems(orderList(open, feedback, 'all').page), faults: deps.listFaults?.() ?? [] };
+    return { items: inboxItems((await orderList(open, feedback, 'all')).page), faults: deps.listFaults?.() ?? [] };
   };
 
   const safeCloudDetail = async (threadId: string): Promise<CloudFeedbackDetailLite | null> => {
@@ -394,7 +399,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const counts = countOrders(orders.filter(wo => !pending.has(wo.id)), configuredApps, appId, progress);
     const scoped = appId ? orders.filter(w => w.appId === appId) : orders;
     const bucket = parseBucket(c.req.query('bucket'));
-    const { entries, page } = orderList(scoped, feedback, bucket, progress);
+    const { entries, page } = await orderList(scoped, feedback, bucket, progress);
     const overview = {
       ...computeInboxOverviewStats(entries), deliveryPeople,
       week: deps.store.runs.ownerLoadSince(new Date(Date.now() - 7 * 86_400_000).toISOString(), appId),
@@ -435,7 +440,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const bucket = parseBucket(c.req.query('bucket'));
     const feedback = await feedbackIndex(appId);
     const orders = deps.store.listWorkOrders({ appId, status });
-    const { page } = orderList(orders, feedback, bucket);
+    const { page } = await orderList(orders, feedback, bucket);
     const items = page.map(entry => entry.workOrder);
     return c.json({ ok: true, items, cursor: deps.store.getCursor(deps.appId) });
   });
@@ -460,7 +465,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const deliveries = deps.store.deliveries.list(wo.id);
     return c.json({
       ok: true, deliveries: deliveries.map(deliveryEvidence), ...serializeWorkOrder(
-        wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deliveries, actionContext(), recoveryOf(wo), deps.homeDir,
+        wo, matchedCloud, liveProgress, metrics, await reviewOf(wo), deps.store.runs.list(wo.id), deliveries, actionContext(), recoveryOf(wo), deps.homeDir,
         events, orderUndo(wo.id, events),
       ),
       liveProgress,

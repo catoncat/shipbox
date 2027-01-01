@@ -214,7 +214,7 @@ export function claimWorkOrderExecution(
     };
     store.runs.save(run);
     const saved = store.upsertWorkOrder({
-      ...core(current), status, nextStep: null, executionEpoch: run.epoch, activeRunId: run.runId, updatedAt: startedAt,
+      ...core(current), status, nextStep: null, pendingQuestion: null, executionEpoch: run.epoch, activeRunId: run.runId, updatedAt: startedAt,
       manualControl: options.manualControl ?? (rex || current.manualControl),
       sessionRef: options.sessionRef === undefined && rex ? run.ownerRef : options.sessionRef,
       workerModel: options.workerModel, workerRunner: options.workerRunner, accountSlot: options.accountSlot, acpSessionId: options.acpSessionId,

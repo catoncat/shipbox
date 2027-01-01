@@ -120,8 +120,8 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
       case 'queued': return ai(live?.queueReason === 'project_limit' ? tr`排队中，项目并行数已满` : tr`排队中`);
       case 'fault': return ai(i.issue?.deliveryAction && fault?.state === 'waiting' ? waiting : why);
       case 'retry': return ai(waiting);
-      case 'checking': return ai(tr`正在核实`);
-      case 'check_later': return ai(next!.cause !== 'unchecked' && next!.cause in causes ? tr`${causes[next!.cause as keyof typeof causes]}，稍后重新核实` : tr`等待核实`);
+      case 'checking': return ai(i.review?.kind === 'verify' ? tr`正在核实上线` : tr`正在核实`);
+      case 'check_later': return ai(i.review?.kind === 'verify' ? reviewText.verify : next!.cause !== 'unchecked' && next!.cause in causes ? tr`${causes[next!.cause as keyof typeof causes]}，稍后重新核实` : tr`等待核实`);
       case 'starting': return ai(tr`排队中`);
       case 'splitting': return ai(tr`正在拆分`);
       case 'new_message': return ai(tr`收到新消息，继续处理`);
@@ -148,7 +148,7 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
       switch (review?.kind) {
         case 'preview': return you(review.url ? reviewText.preview : reviewText.previewUnavailable, { review });
         case 'local': return you(reviewText.local, { review });
-        case 'verify': return you(reviewText.verify, { review });
+        case 'verify': return you(next?.reason === 'daily' ? gaveUp.daily : tr`尚未确认改动已上线`, { review });
         case 'automatic':
         case undefined:
           if (at.why === 'look') return you(reviewText.blocked, { review });
@@ -173,14 +173,14 @@ function ideaNow(i: InboxItem): string {
   return asked(open || briefOf(i)) || tr`暂无讨论`;
 }
 
-const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.issue?.deliveryAction, i.metrics.roundCount, i.messageCount, i.pendingNotes, i.startsAfterRestart ? 1 : 0, i.recovery?.state, i.recovery?.action, i.undo?.at, i.undo?.state].join('|');
+const stampOf = (i: InboxItem) => [i.updatedAt, i.status, i.stage, i.verified ? 1 : 0, i.issue?.code, i.issue?.deliveryAction, i.review?.kind, i.review?.kind === 'preview' ? i.review.url : '', i.metrics.roundCount, i.messageCount, i.pendingNotes, i.startsAfterRestart ? 1 : 0, i.recovery?.state, i.recovery?.action, i.undo?.at, i.undo?.state].join('|');
 
 export function toOrder(i: InboxItem, fault?: Fault): Order {
   const { state, label = states[state].name, trouble = false, ...where } = standing(i, fault);
   const live = !!i.liveProgress && i.liveProgress.phase !== 'queued';
   const source = sourceOf(i);
   const title = source === '报错' ? formatErrorTitle(i.title) : i.title === ERASED_TITLE ? tr`已删除的反馈` : i.title;
-  const quickReplies = i.pendingQuestion?.quickReplies?.length ? [...i.pendingQuestion.quickReplies] : undefined;
+  const quickReplies = (i.status === 'needs_info' || i.nextStep?.kind === 'owner') && i.pendingQuestion?.quickReplies?.length ? [...i.pendingQuestion.quickReplies] : undefined;
   return {
     id: i.workOrderId, title, ...(title !== i.title && source === '报错' ? { rawTitle: i.title } : {}), app: i.appId, source, person: isOwn(i) ? undefined : i.author ?? i.contributors[0], idea: isIdea(i),
     state, label, trouble, deliveryAction: i.issue?.deliveryAction, ...where, advised: where.gate === 'owner' && i.nextStep?.kind === 'owner', quickReplies, resolution: i.resolutionKind ?? null,

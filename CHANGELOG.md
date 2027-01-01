@@ -9,6 +9,9 @@
 
 **Merging**
 
+- Shipbox can run from a [separate source installation](docs/source-release.md). Your unpublished commits stay in your development checkout when another order ships. `shipbox daemon status --json` reports the commit the daemon loaded.
+- Ask for a branch preview with `/preview` in an owner note. With automatic delivery enabled, the daemon checks the candidate and publishes the order branch for review. A later `/ship` instruction allows delivery to main.
+
 - `dispatch.afterMergeCommand` runs on main after an order is merged and before it is published. A project can use it to settle what Git does not see as a conflict, such as two orders with the same database migration number.
 
 **Feedback box**

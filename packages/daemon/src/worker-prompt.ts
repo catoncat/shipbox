@@ -1,3 +1,4 @@
+import { deliveryScope } from './delivery-scope';
 import { prepareHandback } from './worker-handback';
 import { previousHint } from './previous-conversation';
 import { projectResearch } from './project-research';
@@ -187,14 +188,16 @@ export async function prepareWorkerPromptContext(opts: {
     : '';
   const skillPrompt = buildSkillInjectionPrompt(skills);
   const verify = opts.verifyCommand?.trim();
-  const allowAutoShip = opts.allowAutoShip && (!binding.bound || binding.autoShip);
+  const scope = deliveryScope(store, currentWo.id);
+  const allowAutoShip = opts.allowAutoShip && scope === 'ship' && (!binding.bound || binding.autoShip);
+  const instruction = [operatorPrompt, scope !== 'ship' && 'This order is for branch review only. Commit the verified changes locally and return deliver. Shipbox enforces the owner’s publication limit.'].filter(Boolean).join('\n');
   // Pending notes and the new watermark must describe the same instant, even with a detached worker.
   const { pendingNotes, discussionBrief, handback } = store.atomic(() => {
     const pendingNotes = store.operatorNotes.pending(currentWo.id);
     const previous = opts.resumeWorkerSession
       ? store.runs.executionForSession(wo.id, opts.resumeWorkerSession)?.cursor : undefined;
     const handback = prepareHandback({
-      store, order: currentWo, previous, sessionId: opts.resumeWorkerSession, pending: pendingNotes, operatorPrompt, media, customerWorkspace,
+      store, order: currentWo, previous, sessionId: opts.resumeWorkerSession, pending: pendingNotes, operatorPrompt: instruction || undefined, media, customerWorkspace,
       threads: [...(primaryThreadId ? [{ id: primaryThreadId, fb: feedback }] : []), ...secondaryFetched.slice(0, 4)],
       evidenceRevision: index?.checked,
       inquiryEdit: index?.inquiryEdit,
@@ -210,7 +213,7 @@ export async function prepareWorkerPromptContext(opts: {
     });
     return { pendingNotes, discussionBrief: formatOrderHistory(store, currentWo.id), handback };
   });
-  const combinedOperatorPrompt = [operatorPrompt, formatOperatorNotes(pendingNotes, false)].filter(Boolean).join('\n\n');
+  const combinedOperatorPrompt = [instruction, formatOperatorNotes(pendingNotes, false)].filter(Boolean).join('\n\n');
   const origin = previousHint(store, currentWo, opts.worktreePath, customerWorkspace);
   const promptText = [buildWorkerPrompt({
     ...opts, customerWorkspace, allowAutoShip, workOrder: currentWo, feedback, diagnostics, skillPrompt,

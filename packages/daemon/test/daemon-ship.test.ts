@@ -6,6 +6,9 @@ import { startDelivery } from '../src/delivery-attempt';
 import { readDeliveryGit } from '../src/delivery-git';
 import { deliveryEvidence, deliveryRevisions, deploymentToReconcile, newDeploymentReceipt } from '../src/deployment-receipt';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
+import { DEFAULT_DISPATCH_POLICY } from '../src/policy';
+import { readStopped } from '../src/recovery-faults';
+import { planRecovery } from '../src/recovery-plan';
 import { shipWorkOrder } from '../src/ship';
 import { DaemonStore } from '../src/store';
 import type { WorkOrderDelivery } from '../src/types';
@@ -459,6 +462,73 @@ test('a pushed sibling fast-forwarded to its own merge commit still converges an
 });
 
 const fakeDeploymentProbe = '/test/observe-deployment';
+
+test('a confirmed release failure stops immediate retries and shares only the failed target', async () => {
+  const f = fixture('origin');
+  let publishes = 0;
+  const execCmd: ExecCmdFn = async (cmd, args, opts) => {
+    const res = await f.execCmd(cmd, args, opts);
+    if (cmd !== 'sh' || res.exitCode) return res;
+    const head = f.git(f.origin, 'rev-parse', 'main');
+    const phase = ++publishes <= 2 ? 'runtime' : 'widget';
+    const target = phase === 'runtime' ? 'daemon' : 'widget';
+    return { exitCode: 1, stdout: '', stderr: 'Connection timed out\nSHIPBOX_RELEASE_FAILED ' + JSON.stringify({ phase, target, head }) };
+  };
+  const keys: string[] = [];
+  for (const id of [order.id, 'second', 'third']) {
+    const workOrder = id === order.id ? f.workOrder : f.sibling(id);
+    const result = await shipWorkOrder({ ...f.options, workOrder, execCmd, shipCommand: 'git push origin main && echo pushed' });
+    expect(result.code).toBe('deployment_unknown');
+    const policy = { ...DEFAULT_DISPATCH_POLICY, allowAutoShip: true, autoRecover: true };
+    const stopped = readStopped(f.store, result.workOrder, policy, Date.now(), () => planRecovery(f.store, result.workOrder, policy));
+    expect(stopped).toMatchObject({ shared: true, step: { reason: 'unverifiable', action: null } });
+    keys.push(stopped!.key);
+    expect(planRecovery(f.store, result.workOrder, { ...policy, deploymentCheckCommand: fakeDeploymentProbe })).toMatchObject({
+      cause: 'deploy_unknown', action: 'ship',
+    });
+  }
+  expect(publishes).toBe(3);
+  expect(keys[0]).toBe(keys[1]);
+  expect(keys[1]).not.toBe(keys[2]);
+});
+
+for (const variant of ['clean', 'overwritten', 'preview', 'pending'] as const) {
+  test(`a later release checks the observed version before closing a pushed order: ${variant}`, async () => {
+    const f = fixture('origin');
+    let live = f.base;
+    let publishes = 0;
+    const execCmd: ExecCmdFn = async (cmd, args, opts) => {
+      if (cmd === fakeDeploymentProbe) return { exitCode: 0, stdout: live, stderr: '' };
+      const res = await f.execCmd(cmd, args, opts);
+      if (cmd !== 'sh' || res.exitCode) return res;
+      const head = f.git(f.origin, 'rev-parse', 'main');
+      if (++publishes === 1) return {
+        exitCode: 1, stdout: '', stderr: 'SHIPBOX_RELEASE_FAILED ' + JSON.stringify({ phase: 'runtime', target: 'daemon', head }),
+      };
+      live = head;
+      if (variant === 'overwritten') {
+        const peer = f.peer();
+        live = f.commit(peer, 'checked.ts', 'replaced');
+        f.git(peer, 'push');
+        f.git(f.repoRoot, 'fetch', 'origin');
+      }
+      return res;
+    };
+    const opts = { ...f.options, execCmd, shipCommand: 'git push origin main && echo pushed', deploymentCheckCommand: fakeDeploymentProbe };
+    const first = await shipWorkOrder(opts);
+    expect(first.deployed).toBe(false);
+    expect(f.store.deliveries.list(order.id).at(-1)?.pushed).toBe(true);
+    if (variant === 'preview') f.store.discussions.ask({ workOrderId: order.id, question: '/preview' });
+    if (variant === 'pending') f.store.operatorNotes.add(order.id, 'Please check the change first');
+    const second = await shipWorkOrder({ ...opts, workOrder: f.sibling('another') });
+    expect(second.deployed, second.message).toBe(true);
+    expect(publishes).toBe(2);
+    expect(second.convergedWorkOrderIds ?? [], variant).toEqual(variant === 'clean' ? [order.id] : []);
+    expect(f.store.getWorkOrder(order.id)?.resolutionKind === 'deployed', variant).toBe(variant === 'clean');
+    expect(existsSync(f.worktreePath), variant).toBe(variant !== 'clean');
+    if (variant === 'clean') expect(f.store.getDeliveryGit(order.appId, order.id)).toContain('live=' + live);
+  });
+}
 
 test('a green push stays open until a later ship reads a live revision containing the merge, without pushing twice', async () => {
   const f = fixture('origin');

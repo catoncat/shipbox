@@ -4,13 +4,14 @@ import path from 'node:path';
 import { resolveHomeDir } from '../packages/daemon/src/env';
 import { resolveDaemonHttpPort } from '../packages/daemon/src/policy';
 import { daemonService } from '../packages/daemon/src/service';
+import { sourcePrefix } from '../packages/daemon/src/release-install';
 import { replaceLink, stopDaemon } from '../packages/daemon/src/release-switch';
 import { backUpDaemon } from '../packages/daemon/src/daemon-backup';
 import { listLiveSidecarWorkers } from '../packages/daemon/src/worker-sidecar';
 import { installLocalShims } from './install-local';
 
 const home = resolveHomeDir();
-export const prefix = path.join(home, '.local/share/shipbox/source');
+export const prefix = sourcePrefix(home);
 export const current = path.join(prefix, 'current');
 const bin = path.join(home, '.local/bin');
 const service = daemonService(home);
@@ -49,13 +50,15 @@ export async function preflight(migrateFrom?: string) {
   if (!running || running.draining || !running.sseConnected || !Array.isArray(running.activeWorkers)) throw new Error('The daemon must be connected and accepting work');
   if (migrateFrom) {
     if (existsSync(current) || running.activeWorkers.length || listLiveSidecarWorkers(home).size) throw new Error('Migration requires an idle service and no previous source installation');
-    return { previous: null, root, definition };
+    return { previous: null, installed: null, root, definition };
   }
   const previous = await checkedRevision(current);
-  if (readlinkSync(current) !== `versions/${previous}` || previous !== running.runtimeRevision) {
+  const installed = /^versions\/([a-f0-9]{40}|[a-f0-9]{64})$/.exec(readlinkSync(current))?.[1];
+  if (!installed || previous !== running.runtimeRevision || (installed !== previous &&
+    (await $`git merge-base --is-ancestor ${installed} ${previous}`.cwd(current).quiet().nothrow()).exitCode !== 0)) {
     throw new Error('The running daemon differs from the installed revision. Preserve local repairs before releasing.');
   }
-  return { previous, root, definition };
+  return { previous, installed, root, definition };
 }
 
 export const inboxHost = async (root: string) => (await $`git config shipbox.inboxHost`.cwd(root).quiet().nothrow().text()).trim();
@@ -73,7 +76,7 @@ export async function stage(head: string, host: string) {
   try {
     await $`git init -q ${tmp}`;
     await $`git -C ${tmp} fetch -q --no-tags ${process.cwd()} ${head}`;
-    await $`git -C ${tmp} checkout -q --detach ${head}`;
+    await $`git -C ${tmp} checkout -q -b runtime ${head}`;
     if (host) await $`git -C ${tmp} config shipbox.inboxHost ${host}`;
     await $`bun install --frozen-lockfile`.cwd(tmp).quiet();
     if (await checkedRevision(tmp) !== head) throw new Error('Staged revision changed');
@@ -110,9 +113,9 @@ async function restartPreservingWorkers() {
 
 export async function activate(head: string, before: Awaited<ReturnType<typeof preflight>>) {
   const { previous, root, definition } = before;
-  if (previous === head) return;
   const fresh = await preflight(previous ? undefined : root);
-  if (fresh.previous !== previous || fresh.definition !== definition) throw new Error('Service changed while staging');
+  if (fresh.previous !== previous || fresh.installed !== before.installed || fresh.definition !== definition) throw new Error('Service changed while staging');
+  if (previous === head) return;
   try {
     if (!previous) {
       await stopDaemon({ service });
@@ -132,7 +135,7 @@ export async function activate(head: string, before: Awaited<ReturnType<typeof p
     }
     await waitFor(head);
   } catch (error) {
-    if (previous) replaceLink(current, `versions/${previous}`);
+    if (before.installed) replaceLink(current, `versions/${before.installed}`);
     const running = await health();
     if (running?.activeWorkers.length || (running && listLiveSidecarWorkers(home).size)) {
       throw new Error(`Service still owns active work. Check the restart before retrying. ${error}`);

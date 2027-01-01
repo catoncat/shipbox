@@ -3,8 +3,11 @@ import { $ } from 'bun';
 import { readFileSync, realpathSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { resolveHomeDir } from '../packages/daemon/src/env';
+import { withSourceSwitch } from '../packages/daemon/src/release-install';
 import { acquireProcessLock } from '../packages/daemon/src/process-lock';
 import { defaultExecCmd } from '../packages/daemon/src/exec';
+import { releaseTargets, type ReleasePhase } from '../packages/daemon/src/release-fault';
 import { Git, liveRevisionMatch } from '../packages/daemon/src/worktree';
 import { inspectInbox, lockInbox, updateInbox } from './source-inbox';
 import { activate, checkedRevision, current, inboxHost, preflight, prefix, stage } from './source-runtime';
@@ -36,11 +39,11 @@ async function release() {
   const host = await inboxHost(repo.cwd);
   if (before.previous && host !== await inboxHost(current)) throw new Error('The configured inbox differs from the running installation');
   const saved = existsSync(checkpoint) ? JSON.parse(readFileSync(checkpoint, 'utf8')) : null;
-  if (saved && saved.head !== before.previous && !(saved.activating === before.previous && head === before.previous)) {
+  if (saved && saved.head !== before.previous && saved.head !== before.installed && !(saved.activating === before.previous && head === before.previous)) {
     throw new Error('The active version changed outside the release command. Check for an intentional rollback.');
   }
   const remote = !daemonOnly && host ? await lockInbox(host) : null;
-  let phase: 'runtime' | 'inbox' | 'widget' = 'runtime';
+  let phase: ReleasePhase = 'runtime';
   let published = false;
   try {
     const tip = async () => {
@@ -80,19 +83,19 @@ async function release() {
       writeFileSync(`${checkpoint}.tmp`, JSON.stringify(state), { mode: 0o600 });
       renameSync(`${checkpoint}.tmp`, checkpoint);
     };
-    if (before.previous !== head) record({ ...saved, head: before.previous, activating: head });
+    if (before.previous !== head) record({ head: before.previous, ...saved, activating: head });
     await activate(head, before);
     remote?.check();
     record({ head, full: !daemonOnly || (saved?.head === head && saved.full === true) });
     console.log(`Released ${daemonOnly ? 'daemon only ' : ''}${head}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    if (published) console.error('SHIPBOX_RELEASE_FAILED ' + JSON.stringify({ phase, target: phase === 'runtime' ? 'daemon' : phase, head }));
+    if (published) console.error('SHIPBOX_RELEASE_FAILED ' + JSON.stringify({ phase, target: releaseTargets[phase], head }));
     process.exitCode = 1;
   } finally { await remote?.release(); }
 }
 
 if (import.meta.main) {
   const unlock = await acquireProcessLock(path.join(prefix, 'release.lock'), true);
-  try { await release(); } finally { unlock?.(); }
+  try { await withSourceSwitch(resolveHomeDir(), release); } finally { unlock?.(); }
 }

@@ -3,6 +3,7 @@ import type {
 } from './client';
 import { detectAcpSoftFailure, NETWORK_ERR_RE, QUOTA_ERR_RE, terminalAcpError } from './execution';
 import { readDeploymentReceipt } from './deployment-receipt';
+import { deliveryScope, PREVIEW_ONLY } from './delivery-scope';
 import { isHandoffRef } from './handoff-window';
 import { resolvePrimaryThreadId } from './work-order-state';
 import { SplitError, validateSplitApply, validateSplitRollback } from './work-order-split';
@@ -58,6 +59,7 @@ export function shipBlocker(store: DaemonStoreApi, wo: WorkOrderRecord) {
   if (isTerminalWorkOrderStatus(wo.status) && !(wo.status === 'shipped' && wo.resolutionKind === 'merged_only')) {
     return block('work_order_closed', '工单已结束，不能再次合入部署。');
   }
+  if (deliveryScope(store, wo.id) !== 'ship') return block('preview_only', PREVIEW_ONLY);
   const takenOver = wo.status === 'in_progress' && (wo.manualControl || isHandoffRef(wo.sessionRef));
   return ['in_progress', 'queued', 'verifying'].includes(wo.status) && !takenOver
     ? block('work_order_active', `工单 ${wo.id} 当前处于 ${wo.status} 状态，已禁止外部合入部署以防干扰正在运行的 Worker。`) : splitExecutionBlocker(store, wo);

@@ -1,3 +1,6 @@
+import { confirmedReleaseFault } from './release-fault';
+import { deploymentToReconcile } from './deployment-receipt';
+import { readWorkOrderCycleHistory } from './work-order-state';
 import { createHash } from 'node:crypto';
 import type { PipelineFault, WorkOrderIssueCode } from './client';
 import { readStop, resumeStep, RUNNER_CAUSES, stopKey, WAITING_CAUSES, type RecoveryStep, type Stop } from './recovery-plan';
@@ -45,12 +48,15 @@ export function readStopped(
   const stop = readStop(store, wo, dispatch);
   if (!stop) return null;
   const { cause } = stop.facts;
+  const pending = cause === 'deploy_unknown' && deploymentToReconcile(readWorkOrderCycleHistory(store, wo.id).currentCycleDeliveries);
+  const fault = pending && confirmedReleaseFault(pending.delivery.pushed, pending.receipt);
+  const key = fault ? JSON.stringify([wo.appId, cause, fault.target, fault.phase]) : stopKey(wo, cause, dispatch.runner);
   // A run, a status change or any other event after the request replaces it.
   const events = store.listWorkOrderEvents(wo.id).toSorted((a, b) => a.id - b.id);
   const latest = events.at(-1);
   const at = latest?.kind === 'resume_requested' ? Date.parse(latest.createdAt) : -Infinity;
   return {
-    wo, dispatch, stop, step: plan(stop), key: stopKey(wo, cause, dispatch.runner), shared: WAITING_CAUSES.has(cause),
+    wo, dispatch, stop, step: plan(stop), key, shared: Boolean(fault) || WAITING_CAUSES.has(cause),
     endedAt: Date.parse(stop.last.endedAt!), asked: now - at < REQUEST_MS ? { event: latest!.id, at } : null,
     started: events.find(event => event.runId === stop.last.runId)?.id ?? 0,
   };

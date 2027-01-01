@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { errMsg } from './env';
 import type { ExecCmdFn } from './exec';
 import { acquireProcessLock } from './process-lock';
+import { sourcePrefix, withSourceSwitch } from './release-install';
 import { healStateDir, readHealState, saveHealState, type SelfRepair } from './self-heal-state';
 import { Git } from './worktree';
 
@@ -127,6 +128,14 @@ export async function checkRepair(opts: AdoptOptions) {
 
 /** Move the running checkout, restart, and go back if the daemon does not recover. */
 export async function switchToRepair(opts: AdoptOptions): Promise<'adopted' | 'rolled_back'> {
+  return withSourceSwitch(opts.homeDir, () => activateRepair(opts));
+}
+
+async function activateRepair(opts: AdoptOptions): Promise<'adopted' | 'rolled_back'> {
+  const installed = path.join(sourcePrefix(opts.homeDir), 'current');
+  if (existsSync(installed) && realpathSync(installed) !== realpathSync(opts.repoRoot)) {
+    throw new Error('修复期间运行目录已切换，保留原修复分支。');
+  }
   const { control, log, homeDir, branch } = opts;
   const now = control.nowFn ?? Date.now;
   const sleep = control.sleep ?? Bun.sleep;

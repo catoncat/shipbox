@@ -1,4 +1,6 @@
 import { repairTimeouts, runWorktreeConflictResolution, type ConflictResolvePromptRunner, type PromptInvocation } from './conflict-resolve';
+import { publishBranchPreview } from './branch-preview';
+import { deliveryScope } from './delivery-scope';
 import { startDelivery } from './delivery-attempt';
 import { checkCandidate, isDeliveryInterrupted, planChecks, type CheckResults, type DeliveryFailure } from './delivery-checks';
 import { deliveryResult, validateRepairText, type DeliveryUpdate } from './delivery-update';
@@ -198,7 +200,7 @@ export async function runDeliveryPipeline(
   let candidate: string | null = null;
   let checks: CheckResults = {};
   const repairs: string[] = [];
-  const persist = (error: string | null = null, shipFailed = false) => {
+  const persist = (error: string | null = null, shipFailed = false, review = false) => {
     const { id, title, appId, track } = owner();
     const workerSummary = [
       rawSummary, ...repairs,
@@ -206,7 +208,7 @@ export async function runDeliveryPipeline(
       shipFailed && error && `[自动交付暂停：${error.split('\n', 1)[0]}]`,
     ].filter(Boolean).join('\n\n');
     return transitionWorkOrder(store, {
-      id, appId, title, track, status: error ? 'ready_review' : 'verifying',
+      id, appId, title, track, status: error || review ? 'ready_review' : 'verifying',
       worktreePath, acpSessionId, sessionRef: acpSessionId,
       accountSlot: input.activeAccountSlot, workerModel: input.activeModel,
       ...(input.costsPosted ? {} : { runCostCny: costCny }),
@@ -394,6 +396,34 @@ export async function runDeliveryPipeline(
       });
       checking = failure ? null : delivery;
       if (!failure) {
+        const scope = deliveryScope(store, wo.id);
+        if (scope !== 'ship') {
+          const check = () => {
+            owner();
+            if (deliveryScope(store, wo.id) !== scope || store.operatorNotes.pending(wo.id).length) {
+              throw new Error('交付要求已变更，暂停预览。');
+            }
+          };
+          let receipt: string | null = null;
+          let error: string | null = null;
+          try {
+            check();
+            if (scope === 'preview' && !input.paired) {
+              input.onPhaseChange?.('shipping', '正在发布预览分支');
+              const preview = await publishBranchPreview({ repoRoot, branchName: input.branchName, candidateSha: candidate, execCmd, assertOwner: check });
+              receipt = JSON.stringify({ format: 'shipbox-preview-v1', ...preview });
+              repairs.push(`预览分支 ${preview.branch} · ${preview.url ?? preview.sha}`);
+            } else repairs.push('改动已保留在本机，等待负责人确认。');
+          } catch (e) {
+            owner();
+            error = e instanceof Error ? e.message : String(e);
+          }
+          return store.atomic(() => {
+            owner();
+            store.deliveries.save({ ...delivery, status: error ? 'blocked' : 'succeeded', receipt, error, endedAt: new Date().toISOString() });
+            return complete(persist(error, false, true));
+          });
+        }
         input.onPhaseChange?.('shipping', '正在合入主分支并部署');
         owner();
         checking = null; // shipWorkOrder now owns the attempt and its final receipt.

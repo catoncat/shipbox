@@ -1,3 +1,4 @@
+import { deliveryScope } from './delivery-scope';
 import { HttpApiError } from './http-helpers';
 import type { OperatorNote } from './operator-notes';
 import type { ActionContext } from './work-order-eligibility';
@@ -103,6 +104,7 @@ export function mergeWorkOrders(
     const acceptanceAdditions: string[] = [];
     const finished = sources.filter(src => isTerminalWorkOrderStatus(src.status));
     const open = sources.filter(src => !finished.includes(src));
+    const restricted = open.length && [primary, ...open].some(order => deliveryScope(store, order.id) !== 'ship');
     const noteLines: string[] = open.length ? ['已合并以下工单到本工单统一处理：'] : [];
     const copiedFiles: string[] = [];
     const migratedNotes: OperatorNote[] = [];
@@ -189,6 +191,7 @@ export function mergeWorkOrders(
       copiedFiles.length ? [...new Set(copiedFiles)] : undefined,
       'merge',
     );
+    if (restricted) store.operatorNotes.add(updatedPrimary.id, '/local', mergedAt, undefined, [], 'merge');
     if (input.body) store.operatorNotes.add(updatedPrimary.id, input.body);
 
     return {

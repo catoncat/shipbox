@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { deliveryScope } from './delivery-scope';
 import { runDeliveryPipeline, type DeliveryPipelineInput } from './delivery-pipeline';
 import { deploymentToReconcile } from './deployment-receipt';
 import { localBinding } from './customer-binding';
@@ -255,7 +256,7 @@ async function dispatchWorkerResult(opts: FinalizeWorkerOptions, wo: WorkOrderRe
   const latest = owner();
   if (awaitingInput()) return hold();
   if (!sameExecution(fresh, latest)) return park('ready_review', rawSummary);
-  const merged = Boolean(!paired && autoShip && head && base && head !== base && !zeroCommits && !cycle.priorShippedShas.has(head)
+  const merged = Boolean(!paired && autoShip && deliveryScope(store, wo.id) === 'ship' && head && base && head !== base && !zeroCommits && !cycle.priorShippedShas.has(head)
     && cleanup.cleaned && cleanup.mergedIntoHead && cleanup.reason !== 'already_removed');
   const note = merged ? '[已合入主分支并自动清理 worktree]' : cleanup.cleaned ? '[worktree 已自动清理]' : '';
   const workerSummary = note ? rawSummary + '\n\n' + note : rawSummary;

@@ -21,6 +21,7 @@ import { finalizeWorkerRun, persistWorkerFailure } from './worker-result';
 import {
   workerResult, WorkOrderCancelledError, WorkOrderHandedOffError, type AcpWorkerRunResult,
 } from './worker-runtime';
+import { deliveryScope } from './delivery-scope';
 import { canTransferToOrb, ensureWorktree, ORB_LOCAL_WORK, readGitHead, resolveWorktreePath, sanitizeWorktreeBranch } from './worktree';
 
 const FRESH_REPAIR_TURN_THRESHOLD = 25;
@@ -150,6 +151,7 @@ export async function runAcpWorker(run: WorkerRun): Promise<AcpWorkerRunResult> 
     check();
     progress.update({ phase: 'worktree', lastActivity: '正在准备工作区 worktree' });
     const { bound, autoShip } = localBinding(homeDir, appId, repoRoot);
+    if (runner === 'amp-orb' && deliveryScope(store, id) !== 'ship') throw new Error('预览工单需要本机执行器，远程执行器会在检查前推送分支。');
     if (bound && runner === 'amp-orb') throw new Error('分户工单需要本机客户工作树，请改用本地执行器，如 codex 或 agy-acp。');
     const allowAutoShip = Boolean(opts.allowAutoShip) && (!bound || autoShip);
     worktreePath = resolveWorktreePath(homeDir, appId, id);

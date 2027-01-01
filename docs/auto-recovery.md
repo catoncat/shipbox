@@ -36,10 +36,10 @@ Waiting doubles after each attempt for the same cause, up to two hours. Six auto
 
 ### When a push succeeds and the runtime update fails
 
-A documentation order and a later console order both reached the remote main branch. Both stopped with `fatal: Not possible to fast-forward, aborting.` The [Shipbox release script](../scripts/ship.ts) pushes from the publishing checkout, then runs `git pull --ff-only origin main` in the checkout that runs the daemon. A developer had an unpublished commit there. The [isolated publish](architecture.md#who-owns-delivery) protected the commit and the pull refused to overwrite it. Neither order had source conflicts to resolve.
+A documentation order and a later console order both reached the remote main branch. Both stopped with `fatal: Not possible to fast-forward, aborting.` The old release script pushed from the publishing checkout, then ran `git pull --ff-only origin main` in the checkout that ran the daemon. A developer had an unpublished commit there. The [isolated publish](architecture.md#who-owns-delivery) protected the commit and the pull refused to overwrite it. Neither order had source conflicts to resolve.
 
 1. Compare the owner's request with the [delivery record](architecture.md#what-a-result-means) in `shipbox daemon work-orders --id ID --json`. A preview link, a merge and a running release need different evidence. Both orders recorded `merged=true`, `pushed=true`, `deployed=false`.
-2. Find `shipCommand` in `shipbox daemon policy --app APP --json` and match the failed step to the saved command output. A rejected push means the remote may have advanced. A refused pull **after** a confirmed push calls for inspection of the destination. Check the path used by the running service and the path the script updates. Its default is the first worktree.
+2. Find `shipCommand` in `shipbox daemon policy --app APP --json` and match the failed step to the saved command output. A rejected push means the remote may have advanced. A refused pull **after** a confirmed push calls for inspection of the destination. Check the path used by the running service and the path the script updates. The old script used the first worktree by default. New [source installations](source-release.md) use a separate directory for each revision.
 3. In the runtime checkout, check the branch, then compare the cached and remote tips. If the hashes differ, the local comparison is stale. Keep local commits, including any [adopted repair](#what-the-guards-do-not-cover), out of the order. Leave the developer's branch intact.
 
    ```sh
@@ -53,9 +53,9 @@ A documentation order and a later console order both reached the remote main bra
 
 A change to `scripts/ship.ts` needs the normal project review and release path. The [self-repair checks](../packages/daemon/src/self-repair.ts) exclude scripts and the recovery planner. Starting a repair agent with a fresh conversation leaves those checks in force.
 
-Today the [classifier](../packages/daemon/src/deploy-classifier.ts) misses this Git wording. The [recovery plan](../packages/daemon/src/recovery-plan.ts) can retry a checked candidate and then send a worker back to read the failure. A failed command and a command whose outcome is unknown have [different retry rules](#side-effects-and-guards). Without a probe, a successful deploy command can count as deployment evidence. A failed command alone cannot tell you which targets changed.
+The [release command](../scripts/ship.ts) reports the failed phase, destination and commit in `SHIPBOX_RELEASE_FAILED` after a push. Match that commit with the confirmed push before assuming that the runtime needs repair. A Git error alone cannot establish which command failed. A failed command and a command whose outcome is unknown have [different retry rules](#side-effects-and-guards). Without a probe, a successful deploy command can count as deployment evidence. A failed command alone cannot tell you which targets changed.
 
-A later deployment can [close eligible orders in review or upgrade closed merge-only orders](../packages/daemon/src/ship-recovery.ts). Those paths skip `needs_human`. Check whether the order has a pending question or needs only deployment verification. See the [proposed recovery changes](architecture-roadmap.md#recovering-a-shared-release).
+A later deployment can [close eligible orders or upgrade closed merge-only orders](../packages/daemon/src/ship-recovery.ts). For an order in `needs_human`, Shipbox requires a failed run whose only remaining error matches the recorded release failure, a confirmed push and an observed revision that still carries the change. A new question, a pending instruction, a preview request or a takeover keeps the order open. See the [recovery checks](architecture-roadmap.md#recovering-a-shared-release).
 
 ### A failed installation does not stop the first run
 
@@ -117,7 +117,8 @@ Some causes only a person can remove, for example an empty account or a missing 
 | Cause | Which orders belong together |
 | --- | --- |
 | Quota, model service, dropped connection | Every order on that runner, across apps |
-| Network, broken main branch, failed installation, stopped daemon, unknown deployment | Every order of the app |
+| Network, broken main branch, failed installation, stopped daemon, unknown deployment | Every order of the app unless the release identifies a failed target |
+| Confirmed push and failed release step | Orders of the app with the same failed target and phase |
 | Failed run, failed check, failed deployment, unfinished review | Orders of the app with the same error text, ignoring numbers, paths and ids |
 | Anything else, such as a conflict or a review finding | Each order on its own |
 

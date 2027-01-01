@@ -41,7 +41,7 @@ HOST=user@your-server.example.com ./scripts/deploy-server.sh
 
 When only the widget changed, `HOST=user@your-server.example.com ./scripts/deploy-widget.sh` replaces that one file without a restart. Pages load it within five minutes. The old file stays next to it as `widget.iife.js.previous`.
 
-When the checkout also runs `shipboxd`, set `git config shipbox.inboxHost user@your-server.example.com` once and release with `bun scripts/ship.ts`. It pushes to `main`, updates the server and the widget when they are behind, and restarts the daemon when its code changed.
+For Shipbox development, set `git config shipbox.inboxHost user@your-server.example.com` in the publishing repository. Follow the [source release guide](../../docs/source-release.md) to move the daemon off the development checkout. Subsequent releases use `bun scripts/ship.ts`.
 
 ## Move an inbox to the server
 

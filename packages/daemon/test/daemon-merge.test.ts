@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { controlApi, TestStore } from './worker-fixture';
 
+import { deliveryScope } from '../src/delivery-scope';
+
 test('merges multiple eligible work orders into primary, transfers threads and notes, and drops sources without wontfix cloud sync', async () => {
   using store = new TestStore();
   const primary = store.seed('wo_primary', 'needs_human', {
@@ -138,6 +140,16 @@ test('takes ideas along and only quotes finished orders', async () => {
   expect(store.operatorNotes.pending(open.id).map(note => note.origin)).toEqual(['merge', undefined]);
   expect(store.operatorNotes.pendingInstructions(open.id).map(note => note.body)).toEqual(['这几条一起改']);
   expect(cloud).toEqual([{ threadId: 'fb_i', kind: 'feedback', status: undefined }]);
+});
+
+test('a merged selection cannot inherit permission to publish a different order’s preview', async () => {
+  using store = new TestStore();
+  const primary = store.seed('wo_primary', 'needs_human', { appId: 'app-a' });
+  const source = store.seed('wo_source', 'needs_human', { appId: 'app-a' });
+  store.discussions.ask({ workOrderId: source.id, question: '/preview' });
+  using api = controlApi(store);
+  expect(await api.post(`work-orders/${primary.id}/merge`, { sourceIds: [source.id] })).toMatchObject({ status: 200 });
+  expect(deliveryScope(store, primary.id)).toBe('local');
 });
 
 test('starts a merged selection after the restart when the daemon drains', async () => {

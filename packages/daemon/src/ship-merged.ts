@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { saveFailedOutput } from './delivery-checks';
+import { deliveryScope, PREVIEW_ONLY } from './delivery-scope';
 import { observeDeployment } from './deployment-receipt';
 import { resolveHomeDir } from './env';
 import { defaultExecCmd } from './exec';
@@ -20,8 +21,11 @@ export function deployMain(
 ) {
   const { repo, main, isolated } = plan;
   return onMainline(plan, homeDir, isolated, assertOwner, async ({ git, start }) => {
-    if (expectedSha && !await git.contains(expectedSha, start)) {
-      throw new ShipFailure('deploy_failed', `未在 ${isolated ? `origin/${main}` : main} 上找到合入提交 ${expectedSha.slice(0, 7)}，已停止上线。`);
+    if (expectedSha) {
+      const match = await liveRevisionMatch(git, expectedSha, start);
+      if (match !== 'exact' && match !== 'descendant') {
+        throw new ShipFailure('deploy_failed', `无法确认 ${isolated ? `origin/${main}` : main} 仍包含合入提交 ${expectedSha.slice(0, 7)} 的改动，已停止上线。`);
+      }
     }
     let outputFile: string | undefined;
     const { exitCode, outputTail } = await runDeployWithRecovery(git, git !== repo, opts.deployRecoveryTiming, assertOwner, async () => {
@@ -33,15 +37,16 @@ export function deployMain(
     if (exitCode !== 0) {
       throw new ShipFailure('deploy_failed', summarizeDeployFailure(cmd, exitCode, outputTail ?? ''), { outputTail, outputFile });
     }
+    let observedSha: string | null = null;
     if (probe) {
-      const observedSha = await observeDeployment(repo.exec, probe, homeDir, repo.cwd, opts.workOrder.appId);
+      observedSha = await observeDeployment(repo.exec, probe, homeDir, repo.cwd, opts.workOrder.appId);
       const match = observedSha ? await liveRevisionMatch(repo, expectedSha ?? start, observedSha) : false;
       if (match !== 'exact' && match !== 'descendant') {
         const detail = !observedSha ? '目标版本不可读取' : `目标仍报告 ${observedSha.slice(0, 7)}`;
         throw new ShipFailure('deployment_unknown', `发布 ${(expectedSha ?? start).slice(0, 7)} 上线待核实：${detail}。`, { outputTail });
       }
     }
-    return { head: start, isolated: git !== repo, outputTail };
+    return { head: observedSha ?? start, isolated: git !== repo, outputTail };
   }, opts.logger);
 }
 
@@ -58,6 +63,7 @@ export async function shipMergedOnly(opts: ShipWorkOrderOptions): Promise<ShipWo
 
   const assertMergedOwner = (): WorkOrderRecord => {
     if (opts.isAborted?.()) throw new ExecutionOwnershipError(id, epoch);
+    if (deliveryScope(store, id) !== 'ship') throw new ShipFailure('work_order_active', PREVIEW_ONLY);
     const current = store.getWorkOrder(id);
     if (!current || current.executionEpoch !== epoch || current.status !== 'shipped'
       || current.resolutionKind !== 'merged_only' || current.activeRunId || current.manualControl) {

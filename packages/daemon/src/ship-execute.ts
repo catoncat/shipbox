@@ -6,6 +6,7 @@ import { detectDeployLockContention, isNonFastForwardOutput } from './deploy-cla
 import type { ShipWorkOrderOptions } from './ship';
 import { resolveOrderShipCommand, runShipCommand, ShipFailure, summarizeDeployFailure } from './ship-command';
 import { changedBranch, onMainline, type Checkout, type ShipPlan } from './ship-main';
+import { confirmedReleaseFault } from './release-fault';
 import { runDeployWithRecovery } from './ship-recovery';
 import { readWorkOrderCycleHistory } from './work-order-state';
 import { liveRevisionMatch, type Git } from './worktree';
@@ -74,7 +75,9 @@ export async function executeShip(
         : origin && !await repo.contains(observedSha, `refs/remotes/origin/${main}`)
           ? `目标运行的 ${observedSha.slice(0, 7)} 不在 origin/${main} 上，直接发布会覆盖它。请先把它合入 origin/${main} 再上线`
         : `目标仍报告 ${observedSha.slice(0, 7)}`;
-      throw unknown(receipt.head, `${detail}。保留现场，下次只核对目标版本。`, receipt.outputTail);
+      const fault = confirmedReleaseFault(attempt.record.pushed, receipt);
+      const reason = fault ? `推送成功，更新 ${fault.target} 失败，${detail}` : detail;
+      throw unknown(receipt.head, `${reason}。保留现场，下次只核对目标版本。`, receipt.outputTail);
     }
     await checkCandidate();
     return { head: receipt.head, observedSha: observedSha!, match, isolated, outputTail: receipt.outputTail };
@@ -96,6 +99,7 @@ export async function executeShip(
     if (!await repo.contains(live, receipt.head)) return false;
     const tip = await repo.rev(pushed || plan.isolated ? refs.at(-1)! : refs[0]!);
     const match = tip && await liveRevisionMatch(repo, receipt.head, tip);
+    if (confirmedReleaseFault(pushed, receipt)) return match === 'exact';
     return match === 'exact' || match === 'descendant';
   };
 
@@ -222,7 +226,7 @@ export async function executeShip(
             && !(republished && previousLanded)
             && Boolean(observedSha) && observedSha !== head && !await git.contains(head, observedSha!);
           // Another deployment held the lock, so this command stopped before it touched the target. Wait and run it again.
-          const lockedOut = res.exitCode !== 0 && landed && detectDeployLockContention(tail)
+          const lockedOut = res.exitCode !== 0 && landed && !confirmedReleaseFault(pushed, withExit) && detectDeployLockContention(tail)
             && Boolean(observedSha) && !await git.contains(head, observedSha!);
           if (lockedOut) {
             attempt.save({ deployed: false, receipt: `head=${head} | exitCode=${res.exitCode}\n${tail}` });
@@ -245,6 +249,13 @@ export async function executeShip(
         ({ exitCode, outputTail } = await runDeployWithRecovery(git, isolated, opts.deployRecoveryTiming, assertOwner, async () => {
           const { res, outputTail: tail, pushed } = await run();
           const landed = pushed || (!isolated && deploys);
+          const receipt = { ...newDeploymentReceipt(head), exitCode: res.exitCode, outputTail: tail };
+          const fault = confirmedReleaseFault(pushed, receipt);
+          if (fault) {
+            attempt.save({ status: 'deployment_unknown', pushed, deployed: false, receipt: JSON.stringify(receipt) });
+            assertOwner();
+            throw unknown(head, `推送成功，更新 ${fault.target} 失败，需核对运行版本。`, tail);
+          }
           // A command may finish after takeover. Save its actual effects before checking ownership.
           attempt.save({
             pushed: pushed || attempt.record.pushed, deployed: !res.exitCode && landed && deploys,

@@ -1,4 +1,5 @@
 import { errMsg } from './env';
+import { deliveryScope } from './delivery-scope';
 import { isSplitParent } from './work-order-split-schedule';
 import { canUpgradeResolution, ExecutionOwnershipError, isTerminalWorkOrderStatus, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
 import { usesCustomer } from './customer-binding';
@@ -254,6 +255,7 @@ export class DaemonReconciler {
     for (const wo of shipped) {
       if (wo.resolutionKind !== 'cloud_resolved' && wo.resolutionKind !== 'manual_closed' && wo.resolutionKind !== 'merged_only') continue;
       if (Math.max(Date.parse(wo.updatedAt) || 0, Date.parse(wo.createdAt) || 0) < cutoffMs) continue;
+      if (deliveryScope(store, wo.id) !== 'ship' || store.operatorNotes.pending(wo.id).length) continue;
       const repoRoot = this.opts.resolveRepoRoot(wo.appId);
       if (!repoRoot || usesCustomer(this.opts.homeDir, wo.appId, repoRoot)) continue;
       const probe = this.opts.resolveDeploymentCheck?.(wo.appId) ?? null;
@@ -272,9 +274,10 @@ export class DaemonReconciler {
         try {
           const repo = new Git(repoRoot, this.opts.execCmd ?? defaultExecCmd);
           const match = await liveRevisionMatch(repo, commit, latest.head);
-          if (match !== 'exact' && match !== 'descendant' && match !== 'overwritten') continue;
+          if (match !== 'exact' && match !== 'descendant') continue;
           const current = store.getWorkOrder(wo.id);
-          if (!sameExecution(wo, current) || current.status !== 'shipped' || current.resolutionKind !== 'merged_only') continue;
+          if (!sameExecution(wo, current) || current.status !== 'shipped' || current.resolutionKind !== 'merged_only'
+            || deliveryScope(store, wo.id) !== 'ship' || store.operatorNotes.pending(wo.id).length) continue;
           await upgradeMergedOnlyOrder({
             store, target: current, head: latest.head,
             badge: `[已随同仓后续部署（${latest.id}）一并上线]`,
@@ -301,7 +304,8 @@ export class DaemonReconciler {
           allowFetch: true,
         });
         const current = store.getWorkOrder(wo.id);
-        if (!sameExecution(wo, current) || !canUpgradeResolution(current.resolutionKind, verified.resolutionKind)) continue;
+        if (!sameExecution(wo, current) || !canUpgradeResolution(current.resolutionKind, verified.resolutionKind)
+          || deliveryScope(store, wo.id) !== 'ship' || store.operatorNotes.pending(wo.id).length) continue;
         applyReportedStatus(store, current, 'shipped', current.resolutionKind === 'manual_closed' ? 'manual_closed' : 'cloud_resolved',
           undefined, { resolutionKind: verified.resolutionKind, commitSha: verified.commitSha, verifyClosure: true });
         upgraded++;

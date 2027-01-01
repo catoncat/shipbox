@@ -53,6 +53,20 @@ Shipbox runs it right after it merges an order into main and before it publishes
 
 For products with parallel pages, customer:check may return pageDecision (a separate digest) and pageTrials (page, design, state, defaultNew, audience, count, compatible, expiresAt). Use a private customer commit for each approved change. Membership stays outside Shipbox. Keep the application runtime digest independent. Verify customer:pages support before rollout. After approval the paired workflow calls this product script with the customer binding, customer revision, previous and requested decision digests, and expected live release ID. It expects a matching appId, product, customerId, customerRevision, releaseId and digest. Scope-only changes do not redeploy. Missing proof leaves the decision unconfirmed even if Git has advanced. Verify the same decision before continuing. Rolling back application code must never roll back membership.
 
+## Ask for a branch preview
+
+Put a command on its own in a private owner note or discussion before starting development. The most recent instruction sets the destination. A reporter message or an assistant answer cannot authorize publication.
+
+| Owner instruction | Result |
+| --- | --- |
+| `/local` | Keep the commit in the order worktree for review. |
+| `/preview` | With automatic delivery enabled, run the checks and push only the order branch. The summary shows the branch and a GitHub link to the verified revision, or the commit ID for another host. |
+| `/ship` | Lift the preview restriction. The project's usual checks and automation settings still apply. |
+
+A preview stays in review. A failed push keeps the local work. A combined order that includes an open preview, a restricted parent's child, or a paired customer workspace keeps its preview local. Use a local runner for previews. The remote Amp runner pushes before checks.
+
+Shipbox also recognizes common requests such as “Push to a branch for review” and “不要推送”. Use the commands for an unambiguous limit. A new instruction cannot undo a push that already started.
+
 ## The language an agent writes in
 
 A reply to a reporter always uses the language of that reporter's latest message. This needs no setting.

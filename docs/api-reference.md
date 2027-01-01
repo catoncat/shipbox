@@ -133,7 +133,7 @@ Strictly loopback-only (`127.0.0.1`). Requests passed on by Tailscale Serve are 
 | :--- | :--- | :--- |
 | `GET` | `/` | Redirects to the web console |
 | `GET` | `/console/*` | The built [web console](../integrations/web-console/README.md) |
-| `GET` | `/api/health` | Daemon version, `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status, `usdToCny` for showing costs in dollars, `telegram` with `chat` and the code of the current `problem`. `needsInbox: true` means that no inbox is set yet. Then the daemon serves only the console, this route, `/api/setup*` and `/api/daemon/restart`, and answers others with `503 inbox_missing` |
+| `GET` | `/api/health` | Daemon version, `runtimeRevision` (Git commit at startup, or `null` when unavailable), `sseConnected`, SSE `cursor`, draining state, work-order counts, self-heal status, `usdToCny` for showing costs in dollars, `telegram` with `chat` and the code of the current `problem`. `needsInbox: true` means that no inbox is set yet. Then the daemon serves only the console, this route, `/api/setup*` and `/api/daemon/restart`, and answers others with `503 inbox_missing` |
 | `GET` | `/api/setup?app=<id>` | What a working Shipbox needs: `inbox` with its `state`, `git`, installed `agents` and whether they are signed in, the chosen `runner`, and `projects` with `problem`, the script tag as `code` and `reported`. `fresh=1` asks the agents again |
 | `GET` | `/api/setup/folders?path=<start>` | Folders that complete a path. This computer only, like the next two |
 | `POST` | `/api/setup/inbox` | Connect the first inbox with `{ url, adminToken }`, or start one on this computer with `{ local: true }`. Checks the address and token before saving. Returns `409` when an inbox is set |

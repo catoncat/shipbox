@@ -116,6 +116,30 @@ try {
   assert.equal(await probe(), repaired);
   assert.equal(await revision(developer), draft);
   console.log('ok  a later release recovered without replaying the failed version');
+
+  assert.equal(await git(installed, 'branch', '--show-current'), 'runtime');
+  await git(installed, 'config', 'user.name', 'Repair');
+  await git(installed, 'config', 'user.email', 'test@example.com');
+  const local = await commit(installed, 'repair.md');
+  await run(root, path.join(home, '.local/bin/shipbox'), 'daemon', 'restart', '--drain');
+  const running = async () => {
+    const response = await fetch(`http://127.0.0.1:${httpPort}/api/health`).catch(() => null);
+    const h = response?.ok ? await response.json() as { runtimeRevision: string; sseConnected: boolean } : null;
+    return h?.sseConnected ? h.runtimeRevision : null;
+  };
+  for (let i = 0; i < 120 && await running() !== local; i++) await Bun.sleep(250);
+  assert.equal(await running(), local);
+  await commit(publisher, 'next.md');
+  await assert.rejects(ship());
+  assert.equal(await revision(origin), repaired);
+  assert.equal(await revision(installed), local);
+  await git(publisher, 'fetch', installed, 'refs/heads/runtime');
+  await git(publisher, 'merge', '--no-edit', 'FETCH_HEAD');
+  const integrated = await revision(publisher);
+  assert.match(await ship(), new RegExp(`Released ${integrated}`));
+  assert.equal(await probe(), integrated);
+  assert.equal(await revision(developer), draft);
+  console.log('ok  release waited for the running repair to be included in main');
 } catch (error) {
   console.error(error, (error as { stderr?: Buffer }).stderr?.toString());
   try { console.error(readFileSync(path.join(home, '.local/state/shipbox/shipboxd.err.log'), 'utf8').slice(-1200)); } catch {}

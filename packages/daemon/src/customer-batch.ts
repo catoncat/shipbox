@@ -3,6 +3,7 @@ import path from 'node:path';
 import { flushCloudOutbox, recordClosure } from './cloud-outbox';
 import { carries, reviewedOrder } from './customer-adopted';
 import { checkProduct, localBinding, readCustomer } from './customer-binding';
+import { deliveryScope } from './delivery-scope';
 import { DeliveryAttempt, startDelivery } from './delivery-attempt';
 import { saveFailedOutput } from './delivery-checks';
 import { readDeliveryGit } from './delivery-git';
@@ -100,7 +101,7 @@ export async function shipCustomerBatch(opts: Options) {
           config?.shipCommand !== CUSTOMER_ADOPT || config.deploymentCheckCommand !== probe || config.verifyCommand !== verifyCommand) throw changed();
       const active = claims.map(({ id, epoch }, i) => {
         const wo = assertExecutionOwner(store, id, epoch);
-        if (wo.status !== 'ready_review' || wo.appId !== appId || wo.summaryCommitSha !== orders[i].head ||
+        if (deliveryScope(store, id) !== 'ship' || wo.status !== 'ready_review' || wo.appId !== appId || wo.summaryCommitSha !== orders[i].head ||
             wo.worktreePath !== orders[i].product.cwd || wo.manualControl || isHandoffRef(wo.sessionRef)) throw changed();
         if (store.operatorNotes.pending(id).length) throw new ShipFailure('work_order_active', '交付期间收到新补充，请核对后继续。');
         return wo;

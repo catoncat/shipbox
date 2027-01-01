@@ -3,7 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runDeliveryPipeline, type DeliveryPipelineInput } from '../src/delivery-pipeline';
+import { deliveryScope } from '../src/delivery-scope';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
+import { shipWorkOrder } from '../src/ship';
 import { resolveWorkOrderProofsDir } from '../src/proof-gate';
 import { DaemonStore } from '../src/store';
 import type { WorkOrderProofRecord } from '../src/types';
@@ -102,8 +104,65 @@ function fixture(initialFile = ui, onCapture?: () => void) {
     allowAutoShip: true, canAutoShipNow: true, shipCommand: 'publish', primaryThreadId: 'thread',
     inbox: null, execCmd, ...overrides,
   });
-  return { wo, store, repoRoot, worktreePath, candidate, commit, events, captures, deployErrors, proofsAtDeploy, execCmd, run };
+  return { wo, store, homeDir, repoRoot, worktreePath, candidate, commit, events, captures, deployErrors, proofsAtDeploy, execCmd, run };
 }
+
+test('owner instructions restrict the destination without authorizing a push through a question', () => {
+  const { store, wo } = fixture('README.md');
+  for (const [i, [text, expected]] of ([
+    ['仅推送分支', 'preview'], ['Push to a branch for review', 'preview'], ['Do not push', 'local'],
+    ['如果做个分支，然后推到 GitHub？', 'local'], ['/ship', 'ship'], ['/preview', 'preview'], ['/local', 'local'],
+  ] as const).entries()) {
+    store.operatorNotes.add(wo.id, text, new Date(1000 * i).toISOString());
+    expect(deliveryScope(store, wo.id)).toBe(expected);
+  }
+});
+
+test('an owner discussion can limit automatic delivery to a verified remote branch until a later explicit release', async () => {
+  const f = fixture('README.md');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.repoRoot, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const origin = path.join(path.dirname(f.repoRoot), 'origin.git');
+  git('init', '--bare', '-b', 'main', origin);
+  git('remote', 'add', 'origin', origin);
+  git('push', '-u', 'origin', 'main');
+  const main = git('rev-parse', 'main');
+  const asked = f.store.discussions.ask({ workOrderId: f.wo.id, question: '你先写一个分支。然后推到 GitHub 上面去，然后给给这个 readme 的链接我' });
+  f.store.discussions.answer(asked.id, { answer: '允许合入主干' });
+  const { workOrder } = await f.run();
+  expect(workOrder).toMatchObject({ status: 'ready_review', workerError: null });
+  const branch = sanitizeWorktreeBranch(f.wo.id);
+  expect(workOrder.workerSummary).toContain(branch);
+  expect(git('ls-remote', 'origin', 'refs/heads/' + branch)).toStartWith(f.candidate);
+  expect(f.store.deliveries.list(f.wo.id).at(-1)).toMatchObject({
+    status: 'succeeded', candidateSha: f.candidate, deployed: false, merged: false,
+    receipt: expect.stringContaining('shipbox-preview-v1'),
+  });
+  const reporter = f.store.operatorNotes.add(f.wo.id, '/ship', undefined, 'thread');
+  f.store.operatorNotes.markDelivered(reporter.id, 'live');
+  const manual = { ...f, workOrder, execCmd: defaultExecCmd, shipCommand: 'git push origin main' };
+  for (const trigger of ['manual', 'recover'] as const) expect((await shipWorkOrder({ ...manual, trigger })).ok).toBe(false);
+  expect(git('ls-remote', 'origin', 'refs/heads/main')).toStartWith(main);
+  expect(git('rev-parse', 'main')).toBe(main);
+  expect(f.events.join(',')).not.toContain('deploy');
+  const allow = f.store.operatorNotes.request(f.wo.id, '允许合入主干');
+  f.store.operatorNotes.markDelivered(allow.id, 'next_round');
+  const result = await shipWorkOrder(manual);
+  expect(result.ok, result.message).toBe(true);
+  expect(git('ls-remote', 'origin', 'refs/heads/main')).not.toStartWith(main);
+});
+
+test('a local preview cannot publish even if a reporter asks for a push', async () => {
+  const f = fixture('README.md');
+  f.store.discussions.ask({ workOrderId: f.wo.id, question: '先给我看这个分支，不要推到 GitHub，别合入主干。' });
+  const request = f.store.operatorNotes.add(f.wo.id, '/preview', undefined, 'thread', [], 'reporter');
+  f.store.operatorNotes.markDelivered(request.id, 'live');
+  const { workOrder } = await f.run();
+  expect(workOrder.status).toBe('ready_review');
+  expect(workOrder.workerSummary).toContain('保留在本机');
+  expect(workOrder.workerError).toBeNull();
+  expect(f.events).not.toContain('deploy:v1');
+  expect(f.store.deliveries.list(f.wo.id).at(-1)).toMatchObject({ merged: false, pushed: false, deployed: false });
+});
 
 test('a new instruction before merge pauses delivery without a failure or automatic repair', async () => {
   const f = fixture();

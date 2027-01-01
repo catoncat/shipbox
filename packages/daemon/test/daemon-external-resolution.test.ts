@@ -100,7 +100,7 @@ describe('verifyExternalCommitResolution', () => {
       repoRoot: f.repo, resolvedCommit: f.c2, homeDir: f.root, fallback: 'cloud_resolved',
     })).toEqual({ resolutionKind: 'merged_only', commitSha: f.c2, observedSha: null });
 
-    // Subsequent edit touching the same line (overwritten) is still deployed
+    // An overlapping replacement needs fresh evidence before upgrading the closure.
     writeFileSync(path.join(f.repo, 'app.txt'), 'v4-iterated\n');
     git(f.repo, 'add', '.');
     git(f.repo, 'commit', '-m', 'feat: iterate app.txt');
@@ -109,7 +109,7 @@ describe('verifyExternalCommitResolution', () => {
     f.setLive(c4);
     expect(await verifyExternalCommitResolution({
       repoRoot: f.repo, resolvedCommit: f.c2, deploymentCheckCommand: f.probe, homeDir: f.root, fallback: 'cloud_resolved',
-    })).toEqual({ resolutionKind: 'deployed', commitSha: f.c2, observedSha: c4 });
+    })).toEqual({ resolutionKind: 'merged_only', commitSha: f.c2, observedSha: c4 });
 
     // True revert back to v1 keeps resolution at merged_only
     writeFileSync(path.join(f.repo, 'app.txt'), 'v1\n');

@@ -15,6 +15,7 @@ import { syncBeforeChecks } from './generated-files';
 import { finishShipment, type DeployRecoveryTimingOptions } from './ship-recovery';
 import type { DaemonLogger, DaemonStoreApi, WorkOrderDelivery, WorkOrderRecord } from './types';
 import { changedBranch, prepareCheckout } from './ship-main';
+import { deliveryScope, PREVIEW_ONLY } from './delivery-scope';
 import { shipMergedOnly } from './ship-merged';
 import { shipBlocker } from './work-order-eligibility';
 import { readWorkOrderCycleHistory } from './work-order-state';
@@ -95,6 +96,10 @@ async function mergedCommitMatch(repo: Git, main: string, origin: string | null,
 }
 
 export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWorkOrderResult> {
+  if (deliveryScope(opts.store, opts.workOrder.id) !== 'ship') {
+    return { ok: false, code: 'work_order_active', message: PREVIEW_ONLY, workOrder: opts.workOrder, mainBranch: null,
+      deployed: false, merged: false, deployCommand: null, outputTail: null, worktreeCleaned: false };
+  }
   if (!opts.delivery && opts.workOrder.status === 'shipped' && opts.workOrder.resolutionKind === 'merged_only') {
     return shipMergedOnly(opts);
   }
@@ -113,6 +118,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
 
   const assertEpochOwnership = (): WorkOrderRecord => {
     if (opts.isAborted?.()) throw new ExecutionOwnershipError(id, epoch);
+    if (deliveryScope(store, id) !== 'ship') throw new ShipFailure('work_order_active', PREVIEW_ONLY);
     if (ownsRun || opts.delivery) return assertExecutionOwner(store, id, epoch);
     const current = store.getWorkOrder(id);
     if (!current || current.executionEpoch !== epoch || isTerminalWorkOrderStatus(current.status)) {
@@ -213,8 +219,9 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
       epoch = claimWorkOrderExecution(store, id, { ownerKind: 'manual', trigger: opts.trigger ?? 'manual', expectedEpoch: epoch }).executionEpoch;
       ownsRun = true;
       shortcutState = { merged: true, deployed: false, deployCommand: mergedDelivery.deployCommand };
+      let observedSha: string | null = null;
       if (mergedDelivery.deployed && probe) {
-        const observedSha = await observeDeployment(repo.exec, probe, homeDir, repo.cwd, opts.workOrder.appId);
+        observedSha = await observeDeployment(repo.exec, probe, homeDir, repo.cwd, opts.workOrder.appId);
         const liveMatch = observedSha ? await liveRevisionMatch(repo, mergedHead, observedSha) : false;
         if (liveMatch !== 'exact' && liveMatch !== 'descendant') {
           const detail = liveMatch === 'reverted' ? `目标运行 ${observedSha!.slice(0, 7)}，但合入提交 ${mergedHead.slice(0, 7)} 的改动已被回退`
@@ -230,7 +237,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
         shippedHead: mergedHead, shippedIsolated: plan.isolated, shippedBranchSha: plan.sha,
       };
       const { modeNote, ...closed } = await finishShipment(
-        opts, repo, homeDir, mergedHead, plan.isolated, mergedDelivery.deployed, plan.sha, assertOwner, true, noteWatermark,
+        opts, repo, homeDir, mergedHead, plan.isolated, mergedDelivery.deployed, plan.sha, assertOwner, true, noteWatermark, undefined, observedSha,
       );
       return {
         ok: true, code: 'shipped', ...closed, merged: true, deployed: mergedDelivery.deployed,
@@ -317,7 +324,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     }
     const { modeNote, ...closed } = await finishShipment(
       opts, repo, homeDir, result.head, result.isolated, deployed, plan.sha, assertOwner, true,
-      opts.delivery ? undefined : noteWatermark,
+      opts.delivery ? undefined : noteWatermark, undefined, 'observedSha' in result ? result.observedSha : null,
     );
     const target = result.isolated ? `origin/${mainBranch}` : mainBranch;
     return {

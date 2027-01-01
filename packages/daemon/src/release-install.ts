@@ -1,10 +1,20 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { acquireProcessLock } from './process-lock';
 
 /** The Git checkout or the unpacked release this code runs from. */
 export const SHIPBOX_ROOT = path.resolve(import.meta.dir, '../../..');
 
 const ENTRY = 'packages/cli/src/main.ts';
+
+export const sourcePrefix = (home: string) => path.join(home, '.local/share/shipbox/source');
+
+/** A repair can drain the very worker that is trying to release. Neither switch may wait on the other. */
+export async function withSourceSwitch<T>(home: string, change: () => Promise<T>) {
+  const unlock = await acquireProcessLock(path.join(sourcePrefix(home), 'switch.lock'), false);
+  if (!unlock) throw new Error('Another source release or repair is switching the daemon');
+  try { return await change(); } finally { unlock(); }
+}
 
 export interface ReleaseInstall { readonly version: string; readonly prefix: string }
 

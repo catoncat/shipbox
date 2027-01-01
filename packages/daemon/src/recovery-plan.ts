@@ -7,6 +7,7 @@ import { installOutlook } from './install-failure';
 import type { DaemonStoreApi, DispatchPolicyConfig, WorkOrderRecord, WorkOrderRun, WorkerTier } from './types';
 import { errorIssueCode, workOrderIssue } from './work-order-eligibility';
 import { isSplitParent, splitExecutionBlocker } from './work-order-split-schedule';
+import { deliveryScope } from './delivery-scope';
 import { isLinkedSecondary, readWorkOrderCycleHistory } from './work-order-state';
 
 const MINUTE = 60_000;
@@ -172,6 +173,7 @@ export interface Stop {
 export function readStop(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Policy): Stop | null {
   if (wo.activeRunId || wo.manualControl || isHandoffRef(wo.sessionRef) || wo.kind === 'requirement') return null;
   if (wo.status !== 'needs_human' && !(wo.status === 'ready_review' && policy.allowAutoShip)) return null;
+  if (deliveryScope(store, wo.id) !== 'ship') return null;
   const runs = store.runs.list(wo.id);
   const last = runs.at(-1);
   if (!last?.endedAt || last.status === 'cancelled' || last.ownerKind === 'rex' || last.trigger === 'research') return null;
@@ -179,6 +181,7 @@ export function readStop(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Pol
 
   const cycle = readWorkOrderCycleHistory(store, wo.id);
   const pending = deploymentToReconcile(cycle.currentCycleDeliveries);
+  if (pending && (wo.pendingQuestion || wo.outboundDraft || store.operatorNotes.pending(wo.id).length)) return null;
   // Enabling a customer must never dispatch an existing manual review. Product SHA alone
   // cannot authorize a second adoption. Only check an interrupted automatic receipt.
   if (policy.shipCommand === CUSTOMER_ADOPT && (wo.status === 'ready_review' || pending)) {

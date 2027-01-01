@@ -55,7 +55,9 @@ test('opens an old SQLite schema twice without rewriting history or inventing de
     ]);
     legacy.run(`INSERT INTO work_orders (id, app_id, title, status, track, created_at, updated_at)
       VALUES ('wo_deferred', 'demo', 'Set aside item', 'deferred', 'B', ?, ?)`, [earlier, earlier]);
-    legacy.run('INSERT INTO work_order_threads VALUES (?, ?)', [order.id, 'historical-thread']);
+    legacy.run(`INSERT INTO work_orders (id, app_id, title, status, track, worktree_path, session_ref, created_at, updated_at)
+      VALUES ('wo_open', 'demo', 'Active', 'in_progress', 'A', '/tmp/wt-legacy', 'blk:old', ?, ?)`, [earlier, startedAt]);
+    legacy.run('INSERT INTO work_order_threads VALUES (?, ?), (?, ?)', [order.id, 'historical-thread', 'wo_open', 'fb_open']);
     legacy.run(`INSERT INTO work_order_events (id, work_order_id, kind, to_status, summary, created_at)
       VALUES (42, ?, 'shipped', 'shipped', 'Historical summary', ?)`, [order.id, startedAt]);
   }
@@ -70,6 +72,14 @@ test('opens an old SQLite schema twice without rewriting history or inventing de
     expect(store.getWorkOrder('wo_deferred')).toMatchObject({ status: 'collected', kind: 'requirement', track: 'C' });
     expect(store.runs.list()).toEqual([]);
     expect(store.deliveries.list()).toEqual([]);
+    expect(store.getWorkOrder('wo_open')).toMatchObject({
+      status: 'in_progress', worktreePath: '/tmp/wt-legacy', sessionRef: 'blk:old',
+      threadIds: ['fb_open'], triageCostCny: null, acpSessionId: null, injectedSkills: [],
+    });
+    store.seed('wo_open', 'ready_review', {
+      appId: 'demo', acpSessionId: 'acp-sess-1', accountSlot: 11, triageCostCny: 0.18, injectedSkills: ['fix-root'],
+    });
+    store.seed('wo_open', 'needs_human', { appId: 'demo', accountSlot: null, injectedSkills: [] });
     store.atomic(() => {
       store.runs.save(run);
       store.deliveries.save(delivery);
@@ -78,6 +88,10 @@ test('opens an old SQLite schema twice without rewriting history or inventing de
   }
 
   using reopened = new TestStore(dbPath);
+  expect(reopened.findOpenWorkOrderForThread('demo', 'fb_open')).toMatchObject({
+    id: 'wo_open', status: 'needs_human', acpSessionId: 'acp-sess-1',
+    triageCostCny: 0.18, accountSlot: null, injectedSkills: [],
+  });
   expect(reopened.getWorkOrder(order.id)).toMatchObject({
     resolutionKind: 'merged_only', executionEpoch: run.epoch, activeRunId: null, proof: { ...oldProof, commitSha: null },
   });

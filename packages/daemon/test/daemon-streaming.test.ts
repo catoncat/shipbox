@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,7 +8,7 @@ import {
 import { discussWorkOrder } from '../src/investigate';
 import { DEFAULT_DISPATCH_POLICY } from '../src/policy';
 import { ADMIN_TOKEN, createTestHarness, REAL_PNG_BYTES, runBin, SHIPBOX_BIN } from './helpers';
-import { attachment, initGitRepo, makeEvent, makeFeedback, report, silentLogger, TestStore } from './worker-fixture';
+import { attachment, git, initGitRepo, makeEvent, makeFeedback, report, silentLogger, TestStore } from './worker-fixture';
 import type { FeedbackSummaryItem } from '@shipbox/core';
 
 const harness = createTestHarness();
@@ -71,12 +70,12 @@ function startMockCloudServer(items: FeedbackSummaryItem[], sseEvents: DaemonEve
   return { baseUrl: `http://127.0.0.1:${srv.port}` };
 }
 
-function startDaemon(homeDir: string, baseUrl: string) {
+function startDaemon(homeDir: string, baseUrl: string, startupRevisionRoot?: string) {
   const httpPort = reserveFreePort();
   const apiBase = `http://127.0.0.1:${httpPort}`;
   const ac = new AbortController();
   const daemonPromise = runShipboxDaemon({
-    baseUrl, adminToken: ADMIN_TOKEN, homeDir, httpPort,
+    baseUrl, adminToken: ADMIN_TOKEN, homeDir, httpPort, startupRevisionRoot,
     triageEngine: 'heuristic', noRex: true, logger: silentLogger, signal: ac.signal,
   });
   return { httpPort, apiBase, ac, daemonPromise };
@@ -103,7 +102,9 @@ test('the streaming daemon accepts a live event, syncs backlog once and persists
     makeFeedback('fb_closed_1', { status: 'resolved', title: 'Already solved' }),
   ];
   const cloud = startMockCloudServer(cloudItems, [makeEvent(1, { threadId: 'fb_live_1', payload: { messageId: 'm1' } })]);
-  const { httpPort, apiBase, ac, daemonPromise } = startDaemon(homeDir, cloud.baseUrl);
+  const source = harness.makeTempDir('daemon-source');
+  const first = initGitRepo(source);
+  const { httpPort, apiBase, ac, daemonPromise } = startDaemon(homeDir, cloud.baseUrl, source);
   try {
     const health = await waitFor(async () => {
       const r = await fetch(`${apiBase}/api/health`);
@@ -111,7 +112,11 @@ test('the streaming daemon accepts a live event, syncs backlog once and persists
       const j = (await r.json()) as { sseConnected: boolean; cursor: number; lastEventAt: string | null };
       return j.sseConnected && j.cursor === 1 ? j : null;
     });
-    expect(health).toMatchObject({ sseConnected: true, cursor: 1 });
+    expect(health).toMatchObject({ sseConnected: true, cursor: 1, runtimeRevision: first });
+    git(source, 'commit', '--allow-empty', '-m', 'after startup');
+    const later = await (await fetch(`${apiBase}/api/health`)).json();
+    expect(later).toMatchObject({ runtimeRevision: first });
+    expect(JSON.stringify(later)).not.toContain(source);
     expect(health.lastEventAt).toBeTruthy();
 
     const inbox = (await (await fetch(`${apiBase}/api/inbox`)).json()) as { ok: boolean; items: Array<Record<string, unknown>> };
@@ -174,7 +179,8 @@ test('the streaming daemon accepts a live event, syncs backlog once and persists
       homeDir, extraEnv: { SHIPBOX_DAEMON_HTTP_PORT: String(httpPort) },
     });
     expect(statusCli.exitCode).toBe(0);
-    expect(JSON.parse(statusCli.stdout)).toMatchObject({ httpPort, health: { ok: true, sseConnected: true, cursor: 1 } });
+    expect(JSON.parse(statusCli.stdout)).toMatchObject({ httpPort, health: { ok: true, sseConnected: true, cursor: 1, runtimeRevision: first } });
+    expect(statusCli.stdout).not.toContain(source);
   } finally {
     ac.abort();
   }
@@ -272,50 +278,6 @@ test('restart parks orphaned workers but preserves Rex ownership and deduplicate
     gate.resolve();
     await workerManager.dispose();
   }
-});
-
-test('opening a legacy database preserves linked orders and survives metadata updates and restart', () => {
-  const dbPath = path.join(harness.makeTempDir('migrate-db'), 'daemon.db');
-  const rawDb = new Database(dbPath, { create: true });
-  rawDb.exec(`
-    CREATE TABLE kv_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    CREATE TABLE processed_events (
-      event_id INTEGER PRIMARY KEY, event_type TEXT NOT NULL, app_id TEXT NOT NULL,
-      thread_id TEXT NOT NULL, outcome TEXT NOT NULL, processed_at TEXT NOT NULL
-    );
-    CREATE TABLE work_orders (
-      id TEXT PRIMARY KEY, app_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
-      track TEXT NOT NULL, worktree_path TEXT, session_ref TEXT,
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    );
-    CREATE TABLE work_order_threads (
-      work_order_id TEXT NOT NULL REFERENCES work_orders(id) ON DELETE CASCADE,
-      thread_id TEXT NOT NULL, PRIMARY KEY (work_order_id, thread_id)
-    );
-    INSERT INTO work_orders VALUES (
-      'wo_legacy', 'shop-web', 'Old checkout bug', 'in_progress', 'A',
-      '/tmp/wt-legacy', 'blk:old', '2026-12-01T00:00:00Z', '2026-12-01T01:00:00Z'
-    );
-    INSERT INTO work_order_threads VALUES ('wo_legacy', 'fb_legacy');
-  `);
-  rawDb.close();
-  {
-    using store = new TestStore(dbPath);
-    const legacy = store.getWorkOrder('wo_legacy')!;
-    expect(legacy).toMatchObject({
-      status: 'in_progress', worktreePath: '/tmp/wt-legacy', sessionRef: 'blk:old',
-      threadIds: ['fb_legacy'], triageCostCny: null, acpSessionId: null, injectedSkills: [],
-    });
-    store.seed(legacy.id, 'ready_review', {
-      acpSessionId: 'acp-sess-1', accountSlot: 11, triageCostCny: 0.18, injectedSkills: ['fix-root'],
-    });
-    store.seed(legacy.id, 'needs_human', { accountSlot: null, injectedSkills: [] });
-  }
-  using reopened = new TestStore(dbPath);
-  expect(reopened.findOpenWorkOrderForThread('shop-web', 'fb_legacy')).toMatchObject({
-    id: 'wo_legacy', status: 'needs_human', acpSessionId: 'acp-sess-1',
-    triageCostCny: 0.18, accountSlot: null, injectedSkills: [],
-  });
 });
 
 test('a shared daemon enforces live per-app and global limits on detached workers', async () => {

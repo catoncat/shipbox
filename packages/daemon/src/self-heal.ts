@@ -172,9 +172,9 @@ function writeIncidentBrief(
 
 function healPrompt(brief: string, repo: string, port: number, id?: string | null) {
   const follow = id
-    ? `先查 GET http://127.0.0.1:${port}/api/work-orders/${id} 核对负责人、工作区和交付回执。故障已解除且可续跑时只恢复这张单，勿重派已接管、进行中或已结单的工单。`
+    ? `先查 GET http://127.0.0.1:${port}/api/work-orders/${id} 核对当前归属、工作区和交付回执。故障已解除且可续跑时只恢复这张单，勿重派已接管、进行中或已结单的工单。`
     : '没有指定工单，勿批量重试。';
-  return `[Shipbox 自愈] 读 ${brief}，核对日志和会话。仅当确认是 Shipbox 缺陷才在 ${repo} 按仓库规则修复和验证，只提交到本机。不要推送到任何远程仓库，也不要开 PR，推送由负责人看过以后决定。必要时用 shipbox daemon restart。${follow}汇报根因、恢复结果和还没推送的提交。`;
+  return `[Shipbox 自愈] 读 ${brief}，核对日志和会话。仅当确认是 Shipbox 缺陷才在 ${repo} 按仓库规则修复和验证，只提交到本机。不要推送到任何远程仓库，也不要开 PR，推送待用户看过后再决定。必要时用 shipbox daemon restart。${follow}汇报根因、恢复结果和还没推送的提交。`;
 }
 
 function repairPrompt(brief: string, repo: string, id: string, { branch, worktreePath }: Pick<SelfRepair, 'branch' | 'worktreePath'>) {
@@ -184,7 +184,7 @@ function repairPrompt(brief: string, repo: string, id: string, { branch, worktre
     '不要推送，不要自己合并、切换代码或重启守护进程。不要改守护进程配置、交付命令、凭证、数据库结构和任何项目仓库。不要删除或放宽检查和测试。',
     `提交后运行：${process.execPath} ${path.join(repo, 'packages/cli/src/main.ts')} daemon adopt-repair ${branch}`,
     '这个命令会跑完检查、切换代码、等运行中的工单结束后重启，并核对守护进程是否恢复，不恢复会自动退回。它可能要运行很久，请等它结束。成功后受影响的工单会自动继续，不要手动重派。',
-    '如果根因不在 Shipbox 代码里（磁盘、权限、网络、项目自身或需求不清楚），不要改代码，直接说明根因、证据和需要谁做什么。',
+    '如果根因不在 Shipbox 代码里（磁盘、权限、网络、项目自身或需求不清楚），未经授权不要改其他仓库、配置或线上状态；直接说明根因、证据，以及待确认后可由你接着执行的处理方案（不要虚构运行方、维护者、负责人等角色往外分派）。',
     '最后汇报根因、改动和结果。',
   ].join('\n');
 }
@@ -266,7 +266,7 @@ export class ShipboxSelfHealer {
     const windows = repair ? host.connect(checkout.worktreePath, 'shipbox') : finder;
     const prompt = manual ? healPrompt(briefPath, repo, httpPort, workOrderId)
       : repair ? repairPrompt(briefPath, repo, exhausted.workOrderId, checkout)
-      : `[Shipbox 故障排查] 读 ${briefPath}，核对 ${affected.join('、')} 的日志、会话和交付回执。只读排查是否存在共同原因，汇报证据和恢复建议。勿改代码、重启或重派工单。`;
+      : `[Shipbox 故障排查] 读 ${briefPath}，核对 ${affected.join('、')} 的日志、会话和交付回执。只读排查是否存在共同原因，汇报证据和待确认的处理方案（不要虚构运行方、维护者、负责人等角色往外分派）。勿改代码、重启或重派工单。`;
     let ids: HandoffWindow;
     try {
       if (target) {

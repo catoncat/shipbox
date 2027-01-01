@@ -92,6 +92,8 @@ test('one stopped order starts one isolated repair, and the same fault is not re
   expect(result.outcome).toBe('spawned_new');
   expect(s.launches[0]!.cwd).toBe(worktreePath);
   expect(s.launches[0]!.prompt).toContain('adopt-repair');
+  expect(s.launches[0]!.prompt).not.toContain('需要谁做什么');
+  expect(s.launches[0]!.prompt).toContain('不要虚构');
   expect(git(s.repoRoot, 'status', '--porcelain')).toBe('');
   expect((await s.healer.reportIncident(exhausted('wo_2', 'fault'))).outcome).toBe('skipped_repaired');
   expect((await s.healer.reportIncident(exhausted('wo_3', 'other'))).outcome).toBe('skipped_busy');

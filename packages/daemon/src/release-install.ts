@@ -18,7 +18,12 @@ export function releaseInstall(root = SHIPBOX_ROOT): ReleaseInstall | null {
 
 /** Service managers start `current`, so an upgrade only moves that link. Running workers keep their own version. */
 export function shipboxCommand(release = releaseInstall()): readonly [bun: string, entry: string] {
-  if (!release) return [process.execPath, path.join(SHIPBOX_ROOT, ENTRY)];
+  if (!release) {
+    const prefix = path.resolve(SHIPBOX_ROOT, '../..');
+    const root = path.basename(prefix) === 'source' && path.basename(path.dirname(SHIPBOX_ROOT)) === 'versions'
+      && /^[a-f0-9]{40,64}$/.test(path.basename(SHIPBOX_ROOT)) ? path.join(prefix, 'current') : SHIPBOX_ROOT;
+    return [process.execPath, path.join(root, ENTRY)];
+  }
   const current = path.join(release.prefix, 'current');
   return [path.join(current, 'bin/bun'), path.join(current, ENTRY)];
 }

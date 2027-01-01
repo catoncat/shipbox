@@ -15,7 +15,6 @@ export interface StartupRevisionOptions {
   readonly execCmd?: ExecCmdFn;
 }
 
-/** The commit the daemon started from, or null when it does not run from a source checkout. */
 export async function readStartupRevision(options: StartupRevisionOptions = {}): Promise<string | null> {
   const root = path.resolve(options.root ?? SHIPBOX_ROOT);
   if (releaseInstall(root)) return null;

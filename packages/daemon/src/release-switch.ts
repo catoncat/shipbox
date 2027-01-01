@@ -35,7 +35,7 @@ export type SwitchResult =
   | { readonly outcome: 'installed' | 'upgraded'; readonly previous: string | null; readonly backup?: string }
   | { readonly outcome: 'rolled_back'; readonly previous: string | null; readonly backup?: string; readonly reason: string; readonly recovered: boolean };
 
-function replaceLink(link: string, target: string) {
+export function replaceLink(link: string, target: string) {
   const next = `${link}.${process.pid}`;
   rmSync(next, { force: true });
   symlinkSync(target, next);

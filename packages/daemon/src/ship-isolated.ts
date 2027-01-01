@@ -15,7 +15,7 @@ export const isRepoShipLockHeld = (root: string, home: string) => isProcessLockH
 export const acquireCrossProcessRepoShipLock = (root: string, home: string, wait: boolean, assertOwner?: () => void) =>
   acquireProcessLock(lockPath(root, home), wait, assertOwner);
 
-const localConfig = /^(?:user\.|commit\.|gpg\.|core\.(?:sshcommand|autocrlf|quotepath|longpaths)$|https?\.|credential\.|lfs\.)/i;
+const localConfig = /^(?:shipbox\.inboxhost$|user\.|commit\.|gpg\.|core\.(?:sshcommand|autocrlf|quotepath|longpaths)$|https?\.|credential\.|lfs\.)/i;
 
 /** Borrow objects only. Never import private branches, the developer's index, or their hooks. */
 export async function withIsolatedCheckout<T>(

@@ -1,6 +1,6 @@
 import type { WorkOrderIssueCode, WorkOrderRecovery, WorkOrderRecoveryStop } from './client';
 import { classifyDeployFailure } from './deploy-classifier';
-import { deploymentToReconcile } from './deployment-receipt';
+import { deploymentToReconcile, readDeploymentReceipt } from './deployment-receipt';
 import { isHandoffRef } from './handoff-window';
 import { CUSTOMER_ADOPT } from './package-manager';
 import { installOutlook } from './install-failure';
@@ -21,7 +21,7 @@ export const DAILY_BUDGET_FACTOR = 5;
  * The cause is outside Shipbox and the order. One order probes, the others wait for its result.
  * Waiting is not an attempt at the work, and no repair of Shipbox helps.
  */
-export const WAITING_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted', 'network', 'main_broken', 'install_failed']);
+export const WAITING_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted', 'network', 'main_broken', 'install_failed', 'deploy_busy']);
 
 /** The runner's service or account is the cause, whichever app the order belongs to. */
 export const RUNNER_CAUSES: ReadonlySet<WorkOrderRecovery['cause']> = new Set(['quota', 'provider', 'interrupted']);
@@ -78,6 +78,7 @@ export function stopKey(wo: WorkOrderRecord, cause: WorkOrderRecovery['cause'], 
     case 'main_broken':
     case 'install_failed':
     case 'daemon_restarted':
+    case 'deploy_busy':
     case 'deploy_unknown': return `${wo.appId}:${cause}`;
     case 'failed':
     case 'deploy_failed':
@@ -126,6 +127,7 @@ function nextStep(f: Facts): Step | WorkOrderRecoveryStop {
     }
     case 'review_incomplete': return { action: 'resume', waitMs: 5 * MINUTE, limit: 3 };
     case 'reverted': return 'reverted';
+    case 'deploy_busy': return f.probe ? { action: 'ship', waitMs: MINUTE, limit: 4 } : 'unverifiable';
     case 'deploy_unknown':
       if (!f.probe) return f.publishStarted ? 'unverifiable' : { action: 'ship', waitMs: MINUTE, limit: 2 };
       // Two checks first: the interrupted command may still be running.
@@ -188,15 +190,21 @@ export function readStop(store: DaemonStoreApi, wo: WorkOrderRecord, policy: Pol
     if (!pending?.receipt.customer || !pending.receipt.automatic || !policy.allowAutoShip) return null;
   }
   const delivery = store.deliveries.latest(last);
-  const cause = recoveryCause(store, wo, last, Boolean(pending));
+  const cause = pending?.receipt.customer && pending.receipt.busyBeforeSwitch
+    ? 'deploy_busy' : recoveryCause(store, wo, last, Boolean(pending));
   if (!cause) return null;
-  if (cause === 'deploy_unknown' && !policy.allowAutoShip) return null;
+  if ((cause === 'deploy_unknown' || cause === 'deploy_busy') && !policy.allowAutoShip) return null;
 
   const chainStart = runs.findLastIndex(run => !isAutomaticRun(run));
   const chain = runs.slice(chainStart + 1);
   const cycleRuns = chainStart >= 0 ? runs.slice(chainStart) : runs;
   const cycleSpent = cycleRuns.reduce((sum, run) => sum + Math.max(0, run.costCny ?? 0), 0);
-  const other = chain.findLastIndex(run => run !== last && (runCause(run) ?? cause) !== cause);
+  const releaseCauses = new Map<string, 'deploy_busy' | 'deploy_unknown'>();
+  for (const d of cycle.currentCycleDeliveries) {
+    const receipt = readDeploymentReceipt(d.receipt);
+    if (receipt?.customer && !d.deployed) releaseCauses.set(d.runId, receipt.busyBeforeSwitch ? 'deploy_busy' : 'deploy_unknown');
+  }
+  const other = chain.findLastIndex(run => run !== last && (releaseCauses.get(run.runId) ?? runCause(run) ?? cause) !== cause);
   return {
     last, chain, cycleSpent,
     facts: {

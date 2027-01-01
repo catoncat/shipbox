@@ -53,7 +53,7 @@ export interface AttachWorkOrderRexOptions extends OrderAction {
 }
 
 export type ShipWorkOrderActionOptions = OrderAction &
-  Pick<ShipWorkOrderOptions, 'commitDirty' | 'dryRun' | 'waitForLock' | 'resolutionNote' | 'shipCommand' | 'trigger' | 'republish'>;
+  Pick<ShipWorkOrderOptions, 'commitDirty' | 'dryRun' | 'verifyOnly' | 'waitForLock' | 'resolutionNote' | 'shipCommand' | 'trigger' | 'republish'>;
 
 function orderContext(opts: OrderAction, wo: WorkOrderRecord) {
   const homeDir = resolveHomeDir(opts.homeDir);
@@ -388,7 +388,7 @@ export async function shipWorkOrderAction(opts: ShipWorkOrderActionOptions) {
     shipCommand: opts.shipCommand ?? policy.dispatch.shipCommand, verifyCommand: policy.dispatch.verifyCommand,
     generateCommand: policy.dispatch.generateCommand, afterMergeCommand: policy.dispatch.afterMergeCommand,
     deploymentCheckCommand: policy.dispatch.deploymentCheckCommand,
-    commitDirty: opts.commitDirty, dryRun: opts.dryRun, waitForLock: opts.waitForLock, resolutionNote: opts.resolutionNote,
+    commitDirty: opts.commitDirty, dryRun: opts.dryRun, verifyOnly: opts.verifyOnly, waitForLock: opts.waitForLock, resolutionNote: opts.resolutionNote,
     inbox: opts.inbox ?? null, execCmd: opts.execCmd, trigger: opts.trigger, republish: opts.republish,
   });
 }

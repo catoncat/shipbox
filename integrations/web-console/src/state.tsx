@@ -332,12 +332,13 @@ function createConsole() {
       ? () => api.act(id, name, text, files, once)
       : () => send(id, name, text, files)
     // Keep the order where it was clicked until the server confirms a result.
-    const ship = () => api.act(id, name).catch((error) => {
+    const delivery = name === 'ship' ? untrack(() => board.orders.find((o) => o.id === id)?.deliveryAction) : undefined
+    const ship = () => api.act(id, name, '', [], { verifyOnly: delivery === 'verify' }).catch((error) => {
       setShipErrors((b) => ({ ...b, [id]: messageOf(error) }))
       throw error
     })
     try {
-      const doing = name === 'ship' ? shippingText(untrack(() => board.orders.find((o) => o.id === id)?.deliveryAction)) : undefined
+      const doing = name === 'ship' ? shippingText(delivery) : undefined
       return await attempt(name === 'ship' ? ship : perform, { text: verbs[name].said }, doing)
     } finally {
       setBusy((b) => ({ ...b, [id]: undefined }))

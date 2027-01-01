@@ -5,14 +5,14 @@ import type { Context, MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
   type DaemonLocalConfig, type DaemonLogger, type DaemonStoreApi,
-  type WorkOrderDelivery, type WorkOrderMetrics, type WorkOrderRecord, type WorkOrderRun, type WorkOrderStatus,
+  type WorkOrderDelivery, type WorkOrderEventRecord, type WorkOrderMetrics, type WorkOrderRecord, type WorkOrderRun, type WorkOrderStatus,
 } from './types';
 import type { CloudFeedbackDetailLite, CloudFeedbackSummaryLite, DaemonHttpServerDeps, WorkerLiveProgress } from './http-api';
 import { noteFileUrl } from './operator-notes';
 import { buildWorkOrderHistory } from './work-order-history';
-import { extractConciseResolution } from './work-order-overview';
-import { workOrderIssue, workOrderTakeover } from './work-order-eligibility';
-import { workOrderStage } from './work-order-stage';
+import { cleanDeliverySummary, extractConciseResolution } from './work-order-overview';
+import { workOrderTakeover } from './work-order-eligibility';
+import { deliveryIssue, workOrderStage } from './work-order-stage';
 import { isErrorOrder } from './intake-sources';
 import type { OrderUndo, WorkOrderActionInfo, WorkOrderRecovery } from './client';
 import { collectWorkOrderThreadIds, resolvePrimaryThreadId } from './work-order-state';
@@ -174,7 +174,7 @@ export function computeOwnCostCny(wo: WorkOrderRecord, runs?: readonly WorkOrder
 export function serializeWorkOrder(
   wo: WorkOrderRecord, cloud: CloudFeedbackSummaryLite | null, liveProgress: WorkerLiveProgress | null, metrics: WorkOrderMetrics,
   runs: readonly WorkOrderRun[] = [], deliveries: readonly WorkOrderDelivery[] = [], actions: readonly WorkOrderActionInfo[] = [],
-  recovery: WorkOrderRecovery | null = null, homeDir = resolveHomeDir(), verified = false, undo: OrderUndo | null = null,
+  recovery: WorkOrderRecovery | null = null, homeDir = resolveHomeDir(), events: readonly WorkOrderEventRecord[] = [], undo: OrderUndo | null = null,
 ) {
   const kind: FeedbackKind = wo.status === 'collected' ? 'requirement' : wo.kind ?? cloud?.kind ?? 'feedback';
   const digestUpdatedAt = nonEmpty(cloud?.digestUpdatedAt);
@@ -182,12 +182,13 @@ export function serializeWorkOrder(
   const updatedAt = nonEmpty(cloud?.updatedAt) ?? wo.updatedAt;
   // An order for a captured error has no feedback thread to name its source.
   const source = nonEmpty(cloud?.source) ?? (isErrorOrder(wo) ? 'error' : null);
-  const issue = workOrderIssue(wo);
+  const issue = deliveryIssue(wo, runs.at(-1), deliveries, events);
   const phase = liveProgress && liveProgress.phase !== 'queued' ? liveProgress.phase : null;
   return {
     ...wo, kind, liveProgress, metrics, stage: recovery?.action === 'check' ? 'verify' as const : workOrderStage(wo, phase, issue?.code ?? null, runs, deliveries),
-    verified,
-    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue, takeover: workOrderTakeover(wo), terminal: terminalTakeover(homeDir, wo.sessionRef), recovery, undo,
+    workerSummary: wo.status === 'shipped' ? cleanDeliverySummary(wo.workerSummary) : wo.workerSummary,
+    verified: events.some(e => e.kind === 'check_completed'), undo,
+    availableActions: actions.filter(a => !a.blocked).map(a => a.action), issue, takeover: workOrderTakeover(wo), terminal: terminalTakeover(homeDir, wo.sessionRef), recovery,
     ownCostCny: computeOwnCostCny(wo, runs),
     accountSlot: wo.accountSlot !== null && Number.isInteger(wo.accountSlot) && wo.accountSlot >= 0 ? wo.accountSlot : null,
     workerModel: nonEmpty(wo.workerModel),

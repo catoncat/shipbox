@@ -165,11 +165,12 @@ async function upload(files: File[], path: string, appId: string): Promise<strin
 /** 同一条回复失败后再发，用同一个编号，提交人不会收到两遍。 */
 const sending = new Map<string, string>();
 /** 能不能做、发到哪里，都以守护进程当时给的为准。返回值代替默认提示。 */
-export async function act(id: string, name: WorkOrderAction, text = '', files: File[] = [], more: { mayStart?: boolean } | ModelChoice = {}): Promise<string | undefined> {
+export async function act(id: string, name: WorkOrderAction, text = '', files: File[] = [], more: { mayStart?: boolean; verifyOnly?: boolean } | ModelChoice = {}): Promise<string | undefined> {
   const { workOrder, actions } = await call<OrderResponse>(order(id));
   const info = actions.find(a => a.action === name);
   if (!info) throw new Error(tr`当前版本不支持此操作`);
   if (info.blocked) throw new Error(refusalOf(info.blocked));
+  if (name === 'ship' && workOrder.issue?.deliveryAction === 'batch') throw new Error(tr`工单已更新，请重试`);
   const reply = name === 'reply' ? [id, text, ...files.map(identity)].join('\n') : '';
   if (reply && !sending.has(reply)) sending.set(reply, crypto.randomUUID());
   const input = Object.fromEntries((info.input ?? []).map(field => [field, text]));

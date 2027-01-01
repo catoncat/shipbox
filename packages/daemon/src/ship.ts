@@ -55,6 +55,7 @@ export interface ShipWorkOrderOptions {
   readonly afterMergeCommand?: string | null;
   readonly commitDirty?: boolean;
   readonly dryRun?: boolean;
+  readonly verifyOnly?: boolean;
   readonly waitForLock?: boolean;
   readonly trigger?: 'manual' | 'recover';
   /** Publish again when the check command proves that an interrupted publish never took effect. */
@@ -100,7 +101,7 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     return { ok: false, code: 'work_order_active', message: PREVIEW_ONLY, workOrder: opts.workOrder, mainBranch: null,
       deployed: false, merged: false, deployCommand: null, outputTail: null, worktreeCleaned: false };
   }
-  if (!opts.delivery && opts.workOrder.status === 'shipped' && opts.workOrder.resolutionKind === 'merged_only') {
+  if (!opts.verifyOnly && !opts.delivery && opts.workOrder.status === 'shipped' && opts.workOrder.resolutionKind === 'merged_only') {
     return shipMergedOnly(opts);
   }
   const { repoRoot, store, workOrder: initial } = opts;
@@ -185,6 +186,9 @@ export async function shipWorkOrder(opts: ShipWorkOrderOptions): Promise<ShipWor
     const probe = opts.deploymentCheckCommand?.trim();
     const cycle = readWorkOrderCycleHistory(store, id);
     const reconcile = deploymentToReconcile(cycle.currentCycleDeliveries, attempt?.record.deliveryId);
+    if (opts.verifyOnly && (!reconcile || reconcile.receipt.customer || opts.republish)) {
+      throw new ShipFailure('deployment_unknown', '没有可单独核实的发布回执，未执行上线。');
+    }
     if (reconcile && (changes || !probe || reconcile.delivery.candidateSha !== plan.sha)) {
       throw new ShipFailure('deployment_unknown', '候选提交或核对入口已变更，请先核对此前发布。');
     }

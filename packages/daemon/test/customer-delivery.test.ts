@@ -124,6 +124,9 @@ test('customer modules and settings keep the live product, skip unchanged inputs
   const preview = await shipWorkOrder({ ...options, dryRun: true, workOrder: moduleOrder.workOrder });
   expect(preview.message).toContain('保留当前产品版本');
   expect(preview.deployCommand).toBe(dispatch.shipCommand);
+  const staleVerification = await shipWorkOrder({ ...options, verifyOnly: true, workOrder: moduleOrder.workOrder });
+  expect(staleVerification.code).toBe('deployment_unknown');
+  expect(releases).toBe(0);
   const moduleResult = await shipWorkOrder({ ...options, workOrder: moduleOrder.workOrder });
   expect(moduleResult.workOrder.resolutionKind).toBe('deployed');
   expect(updates.get('module')?.releaseNoteId).toBeNull();
@@ -153,7 +156,7 @@ test('customer modules and settings keep the live product, skip unchanged inputs
   const first = await shipWorkOrder({ ...options, workOrder: settings.workOrder });
   expect(first.code).toBe('deployment_unknown');
   expect(live.revision).toBe(revision);
-  const retry = await shipWorkOrder({ ...options, workOrder: first.workOrder });
+  const retry = await shipWorkOrder({ ...options, verifyOnly: true, workOrder: first.workOrder });
   expect(retry.code, retry.message).toBe('shipped');
   expect(retry.message).toContain('visits v2 · 指定员工 2 人');
   expect(updates.get('settings')).toMatchObject({ status: 'resolved', releaseNoteId: 'settings', resolvedCommit: next.slice(0, 8) });

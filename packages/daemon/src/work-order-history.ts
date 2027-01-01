@@ -11,7 +11,7 @@ import type {
   WorkOrderRun,
 } from './types';
 import { legacyRounds } from './work-order-history-legacy';
-import { clipHistoryText, extractConciseResolution } from './work-order-overview';
+import { cleanDeliverySummary, clipHistoryText, extractConciseResolution } from './work-order-overview';
 
 export { computeInboxOverviewStats, extractConciseResolution } from './work-order-overview';
 
@@ -141,6 +141,7 @@ export function buildWorkOrderHistory(input: BuildWorkOrderHistoryInput) {
       && (!prev?.endedAt || Date.parse(m.createdAt!) > Date.parse(prev.endedAt)));
     return {
       ...fact,
+      resultNote: fact.outcome === 'shipped' ? cleanDeliverySummary(fact.resultNote) : fact.resultNote,
       round: index + 1,
       triggerLabel: triggers[fact.trigger],
       outcomeLabel: fact.outcome === 'shipped' ? resolutionLabel(fact.resolutionKind) : outcomes[fact.outcome],

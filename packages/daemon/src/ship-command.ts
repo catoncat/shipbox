@@ -1,6 +1,7 @@
 import { reporterNote } from '@shipbox/core';
 import { Git } from './worktree';
 import { legacyWorkerResult } from './worker-directives';
+import { cleanDeliverySummary } from './work-order-overview';
 import { defaultExecCmd } from './exec';
 import { projectScripts } from './package-manager';
 import { localBinding, requiresCustomer } from './customer-binding';
@@ -24,7 +25,7 @@ export function extractUserFacingResolutionNote(
   deployed: boolean,
 ): string {
   if (!deployed) return reporterNote('merged');
-  const { summary } = legacyWorkerResult(rawText ?? '');
+  const { summary } = legacyWorkerResult(cleanDeliverySummary(rawText ?? null) ?? '');
   return summary || (fallbackTitle ? reporterNote('shippedTitle', { title: fallbackTitle }) : reporterNote('shipped'));
 }
 

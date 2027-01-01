@@ -205,7 +205,6 @@ export async function runDeliveryPipeline(
     const workerSummary = [
       rawSummary, ...repairs,
       checks.review && formatRiskReviewNote(checks.review),
-      shipFailed && error && `[自动交付暂停：${error.split('\n', 1)[0]}]`,
     ].filter(Boolean).join('\n\n');
     return transitionWorkOrder(store, {
       id, appId, title, track, status: error || review ? 'ready_review' : 'verifying',

@@ -103,6 +103,8 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
   if (at.state === 'idea') return { state: 'done', label: tr`想法`, now: ideaNow(i) };
   if (at.state === 'done') return finished(i);
   if (at.state === 'customer') return { state: 'customer', now: asked(at.question) || tr`等待客户回复`, question: at.question || undefined };
+  const waiting = i.issue?.deliveryAction === 'verify' ? tr`等待核实上线`
+    : i.issue?.deliveryAction === 'retry' ? tr`等待上线` : recovering.waiting;
   if (at.state === 'ai') {
     switch (at.doing) {
       case 'restart': return ai(tr`等待 Shipbox 重启后开始`);
@@ -115,8 +117,8 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
       case 'triaging': return ai(tr`正在分诊`);
       case 'working': return ai(tr`正在开发`);
       case 'queued': return ai(live?.queueReason === 'project_limit' ? tr`排队中，项目并行数已满` : tr`排队中`);
-      case 'fault': return ai(why);
-      case 'retry': return ai(recovering.waiting);
+      case 'fault': return ai(i.issue?.deliveryAction && fault?.state === 'waiting' ? waiting : why);
+      case 'retry': return ai(waiting);
       case 'checking': return ai(tr`正在核实`);
       case 'check_later': return ai(next!.cause !== 'unchecked' && next!.cause in causes ? tr`${causes[next!.cause as keyof typeof causes]}，稍后重新核实` : tr`等待核实`);
       case 'starting': return ai(tr`排队中`);
@@ -135,8 +137,8 @@ function standing(i: InboxItem, fault: Fault | undefined): Standing {
     case 'fault':
     case 'issue': {
       const delivery = i.issue?.deliveryAction;
-      if (delivery && next && next.state !== 'stopped') return ai(recovering.waiting);
-      const reason = at.why === 'fault' ? why : causes[i.issue!.code];
+      if (delivery && next && next.state !== 'stopped') return ai(waiting);
+      const reason = at.why === 'fault' && !delivery ? why : causes[i.issue!.code];
       return you(delivery === 'batch' ? tr`${reason}，请选中原来的工单一起上线` : reason, { trouble: true });
     }
     case 'ship': return held('merge');

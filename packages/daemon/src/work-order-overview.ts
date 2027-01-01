@@ -7,9 +7,15 @@ export const clipHistoryText = (raw: string | null | undefined, max = 220): stri
   return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 };
 
+/** Old runs appended transient delivery errors to the worker's answer, sometimes flattened by history. */
+export function cleanDeliverySummary(raw: string | null) {
+  if (!raw?.includes('[自动交付暂停：')) return raw;
+  return raw.replace(/[ \t\r\n]*\[自动交付暂停：[^\n]*?(?:\](?=\s|$)|$)/gm, '').trim() || null;
+}
+
 export function extractConciseResolution(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const text = raw.trim();
+  const text = cleanDeliverySummary(raw)?.trim();
   if (!text) return null;
   const userSummaryMatch = /(?:^|\n)\s*USER_SUMMARY\s*[:：]\s*([^\n][\s\S]*?)(?:\n\s*(?:git status:|workerCostCny:|\[已合入|\[无需改代码|\[自动部署|\[待人工|###)|$)/i.exec(text);
   if (userSummaryMatch?.[1]) {

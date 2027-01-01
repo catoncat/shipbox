@@ -590,7 +590,7 @@ test('a green push stays open until a later ship reads a live revision containin
   f.git(f.repoRoot, 'reset', '--hard', published);
   live = f.commit(f.repoRoot, 'later-sibling.ts');
   f.git(f.repoRoot, 'push', '-f', 'origin', 'main');
-  const verified = await shipWorkOrder({ ...opts, workOrder: overwrittenCheck.workOrder });
+  const verified = await shipWorkOrder({ ...opts, verifyOnly: true, workOrder: overwrittenCheck.workOrder });
   expect(verified).toMatchObject({ code: 'shipped', deployed: true, workOrder: { resolutionKind: 'deployed' } });
   expect(verified.message).toContain(`后继版本 ${live.slice(0, 7)}`);
   expect(verified.message).toContain(`含本次合入 ${published.slice(0, 7)}`);

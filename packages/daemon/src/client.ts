@@ -47,7 +47,7 @@ export interface WorkOrderActionInfo {
 }
 
 export type WorkOrderIssueCode =
-  | 'interrupted' | 'quota' | 'provider' | 'takeover_closed' | 'merge_conflict' | 'timeout' | 'deploy_failed'
+  | 'interrupted' | 'quota' | 'provider' | 'takeover_closed' | 'merge_conflict' | 'timeout' | 'deploy_failed' | 'deploy_busy'
   | 'daemon_restarted' | 'review_blocked' | 'review_incomplete' | 'network' | 'main_broken' | 'install_failed' | 'deploy_unknown' | 'reverted' | 'failed';
 
 export interface WorkOrderIssue {

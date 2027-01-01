@@ -55,6 +55,7 @@ export const en = {
   已开始处理: 'Started', '发送给 AI': 'Send to AI', '已发送给 AI': 'Sent to AI', 发送给客户: 'Send to customer', 已发送给客户: 'Sent to the customer', 转为人工处理: 'Handle manually', 已转为人工处理: 'Now handled manually', 
   转为想法: 'Turn into an idea', 已转为想法: 'Now an idea', 停止处理: 'Stop', 已停止处理: 'Stopped', 撤回本次改动: 'Undo this change', '撤回本次改动，恢复到改动前的状态': 'Undo this change and restore the previous state',
   已开始撤回: 'Undo started', '由 AI 撤回': 'Let AI undo it', 正在撤回: 'Undoing', 已撤回: 'Undone', 撤回: 'Undo', 撤回失败: 'Undo failed', '恢复到改动前并重新上线，已保存的数据不变': 'Restores and ships the previous code. Saved data stays as it is',
+  等待核实上线: 'Waiting to verify release', 等待上线: 'Waiting to deploy',
   核实上线: 'Verify release', 重试上线: 'Retry release', 重新开发: 'Restart development',
   正在核实上线: 'Verifying release', 正在重试上线: 'Retrying release', 已核实上线: 'Verified live',
   '{0}，请选中原来的工单一起上线': '{0}. Select the original group of orders and ship them together',

@@ -47,7 +47,7 @@ test('loopback rejects foreign mutations, invalid bodies and command overrides b
     expect(await api.post(ship, { shipCommand })).toMatchObject({ status: 400, data: { code: 'ship_command_forbidden' } });
   }
   expect(calls).toEqual([]);
-  const options = { dryRun: true, commitDirty: false, resolutionNote: 'Verified release' };
+  const options = { dryRun: true, commitDirty: false, verifyOnly: true, resolutionNote: 'Verified release' };
   const allowed = await api.request(ship, 'POST', options, { Origin: api.url, 'Sec-Fetch-Site': 'same-origin' });
   expect(allowed.status).toBe(200);
   expect(calls).toEqual([{ id: order.id, options }]);

@@ -1,5 +1,29 @@
-import type { WorkOrderIssueCode, WorkOrderStage } from './client';
-import type { WorkerLivePhase, WorkOrderDelivery, WorkOrderRecord, WorkOrderRun } from './types';
+import type { WorkOrderIssue, WorkOrderIssueCode, WorkOrderStage } from './client';
+import { deploymentToReconcile } from './deployment-receipt';
+import { workOrderIssue } from './work-order-eligibility';
+import { workOrderCycleHistory } from './work-order-state';
+import type { WorkerLivePhase, WorkOrderDelivery, WorkOrderEventRecord, WorkOrderRecord, WorkOrderRun } from './types';
+
+export function deliveryIssue(
+  wo: WorkOrderRecord, run: WorkOrderRun | undefined, deliveries: readonly WorkOrderDelivery[], events: readonly WorkOrderEventRecord[],
+): WorkOrderIssue | null {
+  const issue = workOrderIssue(wo);
+  if (wo.activeRunId || (wo.status !== 'ready_review' && wo.status !== 'needs_human')) return issue;
+  const { currentCycleDeliveries } = workOrderCycleHistory(events, deliveries);
+  const pending = deploymentToReconcile(currentCycleDeliveries);
+  if (pending) {
+    const { receipt, delivery } = pending;
+    const message = issue?.message ?? delivery.error ?? '上线结果待核实';
+    if (receipt.batch) return { code: 'deploy_unknown', message, deliveryAction: 'batch' };
+    if (receipt.customer && receipt.busyBeforeSwitch) return { code: 'deploy_busy', message, deliveryAction: 'retry' };
+    return { code: 'deploy_unknown', message, deliveryAction: 'verify' };
+  }
+  const last = currentCycleDeliveries.at(-1);
+  if (issue && last?.runId === run?.runId && last?.status === 'failed' && last.deployCommand && !last.deployed) {
+    return { code: 'deploy_failed', message: issue.message, deliveryAction: 'retry' };
+  }
+  return issue;
+}
 
 const DELIVERY_STAGE = {
   checking: 'check', blocked: 'check', cancelled: 'check', failed: 'check',
@@ -8,7 +32,7 @@ const DELIVERY_STAGE = {
 
 const ISSUE_STAGE: Partial<Record<WorkOrderIssueCode, WorkOrderStage>> = {
   review_blocked: 'check', review_incomplete: 'check', merge_conflict: 'merge', main_broken: 'merge',
-  deploy_failed: 'deploy', deploy_unknown: 'deploy', reverted: 'deploy', install_failed: 'work',
+  deploy_failed: 'deploy', deploy_busy: 'deploy', deploy_unknown: 'deploy', reverted: 'deploy', install_failed: 'work',
 };
 
 /** Where an order is in the pipeline, or where it stopped. Runs and deliveries come in the order they were made. */

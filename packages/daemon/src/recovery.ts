@@ -323,7 +323,7 @@ export class WorkRecovery {
       }
       return;
     }
-    if (step.action === 'ship' && (step.cause === 'deploy_unknown' || await this.sameCandidate(wo))) {
+    if (step.action === 'ship' && (step.cause === 'deploy_unknown' || step.cause === 'deploy_busy' || await this.sameCandidate(wo))) {
       const before = store.runs.list(wo.id).length;
       const shipped = await shipWorkOrderAction({ ...action, trigger: person ? 'manual' : 'recover', republish: step.republish, waitForLock: true });
       if (!shipped.ok && store.runs.list(wo.id).length === before) throw new Error(shipped.message);

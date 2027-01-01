@@ -321,7 +321,8 @@ export function registerWorkOrderActions(
     // Check and adoption can outlast the ordinary idle timeout. Keep this validated
     // request open so a slow deployment still returns its actual receipt.
     (c.env as Partial<Pick<Bun.Server<unknown>, 'timeout'>> | undefined)?.timeout?.(c.req.raw, 0);
-    const res = await deps.onShipWorkOrder(wo.id, { commitDirty, dryRun, waitForLock, resolutionNote });
+    const verifyOnly = optBool(body.verifyOnly, 'verifyOnly');
+    const res = await deps.onShipWorkOrder(wo.id, { commitDirty, dryRun, waitForLock, resolutionNote, verifyOnly });
     if (res.ok) return c.json(res);
     const { message, code, workOrder, deployCommand, outputTail } = res;
     return c.json({ ok: false, error: message, code, workOrder, deployCommand, outputTail }, code === 'deploy_failed' ? 502 : 409);

@@ -107,7 +107,7 @@ export interface DaemonRestartResponse {
 
 type RunOptions = Pick<TriggerWorkOrderAcpWorkerOptions, 'model' | 'runner' | 'workerTier' | 'skills' | 'prompt' | 'replyOnShip' | 'handback'>;
 type AttachOptions = Pick<AttachWorkOrderRexOptions, 'forceNew' | 'prompt' | 'autoContinue'>;
-type ShipOptions = Pick<ShipWorkOrderActionOptions, 'commitDirty' | 'dryRun' | 'waitForLock' | 'resolutionNote'>;
+type ShipOptions = Pick<ShipWorkOrderActionOptions, 'commitDirty' | 'dryRun' | 'verifyOnly' | 'waitForLock' | 'resolutionNote'>;
 type TriageResult = Omit<RunSingleFeedbackTriageResult, 'decision'> & { readonly decision?: TriageDecision };
 
 export interface DaemonHttpServerDeps {
@@ -265,7 +265,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
       const live = progress ? progress[wo.id] : deps.getWorkerProgress?.(wo.id);
       const workOrder = serializeWorkOrder(
         wo, cloud, live ?? null, metrics, history.runs.get(wo.id), history.deliveries.get(wo.id), workOrderActions(actions, wo), recoveryOf(wo), deps.homeDir,
-        history.events.get(wo.id)?.some(e => e.kind === 'check_completed') ?? false, orderUndo(wo.id, history.events.get(wo.id)),
+        history.events.get(wo.id), orderUndo(wo.id, history.events.get(wo.id)),
       );
       return { workOrder, cloud, metrics };
     });
@@ -462,7 +462,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     return c.json({
       ok: true, deliveries: deliveries.map(deliveryEvidence), workOrder: serializeWorkOrder(
         wo, matchedCloud, liveProgress, metrics, deps.store.runs.list(wo.id), deliveries, available, recoveryOf(wo), deps.homeDir,
-        events.some(e => e.kind === 'check_completed'), orderUndo(wo.id, events),
+        events, orderUndo(wo.id, events),
       ),
       actions: available, liveProgress,
       metrics, rounds, notes: deps.store.operatorNotes.list(wo.id),

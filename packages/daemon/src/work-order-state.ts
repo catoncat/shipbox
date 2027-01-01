@@ -6,7 +6,7 @@ import type { CloudFeedbackSummaryLite } from './http-api';
 import type {
   DaemonLogger, DaemonStoreApi,
   ResolutionKind,
-  WorkOrderDelivery,
+  WorkOrderDelivery, WorkOrderEventRecord,
   WorkOrderRecord,
   WorkOrderStatus,
 } from './types';
@@ -201,8 +201,12 @@ export interface WorkOrderCycleHistory {
 }
 
 export function readWorkOrderCycleHistory(store: DaemonStoreApi, workOrderId: string): WorkOrderCycleHistory {
-  const events = store.listWorkOrderEvents(workOrderId);
-  const deliveries = store.deliveries.list(workOrderId);
+  return workOrderCycleHistory(store.listWorkOrderEvents(workOrderId), store.deliveries.list(workOrderId));
+}
+
+export function workOrderCycleHistory(
+  events: readonly WorkOrderEventRecord[], deliveries: readonly WorkOrderDelivery[],
+): WorkOrderCycleHistory {
   // Clocks can move backwards. Event ids keep the order in which reopenings happened.
   const lastReopen = events.filter(e => e.kind === 'reopened').sort((a, b) => a.id - b.id).at(-1) ?? null;
   if (!lastReopen) {

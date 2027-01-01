@@ -77,14 +77,15 @@ export async function customerReleaseNote(customer: Git, base: string, revision:
   return notes?.length === 1 ? notes[0] : null;
 }
 
-// Record the intended pair before invoking the driver. On a retry only the live
-// probe can complete the attempt, even when the driver lost its response.
+// A lost response only permits a probe. Only an explicit pre-switch refusal allows another attempt.
 export async function adoptPair(input: {
   repo: Git; worker: Git; paired: CustomerBinding; candidate: CustomerCandidate; receipt: DeploymentReceipt;
   reconcile: boolean; attempt: Pick<DeliveryAttempt, 'save'>; observe: () => Promise<CustomerRelease | null>;
   env: Record<string, string>; home: string; id: string;
 }) {
-  const { repo, worker, paired, candidate, receipt, reconcile, attempt, observe, env, home, id } = input;
+  const { repo, worker, paired, candidate, reconcile, attempt, observe, env, home, id } = input;
+  // Consume the refusal before starting another activation. A lost reply now only permits a probe.
+  const { busyBeforeSwitch, ...receipt } = input.receipt;
   const { revision, customerRevision, runtimeRevision } = candidate;
   attempt.save({ status: 'deploying', deployCommand: CUSTOMER_ADOPT, receipt: JSON.stringify(receipt) });
   let reported: CustomerRelease | null = null;
@@ -94,12 +95,18 @@ export async function adoptPair(input: {
     const res = await repo.exec('bun', [
       '--no-env-file', 'run', '--silent', 'customer:adopt', ...customerArgs(paired),
       '--product-revision', revision, '--customer-revision', customerRevision, '--runtime-revision', runtimeRevision,
+      ...(busyBeforeSwitch && receipt.previousReleaseId ? ['--expected-release', receipt.previousReleaseId] : []),
     ], { cwd: worker.cwd, env }).catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
     exitCode = res.exitCode;
     reported = parseCustomerRelease(res.stdout, paired);
     if (exitCode) {
       detail = saveFailedOutput(home, id, res).outputFile;
       if (res.exitCode === 78 && res.stderr.split('\n').includes('SHIPBOX_ACTIVATION_NOT_STARTED')) {
+        if (digest(receipt.previousReleaseId) && res.stderr.split('\n').includes('SHIPBOX_ACTIVATION_BUSY')) {
+          // A manual batch is reassembled and verified from its selected orders on the next request.
+          attempt.save({ status: 'failed', receipt: receipt.batch ? null : JSON.stringify({ ...receipt, busyBeforeSwitch: true }) });
+          throw new ShipFailure('deploy_failed', '当前版本仍在使用，尚未切换，可稍后重试。', { outputFile: detail });
+        }
         attempt.save({ receipt: null, status: 'failed' });
         throw new ShipFailure('deploy_failed', '未进入实例切换，请核对装配与远端后重试。', { outputFile: detail });
       }
@@ -159,7 +166,7 @@ export async function shipCustomerOrder(
   const changed = !await repo.contains(sha, productMain.tip);
   // A new operator note can arrive after deployment but before the order closes.
   const samePair = previous?.candidateSha === sha && prior?.customer?.customerRevision === customerRevision;
-  const reconcile = prior?.customer && (!previous?.deployed || samePair) ? prior : null;
+  const reconcile = prior?.customer && (samePair || (!previous?.deployed && !prior.busyBeforeSwitch)) ? prior : null;
   if (reconcile?.batch) {
     throw new ShipFailure('deployment_unknown', '上次一起上线的工单仍待核对，请重新选中原批次。');
   }
@@ -198,7 +205,10 @@ export async function shipCustomerOrder(
     throw new ShipFailure('nothing_to_ship', '本应用尚未配置独立的采用和版本核对入口。');
   }
   const observe = () => observeCustomer(repo.exec, probe, home, repo.cwd, appId);
-  const current = (sourceOnly && !pages) || reconcile ? null : await observe();
+  const current = (sourceOnly && !pages) || (reconcile && !reconcile.busyBeforeSwitch) ? null : await observe();
+  const retry = reconcile?.busyBeforeSwitch === true && digest(reconcile.previousReleaseId) &&
+    current?.releaseId === reconcile.previousReleaseId;
+  if (reconcile?.busyBeforeSwitch && !current) throw new ShipFailure('deploy_failed', '尚未核实当前版本，稍后再试。');
   if (automatic && !sourceOnly && !reconcile && !current) {
     throw new ShipFailure('nothing_to_ship', '未能核实本户当前版本，已暂停自动交付。');
   }
@@ -210,7 +220,9 @@ export async function shipCustomerOrder(
     appId, product: binding.product, customerId: binding.id, revision, customerRevision, runtimeRevision,
   };
   if (reconcile && reconcile.customer?.runtimeRevision !== runtimeRevision) throw mismatch();
-  const description = pages && sourceOnly ? '仅更新页面范围，无需重新部署' : sourceOnly ? '合入本户改动，运行内容未变，无需发布' : reconcile ? '核对上次交付，不重复发布'
+  if (reconcile?.busyBeforeSwitch && !retry && !matches(candidate, current))
+    throw new ShipFailure('merge_conflict', '本户已换版，请合入最新主干后重新验收。');
+  const description = pages && sourceOnly ? '仅更新页面范围，无需重新部署' : sourceOnly ? '合入本户改动，运行内容未变，无需发布' : retry ? '按已核实的原版重新采用' : reconcile ? '核对上次交付，不重复发布'
     : changed ? '采用产品和本户运行内容' : '仅更新本户运行内容，保留当前产品版本';
   const command = sourceOnly ? (pages ? 'bun run customer:pages' : null) : CUSTOMER_ADOPT;
   const result = { mainBranch: 'main', deployCommand: command, outputTail: null };
@@ -221,6 +233,11 @@ export async function shipCustomerOrder(
   };
 
   requirePermission();
+  if (retry) {
+    const source = (await mainTip(root)).tip;
+    if (!await repo.contains(revision, productMain.tip) || !await customer.contains(customerRevision, source))
+      throw new ShipFailure('merge_conflict', '重试的提交已不在主干。');
+  }
   const attempt = start(sha);
   const env = { HOME: home, SHIPBOX_APP_ID: appId, SHIPBOX_CUSTOMER_WORKSPACE: paired.workspace };
   if (opts.verifyCommand?.trim() && !reconcile) {
@@ -262,7 +279,7 @@ export async function shipCustomerOrder(
   } else {
     const receipt = reconcile ?? { ...newDeploymentReceipt(revision), customer: candidate, ...(automatic ? { automatic: true } : {}), previousReleaseId: current?.releaseId ?? null };
     const proof = await adoptPair({
-      repo, worker, paired, candidate, receipt, reconcile: !!reconcile, attempt, observe, env, home, id,
+      repo, worker, paired, candidate, receipt, reconcile: !!reconcile && !retry, attempt, observe, env, home, id,
     });
     await land(repo, revision, false, owner);
     await land(root, customerRevision, false, owner);

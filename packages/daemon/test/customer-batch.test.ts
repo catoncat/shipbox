@@ -60,7 +60,7 @@ function fixture(store: TestStore) {
     appId, product, customerId, revision, customerRevision, runtimeRevision: runtime(workspace, customerRevision),
     releaseId: '1'.repeat(64), previousReleaseId: null,
   };
-  const state = { live: original, loseResponse: false, failVerification: false, noteDuringVerification: '', adoptions: 0, driverRevision: '' };
+  const state = { live: original, busy: false, loseResponse: false, failVerification: false, noteDuringVerification: '', adoptions: 0, driverRevision: '' };
   const verified: string[][] = [];
   const ok = (data: unknown) => ({ exitCode: 0, stdout: JSON.stringify(data), stderr: '' });
   const failed = { exitCode: 1, stdout: '', stderr: 'offline' };
@@ -88,6 +88,9 @@ function fixture(store: TestStore) {
       expect(arg('--runtime-revision')).toBe(runtime(cwd, sha));
       if (next !== state.live.revision) git(opts!.cwd!, 'push', 'origin', next + ':refs/heads/main');
       git(cwd, 'push', 'origin', sha + ':refs/heads/main');
+      if (state.busy) return {
+        exitCode: 78, stdout: '', stderr: 'SHIPBOX_ACTIVATION_BUSY\nSHIPBOX_ACTIVATION_NOT_STARTED\n',
+      };
       state.live = {
         ...original, revision: next, customerRevision: sha, runtimeRevision: runtime(cwd, sha),
         previousReleaseId: state.live.releaseId, releaseId: String(state.adoptions + 1).repeat(64),
@@ -254,4 +257,34 @@ test('customer-only orders verify the installed product even if another project 
   expect(f.state.live.revision).toBe(f.original.revision);
   expect(head(f.repoRoot + '.git')).toBe(another);
   expect(f.state.driverRevision).toBe(another);
+}, 30000);
+
+test('a busy batch can be selected again and verified against the new main before adoption', async () => {
+  using store = new TestStore();
+  using f = fixture(store);
+  const a = await f.order('busy-sales', 'sales.ts');
+  const b = await f.order('busy-report', undefined, 'report.ts');
+  f.state.busy = true;
+  const busy = await f.batch(a.id, b.id);
+  expect(busy.status, JSON.stringify(busy.data)).toBe(409);
+  expect(f.state.live).toEqual(f.original);
+  const pushed = [head(f.repoRoot + '.git'), head(f.workspace + '.git')];
+  expect(f.verified).toEqual([pushed]);
+  expect(pushed[0]).not.toBe(f.original.revision);
+  expect(pushed[1]).not.toBe(f.original.customerRevision);
+  for (const { id } of [a, b]) {
+    expect(store.getWorkOrder(id)?.status).toBe('ready_review');
+    expect(store.deliveries.list(id).at(-1)?.receipt).toBeNull();
+  }
+  // A second agent lands a non-overlapping product change while this customer is busy.
+  git(f.repoRoot, 'merge', '--ff-only', pushed[0]!);
+  const advanced = edit(f.repoRoot, 'other.ts', 'parallel');
+  git(f.repoRoot, 'push', 'origin', 'main');
+  f.state.busy = false;
+  const retry = await f.batch(b.id, a.id);
+  expect(retry.status, JSON.stringify(retry.data)).toBe(200);
+  expect(f.verified).toEqual([pushed, [advanced, pushed[1]]]);
+  expect(f.state.adoptions).toBe(2);
+  expect(f.state.live).toMatchObject({ revision: advanced, customerRevision: pushed[1], previousReleaseId: f.original.releaseId });
+  for (const { id } of [a, b]) expect(store.getWorkOrder(id)?.status).toBe('shipped');
 }, 30000);

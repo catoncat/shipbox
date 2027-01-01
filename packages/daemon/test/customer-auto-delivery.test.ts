@@ -45,7 +45,7 @@ test('a paired project inherits only the toggle, never a different project’s r
   expect(enabled(true, true, { ...commands, deploymentCheckCommand: 'relative-probe' })).toBe(false);
 });
 
-test('the project switch controls paired worker deliveries, including a stop during verification', async () => {
+function pairedFixture(store: TestStore) {
   const homeDir = realpathSync(h.makeTempDir('customer-auto'));
   const repoRoot = join(homeDir, 'product'), workspace = join(homeDir, 'customer');
   const appId = 'shop-one', product = 'hub', customerId = 'one';
@@ -59,11 +59,7 @@ test('the project switch controls paired worker deliveries, including a stop dur
     agentFind: { [appId]: { product, customer: customerId, workspace }, pending: { product, customer: 'two', workspace: join(homeDir, 'other') } },
     perApp: { [appId]: { dispatch: { allowAutoShip: false, shipCommand: 'bun run customer:adopt', deploymentCheckCommand: probe, verifyCommand } } },
   }, config);
-  using store = new TestStore();
-  using api = controlApi(store, { homeDir, loadConfig, saveConfig: cfg => saveDaemonLocalConfig(cfg, config) });
-  const rejected = await api.request('policy?app=pending', 'PATCH', { perApp: { pending: { dispatch: { allowAutoShip: true } } } });
-  expect(rejected.status).toBe(400);
-  expect(loadConfig().perApp?.pending).toBeUndefined();
+  const api = controlApi(store, { homeDir, loadConfig, saveConfig: cfg => saveDaemonLocalConfig(cfg, config) });
   async function toggle(autoShip: boolean) {
     const route = 'policy?app=' + appId;
     const before = (await api.get(route)).data as unknown as PolicyResponse;
@@ -99,7 +95,8 @@ test('the project switch controls paired worker deliveries, including a stop dur
   let live: CustomerRelease = {
     appId, product, customerId, revision, customerRevision, runtimeRevision: runtime(workspace, customerRevision), releaseId: '1'.repeat(64),
   };
-  let stopDuringCheck = false, loseAdoptionResponse = false;
+  const driver = { busy: false, stopDuringCheck: false, loseAdoptionResponse: false };
+  const calls: { product: string; customer: string; runtime: string; expected?: string }[] = [];
   const verified: string[] = [], deployed: string[] = [];
   const ok = (result: unknown) => ({ exitCode: 0, stdout: JSON.stringify(result), stderr: '' });
   const execCmd: ExecCmdFn = async (cmd, args, opts) => {
@@ -108,7 +105,7 @@ test('the project switch controls paired worker deliveries, including a stop dur
     if (cmd === 'sh' && args[1] === verifyCommand) {
       expect(opts?.env?.SHIPBOX_APP_ID).toBe(appId);
       verified.push(head(opts!.cwd!) + ':' + head(opts!.env!.SHIPBOX_CUSTOMER_WORKSPACE!));
-      if (stopDuringCheck) await toggle(false);
+      if (driver.stopDuringCheck) await toggle(false);
       return ok(true);
     }
     const arg = (key: string) => args[args.indexOf(key) + 1];
@@ -120,12 +117,17 @@ test('the project switch controls paired worker deliveries, including a stop dur
       expect(isRepoShipLockHeld(repoRoot, homeDir)).toBe(true);
       expect(arg('--app')).toBe(appId);
       const next = arg('--product-revision');
-      deployed.push(next + ':' + sha);
+      calls.push({ product: next, customer: sha, runtime: arg('--runtime-revision'),
+        expected: args.includes('--expected-release') ? arg('--expected-release') : undefined });
       if (next !== live.revision) git(opts!.cwd!, 'push', 'origin', next + ':refs/heads/main');
       if (sha !== live.customerRevision) git(arg('--workspace'), 'push', 'origin', sha + ':refs/heads/main');
+      if (driver.busy) return {
+        exitCode: 78, stdout: '', stderr: 'SHIPBOX_ACTIVATION_BUSY\nSHIPBOX_ACTIVATION_NOT_STARTED\n',
+      };
+      deployed.push(next + ':' + sha);
       live = { appId, product, customerId, revision: next, customerRevision: sha, runtimeRevision: arg('--runtime-revision'),
         previousReleaseId: live.releaseId, releaseId: String(deployed.length + 1).repeat(64) };
-      if (loseAdoptionResponse) return { exitCode: 1, stdout: '', stderr: 'connection lost' };
+      if (driver.loseAdoptionResponse) return { exitCode: 1, stdout: '', stderr: 'connection lost' };
       return ok(live);
     }
     throw new Error('Unexpected process ' + cmd);
@@ -163,6 +165,25 @@ test('the project switch controls paired worker deliveries, including a stop dur
     }
     return { sha, workOrder };
   }
+  const ship = (id: string, trigger: 'manual' | 'recover', republish = false) => shipWorkOrder({
+    ...policy(), workOrder: store.getWorkOrder(id)!, homeDir, store, repoRoot, execCmd, trigger, republish,
+  });
+  const plan = (id: string) => planRecovery(store, store.getWorkOrder(id)!, { ...policy(), autoRecover: true });
+  return {
+    homeDir, repoRoot, workspace, appId, customerRevision, api, loadConfig, policy, toggle, head, execCmd,
+    verified, deployed, calls, driver, order, ship, plan, get live() { return live; },
+    set live(value: CustomerRelease) { live = value; }, [Symbol.dispose]() { api.close(); },
+  };
+}
+
+test('the project switch controls paired worker deliveries, including a stop during verification', async () => {
+  using store = new TestStore();
+  using f = pairedFixture(store);
+  const { homeDir, repoRoot, workspace, appId, customerRevision, api, loadConfig, policy, toggle, head, execCmd,
+    verified, deployed, driver, order } = f;
+  const rejected = await api.request('policy?app=pending', 'PATCH', { perApp: { pending: { dispatch: { allowAutoShip: true } } } });
+  expect(rejected.status).toBe(400);
+  expect(loadConfig().perApp?.pending).toBeUndefined();
   expect(policy().allowAutoShip).toBe(false);
   expect((await order('waiting', 'product')).workOrder.status).toBe('ready_review');
   expect(deployed).toHaveLength(0);
@@ -181,19 +202,19 @@ test('the project switch controls paired worker deliveries, including a stop dur
   expect(evidence.workOrder).toMatchObject({ status: 'shipped', resolutionKind: 'answered_no_code' });
   expect(head(workspace)).toBe(evidence.sha);
   expect(head(workspace + '.git')).toBe(evidence.sha);
-  expect(live.customerRevision).toBe(next.sha);
+  expect(f.live.customerRevision).toBe(next.sha);
   const old = updateWorkOrderMetadata(store, 'waiting', { workerError: 'connection lost' });
   expect(readStop(store, old, policy())).toBeNull();
 
-  stopDuringCheck = true;
+  driver.stopDuringCheck = true;
   const stopped = await order('stopped', 'customer');
   expect(stopped.workOrder.status).toBe('ready_review');
   expect(verified.at(-1)).toBe(first.sha + ':' + stopped.sha);
   expect(deployed).toHaveLength(2);
   expect(head(workspace + '.git')).toBe(evidence.sha);
 
-  stopDuringCheck = false;
-  loseAdoptionResponse = true;
+  driver.stopDuringCheck = false;
+  driver.loseAdoptionResponse = true;
   await toggle(true);
   expect(readStop(store, stopped.workOrder, policy())).toBeNull();
   const interrupted = await order('interrupted', 'product');
@@ -214,7 +235,7 @@ test('the project switch controls paired worker deliveries, including a stop dur
   expect(deployed).toHaveLength(3);
   expect(store.deliveries.list('interrupted').map(d => d.status)).toEqual(['deployment_unknown', 'succeeded']);
 
-  loseAdoptionResponse = false;
+  driver.loseAdoptionResponse = false;
   const id = 'both', promptPath = join(homeDir, 'worker-prompt.txt');
   const opts = { homeDir, repoRoot, store, logger: silentLogger, execCmd, runner: 'command' as const };
   const manager = new AcpWorkerManager(opts);
@@ -237,10 +258,105 @@ test('the project switch controls paired worker deliveries, including a stop dur
     expect(deployed).toHaveLength(4);
     expect(deployed.at(-1)).toBe(head(repoRoot) + ':' + head(workspace));
     expect(verified.at(-1)).toBe(deployed.at(-1));
-    expect(live).toMatchObject({ revision: head(repoRoot + '.git'), customerRevision: head(workspace + '.git') });
+    expect(f.live).toMatchObject({ revision: head(repoRoot + '.git'), customerRevision: head(workspace + '.git') });
   } finally {
     await manager.dispose();
   }
   expect(store.getWorkOrder('waiting')?.status).toBe('ready_review');
   expect(store.listOutbox()).toEqual([]);
+}, 30000);
+
+test('a manual retry adopts the same pushed product and customer against the original release', async () => {
+  using store = new TestStore();
+  using f = pairedFixture(store);
+  const { workOrder, sha } = await f.order('manual-busy', 'product');
+  const previous = f.live;
+  f.driver.busy = true;
+  const first = await f.ship(workOrder.id, 'manual');
+  expect(first).toMatchObject({ ok: false, code: 'deploy_failed', deployed: false });
+  expect(f.head(f.repoRoot + '.git')).toBe(sha);
+  expect(f.live).toEqual(previous);
+  expect(f.plan(workOrder.id)).toBeNull();
+  f.driver.busy = false;
+  const retry = await f.ship(workOrder.id, 'manual');
+  expect(retry.code, retry.message).toBe('shipped');
+  expect(f.calls).toHaveLength(2);
+  expect(f.calls[1]).toEqual({ ...f.calls[0]!, expected: previous.releaseId });
+  expect(f.live).toMatchObject({ revision: sha, customerRevision: previous.customerRevision, previousReleaseId: previous.releaseId });
+  expect(f.deployed).toHaveLength(1);
+}, 30000);
+
+test('a busy automatic adoption retries once idle, then a lost response permits only a probe', async () => {
+  using store = new TestStore();
+  using f = pairedFixture(store);
+  await f.toggle(true);
+  f.driver.busy = true;
+  const previous = f.live;
+  const { workOrder, sha } = await f.order('busy-lost', 'product');
+  expect(workOrder.status).toBe('ready_review');
+  expect(f.head(f.repoRoot + '.git')).toBe(sha);
+  expect(f.live).toEqual(previous);
+  const plan = f.plan(workOrder.id);
+  expect(plan).toMatchObject({ state: 'scheduled', action: 'ship' });
+  await f.toggle(false);
+  expect(f.plan(workOrder.id)).toBeNull();
+  await f.toggle(true);
+  f.driver.busy = false;
+  f.driver.loseAdoptionResponse = true;
+  const lost = await f.ship(workOrder.id, 'recover', plan?.republish);
+  expect(lost.code, lost.message).toBe('deployment_unknown');
+  expect(f.calls).toHaveLength(2);
+  expect(f.calls[1]).toEqual({ ...f.calls[0]!, expected: previous.releaseId });
+  const accepted = f.live;
+  // The old release may still be reported during a switch. The busy signal has been consumed.
+  f.live = previous;
+  const waiting = await f.ship(workOrder.id, 'recover', true);
+  expect(waiting.code).toBe('deployment_unknown');
+  expect(f.calls).toHaveLength(2);
+  f.live = accepted;
+  const done = await f.ship(workOrder.id, 'recover', true);
+  expect(done.code, done.message).toBe('shipped');
+  expect(f.calls).toHaveLength(2);
+  expect(f.deployed).toHaveLength(1);
+}, 30000);
+
+test('a busy retry never overwrites a release installed by another operator', async () => {
+  using store = new TestStore();
+  using f = pairedFixture(store);
+  await f.toggle(true);
+  f.driver.busy = true;
+  const { workOrder, sha } = await f.order('busy-other', 'product');
+  expect(f.head(f.repoRoot + '.git')).toBe(sha);
+  expect(f.calls).toHaveLength(1);
+  f.driver.busy = false;
+  const other = { ...f.live, previousReleaseId: f.live.releaseId, releaseId: 'd'.repeat(64) };
+  f.live = other;
+  const retry = await f.ship(workOrder.id, 'recover', true);
+  expect(retry.ok).toBe(false);
+  expect(f.calls).toHaveLength(1);
+  expect(f.live).toEqual(other);
+  expect(f.deployed).toHaveLength(0);
+}, 30000);
+
+test('repeated busy responses back off and exhaust automatic recovery without starting another worker', async () => {
+  using store = new TestStore();
+  using f = pairedFixture(store);
+  await f.toggle(true);
+  f.driver.busy = true;
+  const { workOrder } = await f.order('busy-bound', 'product');
+  let plan = f.plan(workOrder.id);
+  expect(plan?.action).toBe('ship');
+  let retries = 0;
+  while (plan?.state === 'scheduled' && retries < 8) {
+    expect(plan.action).toBe('ship');
+    expect(Date.parse(plan.nextAt!)).toBeGreaterThan(Date.now());
+    const result = await f.ship(workOrder.id, 'recover', plan.republish);
+    expect(result.code, result.message).toBe('deploy_failed');
+    expect(isRepoShipLockHeld(f.repoRoot, f.homeDir)).toBe(false);
+    retries++;
+    plan = f.plan(workOrder.id);
+  }
+  expect(plan).toMatchObject({ state: 'stopped', reason: 'attempts' });
+  expect(f.calls).toHaveLength(retries + 1);
+  expect(f.deployed).toHaveLength(0);
 }, 30000);

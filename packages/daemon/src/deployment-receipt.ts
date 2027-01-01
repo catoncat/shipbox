@@ -19,6 +19,8 @@ export interface DeploymentReceipt {
   /** This publish repeated one that never took effect. It is not repeated again. */
   readonly republished?: boolean;
   readonly customer?: CustomerCandidate;
+  /** The driver proved that this instance stayed on previousReleaseId. */
+  readonly busyBeforeSwitch?: true;
   /** Only an interrupted automatic adoption may be reconciled unattended. */
   readonly automatic?: boolean;
   /** One artifact can contain several independent reviewed orders. */

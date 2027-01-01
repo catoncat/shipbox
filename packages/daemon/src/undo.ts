@@ -107,7 +107,7 @@ async function publishUndo(opts: UndoWorkOrderOptions, assertOwner: () => WorkOr
     const probe = dispatch?.deploymentCheckCommand;
     const prior = store.deliveries.list(workOrder.id).findLast(d => d.deployed && d.status === 'succeeded');
     const receipt = readDeploymentReceipt(prior?.receipt ?? null);
-    if (!prior || !probe || probe !== opts.deploymentCheckCommand || opts.shipCommand !== CUSTOMER_ADOPT ||
+    if (!prior || receipt?.batch || !probe || probe !== opts.deploymentCheckCommand || opts.shipCommand !== CUSTOMER_ADOPT ||
         dispatch.shipCommand !== CUSTOMER_ADOPT || !projectScripts(repoRoot).script('customer:rollback') ||
         !digest(receipt?.releaseId) || !digest(receipt?.previousReleaseId) ||
         receipt.customer?.appId !== bound.appId || receipt.customer.customerId !== bound.id ||

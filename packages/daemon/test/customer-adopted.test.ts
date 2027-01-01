@@ -39,7 +39,7 @@ test('manual confirmation of a combined release requires the exact live product 
     homeDir, loadConfig: () => loadDaemonLocalConfig(config),
     resolveRepoRoot: () => repoRoot, resolveDeploymentCheck: () => probe,
   });
-  const ids = ['sales', 'reports'];
+  const ids = ['sales', 'reports', 'edited', 'removed'];
   for (const id of ids) {
     const worktreePath = resolveWorktreePath(homeDir, appId, id);
     await ensureWorktree(repoRoot, worktreePath, sanitizeWorktreeBranch(id), defaultExecCmd);
@@ -73,5 +73,23 @@ test('manual confirmation of a combined release requires the exact live product 
     expect(store.getWorkOrder('reports')?.status).toBe('ready_review');
   }
   await confirm('reports');
+  const acceptance = 'Verified the original behavior with the added filter.';
+  const close = (id: string, resolutionNote?: string, resolvedCommit = git(repoRoot, 'rev-parse', 'HEAD')) =>
+    api.post('work-orders/' + id + '/status', { status: 'shipped', resolvedCommit, resolutionNote });
+  const edited = edit(repoRoot, 'edited.ts', 'export const shared = true, date = 1;');
+  const observe = () => writeFileSync(join(homeDir, 'live.json'), JSON.stringify({ ...live, revision: git(repoRoot, 'rev-parse', 'HEAD') }));
+  observe();
+  expect((await close('edited')).status).toBe(409);
+  expect((await close('edited', '  ')).status).toBe(409);
+  expect((await close('edited', acceptance, edited.slice(0, 8))).status).toBe(409);
+  expect((await close('edited', acceptance, revision)).status).toBe(409);
+  expect((await close('edited', acceptance)).data.workOrder).toMatchObject({ status: 'shipped', resolutionKind: 'deployed' });
+  git(repoRoot, 'revert', '--no-edit', sanitizeWorktreeBranch('removed'));
+  observe();
+  expect((await close('removed', acceptance)).status).toBe(409);
+  edit(repoRoot, 'removed.ts', 'export const unrelated = true;');
+  observe();
+  expect((await close('removed', acceptance)).status).toBe(409);
+  expect(store.getWorkOrder('removed')?.status).toBe('ready_review');
   expect(store.listOutbox()).toEqual([]);
 }, 15000);

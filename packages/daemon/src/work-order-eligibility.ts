@@ -2,6 +2,7 @@ import type {
   WorkOrderAction, WorkOrderActionInfo, WorkOrderIssue, WorkOrderIssueCode, WorkOrderTakeover,
 } from './client';
 import { detectAcpSoftFailure, NETWORK_ERR_RE, QUOTA_ERR_RE, terminalAcpError } from './execution';
+import { readDeploymentReceipt } from './deployment-receipt';
 import { isHandoffRef } from './handoff-window';
 import { resolvePrimaryThreadId } from './work-order-state';
 import { SplitError, validateSplitApply, validateSplitRollback } from './work-order-split';
@@ -32,7 +33,11 @@ function undoBlocker(ctx: ActionContext, wo: WorkOrderRecord) {
   if (wo.status !== 'shipped' || wo.resolutionKind !== 'deployed') return block('not_deployed', '工单没有已上线的改动。');
   if (wo.parentId) return block('child_order', '子工单的改动不能单独撤回');
   if (isSplitParent(ctx.store, wo)) return block('split_parent', '拆分工单包含多处改动，不能自动撤回');
-  return drainBlocker(ctx.draining) ?? (ctx.store.deliveries.list(wo.id).some(d => d.merged) ? null
+  const deliveries = ctx.store.deliveries.list(wo.id);
+  if (readDeploymentReceipt(deliveries.findLast(d => d.deployed)?.receipt ?? null)?.batch) {
+    return block('batch_release', '多条工单一起上线，不能单独撤回其中一条。');
+  }
+  return drainBlocker(ctx.draining) ?? (deliveries.some(d => d.merged) ? null
     : block('no_delivery', '没有本工单的合并记录，不能自动撤回。'));
 }
 

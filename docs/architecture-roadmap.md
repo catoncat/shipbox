@@ -65,6 +65,8 @@ The [shared product binding](hooks-and-runners.md#several-customer-workspaces-fo
 
 [Automatic customer delivery](../packages/daemon/test/customer-auto-delivery.test.ts) follows the app switch or its global default only with the app's own adoption command and version probe. The same order execution owns both checkouts through review, verification, locked publication and receipt matching. New work starts from the updated main branches. A missing receipt permits a version check only.
 
+[Batch delivery](../packages/daemon/test/customer-batch.test.ts) lets the console select reviewed orders for one customer. Shipbox stages the selected revisions in two temporary checkouts, verifies the combination once and asks the customer driver for one release. Each order keeps its own feedback, reviewed commits and delivery history. A probe confirms the installed pair before the orders close together. Retrying an interrupted batch checks its receipt. A shared release cannot be rolled back from an individual order.
+
 A paired [index lookup](hooks-and-runners.md#several-customer-workspaces-for-one-product) carries the original feedback ID separately from the query. The same reference follows the worker when it checks for later changes in the customer repository. When customer main advances, the worker checks inquiry matches there and reads the verified commit without moving its own branch.
 
 ### Stage choices and handback

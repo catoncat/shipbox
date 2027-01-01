@@ -4,7 +4,7 @@ import { checkProduct, customerArgs, type CustomerBinding, localBinding } from '
 import { type DeliveryAttempt } from './delivery-attempt';
 import { saveFailedOutput } from './delivery-checks';
 import {
-  type CustomerCandidate, type CustomerRelease, digest, newDeploymentReceipt, observeCustomer,
+  type CustomerCandidate, type CustomerRelease, type DeploymentReceipt, digest, newDeploymentReceipt, observeCustomer,
   parseCustomerRelease, readDeploymentReceipt,
 } from './deployment-receipt';
 import { boundOrderCustomer, orderCustomerBase } from './order-customer';
@@ -20,7 +20,7 @@ type Owner = () => WorkOrderRecord;
 type Start = (sha: string) => DeliveryAttempt;
 const mismatch = () => new ShipFailure('worktree_dirty', '产品或客户工作树已变化，请重新核对本工单的两份提交。');
 
-async function mainTip(git: Git) {
+export async function mainTip(git: Git) {
   const remote = await git.origin();
   if (remote && (await git.fetch('main')).exitCode) throw new ShipFailure('origin_unreachable', '无法核对远端主分支。');
   const tip = await git.rev(remote ? 'refs/remotes/origin/main' : 'refs/heads/main');
@@ -28,7 +28,7 @@ async function mainTip(git: Git) {
   return { remote, tip };
 }
 
-async function runtimeAt(worker: Git, binding: CustomerBinding, sha: string, home: string) {
+export async function runtimeAt(worker: Git, binding: CustomerBinding, sha: string, home: string) {
   const checked = await worker.exec('bun', [
     '--no-env-file', 'run', '--silent', 'customer:check', ...customerArgs(binding), '--customer-revision', sha,
   ], { cwd: worker.cwd, env: { HOME: home }, timeoutMs: 30_000 });
@@ -45,7 +45,7 @@ async function runtimeAt(worker: Git, binding: CustomerBinding, sha: string, hom
 
 // A remote is advanced by the application after matching its locally approved revisions.
 // Source-only edits never invoke an application driver. A dirty local checkout is left alone.
-async function land(root: Git, sha: string, sourceOnly: boolean, owner: Owner) {
+export async function land(root: Git, sha: string, sourceOnly: boolean, owner: Owner) {
   const { remote, tip } = await mainTip(root);
   if (remote && sourceOnly && !await root.contains(sha, tip)) {
     owner();
@@ -71,10 +71,52 @@ function matches(c: CustomerCandidate, live: CustomerRelease | null) {
 
 // Customer release notes are packaged from the customer repository. A product commit may
 // belong to another order, and multiple notes do not uniquely identify this change.
-async function customerReleaseNote(customer: Git, base: string, revision: string) {
+export async function customerReleaseNote(customer: Git, base: string, revision: string) {
   const diff = await customer.output('diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', base, revision, '--', 'release-notes/');
   const notes = diff?.split('\0').flatMap(file => /^release-notes\/([^/\x00-\x1f]{1,120})\.json$/.exec(file)?.slice(1) ?? []);
   return notes?.length === 1 ? notes[0] : null;
+}
+
+// Record the intended pair before invoking the driver. On a retry only the live
+// probe can complete the attempt, even when the driver lost its response.
+export async function adoptPair(input: {
+  repo: Git; worker: Git; paired: CustomerBinding; candidate: CustomerCandidate; receipt: DeploymentReceipt;
+  reconcile: boolean; attempt: Pick<DeliveryAttempt, 'save'>; observe: () => Promise<CustomerRelease | null>;
+  env: Record<string, string>; home: string; id: string;
+}) {
+  const { repo, worker, paired, candidate, receipt, reconcile, attempt, observe, env, home, id } = input;
+  const { revision, customerRevision, runtimeRevision } = candidate;
+  attempt.save({ status: 'deploying', deployCommand: CUSTOMER_ADOPT, receipt: JSON.stringify(receipt) });
+  let reported: CustomerRelease | null = null;
+  let exitCode = receipt.exitCode;
+  let detail: string | undefined;
+  if (!reconcile) {
+    const res = await repo.exec('bun', [
+      '--no-env-file', 'run', '--silent', 'customer:adopt', ...customerArgs(paired),
+      '--product-revision', revision, '--customer-revision', customerRevision, '--runtime-revision', runtimeRevision,
+    ], { cwd: worker.cwd, env }).catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
+    exitCode = res.exitCode;
+    reported = parseCustomerRelease(res.stdout, paired);
+    if (exitCode) {
+      detail = saveFailedOutput(home, id, res).outputFile;
+      if (res.exitCode === 78 && res.stderr.split('\n').includes('SHIPBOX_ACTIVATION_NOT_STARTED')) {
+        attempt.save({ receipt: null, status: 'failed' });
+        throw new ShipFailure('deploy_failed', '未进入实例切换，请核对装配与远端后重试。', { outputFile: detail });
+      }
+    }
+  }
+  const live = await observe();
+  const confirmed = matches(candidate, live) && (reported ? reported.releaseId === live?.releaseId && matches(candidate, reported)
+    : reconcile ? !receipt.releaseId || receipt.releaseId === live?.releaseId : false);
+  const proof = { ...receipt, observedSha: live?.revision ?? null, exitCode,
+    releaseId: reported?.releaseId ?? receipt.releaseId,
+    previousReleaseId: receipt.previousReleaseId ?? (confirmed ? live?.previousReleaseId : null) };
+  attempt.save({ status: 'deployment_unknown', receipt: JSON.stringify(proof) });
+  if (!confirmed || !live || live.releaseId === receipt.previousReleaseId ||
+      (receipt.previousReleaseId && live.previousReleaseId !== receipt.previousReleaseId)) {
+    throw new ShipFailure('deployment_unknown', '本户制品或运行内容未核实。再次交付只核对回执。', { outputFile: detail });
+  }
+  return { ...proof, releaseId: live.releaseId };
 }
 
 // Shared products cannot use the single-repo merge/deploy or descendant-based completion shortcuts.
@@ -118,6 +160,9 @@ export async function shipCustomerOrder(
   // A new operator note can arrive after deployment but before the order closes.
   const samePair = previous?.candidateSha === sha && prior?.customer?.customerRevision === customerRevision;
   const reconcile = prior?.customer && (!previous?.deployed || samePair) ? prior : null;
+  if (reconcile?.batch) {
+    throw new ShipFailure('deployment_unknown', '上次一起上线的工单仍待核对，请重新选中原批次。');
+  }
   if (opts.trigger === 'recover' && (!reconcile?.automatic || previous?.deployed)) {
     throw new ShipFailure('nothing_to_ship', '自动恢复只能核对本次分户发布回执。');
   }
@@ -216,41 +261,14 @@ export async function shipCustomerOrder(
       receipt: JSON.stringify({ format: 'shipbox-knowledge-v1', ...candidate, ...(pages ? { pageDecision: decision, pageSummary: trials } : {}) }) });
   } else {
     const receipt = reconcile ?? { ...newDeploymentReceipt(revision), customer: candidate, ...(automatic ? { automatic: true } : {}), previousReleaseId: current?.releaseId ?? null };
-    attempt.save({ status: 'deploying', deployCommand: command, receipt: JSON.stringify(receipt) });
-    let reported: CustomerRelease | null = null;
-    let exitCode = receipt.exitCode;
-    let detail: string | undefined;
-    if (!reconcile) {
-      const res = await repo.exec('bun', [
-        '--no-env-file', 'run', '--silent', 'customer:adopt', ...customerArgs(paired),
-        '--product-revision', revision, '--customer-revision', customerRevision, '--runtime-revision', runtimeRevision,
-      ], { cwd: worker.cwd, env }).catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));
-      exitCode = res.exitCode;
-      reported = parseCustomerRelease(res.stdout, paired);
-      if (exitCode) {
-        detail = saveFailedOutput(home, id, res).outputFile;
-        if (res.exitCode === 78 && res.stderr.split('\n').includes('SHIPBOX_ACTIVATION_NOT_STARTED')) {
-          attempt.save({ receipt: null, status: 'failed' });
-          throw new ShipFailure('deploy_failed', '未进入实例切换，请核对装配与远端后重试。', { outputFile: detail });
-        }
-      }
-    }
-    const live = await observe();
-    const confirmed = matches(candidate, live) && (reported ? reported.releaseId === live?.releaseId && matches(candidate, reported)
-      : reconcile ? !receipt.releaseId || receipt.releaseId === live?.releaseId : false);
-    const proof = { ...receipt, observedSha: live?.revision ?? null, exitCode,
-      releaseId: reported?.releaseId ?? receipt.releaseId,
-      previousReleaseId: receipt.previousReleaseId ?? (confirmed ? live?.previousReleaseId : null) };
-    attempt.save({ status: 'deployment_unknown', receipt: JSON.stringify(proof) });
-    if (!confirmed || !live || live.releaseId === receipt.previousReleaseId ||
-        (receipt.previousReleaseId && live.previousReleaseId !== receipt.previousReleaseId)) {
-      throw new ShipFailure('deployment_unknown', '本户制品或运行内容未核实。再次交付只核对回执。', { outputFile: detail });
-    }
+    const proof = await adoptPair({
+      repo, worker, paired, candidate, receipt, reconcile: !!reconcile, attempt, observe, env, home, id,
+    });
     await land(repo, revision, false, owner);
     await land(root, customerRevision, false, owner);
-    await applyPages(live.releaseId);
+    await applyPages(proof.releaseId);
     attempt.save({ status: 'deploying', merged: true, deployed: true, pushed: !!productMain.remote,
-      receipt: JSON.stringify({ ...proof, releaseId: live.releaseId, ...(pages ? { pageDecision: decision, pageSummary: trials } : {}) }) });
+      receipt: JSON.stringify({ ...proof, ...(pages ? { pageDecision: decision, pageSummary: trials } : {}) }) });
   }
   await assertPair();
   const closed = await finishShipment(opts, repo, home, revision, false, !sourceOnly, sha, owner, true, watermark, {

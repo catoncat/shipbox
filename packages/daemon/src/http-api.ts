@@ -151,6 +151,7 @@ export interface DaemonHttpServerDeps {
   readonly onForwardOperatorNoteToRex?: (workOrderId: string, body: string) => Promise<{ readonly delivered: boolean; readonly workOrder?: WorkOrderRecord }>;
   readonly onCancelAcpWorker?: (workOrderId: string) => Promise<{ readonly cancelled: boolean; readonly workOrder: WorkOrderRecord | null; readonly message?: string }>;
   readonly onAttachRex: (id: string, opts?: AttachOptions) => Promise<AttachWorkOrderInRexResult>;
+  readonly onShipBatch?: (ids: string[]) => ReturnType<typeof import('./customer-batch').shipCustomerBatch>;
   readonly onShipWorkOrder?: (id: string, opts?: ShipOptions) => Promise<ShipWorkOrderResult>;
   readonly onUndoWorkOrder?: (id: string) => void;
   readonly onSplitWorkOrder?: (id: string, opts: {
@@ -411,7 +412,8 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
         }
         return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(needle));
       }));
-    return jsonWithEtag(c, { ok: true, items, ...counts, configuredApps, overview });
+    const batchApps = deps.onShipBatch ? configuredApps.filter(id => typeof daemonConfig.agentFind?.[id] === 'object') : [];
+    return jsonWithEtag(c, { ok: true, items, ...counts, configuredApps, overview, batchApps });
   });
 
   app.get('/api/faults', c => jsonWithEtag(c, { ok: true, items: deps.listFaults?.(c.req.query('app')?.trim() || undefined) ?? [] }));

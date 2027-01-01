@@ -12,6 +12,7 @@ export interface VerifyExternalCommitOptions {
   readonly order?: WorkOrderRecord;
   readonly appId?: string;
   readonly resolvedCommit?: string | null;
+  readonly acceptance?: string;
   readonly deploymentCheckCommand?: string | null;
   readonly homeDir: string;
   readonly execCmd?: ExecCmdFn;
@@ -78,7 +79,7 @@ export async function verifyExternalCommitResolution(
   if (usesCustomer(opts.homeDir, opts.appId, repoRoot)) {
     const wo = opts.order;
     if (opts.fallback === 'manual_closed' && wo && wo.appId === opts.appId && opts.deploymentCheckCommand &&
-        await adoptedOrder(opts.homeDir, repo, wo, opts.deploymentCheckCommand, rawCommit).catch(() => false)) {
+        await adoptedOrder(opts.homeDir, repo, wo, opts.deploymentCheckCommand, rawCommit, opts.acceptance).catch(() => false)) {
       return { resolutionKind: 'deployed', commitSha: rawCommit, observedSha: rawCommit };
     }
     return { resolutionKind: opts.fallback, commitSha: null, observedSha: null };

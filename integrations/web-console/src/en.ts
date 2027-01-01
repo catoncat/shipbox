@@ -155,6 +155,7 @@ export const en = {
 
   // 列表
   '{0} 项待处理': '{0} {0|item needs|items need} action', 暂无待处理: 'Nothing needs action', '搜索标题、客户或状态': 'Search title, customer or status', 无搜索结果: 'No results', 暂无工单: 'No orders', '{0}未创建工单': '{0} without an order',
+  选择工单: 'Select orders', 合并工单: 'Combine orders', 一起上线: 'Ship together', '{0} 个工单已上线': '{0} orders are live', '已核实，无需重新部署': 'Verified, no new deployment needed',
   核实设置: 'Verification settings', 多选: 'Select', 选择要合并的内容: 'Select items to combine', 已选内容: 'Selected', '已选 {0} 项': '{0} selected', '将 {0} 项合并为一个工单': 'Combine {0} items into one order',
   '仅供参考，不受影响': 'For reference only, not changed', 保留: 'Kept', 并入后关闭: 'Merged in, then closed', 补充说明: 'Instructions', '补充说明（选填）': 'Instructions (optional)', 已合并为一条想法: 'Combined into one idea',
   '已合并为一个工单，开始处理': 'Combined into one order and started', 统一处理以上工单: 'Handle these orders together',

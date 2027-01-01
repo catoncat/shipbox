@@ -19,6 +19,7 @@ import type { WorkOrderAction } from './client';
 import { closedParentBlocker, isSplitParent } from './work-order-split-schedule';
 import { isHandoffRef } from './handoff-window';
 import { enqueueCloudSync, flushCloudOutbox } from './cloud-outbox';
+import { ShipFailure } from './ship-command';
 import { mergeWorkOrders } from './work-order-merge';
 import { applyReportedStatus, collectWorkOrderThreadIds, resolvePrimaryThreadId, sameExecution } from './work-order-state';
 import { WORK_ORDER_STATUSES, WORKER_TIERS, type WorkOrderRecord, type WorkOrderStatus } from './types';
@@ -279,6 +280,24 @@ export function registerWorkOrderActions(
     } catch (err) { return splitError(err); }
   });
 
+  app.post('/api/work-orders/ship-batch', async c => {
+    const body = await readJsonObject(c);
+    const ids = optStringList(body.ids, 'ids');
+    if (!ids || ids.length < 2 || !Array.isArray(body.ids) || ids.length !== body.ids.length ||
+        Object.keys(body).some(key => key !== 'ids')) {
+      throw new HttpApiError(400, 'invalid_ids', 'Select two or more different orders');
+    }
+    if (!deps.onShipBatch) throw new HttpApiError(503, 'ship_unavailable', 'Batch release is not configured');
+    checkDispatch();
+    for (const id of ids) assertAllowed(requireWorkOrder(id), 'ship');
+    (c.env as Partial<Pick<Bun.Server<unknown>, 'timeout'>> | undefined)?.timeout?.(c.req.raw, 0);
+    try { return c.json(await deps.onShipBatch(ids)); }
+    catch (err) {
+      if (err instanceof ShipFailure) return c.json({ ok: false, code: 'batch_' + err.code, error: err.message }, 409);
+      throw err;
+    }
+  });
+
   app.post('/api/work-orders/:id/ship', async c => {
     const body = await readJsonObject(c);
     if (body.shipCommand !== undefined) {
@@ -438,7 +457,7 @@ export function registerWorkOrderActions(
     const verified = report
       ? await verifyExternalCommitResolution({
           order: wo, appId: wo.appId, repoRoot,
-          resolvedCommit,
+          resolvedCommit, acceptance: resolutionNote,
           deploymentCheckCommand: deps.resolveDeploymentCheck?.(wo.appId) ?? null,
           homeDir,
           fallback: 'manual_closed',

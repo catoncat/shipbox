@@ -42,7 +42,7 @@ const post = <T>(path: string, body: object = {}, headers?: Record<string, strin
 const order = (id: string) => `/api/work-orders/${encodeURIComponent(id)}`;
 const inApp = (path: string, app: string) => app ? `${path}?app=${encodeURIComponent(app)}` : path;
 
-interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: string[]; overview: InboxOverviewStats }
+interface InboxResponse { items: InboxItem[]; apps: string[]; configuredApps?: string[]; batchApps?: string[]; overview: InboxOverviewStats }
 interface HealthResponse { needsInbox?: boolean; version: string; sseConnected: boolean; draining: boolean; remoteUrl?: string; usdToCny?: number; telegram?: { chat: string | null; problem?: string }; selfHeal?: { activeSession: { alive: boolean } | null } }
 
 let lastBoard: { inbox: InboxResponse; faults: readonly PipelineFault[]; orders: Order[]; stopped: Fault[] } | undefined;
@@ -58,7 +58,7 @@ export async function snapshot(): Promise<Snapshot> {
   reading.catch(() => {});
   const health = await call<HealthResponse>('/api/health');
   // 没有收件箱时没有工单可读，只有接入页能用。
-  if (health.needsInbox) return { orders: [], faults: [], apps: [], configuredApps: [], health: { version: health.version, connected: false, draining: false, healing: false, needsInbox: true } };
+  if (health.needsInbox) return { orders: [], faults: [], apps: [], configuredApps: [], batchApps: [], health: { version: health.version, connected: false, draining: false, healing: false, needsInbox: true } };
   const [inbox, faults] = await reading;
   setRate(health.usdToCny);
   statsCache.set('', inbox.overview);
@@ -72,7 +72,7 @@ export async function snapshot(): Promise<Snapshot> {
     };
   }
   return {
-    orders: lastBoard.orders, faults: lastBoard.stopped, apps: inbox.apps, configuredApps: inbox.configuredApps ?? inbox.apps,
+    orders: lastBoard.orders, faults: lastBoard.stopped, apps: inbox.apps, configuredApps: inbox.configuredApps ?? inbox.apps, batchApps: inbox.batchApps ?? [],
     health: { version: health.version, connected: health.sseConnected, draining: health.draining, healing: !!health.selfHeal?.activeSession?.alive, remoteUrl: health.remoteUrl, telegram: health.telegram },
   };
 }
@@ -199,6 +199,8 @@ export async function resume(fault: string): Promise<string> {
   const left = blocked.length ? tr`，${blocked.length} 个需单独处理` : '';
   return tr`${resumed.length} 个工单已开始恢复${left}`;
 }
+
+export const shipBatch = (ids: string[]) => post<{ ok: true; deployed: boolean; ids: string[]; releaseId: string }>('/api/work-orders/ship-batch', { ids });
 
 /** 返回合成以后的那一条。选的都是已完成的工单时，先新建一条想法接住它们，你写的话就是它的内容。 */
 export async function combine(plan: MergePlan, text: string, later: boolean): Promise<string> {

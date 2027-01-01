@@ -62,7 +62,7 @@ function Lists() {
 
 export function OrdersPage() {
   const c = useConsole()
-  const title = () => (c.picks() ? tr`选择要合并的内容` : !c.loaded() ? tr`工单#页面` : c.asks().length ? tr`${c.asks().length} 项待处理` : tr`暂无待处理`)
+  const title = () => (c.picks() ? tr`选择工单` : !c.loaded() ? tr`工单#页面` : c.asks().length ? tr`${c.asks().length} 项待处理` : tr`暂无待处理`)
   return (
     <>
       <section class="board" aria-label={tr`工单#页面`}>

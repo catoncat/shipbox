@@ -6,6 +6,7 @@ import { closeContextMenu } from './context-menu'
 import { setAutoReloadGuard } from './pwa'
 import type { Answer } from './answers'
 import type { MergePlan } from './merge-logic'
+import { createSelection } from './selection'
 import { createRouter, type Route } from './router'
 import { play } from './sound'
 import { states, verbs, type Verb } from './words'
@@ -28,7 +29,7 @@ interface Read<T> { item?: T; error?: string }
 const urgency: State[] = ['you', 'ai', 'customer', 'done']
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : tr`操作失败，请重试`)
 const read = async <T,>(work: Promise<T>): Promise<Read<T>> => { try { return { item: await work } } catch (error) { return { error: messageOf(error) } } }
-const nothing: Snapshot = { orders: [], faults: [], apps: [], configuredApps: [], health: { version: '', connected: false, draining: false, healing: false } }
+const nothing: Snapshot = { orders: [], faults: [], apps: [], configuredApps: [], batchApps: [], health: { version: '', connected: false, draining: false, healing: false } }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** 浏览器说可以装的时候给的。Safari 没有，用它自己的「添加到程序坞」。 */
@@ -160,11 +161,11 @@ function createConsole() {
   const [installer, setInstaller] = createSignal<InstallPrompt>()
   const [shipErrors, setShipErrors] = createSignal<Readonly<Record<string, string | undefined>>>({})
   /** 每一单正在做的操作，做完才有结果。 */
-  const [busy, setBusy] = createSignal<Readonly<Record<string, Verb | undefined>>>({})
+  const [singleBusy, setBusy] = createSignal<Readonly<Record<string, Verb | undefined>>>({})
   /** 每条想法里正在等 AI 回答的那句话。 */
   const [askingMap, setAskingMap] = createSignal<Readonly<Record<string, { question: string; files?: string[]; at: number } | undefined>>>({})
-  /** 正在选几条合起来。没在选时是空的。 */
-  const [picks, setPicks] = createSignal<string[]>()
+  const multi = createSelection(board, app, singleBusy)
+  const { busy, picks, setPicks } = multi.controls
   setAutoReloadGuard(() => !savingRules() && !picks()?.length && !Object.values(busy()).some(Boolean) && !Object.values(askingMap()).some(Boolean))
 
   const mine = <T extends { app: string }>(list: readonly T[]) => list.filter((x) => !app() || x.app === app())
@@ -365,13 +366,24 @@ function createConsole() {
   const tell = async (o: Order, body: string, files: File[]) => o.idea || o.state === 'done' ? ask(o.id, body, files) : await run(o.id, 'note', body, files) && (!o.hand?.ended || !o.can.includes('handback') || run(o.id, 'handback'))
   const answer = (o: Order, to: Answer) => 'resume' in to ? recover(to.resume) : 'node' in to ? Promise.resolve(inspect(to.node, to.apps)) : run(o.id, to.act, to.text)
   const recover = (f: Fault) => attempt(() => api.resume(f.id), { text: tr`已开始恢复` })
+  const shipBatch = () => multi.submit('ship', async (ids) => {
+    try {
+      const done = await api.shipBatch(ids)
+      say({ text: done.deployed ? tr`${done.ids.length} 个工单已上线` : tr`已核实，无需重新部署` })
+      return true
+    } catch (error) {
+      multi.setBatchError(messageOf(error))
+      return false
+    } finally {
+      reload()
+    }
+  })
   /** 合起来以后直接打开那一单。 */
-  const combine = (plan: MergePlan, text: string, later: boolean) => attempt(async () => {
+  const combine = (plan: MergePlan, text: string, later: boolean) => multi.submit('combine', () => attempt(async () => {
     const id = await api.combine(plan, text, later)
     await refresh(board)
-    setPicks(undefined)
     open(id)
-  }, { text: later ? tr`已合并为一条想法` : tr`已合并为一个工单，开始处理` })
+  }, { text: later ? tr`已合并为一条想法` : tr`已合并为一个工单，开始处理` }))
   const create = async (where: string, idea: boolean, text: string, files: File[]) => {
     say({ text: tr`提交中`, busy: true })
     try {
@@ -555,14 +567,15 @@ function createConsole() {
   return {
     place, visit, app, setApp: pickApp, apps: () => board.apps, configuredApps: () => board.configuredApps, health: () => board.health, loaded,
     all: () => board.orders, orders, ideas, sorted, faults, faultOf, together, asks,
-    leads, actionableLeads, mutedErrors, errorDesk: () => waiting.desk, organizingErrors, leadsOpen, openLeads, review, muteBatch, unmuteError, organizeErrors, create, picks, setPicks, flip: (id: string) => setPicks((p) => p?.includes(id) ? p.filter((x) => x !== id) : [...p ?? [], id]), combine,
+    leads, actionableLeads, mutedErrors, errorDesk: () => waiting.desk, organizingErrors, leadsOpen, openLeads, review, muteBatch, unmuteError, organizeErrors, create,
+    ...multi.controls, combine, shipBatch,
     current, currentId, opened, detail: () => detailState().item, detailError: () => detailState().error, live: () => liveState().item,
     stats: () => statsState().item, statsError: () => statsState().error,
     setup: () => preparing().item, setupError: () => preparing().error, setupApp, setSetupApp: followSetup,
     recheck: (again = false) => { fresh = again; void refresh(preparing) }, prepare: () => { known = undefined; setSetupAppSignal(''); localStorage.removeItem('setup'); visit('setup') },
     open, close, node, inspect, nodeOpen, change, savingRules, rules: () => rulesState().app === app() ? rulesState().item : undefined,
     rulesError: () => rulesState().app === app() ? rulesState().error : undefined, run, tell, ask, answer, press, askingFor: (id: string) => askingMap()[id],
-    busy, shipErrors, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, minute, installer,
+    shipErrors, notice, hush: () => setNotice(undefined), say, attempt, look, setLook: (to: Look) => { localStorage.setItem('look', to); setLook(to) }, desktopView, setDesktopView, narrow, offline, reload, now, minute, installer,
     install: () => { void installer()?.prompt(); setInstaller(undefined) }
   }
 }

@@ -166,6 +166,7 @@ h2 { display: flex; align-items: center; justify-content: space-between; gap: 12
 .pick-bar { position: fixed; z-index: 6; bottom: 22px; left: calc(50% + 106px); display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 18px; border-radius: 26px; background: var(--pop); backdrop-filter: var(--blur); box-shadow: var(--float); white-space: nowrap; translate: -50%; animation: rise 0.45s var(--spring); }
 .pick-bar > span { margin-right: 6px; }
 .pick-bar .menu { width: 22rem; white-space: normal; }
+.pick-bar > .error { position: absolute; inset-inline: 0; bottom: calc(100% + 8px); white-space: normal; overflow-wrap: anywhere; max-height: 25dvh; overflow: auto; background: var(--pop); box-shadow: var(--float); }
 .combine { display: grid; gap: 8px; padding: 0 4px 4px; }
 .combine .menu-title { padding: 6px 4px 0; }
 .combine .group { max-height: 34dvh; overflow: auto; background: var(--fill); } .combine li span { display: grid; gap: 1px; } .combine li strong { font-weight: 500; }
@@ -605,6 +606,13 @@ figcaption { padding-top: 7px; font-size: var(--note); color: var(--label-2); te
   .acts > :is(.primary, .plain) { height: 42px; } .choices button { min-height: 48px; }
   .pick-bar { left: 50%; bottom: calc(var(--bottom) + 68px); width: calc(100% - 24px); padding: 8px 8px 8px 18px; border-radius: 30px; } .pick-bar > span { flex: 1; } .pick-bar > .primary { height: 42px; }
   .app:has(> .pick-bar) .board > .scroll { padding-bottom: calc(var(--bottom) + 150px); }
+  @media (max-width: 28rem) {
+    .pick-bar:has(> .ship-batch) { display: grid; grid-template-columns: 1fr 1fr; padding: 6px 10px 10px; border-radius: 22px; gap: 4px; }
+    .pick-bar:has(> .ship-batch) > span { padding-left: 8px; }
+    .pick-bar:has(> .ship-batch) > .round { grid-area: 1 / 2; justify-self: end; }
+    .pick-bar:has(> .ship-batch) > :is(.plain, .primary) { padding-inline: 6px; height: 42px; }
+    .app:has(> .pick-bar > .ship-batch) .board > .scroll { padding-bottom: calc(var(--bottom) + 200px); }
+  }
   .combine { gap: 10px; } .combine textarea { font-size: 16px; } .combine .plain { height: 46px; margin-inline: 4px; }
   .board > footer { padding: 6px 12px calc(var(--bottom) + 70px); position: relative; z-index: 3; } .board.ideas > .scroll { padding-bottom: 16px; } .board.ideas::after { display: none; }
 

@@ -60,6 +60,7 @@ export interface Order {
   /** 拆成了子单，自己不占位置。 */
   split: boolean;
   can: WorkOrderAction[];
+  readyToShip?: boolean;
   lastRunner?: AgentRunnerKind;
   /** 内容变了才重新读详情。 */
   stamp: string;
@@ -188,7 +189,7 @@ export interface LeadsState {
 }
 
 export interface Health { version: string; connected: boolean; draining: boolean; healing: boolean; remoteUrl?: string; telegram?: { chat: string | null; problem?: string }; /** 还没有收件箱，只能打开接入页。 */ needsInbox?: boolean }
-export interface Snapshot { orders: Order[]; faults: Fault[]; apps: string[]; configuredApps: string[]; health: Health }
+export interface Snapshot { orders: Order[]; faults: Fault[]; apps: string[]; configuredApps: string[]; batchApps: string[]; health: Health }
 export type Stats = InboxOverviewStats;
 
 export type Flip = 'append' | 'autoCheck' | 'judge' | 'answer' | 'noise' | 'shots' | 'fixBugs' | 'improve' | 'review' | 'autoShip' | 'recover' | 'heal' | 'repair';

@@ -184,7 +184,7 @@ export async function closeWorkOrderAndSyncCloud(
   return { workOrder, threadIds };
 }
 
-function recordClosure(opts: CloseWorkOrderAndSyncCloudOptions, answeredRun?: WorkOrderRun) {
+export function recordClosure(opts: CloseWorkOrderAndSyncCloudOptions, answeredRun?: WorkOrderRun) {
   const { store, workOrder: current, nowFn = Date.now } = opts;
   const workOrderId = current.id;
   return store.atomic(() => {

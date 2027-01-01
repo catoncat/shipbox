@@ -21,6 +21,8 @@ export interface DeploymentReceipt {
   readonly customer?: CustomerCandidate;
   /** Only an interrupted automatic adoption may be reconciled unattended. */
   readonly automatic?: boolean;
+  /** One artifact can contain several independent reviewed orders. */
+  readonly batch?: { id: string; orders: { id: string; product: string; customer: string }[] };
   readonly rollbackRequested?: boolean;
   readonly releaseId?: string;
   readonly previousReleaseId?: string | null;

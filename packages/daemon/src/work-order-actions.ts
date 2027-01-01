@@ -1,3 +1,4 @@
+import { shipCustomerBatch } from './customer-batch';
 import { planWorker, validModel } from './model-plan';
 import { reporterNote } from '@shipbox/core';
 import { claimWorkOrderExecution, isTerminalWorkOrderStatus, transitionWorkOrder } from './work-order-transitions';
@@ -370,6 +371,14 @@ async function attachWorkOrderRexLocked(opts: AttachWorkOrderRexOptions): Promis
   } finally {
     releaseHandoff?.();
   }
+}
+
+export function shipBatchAction(opts: Omit<OrderAction, 'workOrderId'>, ids: string[]) {
+  const { repoRoot, homeDir, policy: { dispatch } } = resolveWorkOrderRepo({ ...opts, workOrderId: ids[0] });
+  return shipCustomerBatch({
+    ...opts, ids, repoRoot, homeDir, shipCommand: dispatch.shipCommand,
+    verifyCommand: dispatch.verifyCommand, deploymentCheckCommand: dispatch.deploymentCheckCommand,
+  });
 }
 
 export async function shipWorkOrderAction(opts: ShipWorkOrderActionOptions) {

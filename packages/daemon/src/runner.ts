@@ -49,7 +49,7 @@ import {
 } from './inbox-actions';
 import { getPendingDiscussion, hasActiveDiscussions, isDiscussionActive } from './investigate';
 import {
-  attachWorkOrderRex, forwardOperatorNoteToRex, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, startAnsweredOrders, triggerWorkOrderAcpWorker,
+  attachWorkOrderRex, forwardOperatorNoteToRex, shipBatchAction, shipWorkOrderAction, splitChildPrompt, splitWorkOrderAction, startAnsweredOrders, triggerWorkOrderAcpWorker,
   undoWorkOrderAction,
 } from './work-order-actions';
 import { hasActiveUndos } from './undo';
@@ -357,6 +357,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       onForwardOperatorNoteToRex: (workOrderId, body) => forwardOperatorNoteToRex({ ...actions, workOrderId, body }),
       onCancelAcpWorker: id => workerManager.cancelWorkOrder(id, store),
       onAttachRex: (workOrderId, opts) => attachWorkOrderRex({ ...actions, ...opts, workOrderId }),
+      onShipBatch: ids => shipBatchAction(actions, ids),
       onShipWorkOrder: (workOrderId, opts) => shipWorkOrderAction({ ...actions, ...opts, workOrderId }),
       onUndoWorkOrder: workOrderId => void undoWorkOrderAction({ ...local, inbox, workOrderId }),
       onSplitWorkOrder: (workOrderId, opts) => splitWorkOrderAction({ ...actions, ...opts, workOrderId, paused }),

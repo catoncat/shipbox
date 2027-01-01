@@ -334,7 +334,9 @@ export async function liveRevisionMatch(
   if (!headTree || !parentTree || !observedTree) return false;
   if (headTree !== parentTree) {
     const res = await repo.run('merge-tree', '--write-tree', `--merge-base=${head}`, observedSha, parent);
-    if (res.exitCode !== 0) return 'overwritten';
+    // Only a real merge conflict means later edits overlap. A Git error
+    // cannot be treated as evidence that the original change survived.
+    if (res.exitCode !== 0) return res.exitCode === 1 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})\n/.test(res.stdout) ? 'overwritten' : false;
     if (res.stdout.trim() === observedTree) return 'reverted';
   }
   return 'descendant';

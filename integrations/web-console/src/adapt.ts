@@ -168,6 +168,7 @@ export function toOrder(i: InboxItem, fault?: Fault): Order {
     undoFailed: i.undo?.state === 'failed' ? { error: fromDaemon(i.undo.error ?? ''), conflict: i.undo.code === 'merge_conflict' } : undefined,
     stage: stageAt[i.stage], at: ms(live ? i.liveProgress!.startedAt : i.updatedAt), updatedAt: ms(i.updatedAt),
     lastRunner: i.workerRunner ?? undefined,
+    readyToShip: i.status === 'ready_review' && !i.manualControl && !i.takeover && !i.pendingNotes && !live && i.availableActions.includes('ship'),
     round: i.metrics.firstDispatchedAt ? i.metrics.roundCount : 0, cost: spent(i), live,
     fault: isStoppedByOwner(i) ? undefined : fault?.id, parent: i.parentId ?? undefined, seq: i.childSeq ?? 0, split: i.status === 'coordinating', can: [...i.availableActions], stamp: stampOf(i),
   };

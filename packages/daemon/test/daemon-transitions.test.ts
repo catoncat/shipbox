@@ -90,9 +90,11 @@ test('terminal resolution is immutable until explicit reopen, including Rex insp
 
 test('reopening a dropped work order starts a rework run', () => {
   const store = open();
-  transitionWorkOrder(store, order);
-  transitionWorkOrder(store, { ...order, status: 'dropped' });
+  const commit = '1'.repeat(40);
+  transitionWorkOrder(store, { ...order, summaryCommitSha: commit });
+  expect(transitionWorkOrder(store, { ...order, status: 'dropped' }).summaryCommitSha).toBe(commit);
   const reopened = transitionWorkOrder(store, order, { reopen: true });
+  expect(reopened.summaryCommitSha).toBeNull();
   const claimed = claimWorkOrderExecution(store, order.id, {
     ownerKind: 'acp', trigger: 'followup', expectedEpoch: reopened.executionEpoch, status: 'in_progress',
   });

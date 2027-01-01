@@ -36,11 +36,11 @@ jobs:
       - name: Check dashboard source matches the download
         run: git diff --exit-code -- dashboards
 
-      - name: Run unit & integration tests
-        run: bun test
-
       - name: Check order ownership, costs, split plans and recovery
         run: bun run verify:state
 
-      - name: Verify Chrome widget capture (soft check if Chrome unavailable)
-        run: bun run test:widget:chrome -- --allow-missing-chrome
+      - name: Verify widget capture in Chrome
+        run: bun run test:widget:chrome
+
+      - name: Run unit & integration tests
+        run: bun test

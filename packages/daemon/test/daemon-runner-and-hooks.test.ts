@@ -599,7 +599,11 @@ test('runner profiles keep each runner models separate when switching runner', (
     },
   };
   const cfg = { dispatch: { runner: 'pi' as const, runnerProfiles: profiles }, selfHeal: { model: 'legacy' } };
-  expect(resolvePolicyForApp(cfg)).toMatchObject({
+  const order = { track: 'A' as const, workerTier: null };
+  const pi = resolvePolicyForApp(cfg);
+  expect(selectWorkerModel(pi.dispatch, order, 'agy-acp')).toBe('gemini-example-medium');
+  expect(selectWorkerModel(pi.dispatch, order, 'pi')).toBe('example/pi-a');
+  expect(pi).toMatchObject({
     triage: { model: 'example/pi-triage' },
     dispatch: { runner: 'pi', workerModelByTrack: { A: 'example/pi-a' }, highRiskReviewModel: 'example/pi-review' },
     selfHeal: { model: 'example/pi-heal' },
@@ -611,103 +615,39 @@ test('runner profiles keep each runner models separate when switching runner', (
   });
 });
 
-test('runner/model boundary strips foreign models and selects models from the target runner profile', () => {
-  const agyPolicy = resolvePolicyForApp({
-    dispatch: {
-      runner: 'agy-acp',
-      runnerProfiles: { 'agy-acp': { selfHealModel: '' } },
-    },
+test('runner profiles reject models that belong to other tools', () => {
+  const policy = resolvePolicyForApp({
+    dispatch: { runner: 'agy-acp', runnerProfiles: { 'agy-acp': { selfHealModel: '' } } },
     selfHeal: { model: 'example/sample-model' },
   });
-
-  const piPolicy = resolvePolicyForApp({
-    dispatch: {
-      runner: 'pi',
-      runnerProfiles: {
-        pi: { workerModelByTrack: { A: 'example/pi-a', B: 'example/pi-b', C: 'example/pi-c' } },
-        'agy-acp': { workerModelByTrack: { A: 'gemini-example-medium', B: 'gemini-example-high', C: 'claude-sonnet-5-5-medium' } },
-      },
-    },
-  });
-  const order = { track: 'A' as const, workerTier: null };
-
-  expect({
-    normalized: {
-      agyGpt: normalizeRunnerModel('agy-acp', 'gpt-example'),
-      agyCodex: normalizeRunnerModel('agy-acp', 'codex'),
-      agyPi: normalizeRunnerModel('agy-acp', 'example/x'),
-      agyNative: normalizeRunnerModel('agy-acp', 'gemini-example-medium'),
-      claudeGemini: normalizeRunnerModel('claude', 'gemini-example-high'),
-      claudeNative: normalizeRunnerModel('claude', 'claude-opus-5-5-high'),
-      codexClaude: normalizeRunnerModel('codex', 'claude-opus-5-5-high'),
-      codexNative: normalizeRunnerModel('codex', 'gpt-example'),
-      ampOrbGemini: normalizeRunnerModel('amp-orb', 'gemini-example-high'),
-      ampOrbNative: normalizeRunnerModel('amp-orb', 'anthropic/claude-sonnet-5-5'),
-    },
-    agySelfHealModel: agyPolicy.selfHeal.model,
-    selectedAgyUnderPi: selectWorkerModel(piPolicy.dispatch, order, 'agy-acp'),
-    selectedPiUnderPi: selectWorkerModel(piPolicy.dispatch, order, 'pi'),
-  }).toEqual({
-    normalized: {
-      agyGpt: '',
-      agyCodex: '',
-      agyPi: '',
-      agyNative: 'gemini-example-medium',
-      claudeGemini: '',
-      claudeNative: 'claude-opus-5-5-high',
-      codexClaude: '',
-      codexNative: 'gpt-example',
-      ampOrbGemini: '',
-      ampOrbNative: 'anthropic/claude-sonnet-5-5',
-    },
-    agySelfHealModel: '',
-    selectedAgyUnderPi: 'gemini-example-medium',
-    selectedPiUnderPi: 'example/pi-a',
-  });
+  expect(policy.selfHeal.model).toBe('');
+  for (const [runner, native, foreign] of [
+    ['agy-acp', 'gemini-example-medium', ['gpt-example', 'codex', 'example/x']],
+    ['claude', 'claude-opus-5-5-high', ['gemini-example-high']],
+    ['codex', 'gpt-example', ['claude-opus-5-5-high']],
+    ['amp-orb', 'anthropic/claude-sonnet-5-5', ['gemini-example-high']],
+  ] as const) {
+    expect(normalizeRunnerModel(runner, native)).toBe(native);
+    for (const model of foreign) expect(normalizeRunnerModel(runner, model), model).toBe('');
+  }
 });
 
 test('backfills missing workerTier symmetrically without overwriting existing tiers', async () => {
   const homeDir = harness.makeTempDir('tier-backfill');
   const repoRoot = path.join(homeDir, 'repo');
-  mkdirSync(repoRoot, { recursive: true });
   initGitRepo(repoRoot);
-  saveDaemonLocalConfig({
+  const config = {
     repoPaths: { app: repoRoot },
     dispatch: {
-      runner: 'pi',
-      economyWorkerModel: 'example/eco',
-      heavyWorkerModel: 'example/heavy',
+      runner: 'pi' as const, economyWorkerModel: 'example/eco', heavyWorkerModel: 'example/heavy',
       workerModelByTrack: { A: 'example/std-a', B: 'example/std-b', C: 'example/std-c' },
       runnerProfiles: {
-        'agy-acp': {
-          triageModel: 'gemini-example-triage',
-          economyWorkerModel: 'gemini-example-eco',
-          heavyWorkerModel: 'gemini-example-heavy',
-          workerModelByTrack: { A: 'gemini-example-std', B: 'gemini-example-std', C: 'gemini-example-std' },
-          highRiskReviewModel: 'gemini-example-heavy',
-          selfHealModel: 'gemini-example-triage',
-        },
+        'agy-acp': { economyWorkerModel: 'gemini-example-eco', heavyWorkerModel: 'gemini-example-heavy' },
       },
     },
-  }, path.join(homeDir, '.config', 'shipbox', 'daemon.json'));
-  const policy = resolvePolicyForApp({
-    dispatch: {
-      runner: 'pi',
-      economyWorkerModel: 'example/eco',
-      heavyWorkerModel: 'example/heavy',
-      workerModelByTrack: { A: 'example/std-a', B: 'example/std-b', C: 'example/std-c' },
-      runnerProfiles: {
-        'agy-acp': {
-          triageModel: 'gemini-example-triage',
-          economyWorkerModel: 'gemini-example-eco',
-          heavyWorkerModel: 'gemini-example-heavy',
-          workerModelByTrack: { A: 'gemini-example-std', B: 'gemini-example-std', C: 'gemini-example-std' },
-          highRiskReviewModel: 'gemini-example-heavy',
-          selfHealModel: 'gemini-example-triage',
-        },
-      },
-    },
-  }, 'app');
+  };
+  saveDaemonLocalConfig(config, path.join(homeDir, '.config', 'shipbox', 'daemon.json'));
+  const policy = resolvePolicyForApp(config, 'app');
   expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'example/eco')).toBe('economy');
   expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'example/heavy')).toBe('heavy');
   expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'example/custom')).toBe('standard');
@@ -721,39 +661,27 @@ test('backfills missing workerTier symmetrically without overwriting existing ti
   expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'gemini-example-eco', 'agy-acp')).toBe('economy');
   expect(resolveEffectiveWorkerTier(policy.dispatch, { track: 'A', workerTier: null }, 'gemini-example-heavy', 'agy-acp')).toBe('heavy');
 
-  const store = new TestStore();
+  using store = new TestStore();
+  const preset = store.seed('preset', 'queued', { appId: 'app', workerTier: 'economy' });
+  const manager = new AcpWorkerManager({
+    homeDir,
+    runner: 'pi',
+    spawnImpl: cliSpawn(({ push }) => {
+      push({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } });
+      return '';
+    }),
+  });
   try {
-    const nullStd = store.upsertWorkOrder({
-      id: 'wo_tier_null_std', appId: 'app', title: 'manual approved std', track: 'B', status: 'needs_human', workerTier: null,
-    });
-    const nullEco = store.upsertWorkOrder({
-      id: 'wo_tier_null_eco', appId: 'app', title: 'manual approved eco', track: 'A', status: 'needs_human', workerTier: null,
-    });
-    const presetTier = store.upsertWorkOrder({
-      id: 'wo_tier_eco', appId: 'app', title: 'preset eco', track: 'A', status: 'queued', workerTier: 'economy',
-    });
-    const manager = new AcpWorkerManager({
-      homeDir,
-      runner: 'pi',
-      spawnImpl: cliSpawn(({ push }) => {
-        push({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } });
-        return '';
-      }),
-    });
-    await triggerWorkOrderAcpWorker({
-      workOrderId: nullStd.id, homeDir, store, logger: silentLogger, workerManager: manager,
-    });
-    expect(store.getWorkOrder(nullStd.id)?.workerTier).toBe('standard');
-
-    await triggerWorkOrderAcpWorker({
-      workOrderId: nullEco.id, homeDir, store, logger: silentLogger, workerManager: manager, model: 'example/eco',
-    });
-    expect(store.getWorkOrder(nullEco.id)?.workerTier).toBe('economy');
-
-    await manager.runWorkOrder(presetTier, { repoRoot, store, logger: silentLogger, workerModel: 'example/std-a', workerTier: 'heavy' });
-    expect(store.getWorkOrder(presetTier.id)?.workerTier).toBe('economy');
+    for (const [tier, model] of [['standard', undefined], ['economy', 'example/eco']] as const) {
+      const manual = store.seed(tier, 'needs_human', { appId: 'app' });
+      store.operatorNotes.add(manual.id, '不用高配模型，按默认配置处理');
+      await triggerWorkOrderAcpWorker({ workOrderId: manual.id, homeDir, store, logger: silentLogger, workerManager: manager, model });
+      expect(store.getWorkOrder(manual.id)?.workerTier).toBe(tier);
+    }
+    await manager.runWorkOrder(preset, { repoRoot, store, logger: silentLogger, workerModel: 'example/std-a', workerTier: 'heavy' });
+    expect(store.getWorkOrder(preset.id)?.workerTier).toBe('economy');
   } finally {
-    store.close();
+    await manager.dispose();
   }
 });
 

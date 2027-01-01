@@ -22,11 +22,6 @@ Requirements:
 git clone https://github.com/catoncat/shipbox.git
 cd shipbox
 bun install --frozen-lockfile
-bun run lint
-bun run build
-bun run docs:check
-bun run test
-bun run verify:state
 ```
 
 Try the 30-second local demo:
@@ -41,16 +36,15 @@ Run all repository gates locally:
 
 ```bash
 bun run lint
-bun run build
 bun run docs:check
+bun run build
+git diff --exit-code -- dashboards
+bun run verify:state
+bun run test:widget:chrome
 bun run test
 ```
 
-If you modified `packages/widget/src/capture.ts` or upgraded `modern-screenshot`, also run the headless Chrome capture verification:
-
-```bash
-bun run build:widget && bun run test:widget:chrome
-```
+CI requires Chrome. On a machine without Chrome, use `bun run test:widget:chrome -- --allow-missing-chrome` to skip the browser check locally.
 
 If you changed `scripts/install.sh`, the background service or the upgrade, run `bun run verify:install`. It builds packages of your code, installs one as a real service under another name, upgrades it and forces two failed upgrades. It takes about four minutes. On Linux it needs a user without Shipbox data.
 

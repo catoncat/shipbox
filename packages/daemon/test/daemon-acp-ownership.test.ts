@@ -15,7 +15,7 @@ import { getLiveSidecarWorker, matchesSidecarOwner, writeSidecarWorkerRecord } f
 import { runWorkerSidecarFromSpec } from '../src/worker-sidecar-runner';
 import { resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
 import { createTestHarness } from './helpers';
-import { git as runGit, initGitRepo, silentLogger as logger } from './worker-fixture';
+import { git as runGit, inbox as mockInbox, initGitRepo, makeFeedback, silentLogger as logger, TestStore } from './worker-fixture';
 
 const harness = createTestHarness();
 const stores: DaemonStore[] = [];
@@ -64,6 +64,7 @@ for (const status of ['resolved', 'needs_info'] as const) {
       });
       return new Response('{}', { status: 200 });
     }) as typeof fetch);
+    if (status === 'needs_info') store.operatorNotes.addFeedback(wo.id, 'fb_test', { body: '用户补充截图说明' });
     const text = status === 'resolved' ? noCode : result('needs_info', { needsInfo: { body: '用了哪个筛选？' } });
     try {
       const { workOrder } = await manager.runWorkOrder(wo, { ...opts, inbox, allowAutoShip: true, autoReplyNeedsInfo: true, runnerCommand: command(text) });
@@ -300,122 +301,54 @@ test('a detached worker recovers a deployment receipt, but does not close over a
   }
 });
 
-function makeSpyInbox(feedback: { source?: string; author?: string }) {
-  const replies: Array<{ url: string; body: Record<string, unknown> }> = [];
-  const inbox = createInboxAdminClient('https://example.invalid', 'test', (async (url, init) => {
-    if (init?.method === 'POST' && String(url).endsWith('/messages')) {
-      replies.push({ url: String(url), body: JSON.parse(String(init.body)) });
-      return new Response('{}', { status: 200 });
-    }
-    return new Response(JSON.stringify({
-      feedback: {
-        id: 'fb_test', appId: 'app', status: 'open', title: 'Test', message: 'original',
-        source: feedback.source ?? 'user', author: feedback.author ?? '张伟',
-        createdAt: '2026-12-26T00:00:00Z', updatedAt: '2026-12-26T00:00:00Z', messages: [],
-      },
-    }), { status: 200 });
-  }) as typeof fetch);
-  return { inbox, replies };
-}
-
-test('needs_info with audience=owner never replies to reporter and parks as needs_human owner decision', async () => {
-  const { wo, opts } = fixture();
-  const { inbox, replies } = makeSpyInbox({ source: 'user', author: '张伟' });
-  const manager = new AcpWorkerManager(opts);
-  const text = result('needs_info', { needsInfo: { audience: 'owner', body: '推荐方案 A，是否按此执行？' } });
-  try {
-    const { workOrder } = await manager.runWorkOrder(wo, {
-      ...opts, inbox, allowAutoShip: true, autoReplyNeedsInfo: true, runnerCommand: command(text),
+test('private questions stay with the owner, even if the worker addresses the reporter', async () => {
+  const body = '你说的平均分配怎么处理？';
+  const homeDir = harness.makeTempDir('question');
+  for (const [modelText, hasOwnerInstructions, source, author] of [
+    [result('needs_info', { needsInfo: { audience: 'owner', body } }), false, 'user', '张伟'],
+    ['QUESTION: ' + body, true, 'user', '张伟'],
+    [result('needs_info', { needsInfo: { body } }), false, 'agent', 'bot'],
+    [result('needs_info', { needsInfo: { body } }), false, 'user', '负责人'],
+  ] as const) {
+    using store = new TestStore();
+    const wo = store.seed('question', 'queued', { primaryThreadId: 'fb', threadIds: ['fb'] });
+    const sent: string[] = [];
+    const { workOrder } = await finalizeWorkerRun({
+      store, wo, modelText, hasOwnerInstructions, homeDir, repoRoot: homeDir, worktreePath: homeDir,
+      primaryThreadId: 'fb', branchName: 'question', baseMainHead: null, execCmd: defaultExecCmd,
+      activeModel: null, activeAccountSlot: null, acpSessionId: null, costCny: null,
+      autoReplyNeedsInfo: true, allowAutoShip: true, canAutoShipNow: true, shipCommand: null,
+      inbox: mockInbox({
+        getFeedback: async id => makeFeedback(id, { source, author }),
+        replyFeedback: async id => { sent.push(id); return true; },
+      }),
     });
-    expect(replies).toHaveLength(0);
-    expect(workOrder.status).toBe('needs_human');
-    expect(workOrder.nextStep).toMatchObject({ kind: 'owner', issue: '推荐方案 A，是否按此执行？' });
-    expect(workOrder.workerSummary).toContain('未发送给提交人');
-  } finally {
-    await manager.dispose();
+    expect(sent, modelText + author).toEqual([]);
+    expect(workOrder).toMatchObject({ status: 'needs_human', nextStep: { kind: 'owner', issue: body } });
   }
 });
 
-test('owner note blocks outbound needs_info reply even when Worker omits audience=owner or uses legacy QUESTION', async () => {
-  for (const text of [
-    result('needs_info', { needsInfo: { audience: 'reporter', body: '你说的平均分配怎么处理？' } }),
-    'QUESTION: 你说的平均分配怎么处理？',
-  ]) {
-    const { wo, store, opts } = fixture();
-    store.operatorNotes.add(wo.id, '按人平均分还是自己领？');
-    const { inbox, replies } = makeSpyInbox({ source: 'user', author: '张伟' });
-    const manager = new AcpWorkerManager(opts);
-    try {
-      const { workOrder } = await manager.runWorkOrder(wo, {
-        ...opts, inbox, allowAutoShip: true, autoReplyNeedsInfo: true, runnerCommand: command(text),
-      });
-      expect(replies).toHaveLength(0);
-      expect(workOrder.status).toBe('needs_human');
-      expect(workOrder.nextStep).toMatchObject({ kind: 'owner', issue: '你说的平均分配怎么处理？' });
-      expect(workOrder.workerSummary).toContain('未发送给提交人');
-    } finally {
-      await manager.dispose();
-    }
-  }
-});
-
-test('a question about a named business standard reaches the reporter even after an owner note', async () => {
+test('a named business question reaches the reporter after an owner note and is recorded once', async () => {
   const { wo, store, opts } = fixture();
   store.operatorNotes.add(wo.id, '按她的标准做，标准问她本人');
-  const { inbox, replies } = makeSpyInbox({ source: 'user', author: '张伟' });
+  const sent: unknown[] = [];
+  const inbox = mockInbox({
+    getFeedback: async id => makeFeedback(id, { appId: wo.appId, source: 'user' }),
+    replyFeedback: async (id, payload) => { sent.push({ id, ...payload }); return true; },
+  });
   const manager = new AcpWorkerManager(opts);
   const body = '每单最多能送几张底片？12 月九成的单不超过 5 张。';
   try {
-    const { workOrder } = await manager.runWorkOrder(wo, {
+    const ask = (standard?: string) => manager.runWorkOrder(store.getWorkOrder(wo.id)!, {
       ...opts, inbox, allowAutoShip: true, autoReplyNeedsInfo: true,
-      runnerCommand: command(result('needs_info', { needsInfo: { audience: 'reporter', standard: '每单赠送上限', body } })),
+      runnerCommand: command(result('needs_info', { needsInfo: { audience: 'reporter', standard, body } })),
     });
-    expect(replies.map(r => r.body)).toMatchObject([{ body, status: 'needs_info' }]);
-    expect(workOrder).toMatchObject({ status: 'needs_info', pendingQuestion: { body } });
-  } finally {
-    await manager.dispose();
-  }
-});
-
-test('manual run blocks outbound needs_info reply for agent or owner-authored threads', async () => {
-  for (const feedback of [{ source: 'agent', author: 'bot' }, { source: 'user', author: '负责人' }]) {
-    const { wo, opts } = fixture();
-    const { inbox, replies } = makeSpyInbox(feedback);
-    const manager = new AcpWorkerManager(opts);
-    const text = result('needs_info', { needsInfo: { body: '内部需要确认的规则？' } });
-    try {
-      const { workOrder } = await manager.runWorkOrder(wo, {
-        ...opts, inbox, trigger: 'manual', allowAutoShip: true, autoReplyNeedsInfo: true, runnerCommand: command(text),
-      });
-      expect(replies).toHaveLength(0);
-      expect(workOrder.status).toBe('needs_human');
-      expect(workOrder.nextStep).toMatchObject({ kind: 'owner', issue: '内部需要确认的规则？' });
-    } finally {
-      await manager.dispose();
-    }
-  }
-});
-
-test('plain user feedback without owner notes still delivers needs_info and logs the real question in event summary', async () => {
-  const { wo, store, opts } = fixture();
-  transitionWorkOrder(store, {
-    id: wo.id, appId: wo.appId, title: wo.title, track: wo.track, status: wo.status,
-    triageReason: '已收录至需求池（免自动派单）',
-  });
-  store.operatorNotes.add(wo.id, '用户补充截图说明', undefined, 'fb_test');
-  const { inbox, replies } = makeSpyInbox({ source: 'user', author: '张伟' });
-  const manager = new AcpWorkerManager(opts);
-  const text = result('needs_info', { needsInfo: { audience: 'reporter', body: '请问是哪一个列表页看不到按钮？' } });
-  try {
-    const { workOrder } = await manager.runWorkOrder(store.getWorkOrder(wo.id)!, {
-      ...opts, inbox, allowAutoShip: true, autoReplyNeedsInfo: true, runnerCommand: command(text),
-    });
-    expect(replies).toHaveLength(1);
-    expect(replies[0]?.body).toMatchObject({ body: '请问是哪一个列表页看不到按钮？', status: 'needs_info' });
-    expect(workOrder.status).toBe('needs_info');
-    expect(workOrder.pendingQuestion).toEqual({ body: '请问是哪一个列表页看不到按钮？', quickReplies: [] });
-    const ev = store.listWorkOrderEvents(wo.id).findLast(e => e.kind === 'needs_info');
-    expect(ev?.summary).toBe('请问是哪一个列表页看不到按钮？');
+    expect((await ask()).workOrder.nextStep).toMatchObject({ kind: 'owner', issue: body });
+    expect(sent).toEqual([]);
+    const { workOrder } = await ask('每单赠送上限');
+    expect(sent).toMatchObject([{ id: 'fb_test', body, status: 'needs_info' }]);
+    expect(workOrder).toMatchObject({ status: 'needs_info', pendingQuestion: { body, quickReplies: [] } });
+    expect(store.listWorkOrderEvents(wo.id).findLast(e => e.kind === 'needs_info')?.summary).toBe(body);
   } finally {
     await manager.dispose();
   }

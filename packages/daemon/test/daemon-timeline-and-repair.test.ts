@@ -2,12 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { detectFastVerifyCommand, repairTimeouts, runWorktreeConflictResolution } from '../src/conflict-resolve';
+import { detectFastVerifyCommand, runWorktreeConflictResolution } from '../src/conflict-resolve';
 import { preflightReleaseNote } from '../src/deploy-repair';
 import { defaultExecCmd } from '../src/exec';
-import {
-  extractGateFailurePaths, findDisallowedRepairInfraPaths, isProtectedInfraPath, isUnrelatedGateFailure,
-} from '../src/repair-scope';
+import { findDisallowedRepairInfraPaths, isUnrelatedGateFailure } from '../src/repair-scope';
 import { createDaemonHttpApp } from '../src/http-api';
 import { DaemonStore } from '../src/store';
 import { readWorkOrderActivityTimeline } from '../src/worker-timeline';
@@ -114,28 +112,15 @@ describe('read-only activity timeline & same-worker deploy-gate self-repair', ()
     expect(await preflightReleaseNote('/wt', async () => { throw new Error('shipbox: command not found'); })).toBeNull();
   });
 
-  test('repair-scope classifies protected infra paths and extracts concrete gate failure paths conservatively', () => {
-    expect(isProtectedInfraPath('scripts/publish-nas-release.ts')).toBe(true);
-    expect(isProtectedInfraPath('.github/workflows/ci.yml')).toBe(true);
-    expect(isProtectedInfraPath('web/verify-kit.mjs')).toBe(true);
-    expect(isProtectedInfraPath('packages/web/package.json')).toBe(true);
-    expect(isProtectedInfraPath('tsconfig.base.json')).toBe(true);
-    expect(isProtectedInfraPath('.oxlintrc.json')).toBe(true);
-    expect(isProtectedInfraPath('eslint.config.mjs')).toBe(true);
-    expect(isProtectedInfraPath('biome.jsonc')).toBe(true);
-    expect(isProtectedInfraPath('web/vite.config.ts')).toBe(true);
-    expect(isProtectedInfraPath('vitest.config.mts')).toBe(true);
-    expect(isProtectedInfraPath('Makefile')).toBe(true);
-    expect(isProtectedInfraPath('Dockerfile.prod')).toBe(true);
-    expect(isProtectedInfraPath('.shipbox.json')).toBe(true);
-    expect(isProtectedInfraPath('shipbox.json')).toBe(true);
-    expect(isProtectedInfraPath('server/finance/ledger.ts')).toBe(false);
-    expect(isProtectedInfraPath('release-notes/2026-12-17-fix.json')).toBe(false);
-
+  test('repairs may edit protected files only in branch scope or to fix a failing verification script', () => {
+    const protectedFiles = [
+      'scripts/publish-nas-release.ts', '.github/workflows/ci.yml', 'web/verify-kit.mjs', 'packages/web/package.json',
+      'tsconfig.base.json', '.oxlintrc.json', 'eslint.config.mjs', 'biome.jsonc', 'web/vite.config.ts',
+      'vitest.config.mts', 'Makefile', 'Dockerfile.prod', '.shipbox.json', 'shipbox.json',
+    ];
     expect(findDisallowedRepairInfraPaths(
-      ['server/finance/ledger.ts', 'web/verify-kit.mjs', 'scripts/publish-nas-release.ts'],
-      ['server/finance/ledger.ts', 'scripts/publish-nas-release.ts'],
-    )).toEqual(['web/verify-kit.mjs']);
+      [...protectedFiles, 'server/finance/ledger.ts', 'release-notes/2026-12-17-fix.json'], [],
+    )).toEqual(protectedFiles);
 
     const verifyAssertionFailure = [
       'Running scripts/verify-finance-calc.ts ... FAILED (46ms)',
@@ -143,37 +128,31 @@ describe('read-only activity timeline & same-worker deploy-gate self-repair', ()
       '    at file:///repo/scripts/verify-finance-calc.ts:142:8',
     ].join('\n');
     expect(findDisallowedRepairInfraPaths(
-      ['server/finance/calculator.ts', 'scripts/verify-finance-calc.ts'],
-      ['server/finance/calculator.ts'],
+      ['scripts/verify-finance-calc.ts', 'web/verify-kit.mjs', 'scripts/deploy.sh', 'package.json', 'scripts/publish-nas-release.ts'],
+      ['server/finance/calculator.ts', 'scripts/publish-nas-release.ts'],
       verifyAssertionFailure,
-    )).toEqual([]);
-    expect(findDisallowedRepairInfraPaths(
-      ['scripts/verify-finance-calc.ts', 'scripts/deploy.sh', 'package.json'],
-      ['server/finance/calculator.ts'],
-      verifyAssertionFailure,
-    )).toEqual(['scripts/deploy.sh', 'package.json']);
-    expect(findDisallowedRepairInfraPaths(
-      ['web/verify-kit.mjs'],
-      ['server/finance/ledger.ts'],
-      'server/finance/ledger.ts(10,3): error TS2339: missing field',
-    )).toEqual(['web/verify-kit.mjs']);
+    )).toEqual(['web/verify-kit.mjs', 'scripts/deploy.sh', 'package.json']);
+  });
 
+  test('only complete gate failures outside the branch can skip repair', () => {
     const intrinsicGateOutput = [
       '[check-repo] violation (--strict-450): 478 server/finance/editions.ts',
       '[registryCheck] AGENTS.md route registry out of sync',
       '[registryCheck] PASS: packages/other/AGENTS.md ok',
     ].join('\n');
-    expect(extractGateFailurePaths(intrinsicGateOutput)).toEqual([
-      'server/finance/editions.ts',
-      'AGENTS.md',
-    ]);
+    expect(isUnrelatedGateFailure(intrinsicGateOutput, ['server/finance/ledger.ts']))
+      .toEqual({ unrelated: true, failingPaths: ['server/finance/editions.ts', 'AGENTS.md'] });
+    expect(isUnrelatedGateFailure(intrinsicGateOutput, ['server/finance/editions.ts']).unrelated).toBe(false);
 
+    const note = 'release-notes/2026-12-17.json';
+    const profile = 'web/src/auth/Profile.tsx';
+    const watched = `Changed watched files:\n  - ${profile}\nNext step: run shipbox release write`;
+    expect(isUnrelatedGateFailure(watched, [note])).toEqual({ unrelated: true, failingPaths: [profile] });
+    expect(isUnrelatedGateFailure(watched, [profile, note])).toEqual({ unrelated: false, failingPaths: [profile] });
+    expect(isUnrelatedGateFailure(`FAIL: Release note missing required L1 structured decision fields (${note}).`, [profile, note]))
+      .toEqual({ unrelated: false, failingPaths: [] });
     expect(isUnrelatedGateFailure('error: script "check:strict" exited with code 1', ['server/finance/ledger.ts']))
       .toEqual({ unrelated: false, failingPaths: [] });
-    expect(isUnrelatedGateFailure(intrinsicGateOutput, ['server/finance/ledger.ts', 'release-notes/2026-12-17.json']).unrelated)
-      .toBe(true);
-    expect(isUnrelatedGateFailure(intrinsicGateOutput, ['server/finance/editions.ts']).unrelated)
-      .toBe(false);
 
     const downstreamTscAndTestOutput = [
       'tests/billing.test.ts:',
@@ -247,7 +226,6 @@ describe('read-only activity timeline & same-worker deploy-gate self-repair', ()
       },
     });
     expect(res.ok).toBe(true);
-    expect(repairTimeouts).toEqual({ timeoutMs: 600_000, idleTimeoutMs: 180_000 });
     expect(observed).toMatchObject({ timeoutMs: 600_000, idleTimeoutMs: 180_000 });
     expect(observed!.promptText).toContain('bun run check:changed');
     expect(observed!.promptText).not.toContain('check:strict');

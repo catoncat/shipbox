@@ -645,19 +645,10 @@ test('reopening a shipped order clears stale execution state and does not falsel
     status: 'needs_human',
   }, { expectedEpoch: shipped.workOrder.executionEpoch, reopen: true });
 
-  // A dropped order retains summaryCommitSha across closure; reopen must clear it too.
-  const seededSummary = store.seed('wo_reopen_summary', 'ready_review', {
-    appId: 'demo', workerSummary: 'prior summary', summaryCommitSha: shippedBranchSha,
+  expect(reopened).toMatchObject({
+    status: 'needs_human', acpSessionId: null, sessionRef: null, workerRunner: null, workerModel: null,
+    summaryCommitSha: null, worktreePath: null,
   });
-  const droppedWithSummary = transitionWorkOrder(store, {
-    id: seededSummary.id, appId: 'demo', title: seededSummary.title, track: seededSummary.track,
-    status: 'dropped',
-  }, { expectedEpoch: seededSummary.executionEpoch });
-  expect(droppedWithSummary.summaryCommitSha).toBe(shippedBranchSha);
-  const reopenedDropped = transitionWorkOrder(store, {
-    id: droppedWithSummary.id, appId: 'demo', title: droppedWithSummary.title, track: droppedWithSummary.track,
-    status: 'needs_human',
-  }, { expectedEpoch: droppedWithSummary.executionEpoch, reopen: true });
 
   const execCmd: ExecCmdFn = async (bin, args, opts) => {
     if (path.basename(bin) !== 'rex') return defaultExecCmd(bin, args, opts);
@@ -681,38 +672,8 @@ test('reopening a shipped order clears stale execution state and does not falsel
     store, homeDir, execCmd, rexGraceMs: 0, inbox: null,
     resolveRepoRoot: appId => (appId === 'demo' ? repoRoot : null),
   });
-  const reconciled = await reconciler.reconcileRexWorkOrders();
-  const afterReconcile = store.getWorkOrder(id);
-
-  expect({
-    reopened: {
-      status: reopened.status,
-      acpSessionId: reopened.acpSessionId,
-      sessionRef: reopened.sessionRef,
-      workerRunner: reopened.workerRunner,
-      workerModel: reopened.workerModel,
-      summaryCommitSha: reopened.summaryCommitSha,
-      worktreePath: reopened.worktreePath,
-    },
-    reopenedDroppedSummaryCommitSha: reopenedDropped.summaryCommitSha,
-    reconciled,
-    afterStatus: afterReconcile?.status,
-    afterResolutionKind: afterReconcile?.resolutionKind,
-  }).toEqual({
-    reopened: {
-      status: 'needs_human',
-      acpSessionId: null,
-      sessionRef: null,
-      workerRunner: null,
-      workerModel: null,
-      summaryCommitSha: null,
-      worktreePath: null,
-    },
-    reopenedDroppedSummaryCommitSha: null,
-    reconciled: 0,
-    afterStatus: 'in_progress',
-    afterResolutionKind: null,
-  });
+  expect(await reconciler.reconcileRexWorkOrders()).toBe(0);
+  expect(store.getWorkOrder(id)).toMatchObject({ status: 'in_progress', resolutionKind: null });
 });
 
 test('Rex takeover continues a codex session, drops a remote session on AGY and resumes legacy AGY orders under pi policy', async () => {

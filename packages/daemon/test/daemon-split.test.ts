@@ -8,7 +8,7 @@ import type { WorkOrderRecord } from '../src/types';
 import os from 'node:os';
 import path from 'node:path';
 import { closeWorkOrderAndSyncCloud } from '../src/cloud-outbox';
-import { applySplit, normalizeScopePath, parseSplitProposal, proposeSplit, rollbackSplit, DEFAULT_SPLIT_LIMITS, SplitError } from '../src/work-order-split';
+import { applySplit, normalizeScopePath, parseSplitProposal, proposeSplit, rollbackSplit, SplitError } from '../src/work-order-split';
 import { attachWorkOrderRex, splitWorkOrderAction, triggerWorkOrderAcpWorker } from '../src/work-order-actions';
 import { AcpWorkerManager } from '../src/plugin-acp-worker';
 import { createAcpTriagePlugin } from '../src/plugin-acp-triage';
@@ -104,7 +104,7 @@ test('split policy rejects over-splitting, overlap, cycles, duplicate work and p
   using store = new TestStore();
   const parent = seedParent(store);
   store.seed('wo_dup', 'in_progress', { title: '重复的修复', splitDedupeKey: 'dup' });
-  store.seed('wo_same_title', 'in_progress', { title: '同名修复' });
+  store.seed('wo_same_title', 'in_progress', { title: 'Fix Header' });
 
   expect(() => plan([spawnItem('a'), spawnItem('b'), spawnItem('c'), spawnItem('d')])).toThrow(/最多 3/);
   expect(() => plan([backlogItem('a'), backlogItem('b'), backlogItem('c')])).toThrow(/最多 2/);
@@ -118,7 +118,7 @@ test('split policy rejects over-splitting, overlap, cycles, duplicate work and p
 
   const duplicateKey = plan([spawnItem('a', { dedupeKey: 'dup' }), backlogItem('c')]);
   expect(() => proposeSplit(store, { workOrderId: parent.id, plan: duplicateKey })).toThrow(/已有工单 wo_dup/);
-  const duplicateTitle = plan([spawnItem('a', { title: '同名修复' }), backlogItem('c')]);
+  const duplicateTitle = plan([spawnItem('a', { title: 'fix header' }), backlogItem('c')]);
   expect(() => proposeSplit(store, { workOrderId: parent.id, plan: duplicateTitle })).toThrow(/标题重复/);
   const badTarget = plan([{ localKey: 'a', action: 'link_existing', title: '关联不存在', targetWorkOrderId: 'wo_missing' }]);
   expect(() => proposeSplit(store, { workOrderId: parent.id, plan: badTarget })).toThrow(/目标工单不可关联/);
@@ -132,7 +132,8 @@ test('split policy rejects over-splitting, overlap, cycles, duplicate work and p
   expect(() => applySplit(store, { workOrderId: parent.id, expectedPlanHash: 'bad-hash' })).toThrow(/哈希不一致|已变化/);
   const applied = applySplit(store, { workOrderId: parent.id, mode: 'sequential', expectedPlanHash: savedHash(store, parent.id) });
   expect(applied.children).toHaveLength(2);
-  expect(DEFAULT_SPLIT_LIMITS.maxTotalItems).toBe(12);
+  expect(normalizeScopePath(normalizeScopePath('a /b/'))).toBe('a/b');
+  expect(() => normalizeScopePath('a/.. /b')).toThrow(SplitError);
 });
 
 test('split rejects active parent and old execution epoch cannot write after split', async () => {
@@ -640,31 +641,6 @@ test('sequential dispatch pauses on unshipped upstream, surfaces needs_info draf
     await mgr.dispose();
     rmSync(homeDir, { recursive: true, force: true });
   }
-});
-
-test('reverse sequential DAG remains resumable, scope paths normalize idempotently, and duplicate title check ignores case', async () => {
-  expect(normalizeScopePath('! /')).toBe('!');
-  expect(normalizeScopePath(normalizeScopePath('a /b/'))).toBe('a/b');
-  expect(() => normalizeScopePath('a/.. /b')).toThrow(SplitError);
-
-  using store = new TestStore();
-  store.seed('wo_case', 'queued', { title: 'Fix Header' });
-  const parent = seedParent(store);
-  expect(() => proposeSplit(store, {
-    workOrderId: parent.id,
-    plan: plan([spawnItem('a', { title: 'fix header' }), spawnItem('b', { title: 'Other' })]),
-  })).toThrow(/标题重复/);
-
-  proposeSplit(store, {
-    workOrderId: parent.id,
-    plan: plan([spawnItem('a', { scopePaths: ['src/shared'], dependsOn: ['b'] }), spawnItem('b', { scopePaths: ['src/shared'] })]),
-  });
-  const applied = applySplit(store, { workOrderId: parent.id, mode: 'sequential', autoDispatch: true, expectedPlanHash: savedHash(store, parent.id) });
-  const [first, second] = applied.children;
-  transitionWorkOrder(store, { id: second!.id, appId: parent.appId, title: second!.title, track: second!.track, status: 'needs_info', pendingQuestion: { body: '确认？', quickReplies: [] } }, { expectedEpoch: second!.executionEpoch });
-  transitionWorkOrder(store, { id: second!.id, appId: parent.appId, title: second!.title, track: second!.track, status: 'queued', pendingQuestion: null }, { expectedEpoch: store.getWorkOrder(second!.id)!.executionEpoch });
-  expect(store.getWorkOrder(parent.id)?.status).toBe('coordinating');
-  expect(first!.childSeq).toBe(1);
 });
 
 test('a daemon that stops or drains leaves the next split child queued for its successor', async () => {

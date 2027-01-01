@@ -219,6 +219,57 @@ test('a message in a finished order is answered when it only asks, and starts th
   expect(store.getWorkOrder('wo-done')!.triageCostCny).toBeCloseTo(1.3);
 });
 
+test('a message in an idea starts work only on explicit START_WORK, checks repo, converts to feedback, and never starts on empty reply', async () => {
+  using store = new TestStore();
+  const repo = makeRepo(), prompts: string[] = [], started: string[] = [];
+  store.seed('wo-idea', 'collected', { kind: 'requirement', track: 'C', triageCostCny: 0.2 });
+  let reply = '';
+  let boundRepo: string | null = repo;
+  using api = controlApi(store, {
+    resolveRepoRoot: () => boundRepo,
+    onRunAcpWorker: async id => { started.push(id); return { started: true, workOrder: store.getWorkOrder(id)! }; },
+    onDiscussWorkOrder: (id, opts) => discussWorkOrder({
+      ...opts, workOrder: store.getWorkOrder(id)!, question: opts.body, repoRoot: repo, store, dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
+      investigateFn: async ({ model, index, blocks }) => {
+        prompts.push(JSON.stringify(blocks));
+        return { ok: !!reply, text: reply, rawText: reply, model, accountSlot: null, costCny: 0.1, headSha: index!.sha, mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] } };
+      },
+    }),
+  });
+  const send = (body: string, answer: string) => { reply = answer; return api.post('work-orders/wo-idea/discuss', { body, mayStart: true }); };
+
+  // Pure discussion stays an idea and uses the strict idea prompt.
+  const q1 = await send('这个按钮改成什么好？', '建议改成「开始开发」。');
+  expect(q1.status).toBe(200);
+  expect(q1.data).toMatchObject({ discussion: { answer: '建议改成「开始开发」。' }, workOrder: { kind: 'requirement', status: 'collected' } });
+  expect(prompts[0]).toContain('这是一条想法，目前只是只读讨论、不改代码');
+  expect(started).toEqual([]);
+
+  // Empty AI reply in an idea must NOT trigger work (strictly unlike finished orders).
+  const empty = await send('我再想想', '');
+  expect(empty.status).toBe(502);
+  expect(empty.data).toMatchObject({ code: 'discuss_failed' });
+  expect(store.getWorkOrder('wo-idea')).toMatchObject({ kind: 'requirement', status: 'collected' });
+  expect(store.operatorNotes.list('wo-idea')).toHaveLength(0);
+  expect(started).toEqual([]);
+
+  // Explicit START_WORK when repository is unbound holds the note without converting the idea.
+  boundRepo = null;
+  const noRepo = await send('按你推荐的来', 'START_WORK');
+  expect(noRepo.status).toBe(200);
+  expect(noRepo.data).toMatchObject({ dispatched: false, workOrder: { kind: 'requirement', status: 'collected' } });
+  expect(noRepo.data.message).toContain('代码仓库');
+  expect(started).toEqual([]);
+
+  // Explicit START_WORK with repository bound converts to feedback/queued and dispatches the worker.
+  boundRepo = repo;
+  const go = await send('按你推荐的来，现在开工', 'START_WORK');
+  expect(go.status).toBe(200);
+  expect(go.data).toMatchObject({ dispatched: true, note: { body: '按你推荐的来，现在开工' }, workOrder: { kind: 'feedback', status: 'queued', track: 'B' } });
+  expect(started).toEqual(['wo-idea']);
+  expect(store.getWorkOrder('wo-idea')).toMatchObject({ kind: 'feedback', status: 'queued', track: 'B' });
+});
+
 test('a question and its follow-up reach the AI with readable copies of the attached files', async () => {
   using store = new TestStore();
   const repo = makeRepo(), homeDir = harness.makeTempDir('ask files');

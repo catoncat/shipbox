@@ -189,6 +189,12 @@ export function registerWorkOrderActions(
     // The note is already saved. An error here would invite a duplicate.
     const waiting = holdNote(wo);
     if (waiting) return { ...queued, ...waiting };
+    if (wo.kind === 'requirement' || wo.status === 'collected') {
+      if (deps.resolveRepoRoot && !deps.resolveRepoRoot(wo.appId)) {
+        return { ...queued, message: '已记下，暂未派发：这个项目还没有绑定代码仓库，不能开工。' };
+      }
+      wo = await changeKind(wo, 'feedback', 'queued');
+    }
     const { started, workOrder } = await deps.onRunAcpWorker(wo.id);
     return { ok: true, note, running: !started, dispatched: started, delivery: started ? 'dispatched' : 'queued', workOrder };
   };

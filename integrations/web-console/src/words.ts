@@ -37,7 +37,7 @@ export const verbs = {
   note: { name: tr`发送给 AI`, said: tr`已发送给 AI` },
   reply: { name: tr`发送给客户`, said: tr`已发送给客户` },
   takeover: { name: tr`转为人工处理`, said: tr`已转为人工处理` },
-  develop: { name: tr`开始处理`, said: tr`已开始处理` },
+  develop: { name: tr`开始开发`, said: tr`已开始处理` },
   to_requirement: { name: tr`转为想法`, said: tr`已转为想法` },
   close: { name: tr`已解决`, said: tr`已关闭` },
   drop: { name: tr`不处理`, said: tr`已关闭` },

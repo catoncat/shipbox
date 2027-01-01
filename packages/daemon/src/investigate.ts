@@ -241,8 +241,9 @@ export async function runReadOnlyInvestigation(
   };
 }
 
-/** The reply of the AI when a message in a finished order asks for more than an answer. */
+/** The reply of the AI when a message asks to start work instead of just answering. */
 const START_WORK = /^\W*START_WORK\b/;
+const isIdeaWorkOrder = (wo: Pick<WorkOrderRecord, 'kind' | 'status'>) => wo.kind === 'requirement' || wo.status === 'collected';
 
 export interface DiscussWorkOrderOptions {
   readonly workOrder: WorkOrderRecord;
@@ -302,7 +303,12 @@ function buildDiscussPrompt(
     '【负责人这次说的话（仅负责人可见，不会发给提交人，不会改代码）】',
     question,
     '',
-    ...(mayStart ? [
+    ...(mayStart ? isIdeaWorkOrder(wo) ? [
+      '这是一条想法，目前只是只读讨论、不改代码。先判断负责人这次说的话是不是明确拍板开始开发：',
+      '- 只有负责人明确要求现在开始开发、按推荐处理或把这条想法转入正式开发（例如「按你推荐的来」「开始做」「开始开发」「就按这个改」）时，才不要回答，整个回复只写一行 START_WORK。他的原话和前面的讨论会一起转为正式工单并交给能改代码的 AI。',
+      '- 只要他在提问、补充细节、讨论方案、提出顾虑，或者拿不准他是不是要立刻开工，都不要写 START_WORK，按下面的要求留在想法里回答。',
+      '',
+    ] : [
       '这张工单已经结束。先判断他要的是一个回答，还是要有人再做事：',
       '- 他只想知道或弄懂一件事，而且上面的资料和代码足够回答：按下面的要求回答。',
       '- 他要求改动、调研或处理，说哪里不对、没做好、没解决，叫你去查 ERP 或数据库，或者要查线上数据、日志、正在运行的配置才能回答：不要回答，整个回复只写一行 START_WORK。他的原话会交给能改代码、能查数据的 AI。拿不准时也这样写。',
@@ -385,8 +391,10 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
         updatedAt: new Date().toISOString(),
       }, latest.executionEpoch);
     };
+    const idea = isIdeaWorkOrder(wo);
     const answered = res.ok && !!res.text.trim();
-    if (mayStart && !res.error && (!answered || START_WORK.test(res.text))) return store.atomic(() => {
+    const shouldStart = mayStart && !res.error && (idea ? answered && START_WORK.test(res.text) : (!answered || START_WORK.test(res.text)));
+    if (shouldStart) return store.atomic(() => {
       store.discussions.withdraw(asked.id);
       return { note: store.operatorNotes.add(wo.id, asked.question, asked.createdAt, undefined, asked.files), workOrder: charge() };
     });

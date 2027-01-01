@@ -342,12 +342,12 @@ function createConsole() {
       setBusy((b) => ({ ...b, [id]: undefined }))
     }
   }
-  /** 想法里说的话只让 AI 看代码、回答，不开工。已完成的工单里，AI 先看这句话是提问还是要求，是要求就开工。 */
+  /** 想法和已完成的工单里，AI 先看这句话是提问还是要求；想法只在明确要求开工时才开始开发。 */
   async function ask(id: string, body: string, files: File[] = []) {
     const order = untrack(() => board.orders.find((o) => o.id === id))
     setAskingMap((m) => ({ ...m, [id]: { question: body, files: files.map((f) => f.name), at: Date.now() } }))
     try {
-      const started = await api.act(id, 'discuss', body, files, { mayStart: order?.state === 'done' && !order.idea })
+      const started = await api.act(id, 'discuss', body, files, { mayStart: order?.idea || order?.state === 'done' })
       if (started) say({ text: started })
       else if (untrack(currentId) !== id) say({ text: tr`AI 已回复`, follow: id })
       return true

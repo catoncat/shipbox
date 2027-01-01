@@ -131,13 +131,11 @@ test.each(['conflict', 'stale'])('committed build output is rebuilt from both so
   const opts = { ...f.options, verifyCommand: 'cat a.src b.src | cmp - out.gen' };
   if (kind === 'conflict') expect((await shipWorkOrder(f.options)).code).toBe('merge_conflict');
   const retry = { ...opts, workOrder: f.store.getWorkOrder(order.id)! };
-  if (kind === 'conflict') {
-    const before = f.git(f.worktreePath, 'rev-parse', 'HEAD');
-    const stray = await shipWorkOrder({ ...retry, generateCommand: 'echo changed > a.src' });
-    expect(stray).toMatchObject({ ok: false, message: expect.stringContaining('a.src') });
-    expect(f.git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(before);
-    expect(f.git(f.worktreePath, 'status', '--porcelain')).toBe('');
-  }
+  const before = f.git(f.worktreePath, 'rev-parse', 'HEAD');
+  const stray = await shipWorkOrder({ ...retry, generateCommand: 'echo changed > a.src' });
+  expect(stray).toMatchObject({ ok: false, message: expect.stringContaining('a.src') });
+  expect(f.git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(before);
+  expect(f.git(f.worktreePath, 'status', '--porcelain')).toBe('');
 
   const shipped = await shipWorkOrder({
     ...retry, workOrder: f.store.getWorkOrder(order.id)!, generateCommand: 'cat a.src b.src > out.gen',

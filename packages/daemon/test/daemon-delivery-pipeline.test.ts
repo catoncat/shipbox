@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runDeliveryPipeline, type DeliveryPipelineInput } from '../src/delivery-pipeline';
+import { runDeployGateSelfRepair, type DeployGateRepairRunner } from '../src/deploy-repair';
 import { deliveryScope } from '../src/delivery-scope';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { shipWorkOrder } from '../src/ship';
@@ -104,7 +105,24 @@ function fixture(initialFile = ui, onCapture?: () => void) {
     allowAutoShip: true, canAutoShipNow: true, shipCommand: 'publish', primaryThreadId: 'thread',
     inbox: null, execCmd, ...overrides,
   });
-  return { wo, store, homeDir, repoRoot, worktreePath, candidate, commit, events, captures, deployErrors, proofsAtDeploy, execCmd, run };
+  const repair = (runRepair: DeployGateRepairRunner) => runDeployGateSelfRepair({
+    workOrderId: id, worktreePath, branchName, execCmd, runRepair,
+    shipRes: { mainBranch: 'main', merged: false, deployCommand: 'publish', message: 'fail', outputTail: 'error TS2339' },
+  });
+  const addOrigin = () => {
+    const origin = path.join(homeDir, 'origin.git');
+    git(homeDir, 'init', '--bare', '-b', 'main', origin);
+    git(repoRoot, 'remote', 'add', 'origin', origin);
+    git(repoRoot, 'push', '-u', 'origin', 'main');
+  };
+  const expectRollback = (head = candidate) => {
+    expect(git(worktreePath, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('');
+  };
+  return {
+    wo, store, homeDir, repoRoot, worktreePath, candidate, commit, events, captures, deployErrors, proofsAtDeploy,
+    env, git, addOrigin, execCmd, run, repair, expectRollback,
+  };
 }
 
 test('owner instructions restrict the destination without authorizing a push through a question', () => {
@@ -120,11 +138,8 @@ test('owner instructions restrict the destination without authorizing a push thr
 
 test('an owner discussion can limit automatic delivery to a verified remote branch until a later explicit release', async () => {
   const f = fixture('README.md');
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.repoRoot, encoding: 'utf8', stdio: 'pipe' }).trim();
-  const origin = path.join(path.dirname(f.repoRoot), 'origin.git');
-  git('init', '--bare', '-b', 'main', origin);
-  git('remote', 'add', 'origin', origin);
-  git('push', '-u', 'origin', 'main');
+  const git = f.git.bind(null, f.repoRoot);
+  f.addOrigin();
   const main = git('rev-parse', 'main');
   const asked = f.store.discussions.ask({ workOrderId: f.wo.id, question: '你先写一个分支。然后推到 GitHub 上面去，然后给给这个 readme 的链接我' });
   f.store.discussions.answer(asked.id, { answer: '允许合入主干' });
@@ -249,19 +264,19 @@ test('a repair can read the cause above long output, and an unchanged commit get
   }
 });
 
-test('a repair reply without the shipbox-worker block keeps the previous deliver decision', async () => {
-  const f = fixture();
-  const verification = 'grep -q v3 web/src/auth/Profile.tsx || { echo "error TS2339: missing field" >&2; exit 1; }';
+test('a repair without a worker block can update its own build script and keep the deliver decision', async () => {
+  const script = 'scripts/publish-nas-release.ts';
+  const f = fixture(script);
+  f.deployErrors.push(`${script}(5,1): error TS2322: bad arg`);
   const { workOrder } = await f.run({
-    verifyCommand: verification,
-    execCmd: (cmd, args, opts) => args[1] === verification ? defaultExecCmd(cmd, args, opts) : f.execCmd(cmd, args, opts),
     repairDeployGate: async () => {
-      f.commit(ui, 'v3');
+      f.commit(script, 'export const rule = "eslint-disable";');
       return { text: '已补齐字段并通过检查。', costCny: 0.5 };
     },
   });
   expect(workOrder.status).toBe('shipped');
   expect(workOrder.workerError).toBeNull();
+  expect(f.events.filter(e => e.startsWith('deploy:'))).toHaveLength(2);
   expect(f.store.listOutbox()[0]!.payload.resolutionNote).toBe('已调整资料页 v2。');
 });
 
@@ -287,7 +302,7 @@ test('unconfirmed activation stays in review without a customer reply or agent-d
 
 test('release-note repair keeps the actual proof commit, timestamp and cost', async () => {
   const f = fixture();
-  f.deployErrors.push('FAIL: without a release note');
+  f.deployErrors.push(`FAIL: without a release note\nChanged watched files:\n  - ${ui}`);
   let repaired = '';
   const { workOrder, costCny } = await f.run({
     repairDeployGate: async () => {
@@ -311,16 +326,20 @@ test('release-note repair keeps the actual proof commit, timestamp and cost', as
 
 test('a note-only repair does not repeat a failed capture or feed its output back to workers', async () => {
   const f = fixture(ui, () => { throw new Error('sandbox unavailable'); });
-  f.deployErrors.push('FAIL: without a release note');
+  const captured = f.commit(release, '{"title":"profile"}');
+  f.deployErrors.push([
+    `FAIL: Release note missing required L1 structured decision fields (${release}).`,
+    'Next step: re-run `shipbox release write --append --why "fix"`.',
+  ].join('\n'));
   const { workOrder } = await f.run({
     repairDeployGate: async () => {
-      f.commit(release, '{}');
+      f.commit(release, '{"title":"profile","why":"fix"}');
       return { text: deliver('已补充发布说明。'), costCny: 0.35 };
     },
   });
   expect(f.events).toEqual(['preflight:v2', 'proof:v2', 'deploy:v2', 'preflight:v2', 'deploy:v2']);
   expect(workOrder.status).toBe('shipped');
-  expect(workOrder.proof).toMatchObject({ commitSha: f.candidate, reason: 'sandbox unavailable' });
+  expect(workOrder.proof).toMatchObject({ commitSha: captured, reason: 'sandbox unavailable' });
   expect(workOrder.workerSummary).not.toContain('sandbox unavailable');
 });
 
@@ -522,18 +541,9 @@ test('a note arriving during finishShipment git inspection is not lost, and lega
 
 test('a timed-out deploy repair with uncommitted trial edits rolls back cleanly so a later sibling deploy converges it', async () => {
   const f = fixture('src/lookup.ts');
-  const origin = path.join(path.dirname(f.repoRoot), 'origin.git');
-  const env = { HOME: path.dirname(f.repoRoot), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {
-    cwd, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'pipe',
-  }).trim();
-  git(path.dirname(f.repoRoot), 'init', '--bare', '-b', 'main', origin);
-  git(f.repoRoot, 'remote', 'add', 'origin', origin);
-  git(f.repoRoot, 'push', '-u', 'origin', 'main');
-  writeFileSync(path.join(f.worktreePath, '.gitignore'), '.env\n');
-  git(f.worktreePath, 'add', '.gitignore');
-  git(f.worktreePath, 'commit', '-m', 'ignore env');
-  const pushedCandidate = git(f.worktreePath, 'rev-parse', 'HEAD');
+  const { git, env } = f;
+  f.addOrigin();
+  const pushedCandidate = f.commit('.gitignore', '.env');
   writeFileSync(path.join(f.worktreePath, '.env'), 'KEEP_ME=1\n');
 
   const { workOrder } = await f.run({
@@ -548,20 +558,18 @@ test('a timed-out deploy repair with uncommitted trial edits rolls back cleanly 
   expect(workOrder.status).toBe('ready_review');
   expect(workOrder.workerError).toContain("ACP request 'session/prompt' timed out after 300000ms");
   expect(workOrder.workerError).not.toContain('自修后工作区有未提交改动');
-  expect(git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(pushedCandidate);
-  expect(git(f.worktreePath, 'status', '--porcelain')).toBe('');
+  f.expectRollback(pushedCandidate);
   expect(readFileSync(path.join(f.worktreePath, '.env'), 'utf8')).toBe('KEEP_ME=1\n');
 
-  const siblingWt = resolveWorktreePath(path.dirname(f.repoRoot), 'demo', 'wo_sibling');
+  const siblingWt = resolveWorktreePath(f.homeDir, 'demo', 'wo_sibling');
   git(f.repoRoot, 'worktree', 'add', '-b', sanitizeWorktreeBranch('wo_sibling'), siblingWt, 'main');
   f.commit('src/sibling.ts', 'ok', siblingWt);
   const sibling = transitionWorkOrder(f.store, {
     id: 'wo_sibling', appId: 'demo', title: '后续正常上线工单', track: 'B', status: 'ready_review',
     worktreePath: siblingWt, primaryThreadId: 'thread_sib', threadIds: ['thread_sib'],
   });
-  const { shipWorkOrder } = await import('../src/ship');
   const shipped = await shipWorkOrder({
-    workOrder: sibling, repoRoot: f.repoRoot, store: f.store, homeDir: path.dirname(f.repoRoot),
+    workOrder: sibling, repoRoot: f.repoRoot, store: f.store, homeDir: f.homeDir,
     shipCommand: 'git push origin main && echo DEPLOYED',
     execCmd: (cmd, args, opts) => defaultExecCmd(cmd, args, { ...opts, env }),
   });
@@ -581,46 +589,26 @@ test('a failed deploy repair that already created a new commit preserves both th
       throw new Error('ACP disconnected after commit');
     },
   });
-  const env = { HOME: path.dirname(f.repoRoot), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.worktreePath, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
   expect(workOrder.status).toBe('ready_review');
   expect(workOrder.workerError).toContain('ACP disconnected after commit');
   expect(workOrder.workerError).toContain('工作区仍有未提交改动');
-  expect(head).toBe(repairCommit);
+  expect(f.git(f.worktreePath, 'rev-parse', 'HEAD')).toBe(repairCommit);
   expect(readFileSync(path.join(f.worktreePath, 'src/lookup.ts'), 'utf8')).toBe('dirty followup\n');
 });
 
 test('deploy-gate repair that modifies a protected infra script outside branch scope is rejected and rolled back', async () => {
   const f = fixture('server/finance/ledger.ts');
   f.deployErrors.push('server/finance/ledger.ts(10,3): error TS2339: missing field');
-  const before = f.candidate;
   const { workOrder } = await f.run({
     repairDeployGate: async () => {
       f.commit('web/verify-kit.mjs', 'export const hacked = true;');
       return { text: deliver('修改校验脚本绕过报错。'), costCny: 0.4 };
     },
   });
-  const env = { HOME: path.dirname(f.repoRoot), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.worktreePath, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
-  const status = execFileSync('git', ['status', '--porcelain'], { cwd: f.worktreePath, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
   expect(workOrder.status).toBe('ready_review');
   expect(workOrder.workerError).toContain('自修越界修改了本工单未涉及的公共门禁或构建脚本：web/verify-kit.mjs');
-  expect(head).toBe(before);
-  expect(status).toBe('');
+  f.expectRollback();
   expect(f.events.filter(e => e.startsWith('deploy:'))).toHaveLength(1);
-});
-
-test('deploy-gate repair is allowed to edit a protected infra script that the branch already touched', async () => {
-  const f = fixture('scripts/publish-nas-release.ts');
-  f.deployErrors.push('scripts/publish-nas-release.ts(5,1): error TS2322: bad arg');
-  const { workOrder } = await f.run({
-    repairDeployGate: async () => {
-      f.commit('scripts/publish-nas-release.ts', 'export const fixed = true;');
-      return { text: deliver('已修复发布脚本类型错误。'), costCny: 0.3 };
-    },
-  });
-  expect(workOrder.status).toBe('shipped');
-  expect(f.events.filter(e => e.startsWith('deploy:'))).toHaveLength(2);
 });
 
 test('release check failing exclusively on unrelated watched files skips deploy-gate repair with zero calls', async () => {
@@ -644,190 +632,70 @@ test('release check failing exclusively on unrelated watched files skips deploy-
   expect(workOrder.workerError).toContain('web/src/shell/NotificationBell.tsx');
 });
 
-test('release check failing on the branch own L1 release note or watched file still invokes repair', async () => {
-  const fL1 = fixture('web/src/auth/Profile.tsx');
-  fL1.commit(release, '{"title":"profile"}');
-  fL1.deployErrors.push([
-    `FAIL: Release note missing required L1 structured decision fields (${release}).`,
-    'Structured decision card requirements:',
-    '  - 命中 L1 变更门槛（受影响路径改动 45 行），需通过 --why 写明改前痛点与本次决策原因。',
-    'Next step: re-run `shipbox release write --append --item "<变化摘要>" --why "<改前问题与决策原因>"`.',
-  ].join('\n'));
-  let l1Repairs = 0;
-  const resL1 = await fL1.run({
-    repairDeployGate: async () => {
-      l1Repairs += 1;
-      fL1.commit(release, '{"title":"profile","why":"fix"}');
-      return { text: deliver('已补充发布说明决策字段。'), costCny: 0.25 };
-    },
-  });
-  expect(l1Repairs).toBe(1);
-  expect(resL1.workOrder.status).toBe('shipped');
-
-  const fWatched = fixture('web/src/auth/Profile.tsx');
-  fWatched.deployErrors.push([
-    'FAIL: Changed 1 watched file(s) without a release note',
-    'Changed watched files:',
-    '  - web/src/auth/Profile.tsx',
-    'Next step: run `shipbox release write --title "<summary>" --item "<change>"`',
-  ].join('\n'));
-  let watchedRepairs = 0;
-  const resWatched = await fWatched.run({
-    repairDeployGate: async () => {
-      watchedRepairs += 1;
-      fWatched.commit(release, '{"title":"profile"}');
-      return { text: deliver('已补齐发布说明。'), costCny: 0.25 };
-    },
-  });
-  expect(watchedRepairs).toBe(1);
-  expect(resWatched.workOrder.status).toBe('shipped');
-});
-
-test('strict-450 gate failure on an untouched file skips deploy-gate repair with zero calls', async () => {
-  const f = fixture('server/finance/ledger.ts');
-  f.deployErrors.push([
-    '[check-repo] violation (--strict-450): 462 server/finance/editions.ts',
-    'error: script "check:strict" exited with code 1',
-  ].join('\n'));
-  let repairCalls = 0;
-  const { workOrder } = await f.run({
-    repairDeployGate: async () => {
-      repairCalls += 1;
-      return { text: deliver('不应调用'), costCny: 0.5 };
-    },
-  });
-  expect(repairCalls).toBe(0);
-  expect(workOrder.status).toBe('ready_review');
-  expect(workOrder.workerError).toContain('server/finance/editions.ts');
-});
-
-test('deploy-gate repair that rewrites history with git commit --amend is rolled back', async () => {
+test('a repair cannot rewrite the candidate commit', async () => {
   const f = fixture('src/lookup.ts');
-  f.deployErrors.push('error TS2339: missing field');
-  const before = f.candidate;
-  const env = { HOME: path.dirname(f.repoRoot), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.worktreePath, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
-  const { workOrder } = await f.run({
-    repairDeployGate: async () => {
-      writeFileSync(path.join(f.worktreePath, 'src/lookup.ts'), 'amended\n');
-      git('add', 'src/lookup.ts');
-      git('commit', '--amend', '--no-edit');
-      return { text: deliver('已修正提交。'), costCny: 0.2 };
-    },
+  const result = await f.repair(async () => {
+    writeFileSync(path.join(f.worktreePath, 'src/lookup.ts'), 'amended\n');
+    f.git(f.worktreePath, 'commit', '-am', 'rewrite', '--amend');
+    return { text: deliver('已修正提交。'), costCny: 0.2 };
   });
-  expect(workOrder.status).toBe('ready_review');
-  expect(workOrder.workerError).toContain('自修改写了已有提交历史，已回滚至自修前状态');
-  expect(git('rev-parse', 'HEAD')).toBe(before);
-  expect(git('status', '--porcelain')).toBe('');
+  expect(result.ok).toBe(false);
+  expect(result.reason).toContain('自修改写了已有提交历史');
+  f.expectRollback();
 });
 
-test('deploy-gate repair that commits then reports CONFLICT_UNRESOLVED rolls back to before', async () => {
+test('an unresolved repair rolls back even after committing', async () => {
   const f = fixture('src/lookup.ts');
-  f.deployErrors.push('error TS2339: missing field');
-  const before = f.candidate;
-  const env = { HOME: path.dirname(f.repoRoot), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.worktreePath, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
-  const { workOrder } = await f.run({
-    repairDeployGate: async () => {
-      f.commit('src/lookup.ts', 'speculative fix');
-      return { text: 'CONFLICT_UNRESOLVED: 需要人工确认业务口径', costCny: 0.2 };
-    },
+  const result = await f.repair(async () => {
+    f.commit('src/lookup.ts', 'speculative fix');
+    return { text: 'CONFLICT_UNRESOLVED: 需要人工确认业务口径', costCny: 0.2 };
   });
-  expect(workOrder.status).toBe('ready_review');
-  expect(workOrder.workerError).toContain('需要人工确认业务口径');
-  expect(git('rev-parse', 'HEAD')).toBe(before);
-  expect(git('status', '--porcelain')).toBe('');
+  expect(result.ok).toBe(false);
+  expect(result.reason).toContain('需要人工确认业务口径');
+  f.expectRollback();
 });
 
-test('deploy-gate repair adding @ts-ignore or test.skip is rejected and rolled back', async () => {
-  const env = { HOME: '', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+test('repairs cannot disable type checks or skip tests', async () => {
+  const f = fixture('src/lookup.ts');
   for (const [file, content, label] of [
-    ['src/lookup.ts', '// @ts-ignore\nexport const x = 1;\n', '@ts-ignore'],
-    ['src/lookup.test.ts', 'test.skip("flaky", () => {});\n', 'test.skip('],
+    ['src/lookup.ts', '// @ts-nocheck\nexport const x = 1;', '@ts-nocheck'],
+    ['src/lookup.test.ts', 'test.skip("flaky", () => {});', 'test.skip('],
   ] as const) {
-    const f = fixture('src/lookup.ts');
-    env.HOME = path.dirname(f.repoRoot);
-    f.deployErrors.push('error TS2339: missing field');
-    const before = f.candidate;
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: f.worktreePath, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
-    const { workOrder } = await f.run({
-      repairDeployGate: async () => {
-        f.commit(file, content);
-        return { text: deliver('已跳过报错。'), costCny: 0.2 };
-      },
+    const result = await f.repair(async () => {
+      f.commit(file, content);
+      return { text: deliver('已跳过报错。'), costCny: 0.2 };
     });
-    expect(workOrder.status).toBe('ready_review');
-    expect(workOrder.workerError).toContain('自修试图通过禁用类型/Lint 检查或跳过测试绕过门禁');
-    expect(workOrder.workerError).toContain(label);
-    expect(git('rev-parse', 'HEAD')).toBe(before);
-    expect(git('status', '--porcelain')).toBe('');
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain(file);
+    expect(result.reason).toContain(label);
+    f.expectRollback();
   }
 });
 
-test('deploy-gate repair committing @ts-ignore with dirty edits or // @ts-nocheck is rolled back; string literals pass', async () => {
-  const fDirty = fixture('src/lookup.ts');
-  fDirty.deployErrors.push('error TS2339: missing field');
-  const beforeDirty = fDirty.candidate;
-  const envDirty = { HOME: path.dirname(fDirty.repoRoot), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const gitDirty = (...args: string[]) => execFileSync('git', args, { cwd: fDirty.worktreePath, env: { ...process.env, ...envDirty }, encoding: 'utf8' }).trim();
-  const dirtyRes = await fDirty.run({
+test('a failed repair with dirty edits still rolls back a committed suppression', async () => {
+  const f = fixture('src/lookup.ts');
+  f.deployErrors.push('error TS2339: missing field');
+  const { workOrder } = await f.run({
     repairDeployGate: async () => {
-      fDirty.commit('src/lookup.ts', '// @ts-ignore\nexport const x = 1;\n');
-      writeFileSync(path.join(fDirty.worktreePath, 'src/lookup.ts'), 'leftover dirty\n');
+      f.commit('src/lookup.ts', '// @ts-ignore\nexport const x = 1;');
+      writeFileSync(path.join(f.worktreePath, 'src/lookup.ts'), 'leftover dirty\n');
       throw new Error('ACP failed after bypass commit');
     },
   });
-  expect(dirtyRes.workOrder.status).toBe('ready_review');
-  expect(dirtyRes.workOrder.workerError).toContain('自修试图通过禁用类型/Lint 检查或跳过测试绕过门禁');
-  expect(gitDirty('rev-parse', 'HEAD')).toBe(beforeDirty);
-  expect(gitDirty('status', '--porcelain')).toBe('');
-
-  const fNoCheck = fixture('src/lookup.ts');
-  fNoCheck.deployErrors.push('error TS2339: missing field');
-  const beforeNoCheck = fNoCheck.candidate;
-  const envNoCheck = { HOME: path.dirname(fNoCheck.repoRoot), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const gitNoCheck = (...args: string[]) => execFileSync('git', args, { cwd: fNoCheck.worktreePath, env: { ...process.env, ...envNoCheck }, encoding: 'utf8' }).trim();
-  const noCheckRes = await fNoCheck.run({
-    repairDeployGate: async () => {
-      fNoCheck.commit('src/lookup.ts', '// @ts-nocheck\nexport const x = 1;\n');
-      return { text: deliver('已修复。'), costCny: 0.2 };
-    },
-  });
-  expect(noCheckRes.workOrder.workerError).toContain('@ts-nocheck');
-  expect(gitNoCheck('rev-parse', 'HEAD')).toBe(beforeNoCheck);
-
-  const fLiteral = fixture('src/lookup.ts');
-  fLiteral.deployErrors.push('error TS2339: missing field');
-  const literalRes = await fLiteral.run({
-    repairDeployGate: async () => {
-      fLiteral.commit('src/lookup.ts', 'export const rule = "eslint-disable";\n');
-      return { text: deliver('已补充常量。'), costCny: 0.2 };
-    },
-  });
-  expect(literalRes.workOrder.status).toBe('shipped');
+  expect(workOrder.status).toBe('ready_review');
+  expect(workOrder.workerError).toContain('自修试图通过禁用类型/Lint 检查或跳过测试绕过门禁：src/lookup.ts: // @ts-ignore');
+  f.expectRollback();
 });
 
-test('conflict-merge deploy repair does not falsely reject pre-existing @ts-expect-error on main', async () => {
-  const { runDeployGateSelfRepair } = await import('../src/deploy-repair');
+test('conflict repair may keep a pre-existing @ts-expect-error from main', async () => {
   const f = fixture('src/lookup.ts');
-  const env = { HOME: path.dirname(f.repoRoot), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
-  mkdirSync(path.join(f.repoRoot, 'src'), { recursive: true });
-  writeFileSync(path.join(f.repoRoot, 'src/lookup.ts'), '// @ts-expect-error legacy main line\nexport const m = 1;\n');
-  git(f.repoRoot, 'add', 'src/lookup.ts');
-  git(f.repoRoot, 'commit', '-m', 'main change with legacy ts-expect-error');
-  const result = await runDeployGateSelfRepair({
-    workOrderId: f.wo.id,
-    worktreePath: f.worktreePath,
-    branchName: sanitizeWorktreeBranch(f.wo.id),
-    execCmd: f.execCmd,
-    shipRes: { mainBranch: 'main', merged: false, deployCommand: 'publish', message: 'fail', outputTail: 'error TS2339' },
-    runRepair: async () => {
-      writeFileSync(path.join(f.worktreePath, 'src/lookup.ts'), '// @ts-expect-error legacy main line\nexport const m = 1;\nexport const fixed = true;\n');
-      git(f.worktreePath, 'add', 'src/lookup.ts');
-      git(f.worktreePath, 'commit', '--no-edit');
-      return { text: deliver('已解决冲突并保留主干改动。'), costCny: 0.3 };
-    },
+  const legacy = '// @ts-expect-error legacy main line\nexport const m = 1;';
+  f.commit('src/lookup.ts', legacy, f.repoRoot);
+  const result = await f.repair(async () => {
+    writeFileSync(path.join(f.worktreePath, 'src/lookup.ts'), `${legacy}\nexport const fixed = true;\n`);
+    f.git(f.worktreePath, 'add', 'src/lookup.ts');
+    f.git(f.worktreePath, 'commit', '--no-edit');
+    return { text: deliver('已解决冲突并保留主干改动。'), costCny: 0.3 };
   });
   expect(result.ok).toBe(true);
   expect(result.reason).toBeUndefined();

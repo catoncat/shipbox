@@ -39,8 +39,8 @@ jobs:
       - name: Check order ownership, costs, split plans and recovery
         run: bun run verify:state
 
+      - name: Verify widget capture in Chrome
+        run: bun run test:widget:chrome
+
       - name: Run unit & integration tests
         run: bun test
-
-      - name: Verify Chrome widget capture (soft check if Chrome unavailable)
-        run: bun run test:widget:chrome -- --allow-missing-chrome

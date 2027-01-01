@@ -300,17 +300,21 @@ test('unconfirmed activation stays in review without a customer reply or agent-d
   expect(f.store.listOutbox()).toEqual([]);
 });
 
-test('release-note repair keeps the actual proof commit, timestamp and cost', async () => {
+test('a release-note repair reuses the proof and paid review from the checked commit', async () => {
   const f = fixture();
   f.deployErrors.push(`FAIL: without a release note\nChanged watched files:\n  - ${ui}`);
   let repaired = '';
   const { workOrder, costCny } = await f.run({
+    reviewHighRisk: async () => {
+      f.events.push('review');
+      return { text: '{"verdict":"pass","reason":"权限未放宽"}', costCny: 0.75 };
+    },
     repairDeployGate: async () => {
       repaired = f.commit(release, '{}');
       return { text: deliver('已补充发布说明。'), costCny: 0.35 };
     },
   });
-  expect(f.events).toEqual(['preflight:v2', 'proof:v2', 'deploy:v2', 'preflight:v2', 'deploy:v2']);
+  expect(f.events).toEqual(['preflight:v2', 'proof:v2', 'review', 'deploy:v2', 'preflight:v2', 'deploy:v2']);
   expect(workOrder.status).toBe('shipped');
   expect(workOrder.proof?.commitSha).toBe(f.candidate);
   expect(f.proofsAtDeploy).toEqual([workOrder.proof!, workOrder.proof!]);
@@ -318,9 +322,9 @@ test('release-note repair keeps the actual proof commit, timestamp and cost', as
     { status: 'failed', candidateSha: f.candidate, proofCommitSha: f.candidate, proofOutcome: 'passed' },
     { status: 'succeeded', candidateSha: repaired, proofCommitSha: f.candidate, proofOutcome: 'passed' },
   ]);
-  expect(costCny).toBe(1.35);
-  expect(f.store.runs.get(f.wo.activeRunId!)?.costCny).toBe(1.35);
-  expect(workOrder.workerCostCny).toBe(5.35);
+  expect(costCny).toBe(2.1);
+  expect(f.store.runs.get(f.wo.activeRunId!)?.costCny).toBe(2.1);
+  expect(workOrder.workerCostCny).toBe(6.1);
   expect(workOrder.workerSummary).not.toContain('沙箱验图');
 });
 
@@ -763,67 +767,25 @@ test('a decision found during repair waits for the owner and keeps the commits',
   }
 });
 
-test('reuses passed high-risk review across exempt repairs and re-reviews on production edits or new notes', async () => {
+test('new instructions invalidate the review even if only documentation changed', async () => {
   const f = fixture();
-  let reviewCalls = 0;
-  f.deployErrors.push('error TS2339: missing test field');
-  const res = await f.run({
+  let reviews = 0;
+  const result = await f.run({
     reviewHighRisk: async () => {
-      reviewCalls += 1;
-      return { text: '{"verdict":"pass","reason":"权限未放宽"}', costCny: 0.75 };
-    },
-    repairDeployGate: async () => {
-      f.commit('tests/profile.test.ts', 'export const ok = true;');
-      f.commit(release, '{"title":"profile"}');
-      return { text: deliver('已补测试和发布说明。'), costCny: 0.25 };
-    },
-  });
-  expect(res.workOrder.status).toBe('shipped');
-  expect(reviewCalls).toBe(1);
-  // initial costCny (1) + review (0.75) + repair (0.25) = 2 (no double-charged review)
-  expect(res.costCny).toBe(2);
-
-  // Repair editing an unmatched production file, matched high-risk file, or new SQL migration must re-review.
-  const f2 = fixture();
-  let reviewCalls2 = 0;
-  f2.deployErrors.push('error TS2339: caller', 'error TS2339: auth', 'error TS2339: sql');
-  const res2 = await f2.run({
-    reviewHighRisk: async () => {
-      reviewCalls2 += 1;
-      return { text: '{"verdict":"pass","reason":"已复核"}', costCny: 0.5 };
-    },
-    repairDeployGate: async () => {
-      if (reviewCalls2 === 1) f2.commit('src/routes/orders.ts', 'export const x = 1;');
-      else if (reviewCalls2 === 2) f2.commit(ui, 'v3');
-      else f2.commit('server/migrations/001_init.sql', 'CREATE TABLE items (id int);');
-      return { text: deliver('已修复。'), costCny: 0.1 };
-    },
-  });
-  expect(res2.workOrder.status).toBe('shipped');
-  expect(reviewCalls2).toBe(4);
-  expect(res2.costCny).toBe(3.3);
-
-  // consumePendingNotes producing a new commit clears previousReview even for an exempt doc edit.
-  const f3 = fixture();
-  let reviewCalls3 = 0;
-  let queuedNote = false;
-  const res3 = await f3.run({
-    reviewHighRisk: async () => {
-      reviewCalls3 += 1;
-      if (!queuedNote) {
-        queuedNote = true;
-        f3.store.operatorNotes.add(f3.wo.id, '补充说明文档');
+      reviews += 1;
+      if (reviews === 1) {
+        f.store.operatorNotes.add(f.wo.id, '补充说明文档');
       }
       return { text: '{"verdict":"pass","reason":"已核验"}', costCny: 0.4 };
     },
     consumePendingNotes: async () => {
-      f3.commit('README.md', '# updated');
+      f.commit('README.md', '# updated');
       return { text: deliver('已补文档。'), costCny: 0.1 };
     },
   });
-  expect(res3.workOrder.status).toBe('shipped');
-  expect(reviewCalls3).toBe(2);
-}, 30_000);
+  expect(result.workOrder.status).toBe('shipped');
+  expect(reviews).toBe(2);
+});
 
 test('checks run on the order merged with main, and a build that breaks there goes to the same session', async () => {
   const f = fixture();

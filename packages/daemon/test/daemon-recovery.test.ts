@@ -255,23 +255,12 @@ test('an order that keeps conflicting is rebuilt from the latest main, keeps its
   expect(git(p.repoRoot, 'for-each-ref', '--format=%(objectname)', 'refs/shipbox/superseded')).toBe(oldTip);
 });
 
-test('edits made after the run ended stop recovery, and a revert on main is never overruled', async () => {
+test('automatic recovery never overrules a revert on main', async () => {
   const feature = `cat >/dev/null; echo new > feature.ts && git add feature.ts && git commit -qm feature && ${reply}`;
-  const p = pipeline({ runnerCommand: 'cat >/dev/null; exit 7' });
-  const touched = (await p.run('wo_touched')).workOrder;
-  const file = path.join(touched.worktreePath!, 'mine.ts');
-  writeFileSync(file, 'by hand');
-  const later = new Date(Date.now() + 2 * 60_000);
-  utimesSync(file, later, later);
-  expect(await p.step()).toBeNull();
-  expect(p.recovery.view(p.store.getWorkOrder(touched.id)!)).toMatchObject({ state: 'stopped', reason: 'edited' });
-  expect(p.store.runs.list(touched.id)).toHaveLength(1);
-
+  const p = pipeline({ runnerCommand: feature, shipCommand: 'git push -q origin HEAD:main; echo unusual output; exit 9' });
   git(p.repoRoot, 'init', '--bare', '-b', 'main', path.join(p.homeDir, 'origin.git'));
   git(p.repoRoot, 'remote', 'add', 'origin', path.join(p.homeDir, 'origin.git'));
   git(p.repoRoot, 'push', '-q', '-u', 'origin', 'main');
-  // The change reaches origin, then the command fails for an unknown reason.
-  p.configure({ runnerCommand: feature, shipCommand: 'git push -q origin HEAD:main; echo unusual output; exit 9' });
   await p.run('wo_reverted');
   const merged = git(p.repoRoot, 'rev-parse', 'origin/main');
   git(p.repoRoot, 'reset', '-q', '--hard', 'origin/main');
@@ -280,18 +269,6 @@ test('edits made after the run ended stop recovery, and a revert on main is neve
   expect(await p.step()).toBeNull();
   expect(p.recovery.view(p.store.getWorkOrder('wo_reverted')!)).toMatchObject({ state: 'stopped', reason: 'reverted' });
   expect(p.store.runs.list('wo_reverted')).toHaveLength(1);
-});
-
-test('one order probes a shared outage while the others wait for its result', async () => {
-  const p = pipeline({ runnerCommand: 'cat >/dev/null; echo "RESOURCE_EXHAUSTED: quota exceeded" >&2; exit 1' });
-  const ids = ['wo_a', 'wo_b', 'wo_c'];
-  for (const id of ids) failedRuns(p.store, id, [['initial', 'RESOURCE_EXHAUSTED: quota exceeded']]);
-  const attempts = () => ids.reduce((sum, id) => sum + p.store.runs.list(id).length - 1, 0);
-  expect(await p.step(16)).toBe('wo_a');
-  expect(attempts()).toBe(1);
-  // The probe failed, so its longer wait now applies to all three.
-  expect(await p.step(5)).toBeNull();
-  expect(attempts()).toBe(1);
 });
 
 test('a branch that was checked against a broken main receives the repair before it is checked again', async () => {
@@ -369,7 +346,7 @@ test('a joint resume sends one order first and holds the others back while the c
 });
 
 test('a long run answers an empty quota, but not a failed check that shows at the end', async () => {
-  const p = pipeline({ runnerCommand: `sleep 1; ${finish}`, autoRecover: false });
+  const p = pipeline({ runnerCommand: finish, autoRecover: false });
   for (const id of ['wo_check_1', 'wo_check_2']) failedRuns(p.store, id, [['initial', '项目验证失败（退出码 1）\n(fail) cart total']]);
   p.recovery.resumeFault(p.recovery.faults()[0]!.id);
   expect(await p.recovery.runOnce()).toBe('wo_check_1');
@@ -394,8 +371,9 @@ test('with recovery on, asking brings the wait forward without giving orders new
   const first = await p.step(0);
   expect(first).not.toBeNull();
   expect(p.store.runs.list(first!).map(run => run.trigger)).toEqual(['initial', 'recover']);
-  // It failed again, so the usual wait applies to both.
-  expect(await p.step(0)).toBeNull();
+  // The original 15-minute wait has expired. Both orders now share the failed probe's 30-minute wait.
+  expect(await p.step(16)).toBeNull();
+  expect(p.store.runs.list()).toHaveLength(3);
   expect(p.recovery.faults()).toMatchObject([{ state: 'waiting' }]);
 });
 
@@ -560,7 +538,9 @@ test('faults with only edited or unbound orders report stopped instead of waitin
   const future = new Date(Date.now() + 2 * 60_000);
   utimesSync(wtFile, future, future);
   expect(await p.step()).toBeNull();
-  const editedFault = p.recovery.faults().find(f => f.orders.some(o => o.id === 'wo_edited'))!;
+  expect(p.recovery.view(p.store.getWorkOrder(wo.id)!)).toMatchObject({ state: 'stopped', reason: 'edited' });
+  expect(p.store.runs.list(wo.id)).toHaveLength(1);
+  const editedFault = p.recovery.faults().find(f => f.orders.some(o => o.id === wo.id))!;
   expect(editedFault).toMatchObject({
     state: 'stopped', nextAt: null,
     orders: [{ id: 'wo_edited', blocked: { code: 'edited' } }],

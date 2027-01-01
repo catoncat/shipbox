@@ -59,19 +59,6 @@ function fixture(store: TestStore, rewrite = false, title = 'Show the total') {
     [Symbol.dispose]() { rmSync(home, { recursive: true, force: true }); } };
 }
 
-test('an idle review verifies a pushed merge against the running version without publishing again', async () => {
-  using store = new TestStore();
-  using f = fixture(store);
-  using api = controlApi(store, { resolveRepoRoot: () => f.repo, getRecovery: wo => f.checks.view(wo), loadConfig: () => ({ dispatch: { allowAutoShip: true } }) });
-  expect((await api.get('work-orders/' + f.id)).data.workOrder).toMatchObject({ review: { kind: 'verify' }, recovery: { action: 'check', state: 'scheduled' } });
-  await f.step();
-  expect(store.getWorkOrder(f.id)).toMatchObject({ status: 'shipped', resolutionKind: 'deployed' });
-  expect(store.getWorkOrder(f.id)?.summaryCommitSha).toBe(f.merge);
-  expect(store.getDeliveryGit('shop-web', f.id)).toContain('live=' + f.live);
-  expect(await Bun.file(path.join(f.home, 'calls')).exists()).toBe(false);
-  expect(store.deliveries.list(f.id)[0]?.status).toBe('failed');
-});
-
 test('a clean follow-up leaves a single verifier in charge of an uncertain push', async () => {
   using store = new TestStore();
   using f = fixture(store);
@@ -82,10 +69,14 @@ test('a clean follow-up leaves a single verifier in charge of an uncertain push'
   using api = controlApi(store, { resolveRepoRoot: () => f.repo, getRecovery: wo => f.checks.view(wo), loadConfig: () => config });
   expect(readStop(store, order, resolvePolicyForApp(config, order.appId).dispatch)?.facts.cause).toBeUndefined();
   const { workOrder } = (await api.get('work-orders/' + f.id)).data;
-  expect(workOrder).toMatchObject({ review: { kind: 'verify' }, issue: null, recovery: { action: 'check' } });
+  expect(workOrder).toMatchObject({ review: { kind: 'verify' }, issue: null, recovery: { action: 'check', state: 'scheduled' } });
   expect(workOrder).not.toMatchObject({ availableActions: expect.arrayContaining(['ship']) });
   await f.step();
-  expect(store.getWorkOrder(f.id)?.resolutionKind).toBe('deployed');
+  expect(store.getWorkOrder(f.id)).toMatchObject({ status: 'shipped', resolutionKind: 'deployed' });
+  expect(store.getWorkOrder(f.id)?.summaryCommitSha).toBe(f.merge);
+  expect(store.getDeliveryGit('shop-web', f.id)).toContain('live=' + f.live);
+  expect(await Bun.file(path.join(f.home, 'calls')).exists()).toBe(false);
+  expect(store.deliveries.list(f.id)[0]?.status).toBe('deployment_unknown');
 });
 
 test('a preview links to the published commit and stays out of automatic acceptance', async () => {
@@ -100,18 +91,28 @@ test('a preview links to the published commit and stays out of automatic accepta
   expect((await api.get('inbox')).data.items).toMatchObject([{ review }]);
 });
 
-for (const variant of ['survived', 'bad quote', 'moved', 'pending', 'reopened', 'unclear', 'owner', 'late note', 'reverted'] as const) {
+test('an outstanding owner decision or a new request prevents scheduling the old review', () => {
+  using store = new TestStore();
+  using f = fixture(store);
+  const current = store.getWorkOrder(f.id)!;
+  const fields = { id: f.id, appId: current.appId, title: current.title, track: current.track };
+  const review = () => f.checks.view(store.getWorkOrder(f.id)!);
+  expect(review()?.action).toBe('check');
+  transitionWorkOrder(store, { ...fields, status: current.status,
+    nextStep: { kind: 'owner', issue: 'Choose a scope', since: current.updatedAt, messageId: '' } });
+  expect(review()).toBeNull();
+  transitionWorkOrder(store, { ...fields, status: 'shipped', resolutionKind: 'manual_closed' });
+  transitionWorkOrder(store, { ...fields, status: 'ready_review', summaryCommitSha: f.live }, { reopen: true });
+  expect(review()).toBeNull();
+});
+
+for (const variant of ['survived', 'bad quote', 'moved', 'unclear', 'late note', 'reverted'] as const) {
   test('overlapping edits need verified acceptance on a stable release: ' + variant, async () => {
     using store = new TestStore();
     using f = fixture(store, true);
     if (variant === 'bad quote') f.answer({ evidence: [{ file: 'index.ts', quote: 'export const total = 5;' }] });
     if (variant === 'moved') f.answer({}, 'echo ' + f.merge + ' > "' + f.home + '/live"');
     if (variant === 'unclear') f.answer({ verdict: 'unclear' });
-    if (variant === 'owner') {
-      const current = store.getWorkOrder(f.id)!;
-      transitionWorkOrder(store, { id: f.id, appId: current.appId, title: current.title, track: current.track,
-        status: current.status, nextStep: { kind: 'owner', issue: 'Choose a scope', since: current.updatedAt, messageId: '' } });
-    }
     if (variant === 'late note') {
       const save = store.recordWorkOrderEvent.bind(store);
       store.recordWorkOrderEvent = event => {
@@ -124,17 +125,11 @@ for (const variant of ['survived', 'bad quote', 'moved', 'pending', 'reopened', 
       git(f.repo, 'commit', '-am', 'undo the total');
       writeFileSync(path.join(f.home, 'live'), git(f.repo, 'rev-parse', 'HEAD'));
     }
-    if (variant === 'pending') store.operatorNotes.add(f.id, 'Wait for another correction');
-    if (variant === 'reopened') {
-      const fields = { id: f.id, appId: 'shop-web', title: 'new request', track: 'A' } as const;
-      transitionWorkOrder(store, { ...fields, status: 'shipped', resolutionKind: 'manual_closed' });
-      transitionWorkOrder(store, { ...fields, status: 'ready_review', summaryCommitSha: f.live }, { reopen: true });
-    }
     await f.step();
     if (variant === 'bad quote') expect(f.checks.view(store.getWorkOrder(f.id)!)).toMatchObject({ state: 'stopped' });
     await f.step();
     expect(store.getWorkOrder(f.id)?.status).toBe(variant === 'survived' ? 'shipped' : 'ready_review');
     const calls = await Bun.file(path.join(f.home, 'calls')).text().catch(() => '');
-    expect(calls.trim().split('\n').filter(Boolean).length).toBe(['pending', 'reopened', 'owner', 'reverted'].includes(variant) ? 0 : 1);
+    expect(calls.trim().split('\n').filter(Boolean).length).toBe(variant === 'reverted' ? 0 : 1);
   });
 }

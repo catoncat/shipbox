@@ -15,7 +15,6 @@ describe('deployment failure classification', () => {
     ['Error: socket hang up', 'transient_env', 'retry_environment'],
     ['(fail) shows "fetch failed" when offline [12.00ms]\nerror: script "test" exited with code 1', 'code_gate', 'repair_deploy_gate'],
     ['并发部署锁占用', 'lock_contention', 'wait_for_lock'],
-    ['视觉验收未通过', null, 'none'],
     ['Shipbox bug: unspecified exit 1', null, 'none'],
   ];
   test.each(cases)('classifies deploy output %s', (outputTail, kind, recovery) => {

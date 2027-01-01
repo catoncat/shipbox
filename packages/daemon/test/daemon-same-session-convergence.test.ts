@@ -278,8 +278,7 @@ test('a quota failure retries only the independent review and its verdict still 
 
 test('high-risk review fails over across disabled Gemini slots and falls back on quota without re-running worker', async () => {
   const tosDisabled = '⚠ This service has been disabled in this account for violation of Terms of Service.';
-  // Case 1: slot 4 disabled for Gemini review model -> retries review on slot 5 and ships cleanly
-  {
+  for (const slots of [[4], [4, 5]]) {
     using store = new TestStore();
     const homeDir = makeTempDir('review-slot-failover-');
     const repoRoot = path.join(homeDir, 'repo');
@@ -296,7 +295,7 @@ test('high-risk review fails over across disabled Gemini slots and falls back on
     const mgr = new AcpWorkerManager({
       homeDir, logger: silentLogger, spawnImpl: fake.spawnImpl, highRiskReviewModel: 'gemini-4-carbon-high',
       executionResolver({ purpose, model, excludeSlots }) {
-        const candidates = purpose === 'review' ? [4, 5] : [1];
+        const candidates = purpose === 'review' ? slots : [1];
         const slot = candidates.find(s => !excludeSlots?.has(s));
         if (!slot) return { exhausted: true, exhaustedReason: new QuotaExhaustedError(model, null).message };
         resolved.push(`${purpose}:${model}@${slot}`);
@@ -307,49 +306,17 @@ test('high-risk review fails over across disabled Gemini slots and falls back on
     const { workOrder } = await mgr.runWorkOrder(order, {
       repoRoot, store, logger: silentLogger, allowAutoShip: true, workerModel: 'gemini-example-medium',
     });
-    expect(resolved).toEqual([
-      'worker:gemini-example-medium@1',
-      'review:gemini-4-carbon-high@4',
-      'review:gemini-4-carbon-high@5',
-    ]);
-    expect(fake.spawns.map(s => s.cmd.includes('--dangerously-skip-permissions'))).toEqual([true, false, false]);
-    expect(workOrder.status).toBe('shipped');
+    expect(resolved).toEqual(['worker:gemini-example-medium@1', ...slots.map(slot => 'review:gemini-4-carbon-high@' + slot)]);
+    expect(fake.spawns.map(s => s.cmd.includes('--dangerously-skip-permissions'))).toEqual([true, ...slots.map(() => false)]);
+    if (slots.length === 1) {
+      expect(workOrder.status).toBe('ready_review');
+      expect(workOrder.workerSummary).toContain('service has been disabled');
+    } else {
+      expect(workOrder.status).toBe('shipped');
+    }
     await mgr.dispose();
   }
 
-  // Case 2: all review slots disabled -> leaves order in ready_review without re-running worker
-  {
-    using store = new TestStore();
-    const homeDir = makeTempDir('review-all-disabled-');
-    const repoRoot = path.join(homeDir, 'repo');
-    initGitRepo(repoRoot);
-    const fake = mockAcp(({ cwd, turn }) => {
-      if (turn === 1) {
-        commit(cwd, 'schema.sql', 'ALTER TABLE orders ADD COLUMN tag TEXT;');
-        return { text: deliver('已新增标签字段。') };
-      }
-      return { text: tosDisabled };
-    });
-    const mgr = new AcpWorkerManager({
-      homeDir, logger: silentLogger, spawnImpl: fake.spawnImpl, highRiskReviewModel: 'gemini-4-carbon-high',
-      executionResolver({ purpose, model, excludeSlots }) {
-        const candidates = purpose === 'review' ? [4] : [1];
-        const slot = candidates.find(s => !excludeSlots?.has(s));
-        if (!slot) return { exhausted: true, exhaustedReason: new QuotaExhaustedError(model, null).message };
-        return { slot, bin: 'agy', env: { AGY_ACCOUNT_SLOT: String(slot) } };
-      },
-    });
-    const order = store.seed('review-all-disabled', 'queued', { triageRoute: 'auto_acp' });
-    const { workOrder } = await mgr.runWorkOrder(order, {
-      repoRoot, store, logger: silentLogger, allowAutoShip: true, workerModel: 'gemini-example-medium',
-    });
-    expect(fake.spawns.map(s => s.cmd.includes('--dangerously-skip-permissions'))).toEqual([true, false]);
-    expect(workOrder.status).toBe('ready_review');
-    expect(workOrder.workerSummary).toContain('service has been disabled');
-    await mgr.dispose();
-  }
-
-  // Case 3: Gemini review model quota exhaustion on single slotless resolver falls back to session model
   {
     using store = new TestStore();
     const homeDir = makeTempDir('review-gemini-quota-fallback-');

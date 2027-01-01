@@ -1,3 +1,4 @@
+import { buildStatement } from './cost-statement';
 import { runCostLedger } from './cmd-cost-ledger';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -22,6 +23,24 @@ import {
   todayShanghai,
   writeJson,
 } from './shared';
+
+async function runCostStatement(argv: readonly string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: [...argv], allowPositionals: false,
+    options: { input: { type: 'string', multiple: true }, app: { type: 'string', multiple: true }, json: { type: 'boolean' } },
+  });
+  if (values.input?.length !== 1 || values.app?.length !== 1 || !values.json) {
+    throw new CliUsageError('Usage: shipbox cost statement --input <file> --app <id> --json');
+  }
+  let input: unknown;
+  try {
+    input = await Bun.file(values.input[0]).json();
+  } catch {
+    throw new CliUsageError('Cannot read statement input as JSON');
+  }
+  writeJson(buildStatement(input, values.app[0]));
+  return 0;
+}
 
 async function runCostProject(argv: readonly string[], globalRate?: number): Promise<number> {
   const parsed = parseArgs({
@@ -281,6 +300,7 @@ export function printCostHelp(): void {
       '  project [<name>]   Aggregate multi-agent project cost (supports --since-last, --match, --by-day, --by-conv)',
       '  conv <id1> [...]   Aggregate cost for one or more session IDs (includes children unless --no-children)',
       '  current            Aggregate cost for the most recent root session in --cwd',
+      '  statement          Export one app statement (--input <file> --app <id> --json)',
       '  ledger             Cumulative daemon charges by app, independent of releases (--json)',
       '  retro              Fast structured daemon cost snapshot & dogfood clues (--since 24h, --app, --json, --prompt)',
       '  pricing            Show or update USD->CNY rate and model price table (--path, --set-rate <cny>)',
@@ -321,6 +341,10 @@ export async function runCostCommand(argv: readonly string[]): Promise<number> {
   if (sub === 'project') return runCostProject(rest, leadingRate);
   if (sub === 'conv') return runCostConv(rest, leadingRate);
   if (sub === 'current') return runCostCurrent(rest, leadingRate);
+  if (sub === 'statement') {
+    if (leadingRate !== undefined) throw new CliUsageError('Statement uses saved amounts. Remove --rate.');
+    return runCostStatement(rest);
+  }
   if (sub === 'ledger') return runCostLedger(rest);
   if (sub === 'retro') return runCostRetro(rest);
   if (sub === 'pricing') return runCostPricing(rest, leadingRate);

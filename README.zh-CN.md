@@ -2,40 +2,38 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**用户在你的网页上圈出问题，你或编码 Agent 把它改好，结果回到用户提问的原处。**
+**用户在你的网页上圈出问题，你或编码 Agent 改好后，结果回到原处。**
 
-Shipbox 把每一条用户反馈和线上报错收进你自己服务器上的收件箱，再按一套清晰、可回退的纪律完成分诊、修改、核查和上线。只当自建反馈收件箱用也完全可以，不需要任何 AI 账号。
+自托管反馈收件箱、运行报错分拣台与可选的编码 Agent 调度器。不接任何 AI 账号，也能直接当自建反馈收件箱用。
 
 | 1. 在网页上圈出问题 | 2. 在原处看到结果 |
 | --- | --- |
 | ![用户在订单页上用红框圈出金额一列，写了一句说明，可以直接发送。](docs/images/widget-report.zh-CN.webp) | ![同一个页面，反馈已标为解决，处理结果就在原来的截图下面。](docs/images/widget-reply.zh-CN.webp) |
 
-让 Shipbox 自己派 AI 干活时，网页控制台会把需要你拍板的事排在最前面，支持一键点选答案、同因合并卡片；下方依次是 AI 处理中、待客户回复和已完成的工单。界面支持中英文，费用按人民币或美元显示。
+网页控制台把需要你拍板的事排在最上面，点一下就能答复；下面依次是 AI 处理中、待客户回复、未建单报错和已完成工单。
 
-![网页控制台。最上面是 AI 问你的问题和能直接点的答案，下面依次是 AI 正在处理的、在等客户回复的和已经完成的工单。](docs/images/web-console.webp)
+![中文网页控制台。顶部是带一键推荐选项的待处理决策卡片，下方依次是 AI 处理中、待客户回复、未创建工单的报错入口和已完成工单，侧栏包含工具与模型以及内置自举反馈入口。](docs/images/web-console.zh-CN.webp)
 
-*截图为真实界面，内容为示例数据。*
+*截图均为真实界面，使用示例数据。*
 
-## 一行装好
+## 安装
 
-**交给你的编码 Agent。** 在网页项目目录里打开 Agent，发送：
+**交给编码 Agent 安装。** 在你的网页项目目录里发送：
 
 ```text
 安装 Shipbox 并接入当前项目。运行 `curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/setup.md`，按说明完成，包括运行里面的安装脚本。
 ```
 
-它会自动安装 Shipbox、接入当前项目，并确认收到第一条反馈。你只需在接入页面决定反馈存在哪里、登录并填写密钥。
-
-**或者自己动手**（macOS / Linux，不需要先装 Bun、Node.js，也不需要 root 权限）：
+**或者手动安装**（macOS / Linux，不需要先装 Bun、Node.js 或 root 权限）：
 
 ```sh
 curl -fsSL https://github.com/catoncat/shipbox/releases/latest/download/install.sh | sh
 ```
 
-装好后会自动打开本机页面，引导你[接入收件箱、项目和 Agent](docs/getting-started.zh-CN.md)。排查问题运行 `shipbox doctor`，更新版本运行 `shipbox upgrade`（会先等进行中的工单结束、备份工单与设置，新版异常时自动退回旧版）。版本变化见[更新记录](CHANGELOG.md)，在服务器上用 Docker 或 systemd 自托管收件箱见[部署指南](skills/shipbox-selfhost/SKILL.md)。
+装好后打开本机页面，引导接入[收件箱、项目和 Agent](docs/getting-started.zh-CN.md)。排查用 `shipbox doctor`，升级用 `shipbox upgrade`（自动备份并在异常时回退），服务端自部署见[部署指南](skills/shipbox-selfhost/SKILL.md)。
 
 <details>
-<summary>从源码试一条反馈（需要 Bun 1.4+ 和 Git）</summary>
+<summary>从源码试跑本地演示（需要 Bun 1.4+ 和 Git）</summary>
 
 ```sh
 git clone https://github.com/catoncat/shipbox.git
@@ -44,59 +42,56 @@ bun install --frozen-lockfile
 bun run demo
 ```
 
-打开[本地演示](http://127.0.0.1:4199)，先点一次模拟请求失败，再打开反馈组件圈选卡片并提交一句说明，反馈会直接出现在页面下方。请只用示例数据，按 Ctrl+C 清理临时收件箱。
+打开 [http://127.0.0.1:4199](http://127.0.0.1:4199)，点一次模拟请求失败，再用反馈组件圈选卡片提交。按 Ctrl+C 清理临时收件箱。
 
 </details>
 
-## 它现在能做什么
+## 核心界面与交互
 
-- **收反馈，也自动分拣线上报错。** 网页里加一行脚本即可嵌入 Shadow DOM 反馈组件，支持圈选页面元素、打开中的菜单和弹窗，自动附上截图与控制台/网络诊断；回复卡片在客户打开或关闭前会一直保留、不漏看，点推荐答复后还能改完再发。无主运行报错按项目自动分进四列——**建议修复、持续波动、已关联工单、偶发收纳**，支持按 7 天、本版本或永久静音并随时恢复。
-- **对话式改单、想法孵化、多单合并与分阶段选模型。** 一条工单就是一段从反馈到上线的完整对话，随时写补充、纠偏或返工，界面会标出 AI 是否已读。**想法**单独存放，先和只读 AI 聊透，点了**开始**才动代码。多个工单和想法可以直接多选合并成一单。7 个环节（分诊、排查、修 Bug、做改进、复核、轻量任务、重型任务）可自由混用 Claude Code、Codex、agy、pi、Amp 等工具与模型，并存成全局或项目方案。
-- **桌面、手机和 Telegram 随时盯盘。** 网页控制台可装成独立桌面或手机应用（PWA），通过 [Tailscale Serve](integrations/web-console/README.md#open-it-on-your-phone) 带身份与设备白名单安全连回本机守护进程。接上自己的 Telegram 机器人后，关着页面也能在需要拍板、上线完成或撤销发布时收到提醒，点链接直达工单。
-- **数据自己掌控，上线还能一键撤回。** 收件箱（数据库与上传文件）和本机守护进程（工单与设置）每天及每次升级前自动备份，恢复前会先备份当前状态；支持设置已结反馈保留天数，以及按单个客户导出或彻底删除（同步清理备份、工单、会话和本机工作目录）。刚上线的改动出问题时，**撤销上线**不调用 AI，直接撤回该工单对应的代码、重跑检查并重新发布（仅回退代码，不回滚数据库数据）。
+| 运行报错分拣 | 一单一段对话与一键撤回 |
+| --- | --- |
+| ![运行报错分拣面板，将无主报错按建议修复、持续波动、已关联工单和已收纳分列，支持创建工单与多档静音。](docs/images/console-errors.zh-CN.webp) | ![工单详情对话流，展示客户反馈、负责人补充说明及 AI 已读标记、AI 决策说明、底部回复框和撤回本次改动按钮。](docs/images/console-order.zh-CN.webp) |
+| 自动将无主报错分为**建议修复、持续波动、已关联工单、已收纳**，支持按 7 天、本版本或永久静音。 | 从反馈到上线在同一对话流里完成；随时插话并看 AI 是否已读，上线出错可不调 AI 直接**撤回本次改动**。 |
+
+| 可视化流程与自动恢复 | 按阶段混用工具与模型 |
+| --- | --- |
+| ![可视化流程图，展示接收、核实、分诊、开发、检查、合并、上线与自动恢复节点，下方显示单工单费用上限与异常处理规则。](docs/images/console-flow.zh-CN.webp) | ![工具与模型配置页，为分诊、调查、缺陷修复、小改进、AI 复查、简单工单和复杂工单分别指定不同工具和模型。](docs/images/console-models.zh-CN.webp) |
+| 在一张图里配置每个阶段的开关、检查/部署命令，以及带次数和费用上限的自动恢复。 | 7 个环节可自由混用 Claude Code、Codex、agy、pi、Amp 等工具与模型，并保存为可复用方案。 |
+
+其他常用能力：
+- **想法与多单合并**：想法在只读对话里聊透，点**开始开发**才动代码；可多选工单和想法合并成一单。
+- **手机端与 Telegram**：可装成桌面/手机 PWA，经 [Tailscale Serve](integrations/web-console/README.md#open-it-on-your-phone) 远程访问，或接 Telegram 机器人收拍板与上线提醒。
+- **备份与隐私清理**：收件箱与守护进程每天自动备份，支持按天数清理及按单个客户导出或彻底删除。
 
 ## 它怎么工作
 
-![反馈从你的网页进入你自己服务器上的收件箱，回复原路返回。收件箱里的反馈有两种处理方式：你在 Claude Code、Codex 或 Cursor 里叫 AI 处理，AI 通过 CLI 或 MCP 读取；或者由你电脑上的后台程序自动启动 AI，你在浏览器里查看和拍板，这一种是可选的。](docs/images/how-shipbox-works.zh-CN.svg)
+![反馈从你的网页进入自托管收件箱，回复原路返回。你可以用 CLI/MCP 让编码助手处理，也可以开启本机守护进程自动派单并在控制台拍板。](docs/images/how-shipbox-works.zh-CN.svg)
 
-由谁开工，有两种方式，也可以同时用：
+- **你叫 AI 处理**：在 Claude Code、Codex、Cursor 里通过 `shipbox` CLI 或 `shipbox mcp` 读截图、报错并改代码。
+- **本机守护进程派单**：可选运行 `shipboxd`，通过 SSE 收件并在独立 Git worktree 里跑 Agent；默认处于 `notify` 只通知模式。
 
-- **你叫 AI 处理。** 在 Claude Code、Codex、Cursor 等编码助手里打开项目，说一句“看看新反馈”。AI 通过 `shipbox` CLI 或 `shipbox mcp`（两条路通向同一个收件箱和守护进程能力）读截图和报错、改代码，你让它回复时再发给用户。
-- **Shipbox 派给 AI。** 本机后台程序 `shipboxd`（可选）通过 SSE 接收新反馈，在独立 Git 工作区里启动 Agent。你手动打开自动处理前，它默认**只通知**。
+## 分诊与交付原则
 
-## 它凭什么敢上生产：分诊与编排哲学
+让 AI 改真实仓库，靠的是一套明确边界（完整 8 条见[《改 Shipbox 之前先读这 8 条》](docs/engineering-principles.zh-CN.md)）：
 
-让 AI 改代码不难，难的是敢让这套流程接上真实线上业务而不乱套。Shipbox 的核心竞争力不在“堆更多自动开关”，而在背后的编排纪律：
+- **AI 理解意思，程序核对事实**：是否属于 Bug 由 AI 结合上下文判断，权限、必填项和用户点“已解决”由程序直接把关。
+- **关单比开工更严格**：开启[自动核查](docs/auto-check.md)后，必须两次独立只读核查都判定不属实、且代码原文核对通过才会自动关单。
+- **只为三件事打断负责人**：涉及扩大数据访问权限、真实资金/薪资计算、不可逆数据操作时才停下问你，其余常规细节由 AI 决定。
+- **单写者、分开记账、按步恢复**：同一工单同一时间只归一个执行者；“测试通过 / 已合并 / 已上线”分开记录，确认线上版本生效才报上线；失败只重做坏掉的那一步（[自动恢复](docs/auto-recovery.md)、[拆分与合并](docs/split-merge-design.md)）。
 
-- **AI 负责理解意思，程序负责核对事实。** “我每周手工整理客户表”到底是报错还是想要新功能，由 AI 结合上下文判断，不用死板的关键词规则覆盖 AI；权限、必填项和用户点“已解决”则由程序直接把关，不花 Token 让 AI 猜。
-- **关单比开工更谨慎。** 误开工只多花一次运行费，误关会让真问题消失。开启[自动核查](docs/auto-check.md)后，只有两次独立只读核查都判定“不属实”，且程序能在代码里核对到它引用的原文，才会自动关单。
-- **平时不打扰人，只为三件事停下。** AI 自行敲定常规细节、绝不替用户提交；只有涉及（1）扩大谁能看或改数据的范围、（2）真金白银或薪资提成计算、（3）不可逆的数据操作时，才停下来请负责人拍板。
-- **单写者、诚实记账、按步恢复。** 同一张工单同一时间只归一个人或一个 AI 改；“测试通过 / 已合并 / 已上线”分开记账，确认新版本真的在跑才报上线。哪步失败就从哪步恢复，[自动恢复](docs/auto-recovery.md)自带次数和费用上限；[拆分工单](docs/split-merge-design.md)严控粒度，子单不直接打扰用户。
+## 用自己改自己（自举）
 
-完整 8 条规则见[《改 Shipbox 之前先读这 8 条》](docs/engineering-principles.zh-CN.md)，状态与交付记录说明见[交付记录](docs/architecture.md#what-a-result-means)。
+在 `~/.config/shipbox/daemon.json` 里开启 `"consoleFeedback": true` 并把本仓库绑定到 `shipbox-console`，控制台侧栏就会出现**反馈**按钮——直接圈选控制台自己的问题，走同一套分诊、隔离 worktree、校验和上线流程修改 Shipbox 自己（见[配置说明](integrations/web-console/README.md#send-feedback-from-the-console)）。
 
-## 我们自己也在用它改 Shipbox（自举）
+## 文档导航
 
-Shipbox 自己就是自己的第一个重度用户。在 `~/.config/shipbox/daemon.json` 里加上 `"consoleFeedback": true` 并把 Shipbox 仓库绑定到 `shipbox-console`，控制台侧边栏和手机端顶栏就会出现内置反馈入口——直接圈出控制台自己的界面问题或提想法，反馈就会进入你自己的收件箱，走完全相同的分诊、独立工作区修改、校验和发布闭环来改 Shipbox 自己。详见[在控制台里发反馈](integrations/web-console/README.md#send-feedback-from-the-console)。
-
-## 按目标查阅文档
-
-| 想做什么 | 从这里开始 |
+| 主题 | 入口 |
 | --- | --- |
-| 在网页里收集反馈和运行错误 | [接入指南](docs/getting-started.zh-CN.md) · [外观和语言](docs/widget-theming.md) |
-| 让编码助手读取和回复反馈 | [CLI 和 MCP](docs/getting-started.zh-CN.md#查看反馈) · [接口参考](docs/api-reference.md) |
-| 按阶段混用不同工具和模型，保存多套方案 | [工具与模型](integrations/web-console/README.md#tools-and-models) |
-| 让编码助手在独立 Git 工作区处理工单 | [执行器、钩子和权限](docs/hooks-and-runners.md) · [自动核查](docs/auto-check.md) · [自动恢复](docs/auto-recovery.md) · [拆分与合并](docs/split-merge-design.md) |
-| 在桌面、手机上使用控制台或开启自举反馈 | [网页控制台](integrations/web-console/README.md)（`http://127.0.0.1:4195/console/`） |
-| 了解设计哲学与系统架构 | [8 条工程原则](docs/engineering-principles.zh-CN.md) · [架构说明](docs/architecture.md) |
-| 让助手协助安装、部署或配置 | [按任务选择 Skill](skills/README.md) |
+| 反馈组件与收件箱 | [接入指南](docs/getting-started.zh-CN.md) · [外观和语言](docs/widget-theming.md) · [接口参考](docs/api-reference.md) |
+| 网页控制台 | [控制台说明](integrations/web-console/README.md) · [工具与模型](integrations/web-console/README.md#tools-and-models) |
+| 自动化与兜底 | [执行器与钩子](docs/hooks-and-runners.md) · [自动核查](docs/auto-check.md) · [自动恢复](docs/auto-recovery.md) · [拆分与合并](docs/split-merge-design.md) |
+| 设计原则与 Skill | [8 条工程原则](docs/engineering-principles.zh-CN.md) · [架构说明](docs/architecture.md) · [Agent Skills](skills/README.md) |
 
-**默认安全** · 守护进程默认处于只通知模式，自动修复、自动核查、自动恢复与自动发布均关闭；助手主动发现的问题需经审核才进入常规队列。
+**默认安全与隐私** · 自动修复、自动核查、自动恢复和自动上线默认全部关闭。截图与诊断可能包含敏感信息，接入生产前请先看 [SECURITY.md](SECURITY.md)。
 
-**数据隐私** · 截图、附件、诊断和原始报错可能包含敏感信息。接入生产应用或外部模型前，请先阅读[数据处理说明](SECURITY.md)。
-
-## 参与开发与许可
-
-阅读[架构](docs/architecture.md)、[贡献指南](CONTRIBUTING.md)和[安全问题报告方式](SECURITY.md)。提交前运行 `bun run lint`、`bun run build`、`bun run docs:check` 和 `bun run test`。
-
-浏览器组件（`packages/widget`）和共享核心（`packages/core`）采用 MIT 许可；服务端、CLI、守护进程、控制台和仓库文档采用 AGPL-3.0-only。详见[许可范围](LICENSING.md)。
+**开发与许可** · 见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CHANGELOG.md](CHANGELOG.md)。提交前运行 `bun run lint`、`bun run build`、`bun run docs:check` 和 `bun run test`。`packages/widget` 与 `packages/core` 为 **MIT**，其余目录为 **AGPL-3.0-only**（[LICENSING.md](LICENSING.md)）。

@@ -22,11 +22,6 @@ Requirements:
 git clone https://github.com/catoncat/shipbox.git
 cd shipbox
 bun install --frozen-lockfile
-bun run lint
-bun run build
-bun run docs:check
-bun run test
-bun run verify:state
 ```
 
 Try the 30-second local demo:
@@ -41,8 +36,10 @@ Run all repository gates locally:
 
 ```bash
 bun run lint
-bun run build
 bun run docs:check
+bun run build
+git diff --exit-code -- dashboards
+bun run verify:state
 bun run test
 ```
 

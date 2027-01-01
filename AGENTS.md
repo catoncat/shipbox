@@ -52,11 +52,11 @@ Run the gates corresponding to your changes:
 
 ```bash
 bun run lint        # oxlint, then web console text against its glossary
-bun run typecheck   # tsc --noEmit
-bun run build       # builds widget.iife.js and the web console, and runs typecheck
 bun run docs:check  # links, skills and public interfaces
-bun run test        # full Bun test suite
+bun run build       # builds widget.iife.js and the web console, and runs typecheck
+git diff --exit-code -- dashboards
 bun run verify:state
+bun run test        # full Bun test suite
 ```
 
 Additional targeted checks:

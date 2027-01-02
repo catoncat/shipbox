@@ -326,12 +326,11 @@ export async function liveRevisionMatch(
 ): Promise<'exact' | 'descendant' | 'reverted' | 'overwritten' | false> {
   if (observedSha === head) return 'exact';
   if (!await repo.contains(head, observedSha)) return false;
-  const parent = await repo.rev(`${head}^1`);
-  if (!parent) return false;
-  const [headTree, parentTree, observedTree] = await Promise.all([
-    repo.rev(`${head}^{tree}`), repo.rev(`${parent}^{tree}`), repo.rev(`${observedSha}^{tree}`),
-  ]);
-  if (!headTree || !parentTree || !observedTree) return false;
+  const trees = await repo.output('rev-parse', '--revs-only', '--end-of-options',
+    `${head}^1`, `${head}^{tree}`, `${head}^1^{tree}`, `${observedSha}^{tree}`);
+  const revisions = trees?.split('\n');
+  if (revisions?.length !== 4) return false;
+  const [parent, headTree, parentTree, observedTree] = revisions;
   if (headTree !== parentTree) {
     const res = await repo.run('merge-tree', '--write-tree', `--merge-base=${head}`, observedSha, parent);
     // Only a real merge conflict means later edits overlap. A Git error

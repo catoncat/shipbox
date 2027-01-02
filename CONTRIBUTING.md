@@ -24,6 +24,8 @@ cd shipbox
 bun install --frozen-lockfile
 ```
 
+To run daemon state checks before a branch push, enable the repository hooks with `git config core.hooksPath .githooks`. This also blocks direct pushes to `main`. The hook runs `bun run verify:state` once when you push `HEAD` and the update changes daemon code, shared code, state checks, or their dependencies. For new branches it compares against `origin/main`. If tracked inputs have uncommitted changes, the hook warns and skips the local check. CI always checks the merged revision on a pull request.
+
 Try the 30-second local demo:
 
 ```bash
@@ -32,7 +34,7 @@ bun run demo
 
 ## Verification Before Opening a PR
 
-Run all repository gates locally:
+Run the common checks locally.
 
 ```bash
 bun run lint
@@ -40,11 +42,10 @@ bun run docs:check
 bun run build
 git diff --exit-code -- dashboards
 bun run verify:state
-bun run test:widget:chrome
 bun run test
 ```
 
-CI requires Chrome. On a machine without Chrome, use `bun run test:widget:chrome -- --allow-missing-chrome` to skip the browser check locally.
+CI requires Chrome when you change the widget, shared core, build dependencies, capture script, or [CI workflow](.github/workflows/ci.yml). For those changes, run `bun run test:widget:chrome` after the build. The script checks the widget’s own screenshot crops on local sample pages. It discards the images after checking the pixels.
 
 If you changed `scripts/install.sh`, the background service or the upgrade, run `bun run verify:install`. It builds packages of your code, installs one as a real service under another name, upgrades it and forces two failed upgrades. It takes about four minutes. On Linux it needs a user without Shipbox data.
 

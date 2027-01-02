@@ -3,7 +3,8 @@
 // Loads the REAL built packages/widget/dist/widget.iife.js (real modern-screenshot, no mocks) against a
 // production-like page: 160 rows, 320 loading="lazy" SVG images, 350 closed [popover] nodes, inside a flex
 // scroll wrapper. Run `bun run build:widget` first. Usage: node scripts/test-widget-chrome.mjs [--allow-missing-chrome]
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -153,6 +154,7 @@ async function launchChrome(bin, userDir) {
     'about:blank',
   ];
   const proc = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  await once(proc, 'spawn');
   let stderr = '';
   proc.stderr?.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
   const stop = () => new Promise((resolve) => {
@@ -343,6 +345,8 @@ async function main() {
     console.error(`[widget-chrome] FAIL: ${msg} Use --allow-missing-chrome to skip.`);
     process.exit(1);
   }
+  const version = spawnSync(chromeBin, ['--version'], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' });
+  console.log(`[widget-chrome] ${chromeBin} (${version.stdout?.trim().split('\n')[0].slice(0, 160) || 'version unavailable'})`);
   const cdnServer = await startCdnServer();
   const { server } = await startServer(cdnServer.address().port);
   const base = `http://127.0.0.1:${server.address().port}`;

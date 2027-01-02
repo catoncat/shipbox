@@ -144,42 +144,72 @@ function startServer(cdnPort) {
 }
 
 async function launchChrome(bin, userDir) {
-  const proc = spawn(bin, [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${userDir}`, '--no-first-run',
-    '--no-default-browser-check', '--window-size=1440,900', '--hide-scrollbars', 'about:blank',
-  ], { stdio: 'ignore' });
-  const portFile = join(userDir, 'DevToolsActivePort');
-  for (let i = 0; i < 100 && !existsSync(portFile); i += 1) await new Promise((r) => setTimeout(r, 100));
-  if (!existsSync(portFile)) throw new Error('Chrome did not expose DevToolsActivePort');
-  const port = readFileSync(portFile, 'utf8').split('\n')[0];
-  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    const cb = pending.get(msg.id);
-    if (!cb) return;
-    pending.delete(msg.id);
-    if (msg.error) cb.reject(new Error(msg.error.message));
-    else cb.resolve(msg.result);
-  };
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    id += 1;
-    pending.set(id, { resolve, reject });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-  const evaluate = async (expression) => {
-    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-    return r.result.value;
-  };
-  return { proc, send, evaluate, close: () => new Promise((resolve) => {
+  const args = [
+    '--headless=new', '--disable-gpu', '--disable-dev-shm-usage', '--disable-background-networking',
+    '--disable-extensions', '--disable-sync', '--mute-audio', '--remote-debugging-port=0',
+    `--user-data-dir=${userDir}`, '--no-first-run', '--no-default-browser-check',
+    '--window-size=1440,900', '--hide-scrollbars',
+    ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
+    'about:blank',
+  ];
+  const proc = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  proc.stderr?.on('data', (chunk) => { stderr = (stderr + chunk).slice(-2000); });
+  const stop = () => new Promise((resolve) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
     proc.once('exit', resolve);
-    ws.close();
     proc.kill('SIGKILL');
-  }) };
+  });
+  const portFile = join(userDir, 'DevToolsActivePort');
+  const deadline = Date.now() + 30_000;
+  let wsUrl = null;
+  try {
+    while (Date.now() < deadline) {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        throw new Error(`Chrome exited before exposing DevToolsActivePort (code=${proc.exitCode}, signal=${proc.signalCode})${stderr ? `\n${stderr.trim()}` : ''}`);
+      }
+      if (existsSync(portFile)) {
+        const port = readFileSync(portFile, 'utf8').split('\n')[0]?.trim();
+        if (port && /^\d+$/.test(port)) {
+          try {
+            const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+            const page = Array.isArray(list) ? list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl) : null;
+            if (page) { wsUrl = page.webSocketDebuggerUrl; break; }
+          } catch { /* DevTools HTTP endpoint may still be binding */ }
+        }
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!wsUrl) {
+      throw new Error(`Chrome did not expose DevToolsActivePort within 30s${stderr ? `\n${stderr.trim()}` : ''}`);
+    }
+    const ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    let id = 0;
+    const pending = new Map();
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      const cb = pending.get(msg.id);
+      if (!cb) return;
+      pending.delete(msg.id);
+      if (msg.error) cb.reject(new Error(msg.error.message));
+      else cb.resolve(msg.result);
+    };
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      id += 1;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    const evaluate = async (expression) => {
+      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+      return r.result.value;
+    };
+    return { proc, send, evaluate, close: async () => { ws.close(); await stop(); } };
+  } catch (err) {
+    await stop();
+    throw err;
+  }
 }
 
 // Runs inside the page: opens mark mode on the live page and measures the background-free interaction layer.
@@ -317,9 +347,10 @@ async function main() {
   const { server } = await startServer(cdnServer.address().port);
   const base = `http://127.0.0.1:${server.address().port}`;
   const userDir = mkdtempSync(join(tmpdir(), 'shipbox-chrome-'));
-  const chrome = await launchChrome(chromeBin, userDir);
+  let chrome = null;
   const failures = [];
   try {
+    chrome = await launchChrome(chromeBin, userDir);
     await chrome.send('Page.enable');
     for (const scrollTop of SCROLL_TOPS) {
       await chrome.send('Page.navigate', { url: base });
@@ -359,7 +390,7 @@ async function main() {
       if (!(tr.col2Row5[1] > 120 && tr.col2Row5[0] < 80)) failures.push(`table-test(${tableScrollTop}): col 2 row 5 shifted rgba=${tr.col2Row5}`);
     }
   } finally {
-    await chrome.close();
+    await chrome?.close();
     server.close();
     cdnServer.close();
     rmSync(userDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

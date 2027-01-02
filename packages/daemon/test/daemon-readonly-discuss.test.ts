@@ -180,6 +180,9 @@ test('what the owner said stays in the order when the AI fails to answer, and as
   await expect(ask('全面开放排名', '', ['/tmp/七列.png'])).rejects.toMatchObject({ code: 'discuss_failed' });
   expect(store.operatorNotes.list(wo.id)).toHaveLength(0);
   expect(store.getWorkOrder(wo.id)!.triageCostCny).toBe(0.1);
+  expect(store.listWorkOrderEvents(wo.id)).toContainEqual(expect.objectContaining({
+    kind: 'discussion_failed', costCny: 0.1, error: 'quota',
+  }));
   expect(during).toEqual([['全面开放排名', '', ['/tmp/七列.png']]]);
   expect(saved()).toEqual([['全面开放排名', '', ['/tmp/七列.png']]]);
   // A worker that starts now still learns what the owner decided.
@@ -189,6 +192,16 @@ test('what the owner said stays in the order when the AI fails to answer, and as
   expect(saved()).toEqual([['全面开放排名', '好的。', ['/tmp/七列.png']]]);
   await ask('全面开放排名', '已经说过。');
   expect(saved()).toHaveLength(2);
+
+  const freeWo = store.seed('wo-free-fail', 'needs_human');
+  await expect(discussWorkOrder({
+    workOrder: freeWo, question: '未计费失败', repoRoot: repo, store, dispatch: DEFAULT_DISPATCH_POLICY, logger: silentLogger,
+    investigateFn: async ({ model, index }) => ({
+      ok: false, text: '', rawText: '', model, accountSlot: null, costCny: null, headSha: index!.sha,
+      mcpCalls: 0, citations: { total: 0, verified: 0, removed: [] }, error: 'quota_before_bill',
+    }),
+  })).rejects.toMatchObject({ code: 'discuss_failed' });
+  expect(store.listWorkOrderEvents(freeWo.id).filter(e => e.kind === 'discussion_failed')).toHaveLength(0);
 });
 
 test('a message in a finished order is answered when it only asks, and starts the work when it asks for more or gets no answer', async () => {
@@ -217,6 +230,9 @@ test('a message in a finished order is answered when it only asks, and starts th
   expect((await send('还是不对', '')).data).toMatchObject({ dispatched: true });
   expect(kept()).toEqual({ asked: [['现在按什么排？', '按总分排。']], notes: ['改成按均单排', '还是不对'], started: 2 });
   expect(store.getWorkOrder('wo-done')!.triageCostCny).toBeCloseTo(1.3);
+  const discEvents = store.listWorkOrderEvents('wo-done').filter(e => e.kind === 'discussion_completed');
+  expect(discEvents).toHaveLength(3);
+  expect(discEvents.map(e => e.costCny)).toEqual([0.1, 0.1, 0.1]);
 });
 
 test('a message in an idea starts work only on explicit START_WORK, checks repo, converts to feedback, and never starts on empty reply', async () => {

@@ -293,6 +293,7 @@ export type WorkOrderEventKind =
   | 'triage_completed'
   | 'triage_failed'
   | 'discussion_completed'
+  | 'discussion_failed'
   | 'research_completed'
   | 'run_started'
   | 'followup_started'

@@ -391,15 +391,53 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
         updatedAt: new Date().toISOString(),
       }, latest.executionEpoch);
     };
+    const recordDiscussionEvent = (
+      updated: WorkOrderRecord,
+      kind: 'discussion_completed' | 'discussion_failed',
+      summary: string,
+      error: string | null,
+    ) => {
+      store.recordWorkOrderEvent({
+        workOrderId: updated.id,
+        kind,
+        fromStatus: updated.status,
+        toStatus: updated.status,
+        model: res.model || model || null,
+        accountSlot: res.accountSlot,
+        costCny: res.costCny,
+        acpSessionId: res.sessionId ?? null,
+        summary,
+        error,
+      });
+    };
     const idea = isIdeaWorkOrder(wo);
     const answered = res.ok && !!res.text.trim();
     const shouldStart = mayStart && !res.error && (idea ? answered && START_WORK.test(res.text) : (!answered || START_WORK.test(res.text)));
     if (shouldStart) return store.atomic(() => {
       store.discussions.withdraw(asked.id);
-      return { note: store.operatorNotes.add(wo.id, asked.question, asked.createdAt, undefined, asked.files), workOrder: charge() };
+      const updated = charge();
+      if (res.costCny != null) {
+        recordDiscussionEvent(
+          updated,
+          'discussion_completed',
+          `问 AI 转为开工（${res.headSha.slice(0, 10)}，${res.mcpCalls} 次只读调用）`,
+          null,
+        );
+      }
+      return { note: store.operatorNotes.add(wo.id, asked.question, asked.createdAt, undefined, asked.files), workOrder: updated };
     });
     if (!answered) {
-      if (res.costCny != null) charge();
+      if (res.costCny != null) {
+        store.atomic(() => {
+          const updated = charge();
+          recordDiscussionEvent(
+            updated,
+            'discussion_failed',
+            `问 AI 失败（${res.headSha.slice(0, 10)}，${res.mcpCalls} 次只读调用）`,
+            res.error || 'AI 只读调查未返回有效内容',
+          );
+        });
+      }
       throw new HttpApiError(502, 'discuss_failed', res.error || 'AI 只读调查未返回有效内容');
     }
     const answer = res.text.trim().length > MAX_ANSWER_CHARS
@@ -415,18 +453,12 @@ export async function discussWorkOrder(opts: DiscussWorkOrderOptions): Promise<D
         headSha: res.headSha,
       });
       const updated = charge();
-      store.recordWorkOrderEvent({
-        workOrderId: updated.id,
-        kind: 'discussion_completed',
-        fromStatus: updated.status,
-        toStatus: updated.status,
-        model: res.model || model || null,
-        accountSlot: res.accountSlot,
-        costCny: res.costCny,
-        acpSessionId: res.sessionId ?? null,
-        summary: `问 AI 完成（${res.headSha.slice(0, 10)}，${res.mcpCalls} 次只读调用，引用 ${res.citations.verified}/${res.citations.total}）`,
-        error: null,
-      });
+      recordDiscussionEvent(
+        updated,
+        'discussion_completed',
+        `问 AI 完成（${res.headSha.slice(0, 10)}，${res.mcpCalls} 次只读调用，引用 ${res.citations.verified}/${res.citations.total}）`,
+        null,
+      );
       return { discussion, workOrder: updated };
     });
   } finally {

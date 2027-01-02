@@ -2,7 +2,14 @@ import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { loadDaemonLocalConfig, resolveDaemonConfigPath, resolveDaemonLedgerDbPath, resolveHomeDir, resolvePolicyForApp } from '@shipbox/daemon';
 import { readCostLedger } from './cost-ledger';
+import {
+  classifyOrderNonWorkerCosts, EMPTY_NON_WORKER_BREAKDOWN, NON_WORKER_EVENT_KINDS_SQL,
+  parseExecutionRunner, resolveRoundModelAndTier,
+  type CostRetroNonWorkerBreakdown, type DiscussionCostRow, type NonWorkerEventRow,
+} from './cost-retro-attribution';
 import { CliUsageError, fmtCny, parsePositiveInt, writeJson } from './shared';
+
+export type { CostRetroNonWorkerBreakdown };
 
 export interface CostRetroRound {
   readonly phase: string;
@@ -57,6 +64,7 @@ export interface CostRetroSnapshot {
     readonly ordersCount: number;
     readonly billedOrdersCount: number;
     readonly totalTriageCny: number;
+    readonly nonWorkerByPhase: CostRetroNonWorkerBreakdown;
     readonly totalWorkerCny: number;
     readonly automaticCny: number;
     readonly takeoverCny: number;
@@ -136,25 +144,6 @@ function parseDeliveryFiles(deliveryGit: string | null): { files: string[]; tota
   return { files, totalCount };
 }
 
-function inferRoundTier(
-  roundModel: string | null | undefined,
-  woModel: string | null,
-  woTier: string | null,
-  policy: {
-    readonly economyWorkerModel: string | null;
-    readonly heavyWorkerModel: string | null;
-    readonly workerModelByTrack: Readonly<Record<string, string>>;
-  },
-): string {
-  const m = roundModel?.trim();
-  if (!m) return woTier || 'unset';
-  if (woModel && m === woModel.trim() && woTier) return woTier;
-  if (policy.economyWorkerModel && m === policy.economyWorkerModel) return 'economy';
-  if (policy.heavyWorkerModel && m === policy.heavyWorkerModel) return 'heavy';
-  if (Object.values(policy.workerModelByTrack).includes(m)) return 'standard';
-  return 'unknown';
-}
-
 export function buildCostRetroSnapshot(opts: {
   readonly since?: string;
   readonly appId?: string;
@@ -209,7 +198,7 @@ export function buildCostRetroSnapshot(opts: {
       appId: opts.appId ?? null,
       policy,
       summary: {
-        ordersCount: 0, billedOrdersCount: 0, totalTriageCny: 0, totalWorkerCny: 0,
+        ordersCount: 0, billedOrdersCount: 0, totalTriageCny: 0, nonWorkerByPhase: { ...EMPTY_NON_WORKER_BREAKDOWN }, totalWorkerCny: 0,
         automaticCny: 0, takeoverCny: 0, unassignedCny: 0,
         avgWorkerCny: 0, maxWorkerCny: 0, economyCount: 0, economySharePct: 0,
         noiseIgnoredEvents: 0, mergedEvents: 0, appendedRexEvents: 0,
@@ -226,16 +215,28 @@ export function buildCostRetroSnapshot(opts: {
     const sinceMs = Date.parse(sinceIso);
     const untilMs = nowMs;
     const appFilter = opts.appId?.trim() || null;
+    const woCols = new Set(db.query<{ name: string }, []>('PRAGMA table_info(work_orders)').all().map(c => c.name));
+    const hasWorkerRunner = woCols.has('worker_runner');
     const promptCols = new Set(db.query<{ name: string }, []>('PRAGMA table_info(worker_prompts)').all().map(c => c.name));
     const hasRuns = promptCols.has('run_id');
+    const runCols = hasRuns
+      ? new Set(db.query<{ name: string }, []>('PRAGMA table_info(work_order_runs)').all().map(c => c.name))
+      : new Set<string>();
+    const hasRunExecJson = runCols.has('execution_json');
+    const evCols = new Set(db.query<{ name: string }, []>('PRAGMA table_info(work_order_events)').all().map(c => c.name));
+    const hasEvRunId = evCols.has('run_id');
+    const hasDiscussionsTable = Boolean(
+      db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' AND name='work_order_discussions'").get(),
+    );
     type WoRow = {
       id: string; app_id: string; title: string; track: string; triage_route: string | null; status: string;
-      worker_tier: string | null; worker_model: string | null; triage_cost_cny: number | null;
+      worker_tier: string | null; worker_model: string | null; worker_runner: string | null; triage_cost_cny: number | null;
       worker_cost_cny: number | null; manual_control: number; delivery_git: string | null; proof_json: string | null;
       created_at: string; updated_at: string;
     };
-    const woRows = db.query<WoRow, [string, string, number, number, string | null, string | null]>(
+    const woRows = db.query<WoRow, [string, string, number, number, string | null]>(
       `SELECT w.id, w.app_id, w.title, w.track, w.triage_route, w.status, w.worker_tier, w.worker_model,
+              ${hasWorkerRunner ? 'w.worker_runner' : 'NULL AS worker_runner'},
               w.triage_cost_cny, w.worker_cost_cny, COALESCE(w.manual_control, 0) AS manual_control,
               w.delivery_git, w.proof_json, w.created_at, w.updated_at
        FROM work_orders w
@@ -247,25 +248,42 @@ export function buildCostRetroSnapshot(opts: {
          )
          ${hasRuns ? `OR EXISTS (SELECT 1 FROM work_order_runs r WHERE r.work_order_id=w.id
            AND r.cost_cny IS NOT NULL AND COALESCE(r.ended_at,r.started_at)>=?1 AND r.started_at<=?2)` : ''}
-       ) AND (? IS NULL OR w.app_id = ?)`,
-    ).all(sinceIso, untilIso, sinceMs, untilMs, appFilter, appFilter);
+         OR EXISTS (
+           SELECT 1 FROM work_order_events e
+           WHERE e.work_order_id = w.id AND e.cost_cny IS NOT NULL
+             AND e.kind IN (${NON_WORKER_EVENT_KINDS_SQL})
+             AND e.created_at BETWEEN ?1 AND ?2
+         )
+         ${hasDiscussionsTable ? `OR EXISTS (
+           SELECT 1 FROM work_order_discussions d
+           WHERE d.work_order_id = w.id AND d.cost_cny IS NOT NULL AND d.created_at BETWEEN ?1 AND ?2
+         )` : ''}
+       ) AND (?5 IS NULL OR w.app_id = ?5)`,
+    ).all(sinceIso, untilIso, sinceMs, untilMs, appFilter);
 
     const woIds = woRows.map(r => r.id);
     type RawPrompt = {
-      phase: string; runModel: string | null; turns: number; rawCny: number | null;
-      durationSec: number; startMs: number; endMs: number | null;
+      phase: string;
+      promptModel: string | null;
+      runModel: string | null;
+      eventModel: string | null;
+      runRunner: string | null;
+      turns: number;
+      rawCny: number | null;
+      durationSec: number;
+      startMs: number;
+      endMs: number | null;
     };
     const promptsByWo = new Map<string, RawPrompt[]>();
     const eventsByWo = new Map<string, { reopen: number; rex: number }>();
+    const nonWorkerEventsByWo = new Map<string, NonWorkerEventRow[]>();
+    const discussionsByWo = new Map<string, DiscussionCostRow[]>();
     const threadsByWo = new Map<string, number>();
 
     if (woIds.length > 0) {
       const ph = woIds.map(() => '?').join(',');
       const hasEventId = promptCols.has('event_id');
       const hasPromptModel = promptCols.has('model');
-      const modelCandidates = [hasPromptModel && 'p.model', hasRuns && 'r.model', hasEventId && 'e.model'].filter(Boolean);
-      const modelExpr = modelCandidates.length > 1 ? `COALESCE(${modelCandidates.join(', ')})`
-        : modelCandidates[0] || 'NULL';
       const joins = [
         hasRuns ? 'LEFT JOIN work_order_runs r ON r.run_id = p.run_id' : '',
         hasEventId ? 'LEFT JOIN work_order_events e ON e.id = p.event_id' : '',
@@ -273,15 +291,20 @@ export function buildCostRetroSnapshot(opts: {
       // CLI runners can report only a run receipt. A metered run already contains its prompt charges.
       const runOnly = hasRuns ? `UNION ALL
         SELECT r.work_order_id, CASE WHEN r.owner_kind IN ('rex','manual') THEN 'rex' ELSE 'worker' END,
-               0, r.cost_cny, unixepoch(r.started_at,'subsec')*1000, unixepoch(r.ended_at,'subsec')*1000, r.model
+               0, r.cost_cny, unixepoch(r.started_at,'subsec')*1000, unixepoch(r.ended_at,'subsec')*1000,
+               NULL, r.model, NULL, ${hasRunExecJson ? 'r.execution_json' : 'NULL'}
         FROM work_order_runs r WHERE r.work_order_id IN (${ph}) AND r.cost_cny IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM worker_prompts p WHERE p.order_id=r.work_order_id AND p.run_id=r.run_id)` : '';
       const promptRows = db.query<{
         order_id: string; phase: string; turns: number; charged: number | null;
-        start_ms: number; end_ms: number | null; run_model: string | null;
+        start_ms: number; end_ms: number | null;
+        prompt_model: string | null; run_model: string | null; event_model: string | null; run_exec_json: string | null;
       }, string[]>(
         `SELECT p.order_id, p.phase, p.turns, p.charged, p.start_ms, p.end_ms,
-                ${modelExpr} AS run_model
+                ${hasPromptModel ? 'p.model' : 'NULL'} AS prompt_model,
+                ${hasRuns ? 'r.model' : 'NULL'} AS run_model,
+                ${hasEventId ? 'e.model' : 'NULL'} AS event_model,
+                ${hasRuns && hasRunExecJson ? 'r.execution_json' : 'NULL'} AS run_exec_json
          FROM worker_prompts p ${joins}
          WHERE p.order_id IN (${ph}) ${runOnly} ORDER BY start_ms ASC`,
       ).all(...woIds, ...(hasRuns ? woIds : []));
@@ -290,7 +313,10 @@ export function buildCostRetroSnapshot(opts: {
         const dur = p.end_ms && p.end_ms > p.start_ms ? Math.round((p.end_ms - p.start_ms) / 1000) : 0;
         list.push({
           phase: p.phase,
+          promptModel: p.phase === 'review' ? null : (p.prompt_model?.trim() || null),
           runModel: p.phase === 'review' ? null : (p.run_model?.trim() || null),
+          eventModel: p.phase === 'review' ? null : (p.event_model?.trim() || null),
+          runRunner: p.phase === 'review' ? null : parseExecutionRunner(p.run_exec_json),
           turns: p.turns,
           rawCny: typeof p.charged === 'number' && Number.isFinite(p.charged) ? p.charged : null,
           durationSec: dur,
@@ -307,6 +333,36 @@ export function buildCostRetroSnapshot(opts: {
          FROM work_order_events WHERE work_order_id IN (${ph}) GROUP BY work_order_id`,
       ).all(...woIds);
       for (const e of evRows) eventsByWo.set(e.work_order_id, { reopen: e.reopen ?? 0, rex: e.rex ?? 0 });
+
+      const nonWorkerEvRows = db.query<NonWorkerEventRow, string[]>(
+        `SELECT id, work_order_id, kind, ${hasEvRunId ? 'run_id' : 'NULL AS run_id'}, cost_cny, summary, created_at
+         FROM work_order_events
+         WHERE work_order_id IN (${ph})
+           AND cost_cny IS NOT NULL
+           AND kind IN (${NON_WORKER_EVENT_KINDS_SQL})
+         ORDER BY created_at ASC, id ASC`,
+      ).all(...woIds);
+      for (const e of nonWorkerEvRows) {
+        if (!Number.isFinite(e.cost_cny)) continue;
+        const list = nonWorkerEventsByWo.get(e.work_order_id) ?? [];
+        list.push(e);
+        nonWorkerEventsByWo.set(e.work_order_id, list);
+      }
+
+      if (hasDiscussionsTable) {
+        const discRows = db.query<DiscussionCostRow, string[]>(
+          `SELECT id, work_order_id, cost_cny, created_at
+           FROM work_order_discussions
+           WHERE work_order_id IN (${ph}) AND cost_cny IS NOT NULL
+           ORDER BY created_at ASC, id ASC`,
+        ).all(...woIds);
+        for (const d of discRows) {
+          if (!Number.isFinite(d.cost_cny)) continue;
+          const list = discussionsByWo.get(d.work_order_id) ?? [];
+          list.push(d);
+          discussionsByWo.set(d.work_order_id, list);
+        }
+      }
 
       const thRows = db.query<{ work_order_id: string; cnt: number }, string[]>(
         `SELECT work_order_id, COUNT(*) AS cnt FROM work_order_threads WHERE work_order_id IN (${ph}) GROUP BY work_order_id`,
@@ -335,7 +391,14 @@ export function buildCostRetroSnapshot(opts: {
 
     const modelAgg = new Map<string, { orders: number; turns: number; cny: number }>();
     const tierAgg = new Map<string, { orders: number; cny: number }>();
-    let totalTriageCny = 0;
+    const nonWorkerTotals = {
+      triage: 0,
+      intakeCheck: 0,
+      releaseReview: 0,
+      discussion: 0,
+      failedCheck: 0,
+      unclassified: 0,
+    };
     let totalWorkerCny = 0;
     let automaticCny = 0;
     let takeoverCny = 0;
@@ -372,8 +435,9 @@ export function buildCostRetroSnapshot(opts: {
       const createdInWindow = r.created_at >= sinceIso && r.created_at <= untilIso;
 
       const ev = eventsByWo.get(r.id) ?? { reopen: 0, rex: 0 };
-      const canFallbackToOrderModel = ev.reopen === 0 && !allPrompts.some(p => p.runModel !== null);
+      const canFallbackToOrderModel = ev.reopen === 0 && !allPrompts.some(p => (p.promptModel ?? p.runModel ?? p.eventModel) !== null);
       const appDispatch = dispatchForApp(r.app_id);
+      const orderRunner = r.worker_runner?.trim() || null;
       const fallbackTier = r.worker_tier || 'unset';
       const rounds: CostRetroRound[] = inWindowPrompts.map(p => {
         if (p.phase === 'review') {
@@ -386,12 +450,18 @@ export function buildCostRetroSnapshot(opts: {
             durationSec: p.durationSec,
           };
         }
-        const resolvedModel = p.runModel ?? (canFallbackToOrderModel ? (r.worker_model?.trim() || null) : null);
-        const inferredTier = p.runModel
-          ? inferRoundTier(p.runModel, r.worker_model, r.worker_tier, appDispatch)
-          : canFallbackToOrderModel
-            ? fallbackTier
-            : 'unknown';
+        const roundRunner = p.runRunner ?? (p.phase === 'rex' ? null : orderRunner);
+        const resolved = resolveRoundModelAndTier({
+          promptModel: p.promptModel,
+          runModel: p.runModel,
+          eventModel: p.eventModel,
+          runner: roundRunner,
+          woModel: r.worker_model,
+          woTier: r.worker_tier,
+          policy: appDispatch,
+        });
+        const resolvedModel = resolved.model ?? (canFallbackToOrderModel ? (r.worker_model?.trim() || null) : null);
+        const inferredTier = resolved.tier ?? (canFallbackToOrderModel ? fallbackTier : 'unknown');
         const resolvedTier = p.phase === 'rex' && inferredTier === 'unknown' ? 'takeover' : inferredTier;
         return {
           phase: p.phase,
@@ -413,9 +483,22 @@ export function buildCostRetroSnapshot(opts: {
         ? r.worker_cost_cny : null;
       const remainder = Math.max(0, round4((lifetime ?? 0) - assigned));
       const wCny = billedRounds.length || lifetime !== null ? round4(assigned + remainder) : null;
-      const tCny = createdInWindow ? r.triage_cost_cny : null;
-
-      if (tCny !== null) totalTriageCny += tCny;
+      const nonWorker = classifyOrderNonWorkerCosts({
+        events: nonWorkerEventsByWo.get(r.id) ?? [],
+        discussions: discussionsByWo.get(r.id) ?? [],
+        sinceIso,
+        untilIso,
+        createdInWindow,
+        updatedAt: r.updated_at,
+        lifetimeTriageCostCny: r.triage_cost_cny,
+      });
+      const tCny = nonWorker.orderTriageCny;
+      nonWorkerTotals.triage += nonWorker.breakdown.triage;
+      nonWorkerTotals.intakeCheck += nonWorker.breakdown.intakeCheck;
+      nonWorkerTotals.releaseReview += nonWorker.breakdown.releaseReview;
+      nonWorkerTotals.discussion += nonWorker.breakdown.discussion;
+      nonWorkerTotals.failedCheck += nonWorker.breakdown.failedCheck;
+      nonWorkerTotals.unclassified += nonWorker.breakdown.unclassified;
       if (wCny !== null) {
         billedOrdersCount += 1;
         totalWorkerCny += wCny;
@@ -512,6 +595,23 @@ export function buildCostRetroSnapshot(opts: {
     rankedOrders.sort((a, b) => (b.sortCost - a.sortCost) || b.updatedAt.localeCompare(a.updatedAt));
     const orders: CostRetroOrder[] = rankedOrders.map(entry => entry.order);
 
+    const nonWorkerByPhase: CostRetroNonWorkerBreakdown = {
+      triage: round4(nonWorkerTotals.triage),
+      intakeCheck: round4(nonWorkerTotals.intakeCheck),
+      releaseReview: round4(nonWorkerTotals.releaseReview),
+      discussion: round4(nonWorkerTotals.discussion),
+      failedCheck: round4(nonWorkerTotals.failedCheck),
+      unclassified: round4(nonWorkerTotals.unclassified),
+    };
+    const totalTriageCny = round4(
+      nonWorkerByPhase.triage
+      + nonWorkerByPhase.intakeCheck
+      + nonWorkerByPhase.releaseReview
+      + nonWorkerByPhase.discussion
+      + nonWorkerByPhase.failedCheck
+      + nonWorkerByPhase.unclassified,
+    );
+
     const economySharePct = billedOrdersCount > 0 ? round2((economyCount / billedOrdersCount) * 100) : 0;
     const baseBilled = baseRow?.billed ?? 0;
     const hasNotableClues = orders.some(o => o.clues.length > 0) || proofBypassedCount >= 2;
@@ -525,7 +625,8 @@ export function buildCostRetroSnapshot(opts: {
       summary: {
         ordersCount: woRows.length,
         billedOrdersCount,
-        totalTriageCny: round4(totalTriageCny),
+        totalTriageCny,
+        nonWorkerByPhase,
         totalWorkerCny: round4(totalWorkerCny),
         automaticCny: round4(automaticCny), takeoverCny: round4(takeoverCny), unassignedCny: round4(unassignedCny),
         avgWorkerCny: billedOrdersCount > 0 ? round2(totalWorkerCny / billedOrdersCount) : 0,
@@ -634,11 +735,25 @@ function printHumanRetro(snap: CostRetroSnapshot): void {
   const s = snap.summary;
   const lines = [
     `Shipbox 成本复盘快照 · 近 ${snap.window.label}${snap.appId ? ` (${snap.appId})` : ''}  [${snap.queryMs}ms]`,
-    `总计: ${s.ordersCount} 单（已计费 ${s.billedOrdersCount} 单） | 开发 ¥${s.totalWorkerCny.toFixed(4)}（均 ${fmtCny(s.avgWorkerCny)}，顶 ${fmtCny(s.maxWorkerCny)}） | 分诊 ¥${s.totalTriageCny.toFixed(4)}`,
+    `总计: ${s.ordersCount} 单（已计费 ${s.billedOrdersCount} 单） | 开发 ¥${s.totalWorkerCny.toFixed(4)}（均 ${fmtCny(s.avgWorkerCny)}，顶 ${fmtCny(s.maxWorkerCny)}） | 非开发 ¥${s.totalTriageCny.toFixed(4)}`,
     `开发归属: 自动开发 ¥${s.automaticCny.toFixed(4)} · 人工接管 ¥${s.takeoverCny.toFixed(4)} · 未归属 ¥${s.unassignedCny.toFixed(4)}`,
+  ];
+  const nw = s.nonWorkerByPhase;
+  const nwParts = [
+    nw.triage > 0 && `分诊 ¥${nw.triage.toFixed(4)}`,
+    nw.intakeCheck > 0 && `核查 ¥${nw.intakeCheck.toFixed(4)}`,
+    nw.releaseReview > 0 && `上线验收 ¥${nw.releaseReview.toFixed(4)}`,
+    nw.discussion > 0 && `讨论 ¥${nw.discussion.toFixed(4)}`,
+    nw.failedCheck > 0 && `失败核查 ¥${nw.failedCheck.toFixed(4)}`,
+    nw.unclassified > 0 && `未归类 ¥${nw.unclassified.toFixed(4)}`,
+  ].filter((part): part is string => Boolean(part));
+  if (nwParts.length > 0) {
+    lines.push(`非开发明细: ${nwParts.join(' · ')}`);
+  }
+  lines.push(
     `对比 7 日基线: 均 ${fmtCny(snap.baseline7d.avgWorkerCny)} · 顶 ${fmtCny(snap.baseline7d.maxWorkerCny)} · 经济档占比 ${s.economySharePct}%（7日 ${snap.baseline7d.economySharePct}%）`,
     `导诊分流: 忽略噪点 ${s.noiseIgnoredEvents} 次 · 合单/拼单 ${s.mergedEvents} 次 · 顺路追加 ${s.appendedRexEvents} 次`,
-  ];
+  );
   if (s.proofBypassedCount > 0 || s.proofFailedDomCount > 0) {
     lines.push(`沙箱参考图: 异常跳过 ${s.proofBypassedCount} 单 · 检查未通过 ${s.proofFailedDomCount} 单`);
   }

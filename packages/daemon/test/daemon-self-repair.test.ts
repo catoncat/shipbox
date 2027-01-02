@@ -32,7 +32,11 @@ function shipbox(autoRepair = true) {
   };
   const commit = (root: string, message = 'change') => { git(root, 'add', '-A'); git(root, 'commit', '-qm', message); return git(root, 'rev-parse', 'HEAD'); };
   write(repoRoot, 'package.json', JSON.stringify({
-    name: 'demo', scripts: { typecheck: 'test ! -f broken', test: 'true', 'verify:state': 'true' },
+    name: 'demo', scripts: {
+      typecheck: 'test ! -f broken',
+      'verify:state': 'test ! -f broken-state',
+      test: 'test ! -f broken-state && test ! -f broken-test',
+    },
   }));
   write(repoRoot, 'packages/daemon/package.json', '{"name":"@shipbox/daemon"}');
   write(repoRoot, 'packages/daemon/src/store.ts', 'export const a = 1;\n');
@@ -133,6 +137,9 @@ test('a repair cannot loosen checks, change the database or skip the gates', asy
   expect(await attempt('packages/daemon/src/self-repair.ts', '')).toContain('不允许修改');
   expect(await attempt('packages/daemon/src/store.ts', "db.run('ALTER TABLE runs ADD COLUMN x');\n")).toContain('数据库结构');
   expect(await attempt('broken', '')).toContain('typecheck 未通过');
+  expect(await attempt('broken-state', '')).toContain('verify:state 未通过');
+  expect(await attempt('broken-test', '')).toContain('test 未通过');
+  expect(findRepair(s.homeDir, branch)?.checkedCommit).toBeUndefined();
   s.write(worktreePath, 'packages/daemon/src/store.ts', 'export const a = 2;\n');
   s.commit(worktreePath);
   await expect(switchToRepair(opts)).rejects.toThrow('没有通过检查');

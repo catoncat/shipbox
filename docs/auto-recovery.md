@@ -98,7 +98,7 @@ Self-heal changes the program that runs everything else, so it has its own switc
 
 - Shipbox creates a separate worktree from the commit that is running and starts the agent there. The agent commits to a local branch and does not push.
 - The agent is told not to change the daemon configuration, delivery commands, credentials or project repositories.
-- Only `shipbox daemon adopt-repair` moves the running checkout. It refuses a repair that touches build files, scripts, its own guards, the recovery limits or the database schema, or that removes, skips or thins out tests. Then `typecheck`, `test` and `verify:state` must pass on that exact commit.
+- Only `shipbox daemon adopt-repair` moves the running checkout. It refuses a repair that touches build files, scripts, its own guards, the recovery limits or the database schema, or that removes, skips or thins out tests. It runs `typecheck`, `verify:state`, and `test` in that order on the repair commit. A failed state check stops the repair before the full test suite starts.
 - The restart drains, so running orders finish first. If the new process does not answer steadily or does not reconnect to the event stream, the checkout goes back to the previous commit and the daemon restarts again. This part runs in its own process, so closing the agent's window does not skip it.
 - One repair at a time, once per fault in seven days, within `maxLaunchesPerHour`.
 - It needs the macOS service, because something has to start the daemon again, and Rex, like the other self-heal sessions. The daemon must run from `shipboxRepoPath`. Without these the order stays stopped and visible.

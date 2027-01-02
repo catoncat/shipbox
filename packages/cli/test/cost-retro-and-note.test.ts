@@ -518,7 +518,6 @@ test('Pi round-tier attribution strips only the first provider segment when unam
     const createdAt = new Date(nowMs - 30 * 60_000).toISOString();
     const startMs = nowMs - 20 * 60_000;
     try {
-      // 1. Pi order whose prompt.model stripped "railway/" while run.model holds the full model.
       store.upsertWorkOrder({
         id: 'wo_pi_std', appId: 'pi-app', title: 'Pi standard run', status: 'shipped', track: 'A',
         workerRunner: 'pi', workerTier: 'standard', workerModel: 'railway/codex/gpt-6.2-sol',
@@ -535,7 +534,6 @@ test('Pi round-tier attribution strips only the first provider segment when unam
       const p1r = store.promptLedger.start('wo_pi_std', 'sess-pi-std', 'repair', startMs + 70_000, 'run_pi_std');
       store.promptLedger.post(p1r, { turns: 5, cny: 2.1003, model: 'codex/gpt-6.2-sol' }, { end: startMs + 120_000, estimate: null });
 
-      // 2. Pi order with no run.model, resolved unambiguously via app policy.
       store.upsertWorkOrder({
         id: 'wo_pi_eco', appId: 'pi-app', title: 'Pi economy policy match', status: 'shipped', track: 'B',
         workerRunner: 'pi', workerTier: 'economy', workerModel: null, createdAt, updatedAt: createdAt,
@@ -543,7 +541,6 @@ test('Pi round-tier attribution strips only the first provider segment when unam
       const p2 = store.promptLedger.start('wo_pi_eco', 'sess-pi-eco', 'worker', startMs);
       store.promptLedger.post(p2, { turns: 12, cny: 1.5, model: 'auto/deepseek-v4.1-flash-1214' }, { end: startMs + 60_000, estimate: null });
 
-      // 3. Pi order with ambiguous providers in policy and no matching run.model -> stays unknown.
       store.upsertWorkOrder({
         id: 'wo_pi_ambig', appId: 'ambig-app', title: 'Pi ambiguous provider', status: 'shipped', track: 'A',
         workerRunner: 'pi', workerTier: 'standard', workerModel: null, createdAt, updatedAt: createdAt,
@@ -551,7 +548,6 @@ test('Pi round-tier attribution strips only the first provider segment when unam
       const p3 = store.promptLedger.start('wo_pi_ambig', 'sess-pi-ambig', 'worker', startMs);
       store.promptLedger.post(p3, { turns: 10, cny: 4.2, model: 'codex/gpt-6.2-sol' }, { end: startMs + 60_000, estimate: null });
 
-      // 4. Pi order whose prompt.model does not match run.model -> never overwrite prompt.model.
       store.upsertWorkOrder({
         id: 'wo_pi_mismatch', appId: 'pi-app', title: 'Pi mismatched prompt model', status: 'shipped', track: 'A',
         workerRunner: 'pi', workerTier: 'standard', workerModel: 'railway/codex/gpt-6.2-sol',
@@ -566,7 +562,6 @@ test('Pi round-tier attribution strips only the first provider segment when unam
       const p4 = store.promptLedger.start('wo_pi_mismatch', 'sess-pi-mm', 'worker', startMs, 'run_pi_mm');
       store.promptLedger.post(p4, { turns: 8, cny: 3.1, model: 'other/custom-model' }, { end: startMs + 60_000, estimate: null });
 
-      // 5. Non-Pi order must NOT strip provider prefix and must keep exact matching intact.
       store.upsertWorkOrder({
         id: 'wo_non_pi', appId: 'agy-app', title: 'Non-Pi runner exact match only', status: 'shipped', track: 'A',
         workerRunner: 'agy-acp', workerTier: 'standard', workerModel: 'gemini-4-neon-medium',
@@ -641,7 +636,6 @@ test('cost retro splits non-worker spend by event timestamp, isolates failed che
   let d1Id = 0;
   let dLegacyId = 0;
   try {
-    // 1. Pre-window order updated after window, with one pre-window triage, one in-window discussion (+ matching row), and one post-window check.
     store.upsertWorkOrder({
       id: 'wo_cross_window', appId: 'demo', title: 'Cross-window order', status: 'needs_human', track: 'B',
       triageCostCny: 4.5, createdAt: preIso, updatedAt: postIso,
@@ -662,7 +656,6 @@ test('cost retro splits non-worker spend by event timestamp, isolates failed che
       model: 'm', accountSlot: 1, costCny: 1.2, acpSessionId: null, summary: '[核查] 属实', error: null, createdAt: postIso,
     });
 
-    // 2. Wholly in-window order with triage, intakeCheck, failed intake check (not in triageCostCny), and an un-evented residual.
     store.upsertWorkOrder({
       id: 'wo_in_window_check', appId: 'demo', title: 'Intake check & failed check', status: 'queued', track: 'B',
       triageCostCny: 3.25, createdAt: inIso1, updatedAt: inIso3,
@@ -684,7 +677,6 @@ test('cost retro splits non-worker spend by event timestamp, isolates failed che
       model: 'm', accountSlot: 1, costCny: 0.45, acpSessionId: null, summary: '核查期间工单或对话有更新，结论作废', error: null, createdAt: inIso3,
     });
 
-    // 3. Wholly in-window order with releaseReview check_completed, failed releaseReview check_failed (which IS in triageCostCny), and discussion_failed.
     store.upsertWorkOrder({
       id: 'wo_release_and_disc', appId: 'demo', title: 'Release review and failed discussion', status: 'shipped', track: 'B',
       triageCostCny: 3.35, createdAt: inIso1, updatedAt: inIso3,
@@ -702,7 +694,6 @@ test('cost retro splits non-worker spend by event timestamp, isolates failed che
       model: 'm', accountSlot: 1, costCny: 0.35, acpSessionId: null, summary: '问 AI 失败', error: 'empty reply', createdAt: inIso3,
     });
 
-    // 4. Legacy order with a work_order_discussions cost row and no discussion_completed event.
     store.upsertWorkOrder({
       id: 'wo_legacy_disc', appId: 'demo', title: 'Legacy discussion without event', status: 'needs_human', track: 'B',
       triageCostCny: 0.5, createdAt: inIso1, updatedAt: inIso2,

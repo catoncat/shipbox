@@ -134,7 +134,7 @@ for (const variant of ['survived', 'bad quote', 'moved', 'unclear', 'late note',
   });
 }
 
-test('cancelOrder does not cancel release-review or alter its runId + live SHA dedupe', async () => {
+test('cancelIntakeCheck does not cancel release-review or alter its runId + live SHA dedupe', async () => {
   for (const verdict of ['confirmed', 'unclear'] as const) {
     using store = new TestStore();
     using f = fixture(store, true);
@@ -144,7 +144,7 @@ test('cancelOrder does not cancel release-review or alter its runId + live SHA d
 
     const running = f.step();
     while (!existsSync(started)) await Bun.sleep(10);
-    expect(f.checks.cancelOrder(f.id, 'must not cancel release-review')).toBe(false);
+    expect(f.checks.cancelIntakeCheck(f.id, 'must not cancel release-review')).toBe(false);
     writeFileSync(release, 'go');
     await running;
 

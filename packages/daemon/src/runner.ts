@@ -235,7 +235,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const checks = new IntakeCheck({
     ...automatic, executionResolver, listCloudFeedback, errorDesk, listApps,
   });
-  cancelCheck = (id, reason) => { checks.cancelOrder(id, reason); };
+  cancelCheck = (id, reason) => { checks.cancelIntakeCheck(id, reason); };
   const reconciler = new DaemonReconciler({
     // Work that already started goes first. Error Desk triages raw errors before heavy Layer 2 code checks run.
     recover: async () => {
@@ -270,7 +270,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
     eventsSeen++;
     lastEventAt = new Date().toISOString();
     if (!dryRun && event.eventType === 'feedback.deleted') {
-      for (const id of store.workOrderIdsForThread(event.threadId)) checks.cancelOrder(id, '反馈已删除，原核查已中止');
+      for (const id of store.workOrderIdsForThread(event.threadId)) checks.cancelIntakeCheck(id, '反馈已删除，原核查已中止');
     }
     await bus.enqueue(event);
     if (dryRun && !once) cursor = Math.max(cursor, event.id);
@@ -357,7 +357,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       errorDesk,
       replyCloudFeedback: async (threadId, input) => {
         const ok = await inbox.replyFeedback(threadId, input);
-        if (ok && !dryRun) for (const id of store.workOrderIdsForThread(threadId)) checks.cancelOrder(id, '对话已回复，原核查已中止');
+        if (ok && !dryRun) for (const id of store.workOrderIdsForThread(threadId)) checks.cancelIntakeCheck(id, '对话已回复，原核查已中止');
         return ok;
       },
       updateCloudFeedbackStatus: inbox.updateFeedbackStatus,
@@ -369,7 +369,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       onTriageWorkOrder: (id, opts) => {
         if (!dryRun) {
           const wo = store.getWorkOrder(id) ?? store.findWorkOrderForThread(undefined, id);
-          if (wo) checks.cancelOrder(wo.id, '开始重新分诊，原核查已中止');
+          if (wo) checks.cancelIntakeCheck(wo.id, '开始重新分诊，原核查已中止');
         }
         return triageWorkOrderOrFeedback({
           ...cloud, id, model: opts?.model, allowAutoDispatch: opts?.dispatch, check:opts?.check, dryRun,

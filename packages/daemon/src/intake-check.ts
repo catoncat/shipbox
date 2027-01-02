@@ -70,7 +70,7 @@ class InputChangedError extends Error {}
 export class IntakeCheck {
   private job: { readonly id: string; readonly done: Promise<void> } | null = null;
   private readonly abort = new AbortController();
-  private readonly activeChecks = new Map<string, ActiveCheck>();
+  private readonly activeIntakeChecks = new Map<string, ActiveCheck>();
   private readonly inputs = new Map<string, readonly NewInput[]>();
   private scannedAt = -Infinity;
   private readonly heldUntil = new Map<string, number>();
@@ -82,19 +82,18 @@ export class IntakeCheck {
     this.unsubStore = opts.store.onWorkOrderChange(id => this.handleOrderChange(id));
   }
 
-  /** Cancel an in-flight regular intake check for this order without touching release-review checks. */
-  cancelOrder(workOrderId: string, reason = STALE_CHECK_REASON): boolean {
-    const active = this.activeChecks.get(workOrderId);
+  cancelIntakeCheck(workOrderId: string, reason = STALE_CHECK_REASON): boolean {
+    const active = this.activeIntakeChecks.get(workOrderId);
     if (!active || active.controller.signal.aborted) return false;
     active.controller.abort(new InputChangedError(reason));
     return true;
   }
 
   private handleOrderChange(workOrderId: string): void {
-    const active = this.activeChecks.get(workOrderId);
+    const active = this.activeIntakeChecks.get(workOrderId);
     if (!active || active.controller.signal.aborted) return;
     if (hasOrderChangedSinceCheck(this.opts.store, active.snapshot, this.opts.store.getWorkOrder(workOrderId))) {
-      this.cancelOrder(workOrderId, STALE_CHECK_REASON);
+      this.cancelIntakeCheck(workOrderId, STALE_CHECK_REASON);
     }
   }
 
@@ -274,10 +273,9 @@ export class IntakeCheck {
     if (this.abort.signal.aborted) onShutdown();
     else this.abort.signal.addEventListener('abort', onShutdown, { once: true });
     const active: ActiveCheck = { snapshot: captureCheckOrderSnapshot(this.opts.store, order), controller };
-    this.activeChecks.set(order.id, active);
+    this.activeIntakeChecks.set(order.id, active);
     try {
       const subject = await this.subject(order);
-      // Closed in the inbox. The reconciler ends the order.
       if (!subject) return void this.heldUntil.set(order.id, Date.now() + 10 * MINUTE);
       if (controller.signal.aborted || hasOrderChangedSinceCheck(this.opts.store, active.snapshot, this.opts.store.getWorkOrder(order.id))) return;
       let reply: Reply | null = null;
@@ -315,7 +313,7 @@ export class IntakeCheck {
           return combineVerdicts(first, await ask());
         });
         await this.assertUnchanged(order, subject, active);
-        if (this.activeChecks.get(order.id) === active) this.activeChecks.delete(order.id);
+        if (this.activeIntakeChecks.get(order.id) === active) this.activeIntakeChecks.delete(order.id);
         await this.apply(order, subject, verdict, reply!);
         this.outages.delete(dispatch.runner);
       } catch (error) {
@@ -342,7 +340,7 @@ export class IntakeCheck {
       }
     } finally {
       this.abort.signal.removeEventListener('abort', onShutdown);
-      if (this.activeChecks.get(order.id) === active) this.activeChecks.delete(order.id);
+      if (this.activeIntakeChecks.get(order.id) === active) this.activeIntakeChecks.delete(order.id);
     }
   }
 

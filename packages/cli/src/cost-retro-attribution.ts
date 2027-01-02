@@ -87,6 +87,22 @@ function collectPolicyModels(policy: RoundTierPolicy, runner: string | null) {
   return { economy, heavy, standard, all: [...new Set([...economy, ...heavy, ...standard])] };
 }
 
+function resolveProviderlessPiPromptModel(input: {
+  readonly promptModel: string;
+  readonly runModel: string | null;
+  readonly eventModel: string | null;
+  readonly policyModels: readonly string[];
+}): string | null {
+  if (input.runModel && stripFirstProviderSegment(input.runModel) === input.promptModel) {
+    return input.runModel;
+  }
+  if (input.eventModel && stripFirstProviderSegment(input.eventModel) === input.promptModel) {
+    return input.eventModel;
+  }
+  const policyMatches = input.policyModels.filter(m => stripFirstProviderSegment(m) === input.promptModel);
+  return policyMatches.length === 1 ? policyMatches[0]! : null;
+}
+
 export function resolveRoundModelAndTier(input: {
   readonly promptModel: string | null;
   readonly runModel: string | null;
@@ -115,19 +131,14 @@ export function resolveRoundModelAndTier(input: {
   const exactTier = matchExactTier(rawModel);
   if (exactTier) return { model: rawModel, tier: exactTier };
 
-  // Pi transcripts store provider-less model IDs while runs and policy store "provider/model".
   if (input.runner === 'pi' && promptModel) {
-    if (runModel && stripFirstProviderSegment(runModel) === promptModel) {
-      return { model: runModel, tier: matchExactTier(runModel) ?? 'unknown' };
-    }
-    if (eventModel && stripFirstProviderSegment(eventModel) === promptModel) {
-      return { model: eventModel, tier: matchExactTier(eventModel) ?? 'unknown' };
-    }
-    const policyMatches = models.all.filter(m => stripFirstProviderSegment(m) === promptModel);
-    if (policyMatches.length === 1) {
-      const resolved = policyMatches[0]!;
-      return { model: resolved, tier: matchExactTier(resolved) ?? 'unknown' };
-    }
+    const resolved = resolveProviderlessPiPromptModel({
+      promptModel,
+      runModel,
+      eventModel,
+      policyModels: models.all,
+    });
+    if (resolved) return { model: resolved, tier: matchExactTier(resolved) ?? 'unknown' };
   }
 
   return { model: rawModel, tier: 'unknown' };
@@ -135,6 +146,12 @@ export function resolveRoundModelAndTier(input: {
 
 function isReleaseReviewCheck(event: Pick<NonWorkerEventRow, 'run_id' | 'summary'>): boolean {
   return Boolean(event.run_id) || (event.summary?.startsWith('live=') ?? false);
+}
+
+function isIncludedInTriageCostColumn(event: Pick<NonWorkerEventRow, 'kind' | 'run_id' | 'summary'>): boolean {
+  if (event.kind === 'check_cancelled') return false;
+  if (event.kind === 'check_failed') return isReleaseReviewCheck(event);
+  return true;
 }
 
 export function classifyOrderNonWorkerCosts(input: {
@@ -188,8 +205,7 @@ export function classifyOrderNonWorkerCosts(input: {
       billedIntoTriageCol += e.cost_cny;
     } else if (e.kind === 'check_failed' || e.kind === 'check_cancelled') {
       failedCheck += e.cost_cny;
-      // release-review.ts adds failed check spend to work_orders.triage_cost_cny; intake-check.ts records only the event.
-      if (e.kind === 'check_failed' && isReleaseReviewCheck(e)) billedIntoTriageCol += e.cost_cny;
+      if (isIncludedInTriageCostColumn(e)) billedIntoTriageCol += e.cost_cny;
     } else if (e.kind === 'discussion_completed' || e.kind === 'discussion_failed') {
       discussion += e.cost_cny;
       billedIntoTriageCol += e.cost_cny;

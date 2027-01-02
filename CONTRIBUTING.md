@@ -45,7 +45,7 @@ bun run verify:state
 bun run test
 ```
 
-CI requires Chrome when you change the widget, shared core, build dependencies, capture script, or [CI workflow](.github/workflows/ci.yml). For those changes, run `bun run test:widget:chrome` after the build. The script checks the widget’s own screenshot crops on local sample pages. It discards the images after checking the pixels.
+CI requires Chrome when you change widget code, build inputs, the capture script, or the [CI workflow](.github/workflows/ci.yml). For shared code, CI checks whether the rebuilt `dashboards/web/widget.js` changed. The web build copies the same bundle that Chrome loads. Run `bun run test:widget:chrome` after the build for those changes. The script checks the widget’s own screenshot crops on local sample pages. It discards the images after checking the pixels.
 
 If you changed `scripts/install.sh`, the background service or the upgrade, run `bun run verify:install`. It builds packages of your code, installs one as a real service under another name, upgrades it and forces two failed upgrades. It takes about four minutes. On Linux it needs a user without Shipbox data.
 

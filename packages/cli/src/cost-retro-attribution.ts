@@ -16,7 +16,7 @@ export const EMPTY_NON_WORKER_BREAKDOWN: CostRetroNonWorkerBreakdown = {
   unclassified: 0,
 };
 
-export const NON_WORKER_EVENT_KINDS_SQL = "'triage_completed','triage_failed','check_completed','check_failed','discussion_completed','discussion_failed'";
+export const NON_WORKER_EVENT_KINDS_SQL = "'triage_completed','triage_failed','check_completed','check_failed','check_cancelled','discussion_completed','discussion_failed'";
 
 export interface RoundTierPolicy {
   readonly runner?: string;
@@ -186,10 +186,10 @@ export function classifyOrderNonWorkerCosts(input: {
       if (isReleaseReviewCheck(e)) releaseReview += e.cost_cny;
       else intakeCheck += e.cost_cny;
       billedIntoTriageCol += e.cost_cny;
-    } else if (e.kind === 'check_failed') {
+    } else if (e.kind === 'check_failed' || e.kind === 'check_cancelled') {
       failedCheck += e.cost_cny;
       // release-review.ts adds failed check spend to work_orders.triage_cost_cny; intake-check.ts records only the event.
-      if (isReleaseReviewCheck(e)) billedIntoTriageCol += e.cost_cny;
+      if (e.kind === 'check_failed' && isReleaseReviewCheck(e)) billedIntoTriageCol += e.cost_cny;
     } else if (e.kind === 'discussion_completed' || e.kind === 'discussion_failed') {
       discussion += e.cost_cny;
       billedIntoTriageCol += e.cost_cny;

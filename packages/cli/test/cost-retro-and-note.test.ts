@@ -679,6 +679,10 @@ test('cost retro splits non-worker spend by event timestamp, isolates failed che
       workOrderId: 'wo_in_window_check', kind: 'check_failed', fromStatus: 'needs_human', toStatus: 'needs_human',
       model: 'm', accountSlot: 1, costCny: 1.9, acpSessionId: null, summary: null, error: '核查期间工单或对话有更新，结论作废', createdAt: inIso3,
     });
+    store.recordWorkOrderEvent({
+      workOrderId: 'wo_in_window_check', kind: 'check_cancelled', fromStatus: 'needs_human', toStatus: 'needs_human',
+      model: 'm', accountSlot: 1, costCny: 0.45, acpSessionId: null, summary: '核查期间工单或对话有更新，结论作废', error: null, createdAt: inIso3,
+    });
 
     // 3. Wholly in-window order with releaseReview check_completed, failed releaseReview check_failed (which IS in triageCostCny), and discussion_failed.
     store.upsertWorkOrder({
@@ -723,12 +727,12 @@ test('cost retro splits non-worker spend by event timestamp, isolates failed che
     intakeCheck: 2.1,
     releaseReview: 2.4,
     discussion: 1.7,
-    failedCheck: 2.5,
+    failedCheck: 2.95,
     unclassified: 0.4,
   });
-  expect(snap.summary.totalTriageCny).toBe(9.85);
+  expect(snap.summary.totalTriageCny).toBe(10.3);
   expect(snap.orders.find(o => o.id === 'wo_cross_window')?.triageCostCny).toBe(0.85);
-  expect(snap.orders.find(o => o.id === 'wo_in_window_check')?.triageCostCny).toBe(5.15);
+  expect(snap.orders.find(o => o.id === 'wo_in_window_check')?.triageCostCny).toBe(5.6);
   expect(snap.orders.find(o => o.id === 'wo_release_and_disc')?.triageCostCny).toBe(3.35);
   expect(snap.orders.find(o => o.id === 'wo_legacy_disc')?.triageCostCny).toBe(0.5);
 });

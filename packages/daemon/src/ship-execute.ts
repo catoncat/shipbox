@@ -163,8 +163,8 @@ export async function executeShip(
             conflictFiles: files, conflictTargetRef: target,
           });
         }
-        head = await git.rev() ?? head;
         if (afterMerge) {
+          head = await git.rev() ?? head;
           assertOwner();
           const done = await git.exec('sh', ['-lc', afterMerge], { cwd: git.cwd })
             .catch(error => ({ exitCode: 1, stdout: '', stderr: String(error) }));

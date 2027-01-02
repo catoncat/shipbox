@@ -306,7 +306,8 @@ function emptyCounts() {
 }
 
 export function countOrders(
-  orders: WorkOrderRecord[], configuredApps: string[], appId?: string, progress?: Readonly<Record<string, WorkerLiveProgress>>,
+  orders: Pick<WorkOrderRecord, 'id' | 'appId' | 'status' | 'manualControl' | 'nextStep' | 'workerError'>[],
+  configuredApps: string[], appId?: string, progress?: Readonly<Record<string, WorkerLiveProgress>>,
 ) {
   const total = emptyCounts();
   const byApp = new Map(configuredApps.map(app => [app, emptyCounts()]));

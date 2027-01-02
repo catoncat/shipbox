@@ -149,12 +149,12 @@ export class DaemonReconciler {
   async reconcileCloudClosedStatus(): Promise<number> {
     const { store, appId, listCloudFeedback, logger } = this.opts;
     if (!listCloudFeedback) return 0;
-    const openWorkOrders = store.listWorkOrders(appId ? { appId } : {}).filter(wo => wo.status !== 'shipped' && wo.status !== 'dropped');
-    const cutoffMs = (this.opts.nowFn ?? Date.now)() - CLOSURE_VERIFY_WINDOW_MS;
-    const hasVerifiableClosed = Boolean(this.opts.resolveRepoRoot) && store.listWorkOrders(appId ? { appId, status: 'shipped' } : { status: 'shipped' })
-      .some(wo => (wo.resolutionKind === 'cloud_resolved' || wo.resolutionKind === 'manual_closed' || wo.resolutionKind === 'merged_only')
-        && Math.max(Date.parse(wo.updatedAt) || 0, Date.parse(wo.createdAt) || 0) >= cutoffMs);
-    if (openWorkOrders.length === 0 && !hasVerifiableClosed) return 0;
+    const openWorkOrders = store.listWorkOrders({ appId, unclosed: true });
+    if (openWorkOrders.length === 0) {
+      if (!this.opts.resolveRepoRoot) return 0;
+      const verifiableSinceMs = (this.opts.nowFn ?? Date.now)() - CLOSURE_VERIFY_WINDOW_MS;
+      if (!store.listWorkOrders({ appId, status: 'shipped', verifiableSinceMs, limit: 1 }).length) return 0;
+    }
 
     const list = (filter: CloudFeedbackFilter) => listCloudFeedback({ ...filter, appId, limit: 200 });
     const states = new Map<string, CloudState>();
@@ -232,13 +232,12 @@ export class DaemonReconciler {
     const { store, appId, logger } = this.opts;
     if (!this.opts.resolveRepoRoot) return 0;
     const nowMs = (this.opts.nowFn ?? Date.now)();
-    const cutoffMs = nowMs - CLOSURE_VERIFY_WINDOW_MS;
-    const shipped = store.listWorkOrders(appId ? { appId, status: 'shipped' } : { status: 'shipped' });
+    const verifiableSinceMs = nowMs - CLOSURE_VERIFY_WINDOW_MS;
+    const shipped = store.listWorkOrders({ appId, status: 'shipped', verifiableSinceMs });
     const latestDeployedByApp = new Map<string, { id: string; head: string } | null>();
     const latestDeployedFor = (targetAppId: string) => {
       if (latestDeployedByApp.has(targetAppId)) return latestDeployedByApp.get(targetAppId) ?? null;
-      const deployed = shipped
-        .filter(wo => wo.appId === targetAppId && wo.resolutionKind === 'deployed')
+      const deployed = store.listWorkOrders({ appId: targetAppId, status: 'shipped', resolutionKind: 'deployed' })
         .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
       for (const order of deployed) {
         const head = mergedCommitSha(store, order);
@@ -253,8 +252,6 @@ export class DaemonReconciler {
     };
     let upgraded = 0;
     for (const wo of shipped) {
-      if (wo.resolutionKind !== 'cloud_resolved' && wo.resolutionKind !== 'manual_closed' && wo.resolutionKind !== 'merged_only') continue;
-      if (Math.max(Date.parse(wo.updatedAt) || 0, Date.parse(wo.createdAt) || 0) < cutoffMs) continue;
       if (deliveryScope(store, wo.id) !== 'ship' || store.operatorNotes.pending(wo.id).length) continue;
       const repoRoot = this.opts.resolveRepoRoot(wo.appId);
       if (!repoRoot || usesCustomer(this.opts.homeDir, wo.appId, repoRoot)) continue;
@@ -320,11 +317,10 @@ export class DaemonReconciler {
     const { store, appId, homeDir, resolveRepoRoot } = this.opts;
     if (!resolveRepoRoot) return 0;
     const execCmd = this.opts.execCmd ?? defaultExecCmd;
-    const filterBase = appId ? { appId } : {};
     const closedWithWt = [
-      ...store.listWorkOrders({ ...filterBase, status: 'shipped' }),
-      ...store.listWorkOrders({ ...filterBase, status: 'dropped' }),
-    ].filter(wo => Boolean(wo.worktreePath));
+      ...store.listWorkOrders({ appId, status: 'shipped', withWorktree: true }),
+      ...store.listWorkOrders({ appId, status: 'dropped', withWorktree: true }),
+    ];
 
     let cleaned = 0;
     for (const wo of closedWithWt) {

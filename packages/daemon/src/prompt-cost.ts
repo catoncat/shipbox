@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { WorkOrderRecord } from './types';
 import type { Database } from 'bun:sqlite';
 import {
   computeTurnUsd, expandDescendants, isAmpThreadId, resolvePrice, scanAgy, scanAmp, scanCodex, scanPi,
@@ -236,6 +237,27 @@ export class PromptLedger {
       SET end_ms=COALESCE(end_ms, (SELECT MAX(start_ms,unixepoch(ended_at,'subsec')*1000)
         FROM work_order_runs r WHERE r.run_id=worker_prompts.run_id AND r.ended_at IS NOT NULL), ?)
       WHERE id=? RETURNING end_ms AS end`).get(now, id)?.end ?? now;
+  }
+
+  transcriptCandidates(closedSinceMs: number, appId?: string) {
+    type Candidate = Pick<WorkOrderRecord, 'id' | 'executionEpoch' | 'workerCostCny'> & { acpSessionId: string };
+    // SQLite trim defaults to spaces only. Match String.trim for session comparisons.
+    const whitespace = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+    const sharedSessionIds = `
+      SELECT trim(acp_session_id, ?4) FROM work_orders WHERE acp_session_id IS NOT NULL
+      GROUP BY trim(acp_session_id, ?4) HAVING count(*) > 1`;
+    return this.db.query<Candidate, [string, string, number, string]>(`
+      SELECT id, execution_epoch AS executionEpoch, worker_cost_cny AS workerCostCny, acp_session_id AS acpSessionId
+      FROM work_orders wo
+      WHERE created_at >= ?1 AND (?2 = '' OR app_id = ?2)
+        AND (status NOT IN ('shipped', 'dropped') OR round(unixepoch(updated_at, 'subsec') * 1000) >= ?3)
+        AND trim(acp_session_id, ?4) <> ''
+        AND NOT EXISTS (SELECT 1 FROM worker_prompts WHERE order_id = wo.id)
+        AND NOT EXISTS (SELECT 1 FROM work_order_runs r WHERE r.work_order_id = wo.id
+          AND r.owner_kind IN ('acp', 'sidecar') AND (r.ended_at IS NULL OR
+            (r.cost_cny IS NOT NULL AND trim(r.acp_session_id, ?4) = trim(wo.acp_session_id, ?4))))
+        AND trim(acp_session_id, ?4) NOT IN (${sharedSessionIds})
+      ORDER BY updated_at DESC, id ASC`).all(this.cutoff, appId ?? '', closedSinceMs, whitespace);
   }
 
   tracked(orderId: string): boolean {

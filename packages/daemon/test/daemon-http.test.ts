@@ -161,6 +161,27 @@ test('only unconfirmed assistant-only work leaves the actionable inbox, with its
   expect(store.getWorkOrder('legacy')?.status).toBe('ready_review');
 });
 
+test('health counts live queued workers, manual orders and pending decisions by app', async () => {
+  using store = new TestStore();
+  const at = store.seed('live', 'queued').createdAt;
+  store.seed('manual', 'queued', { manualControl: true });
+  store.seed('decision', 'collected', { nextStep: { kind: 'owner', issue: 'Choose', since: at, messageId: '' } });
+  store.seed('failed', 'needs_human', { appId: 'admin', workerError: 'failed' });
+  store.seed('done', 'shipped', { appId: 'admin' });
+  const running = (workOrderId: string): WorkerLiveProgress => ({
+    workOrderId, phase: 'running', startedAt: at, updatedAt: at, elapsedSec: 0, accountSlot: null, model: null, lastActivity: null,
+  });
+  using api = controlApi(store, { listWorkerProgress: () => ({ live: running('live'), manual: running('manual') }) });
+  expect((await api.get('health')).data).toMatchObject({
+    apps: ['admin', 'shop-web'],
+    counts: { totalOpen: 3, needsHuman: 2, decisions: 1, technical: 1, shipped: 1 },
+    countsByApp: {
+      'shop-web': { inProgress: 1, queued: 1, collected: 1, decisions: 1, totalOpen: 2 },
+      admin: { technical: 1, shipped: 1, totalOpen: 1 },
+    },
+  });
+});
+
 test('inbox and detail preserve local progress offline and CLI cancellation reaches the same worker', async () => {
   using store = new TestStore();
   store.seed('wo_run', 'in_progress', { threadIds: ['fb'], accountSlot: 3, workerModel: 'gemini-3.1-pro' });

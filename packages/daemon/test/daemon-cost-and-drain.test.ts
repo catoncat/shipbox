@@ -168,6 +168,29 @@ describe('transcript workerCostCny reconciliation & graceful drain-restart API',
     reopened.close();
   });
 
+  test('app-scoped backfill excludes sessions shared with old orders in other apps and paid or running workers', async () => {
+    const homeDir = harness.makeTempDir('cost-scope');
+    const store = new DaemonStore(path.join(homeDir, 'daemon.db'));
+    const base = { appId: 'demo', title: 'Example', status: 'in_progress', track: 'A' } as const;
+    try {
+      const old = '2020-01-01T00:00:00Z';
+      store.upsertWorkOrder({ ...base, id: 'old', appId: 'other', status: 'dropped', createdAt: old, updatedAt: old, acpSessionId: ' shared ' });
+      for (const id of ['shared', 'paid', 'running', 'eligible']) {
+        const wo = store.upsertWorkOrder({ ...base, id, acpSessionId: id });
+        if (id !== 'paid' && id !== 'running') continue;
+        store.runs.save({ runId: id, workOrderId: id, epoch: 1, ownerKind: id === 'paid' ? 'acp' : 'sidecar',
+          ownerRef: null, trigger: 'initial', status: id === 'paid' ? 'shipped' : 'running', model: null, accountSlot: null,
+          acpSessionId: id === 'paid' ? ' paid ' : null, costCny: id === 'paid' ? 0 : null, error: null,
+          startedAt: wo.createdAt, endedAt: id === 'paid' ? wo.updatedAt : null });
+      }
+      const mock = makeMockAggregate({ eligible: 2 });
+      expect(await reconcileWorkOrderTranscriptCosts({ store, homeDir, appId: 'demo', aggregateCostsImpl: mock.fn })).toBe(1);
+      expect(mock.calls).toEqual([['eligible']]);
+    } finally {
+      store.close();
+    }
+  });
+
   test('backfills null Rex-takeover costs, upgrades subagent undercounts, preserves higher multi-run cost, and keeps updatedAt unchanged', async () => {
     const dir = harness.makeTempDir('cost-sync');
     const store = new DaemonStore(path.join(dir, 'daemon.db'));

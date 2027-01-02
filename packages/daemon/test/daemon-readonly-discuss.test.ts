@@ -439,3 +439,63 @@ test('runReadOnlyAgent wires repo_ro MCP for agy-acp and does not misclassify em
   expect(errorIssueCode(caught!.message)).toBe('failed');
   expect(isOutage(caught!.message)).toBe(false);
 });
+
+test('runReadOnlyAgent reports partial usage when aborted mid-run on a streaming CLI runner', async () => {
+  const repo = makeRepo();
+  const homeDir = harness.makeTempDir('ro-abort-cost-');
+  const controller = new AbortController();
+  const encoder = new TextEncoder();
+  let killed = false;
+  let closeStdout: (() => void) | undefined;
+  const exited = Promise.withResolvers<number>();
+  const partial: Array<{ model: string; sessionId: string | null; costCny: number | null }> = [];
+  const spawnImpl = () => {
+    const stdout = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        closeStdout = () => { try { ctrl.close(); } catch {} };
+        ctrl.enqueue(encoder.encode(JSON.stringify({ type: 'session', id: 'pi-sess-abort' }) + '\n'));
+        ctrl.enqueue(encoder.encode(JSON.stringify({
+          type: 'message_end',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'inspecting...' }],
+            stopReason: 'toolUse',
+            usage: { cost: { total: 0.25 } },
+          },
+        }) + '\n'));
+        setTimeout(() => controller.abort(new Error('stale input')), 25);
+      },
+    });
+    return {
+      stdin: { write() {}, flush() {}, end() {} },
+      stdout,
+      stderr: null,
+      exited: exited.promise,
+      kill() {
+        killed = true;
+        closeStdout?.();
+        exited.resolve(143);
+      },
+    };
+  };
+
+  await expect(runReadOnlyAgent({
+    runner: 'pi',
+    model: 'railway/codex/gpt-5',
+    appId: 'app',
+    cwd: repo,
+    homeDir,
+    blocks: [{ type: 'text', text: 'check this' }],
+    systemPrompt: 'check rules',
+    timeoutMs: 10_000,
+    idleTimeoutMs: 5_000,
+    signal: controller.signal,
+    onPartialUsage: usage => partial.push(usage),
+    spawnImpl,
+  })).rejects.toThrow('Aborted by signal');
+
+  expect(killed).toBe(true);
+  expect(partial).toHaveLength(1);
+  expect(partial[0]).toMatchObject({ model: 'railway/codex/gpt-5', sessionId: 'pi-sess-abort' });
+  expect(partial[0]!.costCny).toBeGreaterThan(0);
+});

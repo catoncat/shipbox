@@ -13,7 +13,9 @@ import { queueLinkedFeedback } from './linked-secondary';
 import { formatReporterNotes, noteText } from './operator-notes';
 import type { InboxAdminClient } from './inbox-client';
 import {
-  CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY, isCheckEvent, isOutage, MAX_AGE_MS, planCheck, waitAfter,
+  captureCheckOrderSnapshot, CHECK_BUDGET_SHARE, checksEnabled, DAILY_CHECKS, DAILY_ERROR_CHECKS, DAY,
+  hasOrderChangedSinceCheck, isCheckEvent, isOutage, MAX_AGE_MS, planCheck, STALE_CHECK_REASON, waitAfter,
+  type CheckOrderSnapshot,
 } from './intake-check-plan';
 import {
   asWork, buildCheckPrompt, CHECK_INSTRUCTIONS, combineVerdicts, evidenceHolds, formatEvidence, needsSecondCheck, readCheckVerdict,
@@ -23,14 +25,14 @@ import { claimInput, errorFamilyId, errorOrders, isErrorOrder, scanInputs, type 
 import { safeText } from './intake-step';
 import type { AcpWorkerManager } from './plugin-acp-worker';
 import { selectWorkerModel } from './policy';
-import { runReadOnlyAgent } from './readonly-agent';
+import { runReadOnlyAgent, type ReadOnlyAgentUsage } from './readonly-agent';
 import { DAILY_BUDGET_FACTOR, faultKey, heldByDailyLimit } from './recovery-plan';
 import { parkForOwner, isPersonReport } from './requirement-handoff';
 import { languageRule } from './worker-protocol';
 import type { ResolvedDaemonPolicy, SelfHealIncident, WorkOrderEventKind, WorkOrderRecord } from './types';
 import { triggerWorkOrderAcpWorker, type OrderAction } from './work-order-actions';
 import { collectWorkOrderThreadIds, isMergeableWorkOrder, resolvePrimaryThreadId, sameExecution } from './work-order-state';
-import { transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
+import { ExecutionOwnershipError, transitionWorkOrder, updateWorkOrderMetadata } from './work-order-transitions';
 import { Git, resolveLatestMainTarget } from './worktree';
 
 const MINUTE = 60_000;
@@ -60,6 +62,7 @@ export interface IntakeCheckOptions extends Omit<OrderAction, 'workOrderId' | 'i
 type Due = { readonly rank: number; readonly at: number; readonly appId: string }
   & ({ readonly order: WorkOrderRecord; readonly action: 'check' | 'start' | 'verify' } | { readonly input: NewInput });
 type Reply = { readonly model: string; readonly accountSlot: number | null; readonly sessionId: string | null; readonly costCny: number | null };
+type ActiveCheck = { readonly snapshot: CheckOrderSnapshot; readonly controller: AbortController };
 
 /** The order or its conversation moved on while the agent was reading. The answer belongs to the old state. */
 class InputChangedError extends Error {}
@@ -67,13 +70,33 @@ class InputChangedError extends Error {}
 export class IntakeCheck {
   private job: { readonly id: string; readonly done: Promise<void> } | null = null;
   private readonly abort = new AbortController();
+  private readonly activeChecks = new Map<string, ActiveCheck>();
   private readonly inputs = new Map<string, readonly NewInput[]>();
   private scannedAt = -Infinity;
   private readonly heldUntil = new Map<string, number>();
   private readonly outages = new Map<string, { until: number; failures: number }>();
   private readonly reported = new Set<string>();
+  private readonly unsubStore: () => void;
 
-  constructor(private readonly opts: IntakeCheckOptions) {}
+  constructor(private readonly opts: IntakeCheckOptions) {
+    this.unsubStore = opts.store.onWorkOrderChange(id => this.handleOrderChange(id));
+  }
+
+  /** Cancel an in-flight regular intake check for this order without touching release-review checks. */
+  cancelOrder(workOrderId: string, reason = STALE_CHECK_REASON): boolean {
+    const active = this.activeChecks.get(workOrderId);
+    if (!active || active.controller.signal.aborted) return false;
+    active.controller.abort(new InputChangedError(reason));
+    return true;
+  }
+
+  private handleOrderChange(workOrderId: string): void {
+    const active = this.activeChecks.get(workOrderId);
+    if (!active || active.controller.signal.aborted) return;
+    if (hasOrderChangedSinceCheck(this.opts.store, active.snapshot, this.opts.store.getWorkOrder(workOrderId))) {
+      this.cancelOrder(workOrderId, STALE_CHECK_REASON);
+    }
+  }
 
   /** The next step as a console should show it. */
   view(wo: WorkOrderRecord): WorkOrderRecovery | null {
@@ -150,6 +173,7 @@ export class IntakeCheck {
   async settle() { await this.job?.done; }
 
   async dispose() {
+    this.unsubStore();
     this.abort.abort(new Error('Interrupted by previous daemon shutdown'));
     await this.settle();
   }
@@ -218,6 +242,7 @@ export class IntakeCheck {
   }
 
   private record(order: WorkOrderRecord, kind: WorkOrderEventKind, reply: Reply | null, fields: { summary?: string; error?: string } = {}) {
+    if (!this.opts.store.getWorkOrder(order.id)) return;
     this.opts.store.recordWorkOrderEvent({
       workOrderId: order.id, kind, fromStatus: order.status, toStatus: order.status, model: reply?.model ?? null,
       accountSlot: reply?.accountSlot ?? null, acpSessionId: reply?.sessionId ?? null, costCny: reply?.costCny ?? null,
@@ -232,50 +257,92 @@ export class IntakeCheck {
       (cwd, context) => this.ask(subject, cwd, context), () => this.assertUnchanged(order, subject));
   }
 
+  private throwIfAborted(signal: AbortSignal) {
+    if (!signal.aborted) return;
+    if (signal.reason instanceof InputChangedError) throw signal.reason;
+    if (this.abort.signal.aborted) throw this.abort.signal.reason ?? new Error('Interrupted by previous daemon shutdown');
+    throw new InputChangedError(STALE_CHECK_REASON);
+  }
+
   private async check(order: WorkOrderRecord) {
     const { resolvePolicy, resolveRepoRoot, logger } = this.opts;
     const { dispatch } = resolvePolicy(order.appId);
     const repoRoot = resolveRepoRoot(order.appId);
     if (!repoRoot) throw new Error('No repository is bound to this app');
-    const subject = await this.subject(order);
-    // Closed in the inbox. The reconciler ends the order.
-    if (!subject) return void this.heldUntil.set(order.id, Date.now() + 10 * MINUTE);
-    let reply: Reply | null = null;
-    this.record(order, 'check_started', null);
-    logger.info('Automatic check started', { workOrderId: order.id, appId: order.appId });
+    const controller = new AbortController();
+    const onShutdown = () => controller.abort(this.abort.signal.reason ?? new Error('Interrupted by previous daemon shutdown'));
+    if (this.abort.signal.aborted) onShutdown();
+    else this.abort.signal.addEventListener('abort', onShutdown, { once: true });
+    const active: ActiveCheck = { snapshot: captureCheckOrderSnapshot(this.opts.store, order), controller };
+    this.activeChecks.set(order.id, active);
     try {
-      const repo = new Git(repoRoot, this.opts.execCmd ?? defaultExecCmd);
-      const target = await resolveLatestMainTarget(repo, await repo.main(await repo.branch() ?? ''));
-      if (!target) throw new Error('Cannot find the main branch');
-      const sha = target.sha;
-      const verdict = await withCheckCheckout(repo, this.opts.homeDir, order.id, sha, async checkout => {
-        const ask = async () => {
-          const answer = await this.ask(subject, checkout.cwd);
-          reply = { ...answer, costCny: sumCostCny(reply?.costCny, answer.costCny) };
-          if (await checkout.status() !== '' || await checkout.rev() !== sha) throw new Error('核查时改动了代码副本，结论作废');
-          const found = readCheckVerdict(answer.text);
-          const held = found.verdict !== 'rejected'
-            || await evidenceHolds(found.evidence, file => checkout.output('cat-file', 'blob', `${sha}:${file}`));
-          return held ? found : asWork(found);
+      const subject = await this.subject(order);
+      // Closed in the inbox. The reconciler ends the order.
+      if (!subject) return void this.heldUntil.set(order.id, Date.now() + 10 * MINUTE);
+      if (controller.signal.aborted || hasOrderChangedSinceCheck(this.opts.store, active.snapshot, this.opts.store.getWorkOrder(order.id))) return;
+      let reply: Reply | null = null;
+      const mergeUsage = (usage: ReadOnlyAgentUsage) => {
+        reply = {
+          model: usage.model || reply?.model || '',
+          accountSlot: usage.accountSlot ?? reply?.accountSlot ?? null,
+          sessionId: usage.sessionId ?? reply?.sessionId ?? null,
+          costCny: sumCostCny(reply?.costCny, usage.costCny),
         };
-        const first = await ask();
-        return needsSecondCheck(first) ? combineVerdicts(first, await ask()) : first;
-      });
-      await this.assertUnchanged(order, subject);
-      await this.apply(order, subject, verdict, reply!);
-      this.outages.delete(dispatch.runner);
-    } catch (error) {
-      const message = this.abort.signal.aborted ? errMsg(this.abort.signal.reason) : errMsg(error);
-      if (error instanceof AgentResponseFailureError) {
-        const { model, accountSlot, sessionId, costCny } = error;
-        reply = { model, accountSlot, sessionId, costCny: sumCostCny((reply as Reply | null)?.costCny, costCny) };
+      };
+      this.record(order, 'check_started', null);
+      logger.info('Automatic check started', { workOrderId: order.id, appId: order.appId });
+      try {
+        const repo = new Git(repoRoot, this.opts.execCmd ?? defaultExecCmd);
+        const target = await resolveLatestMainTarget(repo, await repo.main(await repo.branch() ?? ''));
+        if (!target) throw new Error('Cannot find the main branch');
+        this.throwIfAborted(controller.signal);
+        const sha = target.sha;
+        const verdict = await withCheckCheckout(repo, this.opts.homeDir, order.id, sha, async checkout => {
+          const ask = async () => {
+            this.throwIfAborted(controller.signal);
+            const answer = await this.ask(subject, checkout.cwd, undefined, controller.signal, mergeUsage);
+            mergeUsage(answer);
+            this.throwIfAborted(controller.signal);
+            if (await checkout.status() !== '' || await checkout.rev() !== sha) throw new Error('核查时改动了代码副本，结论作废');
+            const found = readCheckVerdict(answer.text);
+            const held = found.verdict !== 'rejected'
+              || await evidenceHolds(found.evidence, file => checkout.output('cat-file', 'blob', `${sha}:${file}`));
+            return held ? found : asWork(found);
+          };
+          const first = await ask();
+          if (!needsSecondCheck(first)) return first;
+          await this.assertUnchanged(order, subject, active);
+          return combineVerdicts(first, await ask());
+        });
+        await this.assertUnchanged(order, subject, active);
+        if (this.activeChecks.get(order.id) === active) this.activeChecks.delete(order.id);
+        await this.apply(order, subject, verdict, reply!);
+        this.outages.delete(dispatch.runner);
+      } catch (error) {
+        if (error instanceof AgentResponseFailureError) {
+          mergeUsage({ model: error.model, accountSlot: error.accountSlot, sessionId: error.sessionId, costCny: error.costCny });
+        }
+        const staleCancel = controller.signal.reason instanceof InputChangedError
+          || error instanceof InputChangedError
+          || error instanceof ExecutionOwnershipError;
+        if (staleCancel) {
+          const reason = controller.signal.reason instanceof InputChangedError ? errMsg(controller.signal.reason)
+            : error instanceof InputChangedError ? errMsg(error) : STALE_CHECK_REASON;
+          this.record(order, 'check_cancelled', reply, { summary: reason });
+          logger.info('Automatic check cancelled', { workOrderId: order.id, reason });
+          return;
+        }
+        const message = this.abort.signal.aborted ? errMsg(this.abort.signal.reason) : errMsg(error);
+        this.record(order, 'check_failed', reply, { error: message });
+        if (isOutage(message)) {
+          const failures = (this.outages.get(dispatch.runner)?.failures ?? 0) + 1;
+          this.outages.set(dispatch.runner, { failures, until: Date.now() + waitAfter(message, failures) });
+        }
+        logger.warn('Automatic check failed', { workOrderId: order.id, error: message });
       }
-      this.record(order, 'check_failed', reply, { error: message });
-      if (isOutage(message)) {
-        const failures = (this.outages.get(dispatch.runner)?.failures ?? 0) + 1;
-        this.outages.set(dispatch.runner, { failures, until: Date.now() + waitAfter(message, failures) });
-      }
-      logger.warn('Automatic check failed', { workOrderId: order.id, error: message });
+    } finally {
+      this.abort.signal.removeEventListener('abort', onShutdown);
+      if (this.activeChecks.get(order.id) === active) this.activeChecks.delete(order.id);
     }
   }
 
@@ -338,28 +405,41 @@ export class IntakeCheck {
     }).slice(0, MAX_OTHER_ERRORS);
   }
 
-  private async ask({ order, ...rest }: CheckSubject, cwd: string, release?: string) {
+  private async ask(
+    { order, ...rest }: CheckSubject,
+    cwd: string,
+    release?: string,
+    signal: AbortSignal = this.abort.signal,
+    onPartialUsage?: (usage: ReadOnlyAgentUsage) => void,
+  ) {
     const { homeDir, inbox, logger, executionResolver } = this.opts;
     const { dispatch, triage, hooksModule } = this.opts.resolvePolicy(order.appId);
+    signal.throwIfAborted();
     const evidence = release ?? await projectResearch({ stage: 'check', homeDir, order, feedback: rest.feedback, hooksModule, logger });
+    signal.throwIfAborted();
     const media = triage.includeScreenshot && rest.feedback
       ? await fetchThreadImageBlocks(inbox, rest.feedback.id, rest.feedback, logger, { maxImages: 4 }).catch(() => null) : null;
+    signal.throwIfAborted();
     return runReadOnlyAgent({
       runner: dispatch.runner, runnerCommand: dispatch.runnerCommand, appId: order.appId, cwd, homeDir, executionResolver,
       model: selectWorkerModel(dispatch, { track: 'B', workerTier: 'standard' }), systemPrompt: `${release ? RELEASE_INSTRUCTIONS : CHECK_INSTRUCTIONS}\n${languageRule(dispatch.language)}`,
       blocks: [{ type: 'text', text: [buildCheckPrompt({ order, ...rest }), evidence].filter(Boolean).join('\n\n') }, ...(media?.imageBlocks ?? [])],
-      timeoutMs: TIMEOUT_MS, idleTimeoutMs: IDLE_MS, signal: this.abort.signal, logger,
+      timeoutMs: TIMEOUT_MS, idleTimeoutMs: IDLE_MS, signal, onPartialUsage, logger,
     });
   }
 
-  private async assertUnchanged(before: WorkOrderRecord, { feedback }: CheckSubject) {
+  private async assertUnchanged(before: WorkOrderRecord, { feedback }: CheckSubject, active?: ActiveCheck) {
+    if (active) this.throwIfAborted(active.controller.signal);
     const { store, inbox } = this.opts;
     const fresh = feedback && await inbox.getFeedback(feedback.id);
     const latest = store.getWorkOrder(before.id);
     const lastMessage = (thread: typeof feedback | undefined) => thread?.messages?.findLast(message => message.role !== 'system')?.id;
-    if (!sameExecution(before, latest) || latest.updatedAt !== before.updatedAt
+    const localChanged = active
+      ? hasOrderChangedSinceCheck(store, active.snapshot, latest)
+      : !sameExecution(before, latest) || latest.updatedAt !== before.updatedAt;
+    if (localChanged
       || (feedback && (fresh?.status !== feedback.status || fresh.confirmedAt !== feedback.confirmedAt || lastMessage(fresh) !== lastMessage(feedback)))) {
-      throw new InputChangedError('核查期间工单或对话有更新，结论作废');
+      throw new InputChangedError(STALE_CHECK_REASON);
     }
   }
 

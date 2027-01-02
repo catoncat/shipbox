@@ -4,7 +4,7 @@ import { WAITING_CAUSES } from './recovery-plan';
 import type { DaemonStoreApi, ResolvedDaemonPolicy, WorkOrderEventRecord, WorkOrderRecord } from './types';
 import { errorIssueCode } from './work-order-eligibility';
 import { isSplitParent } from './work-order-split-schedule';
-import { readWorkOrderCycleHistory, isSecondaryReopened } from './work-order-state';
+import { readWorkOrderCycleHistory, isSecondaryReopened, resolvePrimaryThreadId, sameExecution } from './work-order-state';
 
 const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
@@ -21,9 +21,47 @@ export const DAILY_ERROR_CHECKS = 10;
 /** Checks stop at this share of the daily limit for automatic work. Recovery of started work keeps the rest. */
 export const CHECK_BUDGET_SHARE = 0.5;
 export const ERROR_ORDER_PREFIX = 'wo_err_';
+export const STALE_CHECK_REASON = '核查期间工单或对话有更新，结论作废';
+const LEGACY_STALE_CHECK_RE = /^核查期间(?:工单或对话|目标工单)有更新，结论作废/;
 
 /** These say nothing about the input. Every check on the same runner waits, and nothing is counted. */
 export const isOutage = (error: string) => WAITING_CAUSES.has(errorIssueCode(error));
+export const isStaleCheckCancel = (event: Pick<WorkOrderEventRecord, 'kind' | 'error'>) =>
+  event.kind === 'check_cancelled'
+  || (event.kind === 'check_failed' && LEGACY_STALE_CHECK_RE.test(event.error ?? ''));
+
+export interface CheckOrderSnapshot {
+  readonly order: WorkOrderRecord;
+  readonly lastNoteId: number;
+  readonly lastMessageId: string | undefined;
+}
+
+function latestNoteId(store: DaemonStoreApi, workOrderId: string): number {
+  const { operatorNotes } = store;
+  return Math.max(operatorNotes.list(workOrderId).at(-1)?.id ?? 0, operatorNotes.pending(workOrderId).at(-1)?.id ?? 0);
+}
+
+function latestMessageId(store: DaemonStoreApi, order: WorkOrderRecord): string | undefined {
+  const threadId = resolvePrimaryThreadId(order);
+  return threadId ? store.lastThreadMessageId(order.id, threadId) : undefined;
+}
+
+export function captureCheckOrderSnapshot(store: DaemonStoreApi, order: WorkOrderRecord): CheckOrderSnapshot {
+  return { order, lastNoteId: latestNoteId(store, order.id), lastMessageId: latestMessageId(store, order) };
+}
+
+export function hasOrderChangedSinceCheck(
+  store: DaemonStoreApi, snapshot: CheckOrderSnapshot, latest: WorkOrderRecord | null,
+): boolean {
+  const { order } = snapshot;
+  if (!sameExecution(order, latest) || latest.updatedAt !== order.updatedAt) return true;
+  if (latest.manualControl !== order.manualControl || latest.kind !== order.kind || latest.title !== order.title
+    || latest.triageRoute !== order.triageRoute || latest.triageReason !== order.triageReason
+    || latest.triageSummary !== order.triageSummary || latest.acceptance !== order.acceptance
+    || latest.nextStep?.kind !== order.nextStep?.kind || latest.nextStep?.since !== order.nextStep?.since
+    || latest.nextStep?.claimedAt !== order.nextStep?.claimedAt) return true;
+  return latestMessageId(store, order) !== snapshot.lastMessageId || latestNoteId(store, order.id) !== snapshot.lastNoteId;
+}
 
 export const checksEnabled = ({ mode, triage }: Pick<ResolvedDaemonPolicy, 'mode' | 'triage'>) =>
   mode === 'acp-triage' && triage.enabled && triage.autoCheck;
@@ -66,17 +104,26 @@ export function planCheck(
     return now - changedAt > MAX_AGE_MS ? { ...step, state: 'stopped', action: null, nextAt: null, reason: 'stale' }
       : { ...step, state: 'scheduled', action: 'start', nextAt: last.createdAt };
   }
-  const failed = checks.filter(event => event.kind === 'check_failed');
+  const relevant: WorkOrderEventRecord[] = [];
+  for (const event of checks) {
+    if (isStaleCheckCancel(event)) {
+      if (relevant.at(-1)?.kind === 'check_started') relevant.pop();
+      continue;
+    }
+    relevant.push(event);
+  }
+  const lastRelevant = relevant.at(-1);
+  const failed = relevant.filter(event => event.kind === 'check_failed');
   // A check that never ended still counts. It may be what stopped the daemon.
-  const attempt = checks.filter(event => event.kind === 'check_started').length
-    - failed.filter(event => isOutage(event.error ?? '') || errorIssueCode(event.error ?? '') === 'daemon_restarted').length;
+  const attempt = Math.max(0, relevant.filter(event => event.kind === 'check_started').length
+    - failed.filter(event => isOutage(event.error ?? '') || errorIssueCode(event.error ?? '') === 'daemon_restarted').length);
   const cause = failed.length ? errorIssueCode(failed.at(-1)!.error ?? '') : 'unchecked';
   const stop = (reason: 'attempts' | 'stale'): WorkOrderRecovery =>
     ({ state: 'stopped', cause, action: null, attempt, nextAt: null, reason });
   if (attempt >= MAX_ATTEMPTS) return stop('attempts');
-  if (now - changedAt > (last ? MAX_OUTAGE_MS : MAX_AGE_MS)) return stop('stale');
+  if (now - changedAt > (lastRelevant ? MAX_OUTAGE_MS : MAX_AGE_MS)) return stop('stale');
   const step = wo.nextStep;
-  const at = last ? Date.parse(last.createdAt) + waitAfter(last.error ?? '', failed.length)
+  const at = lastRelevant ? Date.parse(lastRelevant.createdAt) + waitAfter(lastRelevant.error ?? '', failed.length)
     : step && step.kind !== 'review' && step.kind !== 'owner' ? Date.parse(step.since) + INTAKE_TURN_MS : changedAt;
   return { state: 'scheduled', cause, action: 'check', attempt, nextAt: new Date(at).toISOString() };
 }

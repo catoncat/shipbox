@@ -383,6 +383,10 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
       if (signal?.aborted) throw new Error('Aborted by signal');
     }
     const { proc, prompt } = launch(input, dir, restricted?.settings);
+    if (signal?.aborted) {
+      await terminateAgent(proc);
+      throw new Error('Aborted by signal');
+    }
     const stop = Promise.withResolvers<never>();
     const abort = () => stop.reject(new Error('Aborted by signal'));
     signal?.addEventListener('abort', abort, { once: true });
@@ -418,6 +422,7 @@ export async function runCliAgentPrompt(input: RunnerPromptInput) {
           progress(chunk);
         }),
       ]);
+      result.catch(() => {});
       [exitCode] = await Promise.race([result, stop.promise]);
     } catch (error) {
       await terminateAgent(proc);

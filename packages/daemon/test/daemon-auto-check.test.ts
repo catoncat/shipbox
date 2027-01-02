@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDefaultGlobalConfig, parseErrorEventIngest } from '@shipbox/core';
 import { createInboxApp } from '../../server/src/app';
@@ -15,7 +15,7 @@ import { loadDaemonLocalConfig, resolvePolicyForApp } from '../src/policy';
 import { listCloudFeedbackSummaries } from '../src/reconciler';
 import type { ResolvedDaemonPolicy, SelfHealIncident, WorkOrderEventKind, WorkOrderRecord } from '../src/types';
 import { applyReportedStatus } from '../src/work-order-state';
-import { transitionWorkOrder } from '../src/work-order-transitions';
+import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { createTestHarness } from './helpers';
 import { git, inbox as fakeInbox, initGitRepo, makeEvent, makeFeedback, silentLogger as logger, TestStore, triagePool } from './worker-fixture';
 
@@ -158,6 +158,13 @@ test('the next step follows from recorded checks: old items stay, outages wait, 
 
   expect(plan(tries(2, 'bad answer'), 1)).toMatchObject({ action: 'check', attempt: 2 });
   expect(plan(tries(3, 'bad answer'), 1)).toMatchObject({ state: 'stopped', reason: 'attempts' });
+  const cancelled = (count: number) => Array.from({ length: count }, () => [['check_started'], ['check_cancelled']] as const).flat();
+  expect(plan(cancelled(5), 1)).toMatchObject({ state: 'scheduled', action: 'check', cause: 'unchecked', attempt: 0, nextAt: new Date(T0).toISOString() });
+  // Unmatched cancellation after updatedAt moved forward never yields negative attempts or extra retries.
+  expect(plan([['check_cancelled'], ['check_started'], ['check_failed', 'bad answer']], 1)).toMatchObject({ action: 'check', cause: 'failed', attempt: 1 });
+  expect(plan([...tries(2, 'bad answer'), ...cancelled(3)], 1)).toMatchObject({ state: 'scheduled', action: 'check', cause: 'failed', attempt: 2 });
+  expect(plan(tries(4, '核查期间工单或对话有更新，结论作废'), 1)).toMatchObject({ state: 'scheduled', action: 'check', cause: 'unchecked', attempt: 0 });
+  expect(plan(tries(2, 'Interrupted by previous daemon shutdown'), 1)).toMatchObject({ state: 'scheduled', action: 'check', cause: 'daemon_restarted', attempt: 0 });
   expect(plan(tries(9, 'RESOURCE_EXHAUSTED: quota exceeded'), 1)).toMatchObject({ action: 'check', cause: 'quota', attempt: 0 });
   expect(plan(tries(9, '⚠ UNAVAILABLE (code 503): The stream was closed'), 1)).toMatchObject({ action: 'check', cause: 'interrupted', attempt: 0 });
   expect(plan(tries(1, 'RESOURCE_EXHAUSTED: quota exceeded'), 11 * DAY)).toMatchObject({ reason: 'stale' });
@@ -461,3 +468,101 @@ test('errors with one cause share one order, and an unrelated error keeps its ow
   // The delivery ends every error it covered, not only the one that opened it.
   expect((await listErrorFamilies(p.inbox.errors!, ['app'])).items).toEqual([]);
 }, 60_000);
+
+test('in-flight regular checks abort promptly on queued/in_progress transitions and updates without burning failure retries', async () => {
+  const p = pipeline({ autoRunBugfix: false });
+  const policy = resolvePolicyForApp({
+    mode: 'acp-triage', triage: { enabled: true, autoCheck: true, autoRunBugfix: false, autonomousDefault: false },
+  }, 'app');
+  const waitMarker = path.join(p.box, 'in-flight');
+  const startSlowCheck = async (id: string) => {
+    if (existsSync(waitMarker)) unlinkSync(waitMarker);
+    p.answers({});
+    writeFileSync(path.join(p.box, 'before'), `touch '${waitMarker}'; sleep 15`);
+    const startedId = await p.checks.runOnce();
+    expect(startedId).toBe(id);
+    while (!existsSync(waitMarker)) await Bun.sleep(10);
+  };
+
+  // 1. Transition to queued aborts the in-flight check promptly and leaves no failure penalty.
+  const queued = p.store.seed('wo_queued', 'needs_human', { appId: 'app' });
+  await startSlowCheck(queued.id);
+  const tQueued = performance.now();
+  transitionWorkOrder(p.store, { id: queued.id, appId: 'app', title: queued.title, track: queued.track, status: 'queued' }, { expectedEpoch: queued.executionEpoch });
+  await p.checks.settle();
+  expect(performance.now() - tQueued).toBeLessThan(3000);
+  expect(p.store.getWorkOrder(queued.id)).toMatchObject({ status: 'queued' });
+  expect(p.events(queued.id)).toEqual(['check_started', 'status_changed', 'check_cancelled']);
+  expect(p.incidents).toEqual([]);
+
+  // 2. Epoch bump via worker claim (in_progress) aborts promptly too.
+  const claimed = p.store.seed('wo_claimed', 'needs_human', { appId: 'app' });
+  await startSlowCheck(claimed.id);
+  const tClaimed = performance.now();
+  claimWorkOrderExecution(p.store, claimed.id, { ownerKind: 'acp', trigger: 'manual', expectedEpoch: claimed.executionEpoch, status: 'in_progress' });
+  await p.checks.settle();
+  expect(performance.now() - tClaimed).toBeLessThan(3000);
+  expect(p.store.getWorkOrder(claimed.id)).toMatchObject({ status: 'in_progress', executionEpoch: claimed.executionEpoch + 1 });
+  expect(p.events(claimed.id)).toEqual(['check_started', 'run_started', 'check_cancelled']);
+
+  // 3. Repeated stale cancellations (4 > MAX_ATTEMPTS=3) never exhaust retry budget; the updated order stays checkable.
+  const updated = p.store.seed('wo_updated', 'needs_human', { appId: 'app' });
+  for (let i = 0; i < 4; i++) {
+    await startSlowCheck(updated.id);
+    const tCancel = performance.now();
+    if (i % 2 === 0) p.store.operatorNotes.add(updated.id, `补充信息 ${i}`);
+    else expect(p.checks.cancelOrder(updated.id, '收到新的有效反馈消息，原核查已中止')).toBe(true);
+    await p.checks.settle();
+    expect(performance.now() - tCancel).toBeLessThan(3000);
+    expect(planCheck(p.store, p.store.getWorkOrder(updated.id)!, policy)).toMatchObject({
+      state: 'scheduled', action: 'check', cause: 'unchecked', attempt: 0,
+    });
+  }
+  writeFileSync(path.join(p.box, 'before'), '');
+  p.answers({});
+  expect(await p.step(0)).toBe(updated.id);
+  expect(p.store.getWorkOrder(updated.id)).toMatchObject({ status: 'needs_human', triageRoute: 'auto_acp' });
+  expect(p.events(updated.id).at(-1)).toBe('check_completed');
+
+  // 4. Daemon shutdown records daemon_restarted cleanly without consuming retry attempts.
+  const stopping = p.store.seed('wo_shutdown', 'needs_human', { appId: 'app' });
+  await startSlowCheck(stopping.id);
+  const tStop = performance.now();
+  await p.checks.dispose();
+  expect(performance.now() - tStop).toBeLessThan(3000);
+  expect(p.events(stopping.id)).toEqual(['check_started', 'check_failed']);
+  expect(planCheck(p.store, p.store.getWorkOrder(stopping.id)!, policy)).toMatchObject({
+    state: 'scheduled', action: 'check', cause: 'daemon_restarted', attempt: 0,
+  });
+});
+
+test('a rejected first pass re-checks freshness before the second pass, skips the second call, and keeps pass-1 cost', async () => {
+  const p = pipeline({ autoRunBugfix: false });
+  const policy = resolvePolicyForApp({
+    mode: 'acp-triage', triage: { enabled: true, autoCheck: true, autoRunBugfix: false, autonomousDefault: false },
+  }, 'app');
+  const fb = await p.report('agent', '按钮没有反应');
+  const orderId = 'wo_' + fb;
+  const pass1Started = path.join(p.box, 'pass1-started');
+  const releasePass1 = path.join(p.box, 'release-pass1');
+  p.answers(REJECTED, REJECTED);
+  writeFileSync(path.join(p.box, 'before'), `if [ "$n" = "0" ]; then touch '${pass1Started}'; while [ ! -f '${releasePass1}' ]; do sleep 0.02; done; fi`);
+
+  const beforeCalls = p.asked();
+  const running = p.step();
+  while (!existsSync(pass1Started)) await Bun.sleep(10);
+  // New reply lands in the inbox while pass 1 runs (without mutating local store yet).
+  expect(await p.inbox.replyFeedback(fb, { body: '补充新日志：刷新后仍然复现', author: 'reporter' })).toBe(true);
+  writeFileSync(releasePass1, 'go');
+  await running;
+
+  expect(p.asked() - beforeCalls).toBe(1);
+  expect(p.store.getWorkOrder(orderId)).toMatchObject({ status: 'needs_human', triageRoute: 'needs_human' });
+  const events = p.store.listWorkOrderEvents(orderId);
+  expect(events.map(e => e.kind)).toEqual(['created', 'check_started', 'check_cancelled']);
+  expect(events.at(-1)?.costCny).toBeGreaterThan(0);
+  expect(p.store.runs.automaticCostSince(new Date(0).toISOString())).toBeCloseTo(events.at(-1)!.costCny!, 4);
+  expect(planCheck(p.store, p.store.getWorkOrder(orderId)!, policy)).toMatchObject({
+    state: 'scheduled', action: 'check', cause: 'unchecked', attempt: 0,
+  });
+});

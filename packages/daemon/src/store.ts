@@ -92,6 +92,8 @@ export function resolveDaemonLedgerDbPath(homeDir?: string): string {
 export class DaemonStore {
   readonly dbPath: string;
   private readonly db: Database;
+  private readonly orderChangeListeners = new Set<(workOrderId: string) => void>();
+  private readonly pendingOrderChanges: Set<string>[] = [];
   readonly runs: RunRepo;
   readonly deliveries: DeliveryRepo;
   readonly promptLedger: PromptLedger;
@@ -117,7 +119,7 @@ export class DaemonStore {
         initStoreSchema(this.db);
         return [
           new RunRepo(this.db), new DeliveryRepo(this.db), new PromptLedger(this.db),
-          new OperatorNotesRepo(this.db), new WorkOrderDiscussionsRepo(this.db), new ErrorDeskStore(this.db),
+          new OperatorNotesRepo(this.db, id => this.emitOrderChange(id)), new WorkOrderDiscussionsRepo(this.db), new ErrorDeskStore(this.db),
         ] as const;
       });
     } catch (error) {
@@ -241,8 +243,42 @@ export class DaemonStore {
     ).get(appId, workOrderId)?.delivery_git ?? null;
   }
 
+  onWorkOrderChange(listener: (workOrderId: string) => void): () => void {
+    this.orderChangeListeners.add(listener);
+    return () => { this.orderChangeListeners.delete(listener); };
+  }
+
+  private emitOrderChange(workOrderId: string): void {
+    if (!this.orderChangeListeners.size) return;
+    const activeTx = this.pendingOrderChanges.at(-1);
+    if (activeTx) {
+      activeTx.add(workOrderId);
+      return;
+    }
+    for (const listener of this.orderChangeListeners) listener(workOrderId);
+  }
+
   atomic<T>(write: () => T): T {
-    return this.db.transaction(write).immediate();
+    const scope = new Set<string>();
+    this.pendingOrderChanges.push(scope);
+    let committed = false;
+    try {
+      const result = this.db.transaction(write).immediate();
+      committed = true;
+      return result;
+    } finally {
+      this.pendingOrderChanges.pop();
+      if (committed && scope.size) {
+        const parent = this.pendingOrderChanges.at(-1);
+        if (parent) {
+          for (const id of scope) parent.add(id);
+        } else {
+          for (const id of scope) {
+            for (const listener of this.orderChangeListeners) listener(id);
+          }
+        }
+      }
+    }
   }
 
   /** @internal Only lifecycle transitions and fixtures write raw rows. */
@@ -277,6 +313,7 @@ export class DaemonStore {
       for (const tid of order.threadIds ?? []) {
         if (tid.trim()) this.db.run('INSERT OR IGNORE INTO work_order_threads (work_order_id, thread_id) VALUES (?, ?)', [order.id, tid.trim()]);
       }
+      this.emitOrderChange(order.id);
       return this.getWorkOrder(order.id)!;
     });
   }
@@ -287,14 +324,16 @@ export class DaemonStore {
         workOrderId, threadId.trim(),
       ]);
       this.db.run('UPDATE work_orders SET updated_at = ? WHERE id = ?', [new Date().toISOString(), workOrderId]);
+      this.emitOrderChange(workOrderId);
     });
   }
 
   recordThreadMessage(workOrderId: string, threadId: string, messageId: string): void {
-    this.db.run(
+    const changes = this.db.run(
       'UPDATE work_order_threads SET last_message_id = ? WHERE work_order_id = ? AND thread_id = ?',
       [messageId, workOrderId, threadId],
-    );
+    ).changes;
+    if (changes > 0) this.emitOrderChange(workOrderId);
   }
 
   lastThreadMessageId(workOrderId: string, threadId: string): string | undefined {
@@ -349,6 +388,7 @@ export class DaemonStore {
         'UPDATE work_orders SET triage_summary = ?, acceptance = ?, triage_cost_cny = ?, updated_at = ? WHERE id = ?',
         [nextSummary, nextAcceptance, nextCost, now, workOrderId],
       );
+      this.emitOrderChange(workOrderId);
       return this.getWorkOrder(workOrderId);
     });
   }
@@ -368,7 +408,9 @@ export class DaemonStore {
       this.db.run('DELETE FROM work_order_deliveries WHERE work_order_id = ?', [workOrderId]);
       this.db.run('DELETE FROM work_order_runs WHERE work_order_id = ?', [workOrderId]);
       this.db.run('DELETE FROM worker_prompts WHERE order_id = ?', [workOrderId]);
-      return this.db.run('DELETE FROM work_orders WHERE id = ?', [workOrderId]).changes > 0;
+      const deleted = this.db.run('DELETE FROM work_orders WHERE id = ?', [workOrderId]).changes > 0;
+      if (deleted) this.emitOrderChange(workOrderId);
+      return deleted;
     });
   }
 

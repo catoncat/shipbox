@@ -45,7 +45,7 @@ const toNote = (r: NoteRow): OperatorNote => ({
 export const MAX_OPERATOR_NOTE_LEN = 4000;
 
 export class OperatorNotesRepo {
-  constructor(private readonly db: Database) {
+  constructor(private readonly db: Database, private readonly onAdded?: (workOrderId: string) => void) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS operator_notes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,6 +75,7 @@ export class OperatorNotesRepo {
     const row = this.db.query<NoteRow, [string, string, string, string | null, string | null, string | null]>(
       'INSERT INTO operator_notes (work_order_id, body, created_at, source_thread_id, files_json, origin) VALUES (?, ?, ?, ?, ?, ?) RETURNING *',
     ).get(workOrderId, body, nowIso, sourceThreadId ?? null, files.length ? JSON.stringify(files) : null, origin ?? null)!;
+    this.onAdded?.(workOrderId);
     return toNote(row);
   }
 

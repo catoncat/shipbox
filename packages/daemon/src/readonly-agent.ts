@@ -20,6 +20,13 @@ const READONLY_MCP_GUIDE = [
   '严禁调用 run_command / write_file / edit_file / invoke_subagent（会被拒绝或中止核查）。',
 ].join('\n');
 
+export interface ReadOnlyAgentUsage {
+  readonly costCny: number | null;
+  readonly model: string;
+  readonly accountSlot: number | null;
+  readonly sessionId: string | null;
+}
+
 export interface ReadOnlyAgentInput {
   readonly runner: AgentRunnerKind;
   readonly runnerCommand?: string | null;
@@ -36,27 +43,29 @@ export interface ReadOnlyAgentInput {
   readonly timeoutMs: number;
   readonly idleTimeoutMs: number;
   readonly signal?: AbortSignal;
+  readonly onPartialUsage?: (usage: ReadOnlyAgentUsage) => void;
   readonly logger?: DaemonLogger;
 }
 
-export interface ReadOnlyAgentReply {
+export interface ReadOnlyAgentReply extends ReadOnlyAgentUsage {
   readonly text: string;
-  readonly costCny: number | null;
-  readonly model: string;
-  readonly accountSlot: number | null;
-  readonly sessionId: string | null;
 }
 
 /** One agent run that may read the working directory and nothing else. `command` and `amp-orb` cannot enforce that. */
 export async function runReadOnlyAgent(input: ReadOnlyAgentInput): Promise<ReadOnlyAgentReply> {
-  const { runner, cwd, homeDir, blocks, systemPrompt, timeoutMs, idleTimeoutMs, signal, logger } = input;
+  const { runner, cwd, homeDir, blocks, systemPrompt, timeoutMs, idleTimeoutMs, signal, logger, onPartialUsage } = input;
+  signal?.throwIfAborted();
   const requested = normalizeRunnerModel(runner, input.model);
   const account = await resolveHarnessExecution(runner, { purpose: 'triage', model: requested, appId: input.appId, homeDir }, input.executionResolver ?? undefined);
+  signal?.throwIfAborted();
   if (account.exhausted || account.source === 'exhausted') throw new QuotaExhaustedError(requested, null, account.exhaustedReason);
   const model = account.model || requested;
   let reply: { text: string; costCny: number | null; sessionId: string | null; stopReason?: string };
+  let sessionId: string | null = null;
+  let costCny: number | null = null;
   if (runner === 'agy-acp') {
     const index = await projectIndex(cwd);
+    signal?.throwIfAborted();
     const emptyDir = mkdtempSync(path.join(tmpdir(), 'shipbox-ro-check-'));
     chmodSync(emptyDir, 0o500);
     const mcp = startReadOnlyRepoMcp(index, {
@@ -78,8 +87,11 @@ export async function runReadOnlyAgent(input: ReadOnlyAgentInput): Promise<ReadO
     signal?.addEventListener('abort', abort, { once: true });
     try {
       signal?.throwIfAborted();
-      await client.openSession({ cwd: emptyDir, model, systemPromptAppend: `${systemPrompt}\n\n${READONLY_MCP_GUIDE}` });
-      reply = await client.prompt(blocks, { timeoutMs, idleTimeoutMs });
+      sessionId = await client.openSession({ cwd: emptyDir, model, systemPromptAppend: `${systemPrompt}\n\n${READONLY_MCP_GUIDE}` });
+      reply = await client.prompt(blocks, { timeoutMs, idleTimeoutMs, onUsage: cny => { costCny = cny; } });
+    } catch (error) {
+      if (sessionId !== null || costCny !== null) onPartialUsage?.({ model, accountSlot: account.slot, sessionId, costCny });
+      throw error;
     } finally {
       signal?.removeEventListener('abort', abort);
       await client.dispose().catch(() => {});
@@ -88,11 +100,18 @@ export async function runReadOnlyAgent(input: ReadOnlyAgentInput): Promise<ReadO
     }
   } else {
     const pricing = loadDaemonGlobalConfig(false, homeDir);
-    reply = await runCliAgentPrompt({
-      runner, runnerCommand: input.runnerCommand, cwd, blocks, systemPrompt, model: model || null, bin: account.bin, env: account.env,
-      tools: 'readonly', allowWrite: false, usdToCny: pricing.usdToCny, pricing, homeDir, timeoutMs, idleTimeoutMs, signal, logger,
-      spawnImpl: input.spawnImpl,
-    });
+    try {
+      reply = await runCliAgentPrompt({
+        runner, runnerCommand: input.runnerCommand, cwd, blocks, systemPrompt, model: model || null, bin: account.bin, env: account.env,
+        tools: 'readonly', allowWrite: false, usdToCny: pricing.usdToCny, pricing, homeDir, timeoutMs, idleTimeoutMs, signal, logger,
+        onSessionId: id => { sessionId = id; },
+        onUsage: (_turns, cny) => { costCny = cny; },
+        spawnImpl: input.spawnImpl,
+      });
+    } catch (error) {
+      if (sessionId !== null || costCny !== null) onPartialUsage?.({ model, accountSlot: account.slot, sessionId, costCny });
+      throw error;
+    }
   }
   const soft = detectAcpSoftFailure(reply.text);
   if (soft) throw new AgentResponseFailureError('soft_failure', soft, model, account.slot, reply);

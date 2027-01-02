@@ -314,6 +314,7 @@ export type WorkOrderEventKind =
   | 'status_changed'
   | 'check_started'
   | 'check_completed'
+  | 'check_cancelled'
   | 'check_failed';
 
 export interface WorkOrderEventRecord {

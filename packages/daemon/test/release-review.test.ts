@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startDelivery } from '../src/delivery-attempt';
@@ -133,3 +133,26 @@ for (const variant of ['survived', 'bad quote', 'moved', 'unclear', 'late note',
     expect(calls.trim().split('\n').filter(Boolean).length).toBe(variant === 'reverted' ? 0 : 1);
   });
 }
+
+test('cancelOrder does not cancel release-review or alter its runId + live SHA dedupe', async () => {
+  for (const verdict of ['confirmed', 'unclear'] as const) {
+    using store = new TestStore();
+    using f = fixture(store, true);
+    const started = path.join(f.home, 'started');
+    const release = path.join(f.home, 'release');
+    f.answer({ verdict }, `touch "${started}"; while [ ! -f "${release}" ]; do sleep 0.02; done`);
+
+    const running = f.step();
+    while (!existsSync(started)) await Bun.sleep(10);
+    expect(f.checks.cancelOrder(f.id, 'must not cancel release-review')).toBe(false);
+    writeFileSync(release, 'go');
+    await running;
+
+    expect(store.getWorkOrder(f.id)?.status).toBe(verdict === 'confirmed' ? 'shipped' : 'ready_review');
+    await f.step();
+    const calls = await Bun.file(path.join(f.home, 'calls')).text();
+    expect(calls.trim().split('\n').filter(Boolean)).toHaveLength(1);
+    const checkEvents = store.listWorkOrderEvents(f.id).filter(e => e.kind.startsWith('check_')).map(e => e.kind);
+    expect(checkEvents).toEqual(['check_started', verdict === 'confirmed' ? 'check_completed' : 'check_failed']);
+  }
+});

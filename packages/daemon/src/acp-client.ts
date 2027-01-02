@@ -344,6 +344,7 @@ export class AcpRpcClient {
       readonly orphanedTaskSettleMs?: number;
       readonly probeActivity?: ActivityProbe;
       readonly onReceived?: () => void;
+      readonly onUsage?: (costCny: number | null) => void;
       readonly billing?: { ledger: PromptLedger; orderId: string; runId?: string; phase: 'worker' | 'review' | 'repair' };
     },
   ): Promise<AcpPromptResult> {
@@ -411,6 +412,7 @@ export class AcpRpcClient {
         this.opts.logger?.warn('Unable to price ACP transcript', { sessionId, error: String(error) });
       }
       costCny = charge?.cny ?? fallback;
+      opts?.onUsage?.(costCny);
       if (billing && promptId !== undefined) billing.ledger.post(promptId, charge, { end, estimate: fallback });
     }
     if (this.opts.codexAdapter && res.stopReason !== 'end_turn') throw new Error(`Codex stopped: ${res.stopReason ?? 'unknown'}`);

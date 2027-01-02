@@ -106,7 +106,7 @@ An error is checked after it happened three times. When its order ends, the erro
 
 ## Where the facts live
 
-- Each check leaves `check_started` and then `check_completed` or `check_failed` in the order history, with model, cost and verdict. Attempts and daily limits are counted from there. No counter is stored.
+- Each check leaves `check_started` and then `check_completed`, `check_cancelled` or `check_failed` in the order history, with model, cost and verdict. Attempts and daily limits are counted from there. No counter is stored.
 - An order started by a check has the trigger `check` on its first run.
 - `intake-check-plan.ts` reads an order and its history and returns the next step. It writes nothing. The scheduler and the consoles read the same answer.
 - `intake-check-protocol.ts` writes the question for the agent, reads its answer and compares two answers.

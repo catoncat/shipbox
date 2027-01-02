@@ -131,10 +131,18 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   }
   syncConcurrency(readConfig());
   const shared = { loadGlobalConfig, loadDaemonConfig: () => syncConcurrency(readConfig()), homeDir, dryRun, inbox };
+  let cancelCheck: ((workOrderId: string, reason: string) => void) | undefined;
   const bus = new PluginBus({
     store, logger, dryRun, appIdFilter: appId, inbox, onIncident,
     homeDir, execCmd, resolveRepoRoot, resolveDeploymentCheck,
     plugins: [
+      {
+        name: 'intake-check-cancel',
+        async onFeedbackReceived(ev, ctx) {
+          if (ctx.dryRun) return;
+          for (const id of ctx.store.workOrderIdsForThread(ev.threadId)) cancelCheck?.(id, '收到新的有效反馈消息，原核查已中止');
+        },
+      },
       createDaemonHooksPlugin({ resolvePolicy, resolveRepoRoot, logger }),
       createAcpTriagePlugin({
         ...shared, triagePool, onIncident,
@@ -227,6 +235,7 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   const checks = new IntakeCheck({
     ...automatic, executionResolver, listCloudFeedback, errorDesk, listApps,
   });
+  cancelCheck = (id, reason) => { checks.cancelOrder(id, reason); };
   const reconciler = new DaemonReconciler({
     // Work that already started goes first. Error Desk triages raw errors before heavy Layer 2 code checks run.
     recover: async () => {
@@ -260,6 +269,9 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
   async function receive(event: DaemonEvent) {
     eventsSeen++;
     lastEventAt = new Date().toISOString();
+    if (!dryRun && event.eventType === 'feedback.deleted') {
+      for (const id of store.workOrderIdsForThread(event.threadId)) checks.cancelOrder(id, '反馈已删除，原核查已中止');
+    }
     await bus.enqueue(event);
     if (dryRun && !once) cursor = Math.max(cursor, event.id);
   }
@@ -343,16 +355,26 @@ export async function runShipboxDaemon(options: RunShipboxDaemonOptions) {
       reviewObservation: inbox.reviewObservation,
       errorInbox: inbox.errors,
       errorDesk,
-      replyCloudFeedback: inbox.replyFeedback,
+      replyCloudFeedback: async (threadId, input) => {
+        const ok = await inbox.replyFeedback(threadId, input);
+        if (ok && !dryRun) for (const id of store.workOrderIdsForThread(threadId)) checks.cancelOrder(id, '对话已回复，原核查已中止');
+        return ok;
+      },
       updateCloudFeedbackStatus: inbox.updateFeedbackStatus,
       isWorkerActive,
       isDiscussionActive,
       getPendingDiscussion,
       getWorkerProgress: id => workerManager.getProgress(id),
       listWorkerProgress: () => workerManager.listProgress(),
-      onTriageWorkOrder: (id, opts) => triageWorkOrderOrFeedback({
-        ...cloud, id, model: opts?.model, allowAutoDispatch: opts?.dispatch, check:opts?.check, dryRun,
-      }),
+      onTriageWorkOrder: (id, opts) => {
+        if (!dryRun) {
+          const wo = store.getWorkOrder(id) ?? store.findWorkOrderForThread(undefined, id);
+          if (wo) checks.cancelOrder(wo.id, '开始重新分诊，原核查已中止');
+        }
+        return triageWorkOrderOrFeedback({
+          ...cloud, id, model: opts?.model, allowAutoDispatch: opts?.dispatch, check:opts?.check, dryRun,
+        });
+      },
       onRunAcpWorker: (workOrderId, opts) => {
         syncConcurrency(readConfig());
         return triggerWorkOrderAcpWorker({ ...actions, ...opts, workOrderId, background: true });

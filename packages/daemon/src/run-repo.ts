@@ -82,7 +82,7 @@ export class RunRepo {
   automaticCostSince(startedAt: string): number {
     return this.db.query<{ total: number }, [string]>(
       `SELECT (SELECT COALESCE(SUM(cost_cny), 0) FROM work_order_runs WHERE trigger IN ('recover', 'rebuild', 'check') AND started_at >= ?1)
-        + (SELECT COALESCE(SUM(cost_cny), 0) FROM work_order_events WHERE kind IN ('check_completed', 'check_failed') AND created_at >= ?1)
+        + (SELECT COALESCE(SUM(cost_cny), 0) FROM work_order_events WHERE kind IN ('check_completed', 'check_failed', 'check_cancelled') AND created_at >= ?1)
         + (SELECT COALESCE(SUM(cost_cny), 0) FROM error_desk_runs WHERE created_at >= ?1) AS total`,
     ).get(startedAt)!.total;
   }

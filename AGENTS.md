@@ -56,14 +56,13 @@ bun run docs:check  # links, skills and public interfaces
 bun run build       # builds widget.iife.js and the web console, and runs typecheck
 git diff --exit-code -- dashboards
 bun run verify:state
-bun run test:widget:chrome
 bun run test        # full Bun test suite
 ```
 
 Additional targeted checks:
-- **Widget screenshot capture (`packages/widget/src/capture.ts`)**: For a focused run, use `bun run build:widget && bun run test:widget:chrome`. CI requires Chrome. Only use `-- --allow-missing-chrome` locally on machines without Chrome.
+- **Widget screenshot capture**: Run `bun run build:widget && bun run test:widget:chrome` for changes to widget or core code, build inputs, the capture test, or the [CI workflow](.github/workflows/ci.yml). CI requires Chrome for those changes. Only use `-- --allow-missing-chrome` locally on machines without Chrome.
 - **Web console (`integrations/web-console/`)**: `bun run build:web && bun run test integrations/web-console`. Commit `dashboards/web/` with the source. Before adding or changing any text on the page, read [the glossary](integrations/web-console/GLOSSARY.md) and update it in the same commit when a concept is new or renamed.
 - **Release**: For a daemon still running from a development checkout, [migrate it once](docs/source-release.md). Then release with `bun scripts/ship.ts` from a clean worktree based on `origin/main` after running the gates. It pushes `HEAD` to `main` and updates every place that runs Shipbox: the inbox server, the widget that customer pages load from it, and the checkout that runs shipboxd. It compares each place with what runs there now, so it also catches up on a release that someone missed. A pushed commit is not live until this command ends with `Released`. If it fails after pushing, check which targets changed and whether main has advanced. Rerun only a release that is still authorized and safe to repeat.
 - **Daemon-only rollout**: When the inbox and hosted widget must stay at their current revisions, use `bun scripts/ship.ts --daemon-only`. This still pushes to main and switches the daemon to the checked revision. Verify `health.runtimeRevision` and the event connection. The next full release compares against the actual inbox revision.
-- **Release setup, once per clone**: `git config core.hooksPath .githooks` refuses a plain push to `main`, and `git config shipbox.inboxHost <ssh host>` names the inbox server.
+- **Release setup, once per clone**: `git config core.hooksPath .githooks` blocks direct pushes to `main` and [checks state before relevant branch pushes](CONTRIBUTING.md#local-development-setup). `git config shipbox.inboxHost <ssh host>` names the inbox server.
 - **Local daemon reload**: Use `shipbox daemon restart --drain` to wait for active work. The default restart can preserve detached workers. Check `/api/health` for the event connection and active workers after restart.

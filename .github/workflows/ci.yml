@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -39,7 +41,20 @@ jobs:
       - name: Check order ownership, costs, split plans and recovery
         run: bun run verify:state
 
+      - name: Check for changes to widget capture
+        id: capture
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git diff --quiet "$BASE" HEAD -- \
+            packages/widget/src packages/widget/build.ts packages/widget/package.json \
+            packages/core/src packages/core/package.json package.json bun.lock bunfig.toml tsconfig.json \
+            scripts/test-widget-chrome.mjs .github/workflows/ci.yml; then
+            echo 'unchanged=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Verify widget capture in Chrome
+        if: steps.capture.outputs.unchanged != 'true'
         run: bun run test:widget:chrome
 
       - name: Run unit & integration tests

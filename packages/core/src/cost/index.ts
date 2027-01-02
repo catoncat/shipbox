@@ -14,7 +14,7 @@ import { type ClaudeAdapterOptions, scanClaude } from './adapters/claude';
 import { type CodexAdapterOptions, scanCodex } from './adapters/codex';
 import { type PiAdapterOptions, scanPi } from './adapters/pi';
 import { type AdapterScanResult, normalizeIsoUtc } from './adapters/types';
-import { computeTurnUsd, resolvePrice } from './pricing';
+import { computeTurnUsd, DEFAULT_FALLBACK_MODEL, resolvePrice } from './pricing';
 import {
   buildClaimExclusionMatcher,
   expandDescendants,
@@ -102,6 +102,17 @@ interface MutableBucket {
 const DEFAULT_AGENTS: readonly AgentSource[] = ['agy', 'claude', 'codex', 'amp', 'pi'];
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
+const MODEL_ID_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i;
+const MISSING_MODEL_RE = /^(?:unknown(?:[._-]model)?|none|null|undefined)$/i;
+const CREDENTIAL_LIKE_MODEL_RE = /^(?:sk[-_]|rk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|hf_|AIza|AKIA|ASIA|eyJ|ya29\.)|[a-z0-9]{25}/i;
+
+function estimatedModelLabel(raw: string): string {
+  const model = raw.trim();
+  if (model.length <= 80 && MODEL_ID_RE.test(model) && !MISSING_MODEL_RE.test(model) && !CREDENTIAL_LIKE_MODEL_RE.test(model)) {
+    return `${model} (Estimated)`;
+  }
+  return 'Unspecified model (Estimated)';
+}
 
 function createBucket(): MutableBucket {
   return { turns: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, usd: 0 };
@@ -215,6 +226,7 @@ async function scanCostSources(config: GlobalShipboxConfig, options: AggregateCo
 
 export async function aggregateCosts(options: AggregateCostsOptions = {}): Promise<CostReport> {
   const config = options.config ?? loadGlobalConfig({ writeIfMissing: false });
+  const fallbackLabel = config.fallbackModel?.label || DEFAULT_FALLBACK_MODEL.label;
   const rate = options.usdToCny && options.usdToCny > 0 ? options.usdToCny : config.usdToCny;
   const includeChildren = options.includeChildren ?? true;
   const results = await scanCostSources(config, options);
@@ -260,7 +272,10 @@ export async function aggregateCosts(options: AggregateCostsOptions = {}): Promi
       addTurnToBucket(getOrCreateBucket(byAgentAcc, turn.agent), turn, usd);
       addTurnToBucket(getOrCreateBucket(byModelAcc, turn.model), turn, usd);
       if (turn.localDay) addTurnToBucket(getOrCreateBucket(byDayAcc, turn.localDay), turn, usd);
-      familyUsd.set(price.label, (familyUsd.get(price.label) ?? 0) + usd);
+      const familyLabel = !price.matched && fallbackLabel === DEFAULT_FALLBACK_MODEL.label
+        ? estimatedModelLabel(turn.model)
+        : price.label;
+      familyUsd.set(familyLabel, (familyUsd.get(familyLabel) ?? 0) + usd);
 
       if (turn.timestampIso) {
         const turnMs = Date.parse(turn.timestampIso);

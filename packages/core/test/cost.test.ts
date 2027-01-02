@@ -123,6 +123,48 @@ test('one project combines descendants and distinct provider streams once, with 
   expect(parent.total).toMatchObject({ turns: 2, usd: 8 });
 });
 
+test('release costs distinguish unmatched models and keep unsafe identifiers out of model names', async () => {
+  using fx = sandbox();
+  const pathModel = '/private/test/PrivateModel';
+  const urlModel = 'https://user:password@example.test/PrivateModel';
+  const tokenModel = 'sk-test-credential';
+  slot(fx.file('agy'), [{ id: 'session', turns: [
+    turn('01:00', 'Mystery-XL-2027', 100_000),
+    turn('01:01', 'Mystery-XL-2027', 100_000),
+    turn('01:02', 'mystery-v2', 100_000),
+    turn('01:03', 'gpt-5-preview', 100_000),
+    turn('01:04', 'unknown', 100_000),
+    turn('01:05', pathModel, 100_000),
+    turn('01:06', urlModel, 100_000),
+    turn('01:07', tokenModel, 100_000),
+    turn('01:08', '', 100_000),
+  ] }]);
+  const report = (pricing = config) => aggregateCosts({
+    config: pricing, usdToCny: 10, agents: ['agy'], adapters: { agy: { rootDirs: [fx.file('agy')] } },
+  });
+  const result = await report();
+  expect(result.unmatchedModels).toEqual([pathModel, 'Mystery-XL-2027', urlModel, 'mystery-v2', tokenModel, 'unknown']);
+  expect(result.releaseNoteCost.costCny).toBe(23.5);
+  const notes = fx.file('release-notes');
+  await upsertReleaseNote(notes, { ...note('estimated-models'), ...result.releaseNoteCost });
+  expect((await readReleaseNotes(notes)).notes[0]?.costDetail?.models).toEqual([
+    { name: 'Unspecified model (Estimated)', cny: 12 },
+    { name: 'Mystery-XL-2027 (Estimated)', cny: 6 },
+    { name: 'mystery-v2 (Estimated)', cny: 3 },
+    { name: 'GPT-5', cny: 2.5 },
+  ]);
+
+  const custom = { ...config, fallbackModel: { ...config.fallbackModel, label: 'Custom rate', inputUsdPer1m: 5 } };
+  const customResult = await report(custom);
+  expect(customResult.releaseNoteCost.costDetail.models).toEqual([
+    { name: 'Custom rate', cny: 35 },
+    { name: 'GPT-5', cny: 2.5 },
+  ]);
+  expect(customResult.unmatchedModels).toEqual(result.unmatchedModels);
+  expect(resolvePrice('mystery-v2', date, custom)).toMatchObject({ label: 'Custom rate', matched: false });
+  expect(resolvePrice('gpt-5-preview', date, custom)).toMatchObject({ label: 'GPT-5', matched: true });
+});
+
 test('retired and linked accounts merge copies, retaining distinct turns and explicitly selected children', async () => {
   using fx = sandbox();
   const homeDir = fx.file('home');

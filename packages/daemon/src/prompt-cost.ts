@@ -152,6 +152,7 @@ export class PromptLedger {
     if (!db.query("SELECT 1 FROM pragma_table_info('worker_prompts') WHERE name='run_id'").get()) {
       db.exec('ALTER TABLE worker_prompts ADD COLUMN run_id TEXT REFERENCES work_order_runs(run_id) ON DELETE SET NULL');
     }
+    db.exec('CREATE INDEX IF NOT EXISTS worker_prompts_run ON worker_prompts(run_id)');
     // billed_usd holds the credits a provider reports. It is a different amount from the CNY estimate and is never added to it.
     if (!db.query("SELECT 1 FROM pragma_table_info('worker_prompts') WHERE name='follows_order'").get()) {
       db.exec(`ALTER TABLE worker_prompts ADD COLUMN follows_order INTEGER NOT NULL DEFAULT 0;

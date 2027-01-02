@@ -29,6 +29,7 @@ done
 
 if "$check_state"; then
   if state_inputs_unchanged "$head"; then
+    unset $(git rev-parse --local-env-vars)
     exec bun run verify:state
   fi
   echo 'Local state check skipped. Tracked inputs differ from the commit.' >&2

@@ -9,13 +9,14 @@ import { prepareOrderCustomer } from '../src/order-customer';
 import { loadDaemonLocalConfig, resolveDaemonConfigPath, saveDaemonLocalConfig } from '../src/policy';
 import { isRepoShipLockHeld } from '../src/ship-isolated';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
+import { pairedRepos } from './delivery-repo';
 import { createTestHarness } from './helpers';
-import { controlApi, git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
+import { controlApi, git, silentLogger, TestStore } from './worker-fixture';
 
 const h = createTestHarness();
 afterEach(() => h.cleanupAll());
 
-const appId = 'shop-one', product = 'hub', customerId = 'one';
+const copyPair = pairedRepos();
 const head = (repo: string) => git(repo, 'rev-parse', 'HEAD');
 const runtime = (repo: string, sha: string) => createHash('sha256').update(git(repo, 'ls-tree', '-r', sha)).digest('hex');
 function edit(repo: string, file: string, text: string) {
@@ -27,24 +28,13 @@ function edit(repo: string, file: string, text: string) {
 
 function fixture(store: TestStore) {
   const homeDir = realpathSync(h.makeTempDir('batch'));
-  const repoRoot = join(homeDir, 'product'), workspace = join(homeDir, 'customer');
+  const { appId, product, customerId, repoRoot, workspace, revision, customerRevision } = copyPair(homeDir);
   const config = resolveDaemonConfigPath(homeDir), probe = join(homeDir, 'probe');
   const dispatch = { shipCommand: 'bun run customer:adopt', deploymentCheckCommand: probe, verifyCommand: 'verify-both' };
   saveDaemonLocalConfig({
     repoPaths: { [appId]: repoRoot }, agentFind: { [appId]: { workspace, product, customer: customerId } },
     perApp: { [appId]: { dispatch } },
   }, config);
-  initGitRepo(repoRoot);
-  initGitRepo(workspace);
-  edit(repoRoot, 'product.json', JSON.stringify({ id: product, shipbox: { requireCustomer: true } }));
-  const revision = edit(repoRoot, 'package.json', JSON.stringify({ scripts: {
-    'customer:adopt': 'bun adopt', 'customer:check': 'bun check',
-  } }));
-  const customerRevision = edit(workspace, 'customer.json', JSON.stringify({ appId, id: customerId, name: 'One', product }));
-  for (const repo of [repoRoot, workspace]) {
-    git(repo, 'clone', '--bare', '.', repo + '.git');
-    git(repo, 'remote', 'add', 'origin', repo + '.git');
-  }
   async function order(id: string, shared?: string, local?: string) {
     const worktreePath = resolveWorktreePath(homeDir, appId, id);
     await ensureWorktree(repoRoot, worktreePath, sanitizeWorktreeBranch(id), defaultExecCmd);

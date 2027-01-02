@@ -48,7 +48,7 @@ jobs:
         run: |
           if git diff --quiet "$BASE" HEAD -- \
             packages/widget/src packages/widget/build.ts packages/widget/package.json \
-            packages/core/src packages/core/package.json package.json bun.lock bunfig.toml tsconfig.json \
+            dashboards/web/widget.js packages/core/package.json package.json bun.lock bunfig.toml tsconfig.json \
             scripts/test-widget-chrome.mjs .github/workflows/ci.yml; then
             echo 'unchanged=true' >> "$GITHUB_OUTPUT"
           fi

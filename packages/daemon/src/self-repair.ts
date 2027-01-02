@@ -14,7 +14,7 @@ const HOUR = 3_600 * SECOND;
 const DRAIN_LIMIT_MS = 4 * HOUR;
 const DOWN_LIMIT_MS = 120 * SECOND;
 const STABLE_CHECKS = 5;
-const GATES = ['typecheck', 'test', 'verify:state'];
+const GATES = ['typecheck', 'verify:state', 'test'];
 
 /** A repair must pass the existing checks, so it may not touch them, its own guards or the recovery limits. */
 const PROTECTED = [

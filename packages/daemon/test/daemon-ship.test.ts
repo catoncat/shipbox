@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startDelivery } from '../src/delivery-attempt';
@@ -15,6 +14,7 @@ import type { WorkOrderDelivery } from '../src/types';
 import { cleanupWorkOrderWorktreeIfSafe, finalizeWorkerRun } from '../src/worker-result';
 import { claimWorkOrderExecution, transitionWorkOrder } from '../src/work-order-transitions';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
+import { gitForHome, repoTemplate } from './delivery-repo';
 import { createTestHarness } from './helpers';
 
 const harness = createTestHarness();
@@ -29,14 +29,13 @@ const order = {
   primaryThreadId: 'thread', threadIds: ['thread'],
 } as const;
 
+const copyRepo = repoTemplate({ base: 'base' });
+
 function fixture(mode: 'local' | 'origin' | 'isolated') {
   const homeDir = harness.makeTempDir('ship-version');
   const repoRoot = path.join(homeDir, 'repo');
   const origin = path.join(homeDir, 'origin.git');
-  const env = { HOME: homeDir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {
-    cwd, env: { ...process.env, ...env }, stdio: 'pipe', encoding: 'utf8',
-  }).trim();
+  const { env, git } = gitForHome(homeDir);
   const execCmd: ExecCmdFn = (cmd, args, opts) => defaultExecCmd(cmd, args, { ...opts, env });
   const commit = (cwd: string, name: string, content = name) => {
     writeFileSync(path.join(cwd, name), content);
@@ -44,11 +43,7 @@ function fixture(mode: 'local' | 'origin' | 'isolated') {
     git(cwd, 'commit', '-m', name);
     return git(cwd, 'rev-parse', 'HEAD');
   };
-  mkdirSync(repoRoot);
-  git(repoRoot, 'init', '-b', 'main');
-  git(repoRoot, 'config', 'user.email', 'test@example.com');
-  git(repoRoot, 'config', 'user.name', 'Test');
-  const base = commit(repoRoot, 'base');
+  const base = copyRepo(repoRoot);
   if (mode !== 'local') {
     git(homeDir, 'init', '--bare', '-b', 'main', origin);
     git(repoRoot, 'remote', 'add', 'origin', origin);

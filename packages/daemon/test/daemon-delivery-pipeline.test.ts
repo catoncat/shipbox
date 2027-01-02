@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { runDeliveryPipeline, type DeliveryPipelineInput } from '../src/delivery-pipeline';
@@ -8,14 +7,15 @@ import { deliveryScope } from '../src/delivery-scope';
 import { defaultExecCmd, type ExecCmdFn } from '../src/exec';
 import { shipWorkOrder } from '../src/ship';
 import { resolveWorkOrderProofsDir } from '../src/proof-gate';
-import { DaemonStore } from '../src/store';
 import type { WorkOrderProofRecord } from '../src/types';
 import { claimWorkOrderExecution, ExecutionOwnershipError, transitionWorkOrder } from '../src/work-order-transitions';
 import { resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
+import { gitForHome, repoTemplate } from './delivery-repo';
 import { createTestHarness, REAL_PNG_BYTES } from './helpers';
+import { TestStore } from './worker-fixture';
 
 const harness = createTestHarness();
-const stores: DaemonStore[] = [];
+const stores: TestStore[] = [];
 afterEach(() => {
   while (stores.length) stores.pop()!.close();
   harness.cleanupAll();
@@ -27,17 +27,19 @@ const deliver = (userSummary: string, proofTarget?: object, reviewRisk?: string)
   '```shipbox-worker', JSON.stringify({ version: 1, action: 'deliver', userSummary, proofTarget, reviewRisk }), '```',
 ].join('\n');
 
+const appId = 'demo';
+const copyRepo = repoTemplate({
+  '.shipbox.json': JSON.stringify({ appId, proof: { command: 'capture', uiPaths: ['web/src'], defaultRole: 'sales' } }),
+  [ui]: 'v1\n',
+});
+
 function fixture(initialFile = ui, onCapture?: () => void) {
   const homeDir = harness.makeTempDir('delivery');
   const repoRoot = path.join(homeDir, 'repo');
   const id = 'wo_profile';
-  const appId = 'demo';
   const branchName = sanitizeWorktreeBranch(id);
   const worktreePath = resolveWorktreePath(homeDir, appId, id);
-  const env = { HOME: homeDir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {
-    cwd, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'pipe',
-  }).trim();
+  const { env, git } = gitForHome(homeDir);
   const commit = (file: string, content: string, cwd = worktreePath) => {
     const fullPath = path.join(cwd, file);
     mkdirSync(path.dirname(fullPath), { recursive: true });
@@ -47,19 +49,12 @@ function fixture(initialFile = ui, onCapture?: () => void) {
     return git(cwd, 'rev-parse', 'HEAD');
   };
 
-  mkdirSync(repoRoot);
-  git(repoRoot, 'init', '-b', 'main');
-  git(repoRoot, 'config', 'user.name', 'Test');
-  git(repoRoot, 'config', 'user.email', 'test@example.com');
-  writeFileSync(path.join(repoRoot, '.shipbox.json'), JSON.stringify({
-    appId, proof: { command: 'capture', uiPaths: ['web/src'], defaultRole: 'sales' },
-  }));
-  const baseMainHead = commit(ui, 'v1', repoRoot);
+  const baseMainHead = copyRepo(repoRoot);
   mkdirSync(path.dirname(worktreePath), { recursive: true });
   git(repoRoot, 'worktree', 'add', '-b', branchName, worktreePath, 'main');
   const candidate = commit(initialFile, 'v2');
 
-  const store = new DaemonStore(':memory:');
+  const store = new TestStore();
   stores.push(store);
   const order = transitionWorkOrder(store, {
     id, appId, title: '更新个人资料页', track: 'A', status: 'queued', worktreePath,
@@ -126,7 +121,8 @@ function fixture(initialFile = ui, onCapture?: () => void) {
 }
 
 test('owner instructions restrict the destination without authorizing a push through a question', () => {
-  const { store, wo } = fixture('README.md');
+  using store = new TestStore();
+  const wo = store.seed('scope', 'queued');
   for (const [i, [text, expected]] of ([
     ['仅推送分支', 'preview'], ['Push to a branch for review', 'preview'], ['Do not push', 'local'],
     ['如果做个分支，然后推到 GitHub？', 'local'], ['/ship', 'ship'], ['/preview', 'preview'], ['/local', 'local'],

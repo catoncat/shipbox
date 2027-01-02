@@ -14,8 +14,9 @@ import { isRepoShipLockHeld } from '../src/ship-isolated';
 import { claimWorkOrderExecution, updateWorkOrderMetadata } from '../src/work-order-transitions';
 import { finalizeWorkerRun } from '../src/worker-result';
 import { ensureWorktree, resolveWorktreePath, sanitizeWorktreeBranch } from '../src/worktree';
+import { pairedRepos } from './delivery-repo';
 import { createTestHarness } from './helpers';
-import { controlApi, git, initGitRepo, silentLogger, TestStore } from './worker-fixture';
+import { controlApi, git, silentLogger, TestStore } from './worker-fixture';
 
 const h = createTestHarness();
 afterEach(() => h.cleanupAll());
@@ -45,10 +46,11 @@ test('a paired project inherits only the toggle, never a different project’s r
   expect(enabled(true, true, { ...commands, deploymentCheckCommand: 'relative-probe' })).toBe(false);
 });
 
+const copyPair = pairedRepos();
+
 function pairedFixture(store: TestStore) {
   const homeDir = realpathSync(h.makeTempDir('customer-auto'));
-  const repoRoot = join(homeDir, 'product'), workspace = join(homeDir, 'customer');
-  const appId = 'shop-one', product = 'hub', customerId = 'one';
+  const { appId, product, customerId, repoRoot, workspace, revision, customerRevision } = copyPair(homeDir);
   const probe = join(homeDir, 'probe'), verifyCommand = 'check-both';
   const config = resolveDaemonConfigPath(homeDir);
   const loadConfig = () => loadDaemonLocalConfig(config);
@@ -69,26 +71,7 @@ function pairedFixture(store: TestStore) {
     expect(readRules({ ...before, ...data }, appId).on.autoShip).toBe(autoShip);
     expect(policy().allowAutoShip).toBe(autoShip);
   }
-  initGitRepo(repoRoot);
-  initGitRepo(workspace);
-  writeFileSync(join(repoRoot, 'product.json'), JSON.stringify({ id: product, shipbox: { requireCustomer: true } }));
-  writeFileSync(join(repoRoot, 'lookup.ts'), `
-    const workspace = process.env.SHIPBOX_CUSTOMER_WORKSPACE;
-    const customer = await Bun.file(workspace + '/customer.json').json();
-    console.log(JSON.stringify({ metadata: { root: process.cwd() }, customer: {
-      ...customer, title: customer.name, workspace, cases: [],
-    }}));
-  `);
-  git(repoRoot, 'add', 'product.json', 'lookup.ts');
-  const revision = commit(repoRoot, 'package.json', JSON.stringify({ scripts: {
-    'customer:adopt': 'bun adopt', 'customer:check': 'bun check', 'agent:find': 'bun lookup.ts',
-  } }));
-  const customerRevision = commit(workspace, 'customer.json', JSON.stringify({ appId, id: customerId, name: 'One', product }));
   const head = (cwd: string) => git(cwd, 'rev-parse', 'HEAD');
-  for (const cwd of [repoRoot, workspace]) {
-    git(cwd, 'clone', '--bare', '.', cwd + '.git');
-    git(cwd, 'remote', 'add', 'origin', cwd + '.git');
-  }
 
   // Only the app driver and the live probe are doubles. Both remotes are local bare repositories.
   const runtime = (cwd: string, sha: string) => createHash('sha256').update(git(cwd, 'show', sha + ':index.ts')).digest('hex');

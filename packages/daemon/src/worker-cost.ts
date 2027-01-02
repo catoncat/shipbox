@@ -1,7 +1,7 @@
 import { aggregateCosts, isAmpThreadId, readAmpCredits, type AggregateCostsOptions, type CostReport, type GlobalShipboxConfig } from '@shipbox/core';
 import { errMsg, loadDaemonGlobalConfig } from './env';
 import { findHandoffMessages, isRexContextBloated, pricePrompts } from './prompt-cost';
-import type { DaemonLogger, DaemonStoreApi, WorkOrderRecord } from './types';
+import type { DaemonLogger, DaemonStoreApi } from './types';
 
 const WARNED_BLOATED_PROMPTS = new Set<number>();
 
@@ -27,10 +27,6 @@ export interface ReconcileWorkerCostsOptions {
   readonly nowFn?: () => number;
   readonly logger?: DaemonLogger;
   readonly aggregateCostsImpl?: AggregateCostsFn;
-}
-
-function isClosedOrder(wo: WorkOrderRecord): boolean {
-  return wo.status === 'shipped' || wo.status === 'dropped';
 }
 
 export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCostsOptions): Promise<number> {
@@ -85,33 +81,10 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
     }
   }
   let updated = posted.size;
-  const allOrders = opts.store.listWorkOrders();
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const wo of allOrders) {
-    const sid = wo.acpSessionId?.trim();
-    if (!sid) continue;
-    if (seen.has(sid)) shared.add(sid);
-    seen.add(sid);
-  }
-  const candidates = allOrders.filter(wo => {
-    const sid = wo.acpSessionId?.trim();
-    if (!sid || shared.has(sid) || (opts.appId && wo.appId !== opts.appId)) return false;
-    // A restart must not rewrite the amount of an order that closed long ago.
-    if (isClosedOrder(wo)) {
-      const updatedMs = Date.parse(wo.updatedAt);
-      if (!Number.isFinite(updatedMs) || nowMs - updatedMs > recentWindowMs) return false;
-    }
-    if (wo.createdAt < ledger.cutoff || ledger.tracked(wo.id)) return false;
-    // CLI workers publish the session id before posting their run cost. A whole-session
-    // total would be counted again on receipt, and may span several paid retries.
-    return !opts.store.runs.list(wo.id).some(run =>
-      (run.ownerKind === 'acp' || run.ownerKind === 'sidecar')
-      && (run.endedAt === null || (run.acpSessionId?.trim() === sid && run.costCny !== null)));
-  });
+  const candidates = ledger.transcriptCandidates(nowMs - recentWindowMs, opts.appId);
   if (candidates.length === 0) return updated;
 
-  const sessionIds = [...new Set(candidates.map(wo => wo.acpSessionId!.trim()))];
+  const sessionIds = candidates.map(wo => wo.acpSessionId.trim());
   let report: CostReport;
   try {
     const aggFn = opts.aggregateCostsImpl ?? aggregateCosts;
@@ -138,7 +111,7 @@ export async function reconcileWorkOrderTranscriptCosts(opts: ReconcileWorkerCos
   if (bySession.size === 0) return updated;
 
   for (const wo of candidates) {
-    const transcriptCny = bySession.get(wo.acpSessionId!.trim());
+    const transcriptCny = bySession.get(wo.acpSessionId.trim());
     if (transcriptCny === undefined) continue;
     const prev = positiveFinite(wo.workerCostCny);
     const next = round4(Math.max(prev, transcriptCny));

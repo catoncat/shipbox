@@ -480,11 +480,39 @@ export class DaemonStore {
     return this.db.query<WorkOrderRow, string[]>(sql).all(...(trimmed ? [trimmed] : [])).map(readOrder);
   }
 
-  listWorkOrders(filter: { readonly appId?: string; readonly status?: WorkOrderStatus; readonly createdSince?: string; readonly limit?: number } = {}): WorkOrderRecord[] {
+  listOrderCountInputs() {
+    type Row = Pick<WorkOrderRow, 'id' | 'appId' | 'status' | 'manualControl' | 'nextStep' | 'workerError'>;
+    return this.db.query<Row, []>(`
+      SELECT id, app_id AS appId, status, manual_control AS manualControl,
+        next_step_json AS nextStep, worker_error AS workerError
+      FROM work_orders ORDER BY updated_at DESC, id ASC
+    `).all().map(({ manualControl, nextStep, ...row }) => ({
+      ...row, manualControl: Boolean(manualControl), nextStep: nextStep ? JSON.parse(nextStep) : null,
+    }));
+  }
+
+  listWorkOrders(filter: {
+    readonly appId?: string;
+    readonly status?: WorkOrderStatus;
+    readonly unclosed?: boolean;
+    readonly withWorktree?: boolean;
+    readonly resolutionKind?: WorkOrderRecord['resolutionKind'];
+    readonly verifiableSinceMs?: number;
+    readonly createdSince?: string;
+    readonly limit?: number;
+  } = {}): WorkOrderRecord[] {
     const clauses: string[] = [];
-    const params: string[] = [];
+    const params: (string | number)[] = [];
     if (filter.appId) { clauses.push('app_id = ?'); params.push(filter.appId); }
+    if (filter.unclosed) clauses.push("status NOT IN ('shipped', 'dropped')");
     if (filter.status) { clauses.push('status = ?'); params.push(filter.status); }
+    if (filter.withWorktree) clauses.push("worktree_path <> ''");
+    if (filter.resolutionKind) { clauses.push('resolution_kind = ?'); params.push(filter.resolutionKind); }
+    if (filter.verifiableSinceMs !== undefined) {
+      clauses.push("resolution_kind IN ('cloud_resolved', 'manual_closed', 'merged_only')",
+        `max(coalesce(unixepoch(updated_at, 'subsec'), 0), coalesce(unixepoch(created_at, 'subsec'), 0)) >= ?`);
+      params.push(filter.verifiableSinceMs / 1000);
+    }
     if (filter.createdSince) { clauses.push('created_at >= ?'); params.push(filter.createdSince); }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const orderBy = filter.createdSince ? 'created_at DESC, id ASC' : 'updated_at DESC, id ASC';

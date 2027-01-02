@@ -286,7 +286,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
 
   /** The open orders as the console shows them. Null while it is not known who asked a question. */
   const readBoard: ReadBoard = async () => {
-    const open = deps.store.listWorkOrders().filter(wo => wo.status !== 'shipped' && wo.status !== 'dropped');
+    const open = deps.store.listWorkOrders({ unclosed: true });
     // Only a question needs the cloud: it goes to the customer or to the owner, whoever wrote the report.
     const asks = open.some(wo => wo.status === 'needs_info');
     const feedback = asks ? await feedbackIndex() : new Map<string, CloudFeedbackSummaryLite>();
@@ -323,7 +323,7 @@ export function createDaemonHttpApp(deps: DaemonHttpServerDeps, getActualPort?: 
     const sh = await deps.getSelfHealStatus?.({ fresh: false }).catch(() => null);
     const progress = deps.listWorkerProgress?.();
     const activeWorkers = rt.activeWorkers ?? Object.keys(progress ?? {});
-    const counts = countOrders(deps.store.listWorkOrders(), Object.keys(deps.loadConfig().repoPaths ?? {}), undefined, progress);
+    const counts = countOrders(deps.store.listOrderCountInputs(), Object.keys(deps.loadConfig().repoPaths ?? {}), undefined, progress);
     const remoteUrl = readRemoteUrl();
     return c.json({
       ok: true, service: 'shipboxd', version: deps.version ?? DAEMON_VERSION, port: resolvePort(),
